@@ -1,4 +1,5 @@
 "use server";
+import { trackLater } from "@/lib/analytics/server";
 import { revalidatePath } from "next/cache";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
@@ -55,6 +56,7 @@ export async function trackEvent(eventId: string): Promise<ActionResult<{ applic
   const { data, error } = await sb.from("applications").insert({ user_id: user.id, talk_id: talk.id, event_id: eventId, status: "planned", event_date: ev?.event_date ?? null }).select("id").single();
   if (error || !data) return { ok: false, code: "SAVE_FAILED", message: /one_per_cycle/.test(error?.message ?? "") ? "You already have an application for this event this year." : "Could not track it. Try again." };
   await sb.from("target_list").upsert({ user_id: user.id, event_id: eventId, talk_id: talk.id }, { onConflict: "user_id,event_id" });
+  trackLater("event_tracked", user.id, { call_status: ev?.application_status ?? "unknown" });
   bump();
   return { ok: true, data: { applicationId: data.id } };
 }

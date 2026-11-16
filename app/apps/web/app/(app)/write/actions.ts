@@ -1,10 +1,12 @@
 "use server";
+import { trackLater } from "@/lib/analytics/server";
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
 import { runActionForUser, profileText } from "@/lib/ai/server";
 import { BRIEF_MIN, briefChars, coverage, cutPercent, defaultSections, estimateSeconds, jargon, quirks, readability, renderBrief, scriptWords, wordBudget, type OutlineDoc, type ScriptDoc, type ScriptRubric, type ScriptSection } from "@/lib/write/rules";
+import { draftMatchesOutline, draftProgress, nextEmptySection, sectionKey, skeletonFromOutline, withSection } from "@/lib/write/draft";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
 
 // WRITE actions (Section 7). The two-step rule is enforced three times: here, in runAiAction's gates and in
@@ -33,7 +35,7 @@ export async function saveBrief(talkId: string, answers: Record<string, string>,
     ({ error } = await sb.from("idea_briefs").insert({ user_id: user.id, talk_id: talkId, version: (latest?.version ?? 0) + 1, answers: clean, is_draft: !finalSave }));
   }
   if (error) return { ok: false, code: "SAVE_FAILED", message: /idea_brief_minimum/.test(error.message) ? `${chars} of ${BRIEF_MIN} characters.` : "Could not save. Your text is still in the form." };
-  if (finalSave) await sb.rpc("log_activity", { p_kind: "brief_saved", p_talk: talkId });
+  if (finalSave) { await sb.rpc("log_activity", { p_kind: "brief_saved", p_talk: talkId }); trackLater("brief_saved", user.id, { chars }); }
   bump();
   return { ok: true, data: { chars, saved: finalSave } };
 }
@@ -117,9 +119,10 @@ export async function saveOutline(versionId: string, doc: OutlineDoc): Promise<A
 }
 
 export async function finalizeOutline(versionId: string): Promise<ActionResult> {
-  const { sb } = await me();
+  const { user, sb } = await me();
   const { error } = await sb.rpc("finalize_outline", { p_version: versionId });
   if (error) return { ok: false, code: "FINALIZE_FAILED", message: "Could not finalize. Try again." };
+  trackLater("outline_finalized", user.id);
   bump();
   return { ok: true };
 }
@@ -155,16 +158,25 @@ export async function startScript(talkId: string): Promise<ActionResult<{ script
 }
 
 // Writes the next unwritten section; the client calls this repeatedly to "stream" section by section.
-export async function writeNextSection(scriptId: string, draftDoc: ScriptDoc | null): Promise<ActionResult<{ doc: ScriptDoc; done: boolean; sectionId: string | null }>> {
+export async function writeNextSection(scriptId: string): Promise<ActionResult<{ doc: ScriptDoc; done: boolean; sectionId: string | null }>> {
   const { user, sb } = await me();
   const { data: script } = await sb.from("scripts").select("*, outline_versions(doc, status)").eq("id", scriptId).eq("user_id", user.id).maybeSingle();
   if (!script) return { ok: false, code: "NOT_FOUND", message: "Script not found." };
   const ov = (script as any).outline_versions;
   if (ov?.status !== "final") return { ok: false, code: "OUTLINE_NOT_FINAL", message: "The outline is no longer final. Finalize it again before writing." };
   const outline = ov.doc as OutlineDoc;
-  const doc: ScriptDoc = draftDoc ?? { sections: outline.sections.map((s) => ({ id: s.id, kind: s.kind, title: titleFor(s.kind, s.purpose), text: "", target_seconds: s.target_seconds, ending_point: s.ending_point, covered_point_ids: [], uncovered: [] })) };
-  const next = doc.sections.find((s) => !s.text.trim());
-  if (!next) return { ok: true, data: { doc, done: true, sectionId: null } };
+
+  // The draft in progress is read from the script row, never from the browser, and saved after every section.
+  let draft = (script.draft_doc as ScriptDoc | null) ?? null;
+  let draftId = (script.draft_id as string | null) ?? null;
+  if (!draft || !draftId || !draftMatchesOutline(draft, outline)) {
+    draft = skeletonFromOutline(outline); draftId = randomUUID();
+    const { error } = await sb.from("scripts").update({ draft_doc: draft, draft_id: draftId, draft_started_at: new Date().toISOString() }).eq("id", scriptId).eq("user_id", user.id);
+    if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not start the draft. Nothing was used from your allowance." };
+  }
+  const next = nextEmptySection(draft);
+  if (!next) { await finishDraft(sb, user.id, script, draft); bump(); return { ok: true, data: { doc: draft, done: true, sectionId: null } }; }
+
   const os = outline.sections.find((s) => s.id === next.id)!;
   const [{ data: profile }, { data: sample }, { data: brief }] = await Promise.all([
     sb.from("profiles").select("display_name, expertise_line, city, country_code").eq("user_id", user.id).maybeSingle(),
@@ -172,21 +184,32 @@ export async function writeNextSection(scriptId: string, draftDoc: ScriptDoc | n
     sb.from("idea_briefs").select("answers").eq("talk_id", script.talk_id).eq("is_draft", false).order("version", { ascending: false }).limit(1).maybeSingle(),
   ]);
   const voice = [sample?.text?.slice(0, 2000), brief ? renderBrief(brief.answers as Record<string, string>).slice(0, 2000) : ""].filter(Boolean).join("\n\n") || "none provided";
-  const prior = doc.sections.filter((s) => s.text.trim()).map((s) => `[${s.title}]\n${s.text}`).join("\n\n") || "none yet";
+  const prior = draft.sections.filter((s) => s.text.trim()).map((s) => `[${s.title}]\n${s.text}`).join("\n\n") || "none yet";
+  // One draft uses one "script draft" from the allowance: the draft id is the scope. The key makes a retry of
+  // this section free, because the saved result is returned instead of a second model call.
   const r = await runActionForUser<{ text: string; word_count: number; covered_point_ids: string[]; uncovered: { id: string; why: string }[]; claims: string[] }>("script_section", {
-    talkId: script.talk_id, outlineVersionId: script.outline_version_id, scriptId, idempotencyKey: randomUUID(),
+    talkId: script.talk_id, outlineVersionId: script.outline_version_id, scriptId, idempotencyKey: sectionKey(draftId, next.id), allowanceScopeId: draftId, cacheResult: true,
     vars: { section_id: os.id, kind: os.kind, target_words: String(os.target_words), writing_sample: voice, outline_json: JSON.stringify(outline), prior_text: prior, profile: profileText(profile) },
   });
   if (!r.ok) return r;
   const o = r.result.output;
-  const updated: ScriptDoc = { sections: doc.sections.map((s) => s.id === next.id ? { ...s, text: o.text, covered_point_ids: o.covered_point_ids ?? [], uncovered: o.uncovered ?? [] } : s) };
-  const done = updated.sections.every((s) => s.text.trim());
-  if (done) await saveVersionInternal(sb, user.id, script, updated, "llm", null);
+  const updated = withSection(draft, next.id, { text: o.text, covered_point_ids: o.covered_point_ids ?? [], uncovered: o.uncovered ?? [] });
+  const done = draftProgress(updated).done;
+  if (done) await finishDraft(sb, user.id, script, updated);
+  else {
+    const { error } = await sb.from("scripts").update({ draft_doc: updated }).eq("id", scriptId).eq("user_id", user.id);
+    if (error) return { ok: false, code: "SAVE_FAILED", message: "That section was written but could not be saved. Press Continue writing; it will not be charged again." };
+  }
   bump();
   return { ok: true, data: { doc: updated, done, sectionId: next.id } };
 }
 
-function titleFor(kind: string, purpose: string) { return purpose?.length && purpose.length <= 60 ? purpose : ({ hook: "Opening", care: "Why it matters", idea: "The idea", evidence: "Evidence", implication: "What changes", cta: "The ask", close: "Close" } as Record<string, string>)[kind] ?? kind; }
+// The last section is in: the draft becomes version 1 (or the next version) and the draft slot is cleared.
+async function finishDraft(sb: Awaited<ReturnType<typeof supabaseServer>>, userId: string, script: any, doc: ScriptDoc) {
+  await saveVersionInternal(sb, userId, script, doc, "llm", null);
+  await sb.from("scripts").update({ draft_doc: null, draft_id: null, draft_started_at: null }).eq("id", script.id).eq("user_id", userId);
+  trackLater("script_drafted", userId, { sections: doc.sections.length, words: scriptWords(doc) });
+}
 
 async function saveVersionInternal(sb: Awaited<ReturnType<typeof supabaseServer>>, userId: string, script: any, doc: ScriptDoc, source: "llm" | "user", passKey: string | null, parent?: string | null) {
   const words = scriptWords(doc);
@@ -257,9 +280,10 @@ export async function scoreScript(versionId: string): Promise<ActionResult<Scrip
 }
 
 export async function lockScript(versionId: string, overrideReason?: string): Promise<ActionResult> {
-  const { sb } = await me();
+  const { user, sb } = await me();
   const { error } = await sb.rpc("lock_script", { p_version: versionId, p_override: overrideReason?.trim() || null });
   if (error) { const code = error.message.split(":")[0].trim(); return { ok: false, code, message: code === "SCRIPT_NOT_SCORED" ? "Score the script first." : code.startsWith("SCRIPT_NEEDS_WORK") ? "Below Level 3 on a locking criterion. Fix it, or write why you are locking anyway (20 characters at least)." : "Could not lock." }; }
+  trackLater("script_locked", user.id, { with_override: !!overrideReason?.trim() });
   bump();
   return { ok: true };
 }

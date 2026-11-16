@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useState, useTransition } from "react";
+import { draftProgress } from "@/lib/write/draft";
 import { useRouter } from "next/navigation";
 import { Button, Card, RubricChip, cx } from "@onebigtalk/ui";
 import { lockScript, restoreVersion, runPass, saveScriptEdit, scoreScript, setScriptDeadline, startScript, unlockScript, writeNextSection } from "@/app/(app)/write/actions";
@@ -8,7 +9,7 @@ import { LOCK_CRITERIA, SCRIPT_RUBRIC, coverage, cutPercent, formatClock, jargon
 import { Gate, gateFor } from "@/components/Gate";
 
 export interface VersionRow { id: string; version: number; source: string; pass_key: string | null; word_count: number; est_seconds: number; post_lock: boolean; created_at: string; rubric: ScriptRubric | null }
-export interface StudioProps { talkId: string; scriptId: string | null; outline: OutlineDoc | null; outlineFinal: boolean; outlineChangedAfterScript: boolean; doc: ScriptDoc | null; versionId: string | null; versions: VersionRow[]; lockedVersionId: string | null; slotMinutes: number; targetWpm: number; measuredWpm: number | null; rubric: ScriptRubric | null; deadline: string | null; hasMemberAccess: boolean; draftsLeft: number | null; passesLeft: number | null }
+export interface StudioProps { talkId: string; scriptId: string | null; outline: OutlineDoc | null; outlineFinal: boolean; outlineChangedAfterScript: boolean; doc: ScriptDoc | null; draft: ScriptDoc | null; versionId: string | null; versions: VersionRow[]; lockedVersionId: string | null; slotMinutes: number; targetWpm: number; measuredWpm: number | null; rubric: ScriptRubric | null; deadline: string | null; hasMemberAccess: boolean; draftsLeft: number | null; passesLeft: number | null }
 
 const PASSES: { key: string; label: string; hint: string }[] = [
   { key: "cut_to_time", label: "Cut to time", hint: "Removes the lowest-value content, whole beats first; never the idea, the strongest story or the ask." },
@@ -24,12 +25,15 @@ const PASSES: { key: string; label: string; hint: string }[] = [
 // S4.3 Script Studio: write section by section from the final outline, edit, passes with versions, rubric,
 // lock, exports, and the reading-level, jargon and quirk meters. The AI drafts; the speaker owns.
 export function ScriptStudio(p: StudioProps) {
-  const [doc, setDoc] = useState<ScriptDoc | null>(p.doc);
+  // A saved version if there is one; otherwise the draft in progress, which the server keeps section by section.
+  const [doc, setDoc] = useState<ScriptDoc | null>(p.doc ?? p.draft);
   const [dirty, setDirty] = useState(false);
   const [writing, setWriting] = useState<string | null>(null);
   const [passNote, setPassNote] = useState<{ pass: string; notes: string[]; removed: string[]; changed: string[]; prevVersionId: string | null } | null>(null);
   const [override, setOverride] = useState("");
   const [msg, setMsg] = useState<{ code: string; message: string; what: string } | null>(null);
+  const progress = draftProgress(doc);
+  const unfinished = !!doc && !p.versionId && !progress.done;   // a draft in progress, not yet a version
   const [pending, start] = useTransition();
   const router = useRouter();
   const locked = !!p.lockedVersionId;
@@ -48,14 +52,15 @@ export function ScriptStudio(p: StudioProps) {
   const run = (what: string, fn: () => Promise<{ ok: boolean; code?: string; message?: string; data?: any }>, after?: (d: any) => void) => { setMsg(null); start(async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work.", what }); else { after?.(r.data); router.refresh(); } }); };
 
   // Section-by-section writing: each call writes one section and returns; the UI shows which one is being written.
-  function writeAll(startDoc: ScriptDoc | null) {
+  function writeAll() {
+    setMsg(null);
     start(async () => {
-      let current = startDoc; let scriptId = p.scriptId;
+      let scriptId = p.scriptId;
       if (!scriptId) { const s = await startScript(p.talkId); if (!s.ok) { setMsg({ code: s.code, message: s.message, what: "Script draft" }); return; } if (!s.data) { setMsg({ code: "ERROR", message: "Could not start.", what: "Script draft" }); return; } scriptId = s.data.scriptId; }
       for (let i = 0; i < 12; i++) {
-        const r = await writeNextSection(scriptId, current);
+        const r = await writeNextSection(scriptId);
         if (!r.ok) { setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work.", what: "Script draft" }); break; }
-        current = r.data!.doc; setDoc(current); setWriting(r.data!.sectionId);
+        setDoc(r.data!.doc); setWriting(r.data!.sectionId);
         if (r.data!.done) break;
       }
       setWriting(null); router.refresh();
@@ -67,8 +72,9 @@ export function ScriptStudio(p: StudioProps) {
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div><h1 className="t-page-title">Script Studio</h1><p className="t-compact text-[var(--text-secondary)]">Written from your finalized outline, section by section. Every talking point is covered or listed as uncovered. You own every word.</p></div>
         <div className="flex flex-wrap gap-2">
-          {!doc && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess} loading={pending} loadingLabel={writing ? `Writing ${writing}` : "Starting"} onClick={() => writeAll(null)}>Write the script from my finalized outline{p.draftsLeft !== null ? ` (${p.draftsLeft} left)` : ""}</Button>}
-          {doc && !locked && <Button disabled={!dirty} loading={pending} onClick={() => run("Save", () => saveScriptEdit(p.scriptId!, doc))}>Save edits</Button>}
+          {!doc && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess} loading={pending} loadingLabel={writing ? `Writing ${writing}` : "Starting"} onClick={() => writeAll()}>Write the script from my finalized outline{p.draftsLeft !== null ? ` (${p.draftsLeft} left)` : ""}</Button>}
+          {unfinished && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess} loading={pending} loadingLabel={writing ? `Writing ${writing}` : "Continuing"} onClick={() => writeAll()}>Continue writing ({progress.written} of {progress.total} sections written)</Button>}
+          {doc && !locked && !unfinished && <Button disabled={!dirty} loading={pending} onClick={() => run("Save", () => saveScriptEdit(p.scriptId!, doc))}>Save edits</Button>}
           {doc && p.versionId && <a href={`/api/export/script/${p.versionId}.pdf`} className="inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact">PDF</a>}
           {doc && p.versionId && <a href={`/api/export/script/${p.versionId}.docx`} className="inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact">DOCX</a>}
           {doc && p.versionId && <a href={`/api/export/script/${p.versionId}.txt`} className="inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact">Prompter text</a>}
@@ -79,6 +85,7 @@ export function ScriptStudio(p: StudioProps) {
       {p.outlineChangedAfterScript && <div role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">The outline was finalized again after this script was written. Re-read the sections or write a fresh draft.</div>}
       {locked && <div role="status" className="rounded-[var(--radius)] border border-[var(--accent-outline)] bg-[var(--surface-2)] p-3 t-compact">Script locked{isLockedVersion ? "" : ` (version ${p.versions.find((v) => v.id === p.lockedVersionId)?.version ?? ""} is the locked one; you are viewing another)`}. This is the rehearsal baseline. Edits need an unlock and are marked post-lock.</div>}
       {msg && (gateFor(msg.code, msg.message, msg.what) ? <Gate {...gateFor(msg.code, msg.message, msg.what)!} onNotNow={() => setMsg(null)} /> : <p role="alert" className="rounded-[var(--radius)] border border-[var(--danger-text)] p-3 t-compact">{msg.message}</p>)}
+      {unfinished && !pending && <div role="status" className="rounded-[var(--radius)] border border-[var(--border-strong)] bg-[var(--surface-2)] p-3 t-compact">This draft is saved as it is written: {progress.written} of {progress.total} sections so far. Continue writing picks up at the next section and uses nothing more from your allowance. You can edit every section once the draft is complete.</div>}
       {writing && <p role="status" className="t-compact text-[var(--ai-text)]">Writing section {writing}. Each section cites the talking points it covers.</p>}
 
       {doc && (
@@ -98,7 +105,7 @@ export function ScriptStudio(p: StudioProps) {
                     <h2 className="t-section">{i + 1}. {s.title}</h2>
                     <span className="t-metadata tabular text-[var(--text-muted)]">{secWords} words · {formatClock(Math.round((secWords / wpm) * 60))} of {formatClock(s.target_seconds)}{s.ending_point ? " · ending point" : ""}</span>
                   </div>
-                  <textarea value={s.text} disabled={locked} rows={Math.max(6, Math.ceil(secWords / 14))} onChange={(e) => { setDoc({ sections: doc.sections.map((x) => x.id === s.id ? { ...x, text: e.target.value } : x) }); setDirty(true); }} className="w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-3 t-editor-body disabled:opacity-80" aria-label={`Section ${i + 1} text`} placeholder={writing ? "Writing..." : "Not written yet."} />
+                  <textarea value={s.text} disabled={locked || unfinished} rows={Math.max(6, Math.ceil(secWords / 14))} onChange={(e) => { setDoc({ sections: doc.sections.map((x) => x.id === s.id ? { ...x, text: e.target.value } : x) }); setDirty(true); }} className="w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-3 t-editor-body disabled:opacity-80" aria-label={`Section ${i + 1} text`} placeholder={writing ? "Writing..." : "Not written yet."} />
                   {os && (
                     <details className="t-metadata text-[var(--text-muted)]"><summary className="cursor-pointer">Covers {s.covered_point_ids.length} of {os.talking_points.length} talking points{s.uncovered.length ? `, ${s.uncovered.length} uncovered` : ""}</summary>
                       <ul className="mt-1 list-disc pl-5">{os.talking_points.map((tp) => <li key={tp.id} className={s.covered_point_ids.includes(tp.id) ? "" : "text-[var(--warning-text)]"}>{tp.text}{s.uncovered.find((u) => u.id === tp.id) ? ` (uncovered: ${s.uncovered.find((u) => u.id === tp.id)!.why})` : ""}</li>)}</ul></details>

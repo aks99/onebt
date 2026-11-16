@@ -1,4 +1,5 @@
 "use server";
+import { trackLater } from "@/lib/analytics/server";
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
@@ -151,6 +152,8 @@ export async function moveStatus(appId: string, to: PipelineStatus, extra?: { ap
   if (to === "applied") { patch.applied_at = extra?.appliedAt ?? new Date().toISOString().slice(0, 10); if (!app.follow_up_at) patch.follow_up_at = addDays(patch.applied_at as string, 14); }
   const { error } = await sb.from("applications").update(patch).eq("id", appId);
   if (error) return { ok: false, code: "MOVE_FAILED", message: /DRAFT_LIMIT/.test(error.message) ? "Finish or park one of your 5 drafts first." : /NOT_READY/.test(error.message) ? "Ready needs a passed Readiness Review." : "Could not move it." };
+  if (to === "ready") trackLater("application_ready", user.id);
+  if (to === "applied") trackLater("application_sent", user.id, { counts_toward_100: !!app.readiness_passed });
   bump(appId);
   return { ok: true, data: {} };
 }
@@ -200,6 +203,7 @@ export async function logOutcome(appId: string, outcome: "accepted" | "declined"
   if (outcome === "declined") { patch.rejection_reason = reason?.slice(0, 1000) || null; if (reapply) { const d = app.events?.application_deadline ?? app.applied_at; patch.reapply_at = d ? addDays(d, 365 - 30) : null; } }
   const { error } = await sb.from("applications").update(patch).eq("id", appId);
   if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not log the outcome." };
+  trackLater("outcome_logged", user.id, { outcome });
   bump(appId);
   if (outcome === "declined") {
     const { data: profile } = await sb.from("profiles").select("display_name").eq("user_id", user.id).maybeSingle();

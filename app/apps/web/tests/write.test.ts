@@ -106,3 +106,41 @@ describe("exports (F2.11, F2.8)", () => {
     expect((await factcheckPdf("Checklists", script, [], "f")).subarray(0, 4).toString()).toBe("%PDF");
   });
 });
+
+// Build step 15: the draft in progress is kept on the server and continued, never restarted or lost.
+import { draftMatchesOutline, draftProgress, nextEmptySection, sectionKey, skeletonFromOutline, withSection } from "@/lib/write/draft";
+import type { OutlineDoc as DraftOutline } from "@/lib/write/rules";
+
+describe("script draft in progress", () => {
+  const outline = { sections: [
+    { id: "s1", kind: "hook", purpose: "The 3 am checklist", talking_points: [], story_slot: true, target_seconds: 60, target_words: 150, ending_point: false },
+    { id: "s2", kind: "idea", purpose: "x".repeat(80), talking_points: [], story_slot: false, target_seconds: 90, target_words: 220, ending_point: false },
+    { id: "s3", kind: "close", purpose: "", talking_points: [], story_slot: false, target_seconds: 60, target_words: 150, ending_point: true },
+  ] } as unknown as DraftOutline;
+
+  it("starts empty with one section per outline section, in order", () => {
+    const d = skeletonFromOutline(outline);
+    expect(d.sections.map((s) => s.id)).toEqual(["s1", "s2", "s3"]);
+    expect(d.sections.map((s) => s.title)).toEqual(["The 3 am checklist", "The idea", "Close"]);
+    expect(draftProgress(d)).toEqual({ written: 0, total: 3, done: false });
+    expect(nextEmptySection(d)?.id).toBe("s1");
+  });
+  it("continues at the next empty section and is done only when every section has text", () => {
+    let d = skeletonFromOutline(outline);
+    d = withSection(d, "s1", { text: "It is three in the morning.", covered_point_ids: ["p1"], uncovered: [] });
+    expect(nextEmptySection(d)?.id).toBe("s2"); expect(draftProgress(d)).toEqual({ written: 1, total: 3, done: false });
+    d = withSection(d, "s2", { text: "Checklists fail without a stop rule.", covered_point_ids: [], uncovered: [] });
+    d = withSection(d, "s3", { text: "Picture the ward with one.", covered_point_ids: [], uncovered: [] });
+    expect(nextEmptySection(d)).toBeUndefined(); expect(draftProgress(d).done).toBe(true);
+  });
+  it("continues a saved draft only when it was started from this outline", () => {
+    const d = withSection(skeletonFromOutline(outline), "s1", { text: "Saved.", covered_point_ids: [], uncovered: [] });
+    expect(draftMatchesOutline(d, outline)).toBe(true);
+    expect(draftMatchesOutline(d, { sections: outline.sections.slice(0, 2) } as DraftOutline)).toBe(false);
+    expect(draftMatchesOutline(d, { sections: [outline.sections[1], outline.sections[0], outline.sections[2]] } as DraftOutline)).toBe(false);
+    expect(draftMatchesOutline(null, outline)).toBe(false);
+  });
+  it("gives each section of each draft its own retry key", () => {
+    expect(sectionKey("d1", "s1")).toBe("script:d1:s1"); expect(sectionKey("d1", "s2")).not.toBe(sectionKey("d2", "s2"));
+  });
+});

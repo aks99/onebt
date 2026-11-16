@@ -1,4 +1,5 @@
 "use server";
+import { trackLater } from "@/lib/analytics/server";
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
@@ -169,6 +170,7 @@ export async function lockIdea(ideaId: string, overrideReason?: string): Promise
     return { ok: false, code, message: messages[code] ?? "Could not lock the idea. Try again." };
   }
   revalidatePath("/find/idea-lab"); revalidatePath(`/find/idea-lab/${ideaId}`); revalidatePath("/today"); revalidatePath("/journey");
+  trackLater("idea_locked", user.id, { with_override: !!overrideReason?.trim() });
   return { ok: true };
 }
 

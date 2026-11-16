@@ -1,3 +1,4 @@
+import { reportError } from "@/lib/errors/report";
 import { NextResponse } from "next/server";
 import { realDeps, stripe } from "@/lib/billing/deps";
 import { handleStripeEvent } from "@/lib/billing/webhook";
@@ -12,6 +13,12 @@ export async function POST(req: Request) {
   let event;
   try { event = stripe().webhooks.constructEvent(raw, sig, process.env.STRIPE_WEBHOOK_SECRET!); }
   catch { return NextResponse.json({ error: "bad signature" }, { status: 400 }); }
-  const result = await handleStripeEvent(event as any, realDeps());
-  return NextResponse.json(result);
+  try {
+    const result = await handleStripeEvent(event as any, realDeps());
+    return NextResponse.json(result);
+  } catch (e) {
+    // A 500 makes Stripe deliver the event again later; the handler applies each event once.
+    reportError(e, "stripe_webhook", { type: String((event as any)?.type ?? "") });
+    return NextResponse.json({ error: "handler failed" }, { status: 500 });
+  }
 }

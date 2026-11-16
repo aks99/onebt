@@ -34,11 +34,18 @@ export async function callClaude(modelId: string, system: string, user: string, 
 
 export function realAiDeps(): AiDeps {
   const db = supabaseAdmin();
-  const cache = new Map<string, AiResult>();   // per-process; the ledger's idempotency key is the durable guard
+  const publicCache = new Map<string, AiResult>();   // visitors only, per process; member results are kept in the database
   return {
     async flagEnabled(key) { const { data } = await db.from("feature_flags").select("enabled").eq("key", key).maybeSingle(); return !!data?.enabled; },
     async consumeAllowance(userId, key) { const { error } = await db.rpc("consume_allowance", { p_user: userId, p_key: key }); if (error) throw new Error(error.message); },
     async consumeFairUse(userId, key, cap) { const { error } = await db.rpc("consume_fair_use", { p_user: userId, p_key: key, p_cap: cap }); if (error) throw new Error(error.message); },
+    async consumeAllowanceOnce(userId, key, scope) {
+      const { data, error } = await db.rpc("consume_allowance_once", { p_user: userId, p_key: key, p_scope: scope });
+      if (error) throw new Error(error.message);
+      return data === true;
+    },
+    async refundAllowance(userId, key, scope) { await db.rpc("refund_allowance", { p_user: userId, p_key: key, p_scope: scope ?? null }); },
+    async refundFairUse(userId, key) { await db.rpc("refund_fair_use", { p_user: userId, p_key: key }); },
     async reserveCredits(userId, action, credits, idempotencyKey, talkId) {
       const { data, error } = await db.rpc("reserve_credits", { p_user: userId, p_action: action, p_credits: credits, p_idempotency_key: idempotencyKey, p_talk: talkId ?? null });
       if (error) throw new Error(error.message);
@@ -56,7 +63,15 @@ export function realAiDeps(): AiDeps {
       }).select("id").single();
       return data?.id ?? "";
     },
-    async getCachedResult(userId, key) { return cache.get(`${userId}:${key}`) ?? null; },
-    async putCachedResult(userId, key, result) { cache.set(`${userId}:${key}`, result); },
+    // Saved results (migration 18): a retry with the same key gets the finished result back for two days.
+    async getCachedResult(userId, key) {
+      if (userId === "public") return publicCache.get(key) ?? null;
+      const { data } = await db.rpc("ai_result_get", { p_user: userId, p_key: key });
+      return (data as AiResult | null) ?? null;
+    },
+    async putCachedResult(userId, key, result) {
+      if (userId === "public") { publicCache.set(key, result); return; }
+      await db.rpc("ai_result_put", { p_user: userId, p_key: key, p_result: result });
+    },
   };
 }

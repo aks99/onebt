@@ -1,5 +1,7 @@
+import { track } from "@/lib/analytics/server";
 import Stripe from "stripe";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { notifyMember } from "@/lib/email/notify";
 import { businessDaysFrom, type BillingDeps, type Period, type Tier } from "./webhook";
 
 // Real implementations of BillingDeps against Supabase (service role) and the Stripe price map in env.
@@ -57,6 +59,14 @@ export function realDeps(): BillingDeps {
       if (purchase) await db.from("reviews").insert({ user_id: userId, purchase_id: purchase.id, kind, due_at: dueOn.toISOString().slice(0, 10) });
     },
     businessDaysFrom,
-    async log(action, details) { await db.from("audit_log").insert({ action, resource_type: "billing", details }); },
+    async notify(userId, notice) {
+      await notifyMember(db, userId, notice);
+      if (notice.kind === "plan_ended") await track("plan_ended", userId, { was_founding: notice.wasFounding });
+      if (notice.kind === "addon_purchased") await track("addon_purchased", userId, { addon: notice.addon });
+    },
+    async log(action, details) {
+      await db.from("audit_log").insert({ action, resource_type: "billing", details });
+      if (action === "plan_purchased") await track("plan_upgraded", String(details.userId ?? "") || null, { tier: details.tier, period: details.period, founding: details.founding });
+    },
   };
 }

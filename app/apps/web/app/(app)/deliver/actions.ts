@@ -1,4 +1,5 @@
 "use server";
+import { trackLater } from "@/lib/analytics/server";
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
@@ -62,22 +63,24 @@ export async function drillResult(beatId: string, result: "hit" | "miss"): Promi
 
 // A finished drill of any length counts as one practice block toward the week.
 export async function logDrillBlock(talkId: string): Promise<ActionResult> {
-  const { sb } = await me();
+  const { user, sb } = await me();
   const { error } = await sb.rpc("log_activity", { p_kind: "drill_block", p_talk: talkId });
   if (error) return { ok: false, code: codeOf(error.message), message: "Could not log the drill." };
+  trackLater("drill_completed", user.id);
   bump();
   return { ok: true };
 }
 
 // F3.7: the timer's duration, the beat reached and the locked version go to timed_runs; measured pace follows.
 export async function saveRun(talkId: string, durationS: number, beatReached: number | null): Promise<ActionResult<{ id: string; measured_wpm: number | null; under_slot: boolean }>> {
-  const { sb } = await me();
+  const { user, sb } = await me();
   const d = Math.round(Number(durationS));
   if (!Number.isFinite(d) || d <= 0) return { ok: false, code: "RUN_NEEDS_DURATION", message: "A run is saved with its duration. Start the timer first." };
   const { data, error } = await sb.rpc("save_timed_run", { p_talk: talkId, p_duration_s: d, p_beat_reached: beatReached, p_mode: "timer" });
   if (error) { const code = codeOf(error.message); return { ok: false, code, message: code === "RUN_NEEDS_DURATION" ? "A run is saved with its duration." : "Could not save the run." }; }
   const run = (Array.isArray(data) ? data[0] : data) as { id: string };
   const { data: talk } = await sb.from("talks").select("measured_wpm, slot_minutes").eq("id", talkId).maybeSingle();
+  trackLater("run_logged", user.id, { seconds: d, under_slot: d <= (talk?.slot_minutes ?? 10) * 60 });
   bump();
   return { ok: true, data: { id: run?.id, measured_wpm: talk?.measured_wpm ?? null, under_slot: d <= (talk?.slot_minutes ?? 10) * 60 } };
 }

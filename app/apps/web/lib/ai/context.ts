@@ -18,10 +18,12 @@ export interface ActionRequest {
   talkId?: string; briefId?: string; outlineVersionId?: string; applicationId?: string; scriptId?: string; dossierId?: string;
   vars: Record<string, unknown>;
   idempotencyKey?: string;
+  allowanceScopeId?: string;     // set by the server action, never by the browser (a script draft id)
+  cacheResult?: boolean;
 }
 
 export async function loadGateContext(db: SupabaseClient, userId: string, req: ActionRequest): Promise<GateContext> {
-  const ctx: GateContext = { talkId: req.talkId };
+  const ctx: GateContext = { talkId: req.talkId, allowanceScopeId: req.allowanceScopeId, cacheResult: req.cacheResult };
   const tasks: Promise<void>[] = [];
   if (req.talkId) tasks.push((async () => {
     const { data } = await db.from("ideas").select("id").eq("talk_id", req.talkId!).eq("user_id", userId).eq("status", "locked").maybeSingle();

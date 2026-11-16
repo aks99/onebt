@@ -33,6 +33,8 @@ export interface GateContext {
   ideaLocked?: boolean;            // idea_locked
   scriptLocked?: boolean;          // script_locked
   dossierCharCount?: number;       // dossier_min_300
+  allowanceScopeId?: string;       // the piece of work an allowance is used once for (a script draft id)
+  cacheResult?: boolean;           // keep the result for two days so a retry with the same key costs nothing
 }
 
 export interface ModelResult { text: string; inputTokens: number; outputTokens: number; cacheReadTokens?: number; latencyMs: number }
@@ -41,6 +43,9 @@ export interface AiDeps {
   flagEnabled(key: string): Promise<boolean>;
   consumeAllowance(userId: string, key: string): Promise<void>;                 // throws ALLOWANCE_EXHAUSTED: ...
   consumeFairUse(userId: string, key: string, cap: number): Promise<void>;      // throws FAIR_USE_REACHED: ...
+  consumeAllowanceOnce(userId: string, key: string, scope: string): Promise<boolean>;  // true = used now, false = this work was already paid for
+  refundAllowance(userId: string, key: string, scope?: string): Promise<void>;  // a failed generation gives the allowance back
+  refundFairUse(userId: string, key: string): Promise<void>;
   reserveCredits(userId: string, action: string, credits: number, idempotencyKey: string, talkId?: string): Promise<{ id: number; status: string }>;
   settleCredits(id: number, llmCallId: string): Promise<void>;
   releaseCredits(id: number, note: string): Promise<void>;
@@ -131,21 +136,39 @@ export async function runAiAction<T = unknown>(
 
   // 3. Idempotency: a retry returns the finished result without a second charge
   const userId = member?.id ?? "public";
-  if (deps.getCachedResult) {
+  if (deps.getCachedResult && (ctx.cacheResult || !member)) {
     const cached = await deps.getCachedResult(userId, idempotencyKey);
     if (cached) return cached as AiResult<T>;
   }
 
-  // 4. Allowance, fair use, cost cap
+  // 4. Allowance, fair use, cost cap. An action marked allowanceOncePer (a script section) uses the allowance
+  //    and the credits once for the whole piece of work, however many calls it takes. Whatever is used here
+  //    is given back if the generation fails, so the member-facing count only moves for work they received.
+  let credits = spec.credits;
+  let allowanceUsed = false, fairUseUsed = false;
+  const scope = spec.allowanceOncePer ? `${spec.allowanceOncePer}:${ctx.allowanceScopeId ?? ""}` : undefined;
+  const giveBack = async () => {
+    if (!member) return;
+    try { if (allowanceUsed && spec.allowance) await deps.refundAllowance(member.id, spec.allowance, scope); } catch { /* the failure itself is what the member needs to see */ }
+    try { if (fairUseUsed && spec.fairUse) await deps.refundFairUse(member.id, spec.fairUse.key); } catch { /* same */ }
+  };
   if (member) {
-    if (spec.allowance) await translateDbError(() => deps.consumeAllowance(member.id, spec.allowance!));
-    if (spec.fairUse) await translateDbError(() => deps.consumeFairUse(member.id, spec.fairUse!.key, spec.fairUse!.cap));
-    if (spec.credits > 0 && (await deps.creditsSettledThisMonth(member.id)) + spec.credits > MONTHLY_CREDIT_CAP)
+    if (spec.allowance && spec.allowanceOncePer) {
+      if (!ctx.allowanceScopeId) throw new Error(`SCOPE_REQUIRED: ${actionKey} needs the id of the work its allowance is used once for`);
+      allowanceUsed = await translateDbError(() => deps.consumeAllowanceOnce(member.id, spec.allowance!, scope!));
+      if (!allowanceUsed) credits = 0;   // this draft is already paid for
+    } else if (spec.allowance) {
+      await translateDbError(() => deps.consumeAllowance(member.id, spec.allowance!)); allowanceUsed = true;
+    }
+    if (spec.fairUse) { try { await translateDbError(() => deps.consumeFairUse(member.id, spec.fairUse!.key, spec.fairUse!.cap)); fairUseUsed = true; } catch (e) { await giveBack(); throw e; } }
+    if (credits > 0 && (await deps.creditsSettledThisMonth(member.id)) + credits > MONTHLY_CREDIT_CAP) {
+      await giveBack();
       throw new AiActionError("COST_CAP_REACHED", "You have reached this month's limit. It resets on the first of next month.");
+    }
   }
 
   // 5. Reserve credits, then call the model
-  const reservation = member && spec.credits > 0 ? await deps.reserveCredits(member.id, actionKey, spec.credits, idempotencyKey, ctx.talkId) : null;
+  const reservation = member && credits > 0 ? await deps.reserveCredits(member.id, actionKey, credits, idempotencyKey, ctx.talkId) : null;
   const { system, user, version } = buildPrompt(actionKey, vars);
   const schema = outputSchema(actionKey);
   const model = registry.models[spec.model as ModelKey];
@@ -154,6 +177,7 @@ export async function runAiAction<T = unknown>(
     res = await deps.callModel(model.id, system, user, schema, spec.maxTokens);
   } catch (e) {
     if (reservation) await deps.releaseCredits(reservation.id, "model failed");
+    await giveBack();
     await deps.logCall({ userId, talkId: ctx.talkId, actionKey, model: model.id, promptVersion: version, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, costUsd: 0, latencyMs: 0, creditsCharged: 0, status: "error", errorCode: "MODEL_FAILED" });
     throw new AiActionError("MODEL_FAILED", "That didn't work. You weren't charged a credit. Try again.");
   }
@@ -163,6 +187,7 @@ export async function runAiAction<T = unknown>(
   try { output = validate<T>(JSON.parse(res.text), schema); }
   catch (e) {
     if (reservation) await deps.releaseCredits(reservation.id, "bad output");
+    await giveBack();
     await deps.logCall({ userId, talkId: ctx.talkId, actionKey, model: model.id, promptVersion: version, inputTokens: res.inputTokens, outputTokens: res.outputTokens, cacheReadTokens: res.cacheReadTokens ?? 0, costUsd: estimateCostUsd(spec.model, res.inputTokens, res.outputTokens, res.cacheReadTokens), latencyMs: res.latencyMs, creditsCharged: 0, status: "error", errorCode: "BAD_OUTPUT" });
     throw new AiActionError("BAD_OUTPUT", "That didn't work. You weren't charged a credit. Try again.");
   }
@@ -186,15 +211,15 @@ export async function runAiAction<T = unknown>(
   }
 
   // 8. Log, settle, return
-  const llmCallId = await deps.logCall({ userId, talkId: ctx.talkId, actionKey, model: model.id, promptVersion: version, inputTokens: res.inputTokens, outputTokens: res.outputTokens, cacheReadTokens: res.cacheReadTokens ?? 0, costUsd: estimateCostUsd(spec.model, res.inputTokens, res.outputTokens, res.cacheReadTokens), latencyMs: res.latencyMs, creditsCharged: reservation ? spec.credits : 0, status: blocking ? "blocked_by_linter" : "ok" });
+  const llmCallId = await deps.logCall({ userId, talkId: ctx.talkId, actionKey, model: model.id, promptVersion: version, inputTokens: res.inputTokens, outputTokens: res.outputTokens, cacheReadTokens: res.cacheReadTokens ?? 0, costUsd: estimateCostUsd(spec.model, res.inputTokens, res.outputTokens, res.cacheReadTokens), latencyMs: res.latencyMs, creditsCharged: reservation ? credits : 0, status: blocking ? "blocked_by_linter" : "ok" });
   if (reservation) await deps.settleCredits(reservation.id, llmCallId);
-  const result: AiResult<T> = { output, flags, blocking, linterRan, llmCallId, promptVersion: version, model: model.id, creditsCharged: reservation ? spec.credits : 0 };
-  if (deps.putCachedResult) await deps.putCachedResult(userId, idempotencyKey, result);
+  const result: AiResult<T> = { output, flags, blocking, linterRan, llmCallId, promptVersion: version, model: model.id, creditsCharged: reservation ? credits : 0 };
+  if (deps.putCachedResult && (ctx.cacheResult || !member)) await deps.putCachedResult(userId, idempotencyKey, result);
   return result;
 }
 
-async function translateDbError(fn: () => Promise<void>) {
-  try { await fn(); }
+async function translateDbError<R>(fn: () => Promise<R>): Promise<R> {
+  try { return await fn(); }
   catch (e: any) {
     const msg = String(e?.message ?? e);
     if (msg.startsWith("ALLOWANCE_EXHAUSTED")) throw new AiActionError("ALLOWANCE_EXHAUSTED", msg.replace(/^ALLOWANCE_EXHAUSTED:\s*/, "").replace(/^\w/, (c) => c.toUpperCase()));

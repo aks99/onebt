@@ -1,3 +1,4 @@
+import { PageViews } from "@/components/analytics/PageViews";
 import type { Metadata } from "next";
 import { DISCLAIMER, PRODUCT_NAME } from "@/lib/product";
 import "./styles/globals.css";
@@ -11,6 +12,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" className="light">
       <body>
+        <PageViews />
         {children}
         <footer className="t-metadata" style={{ padding: "24px 16px", color: "var(--text-muted)", background: "var(--bg)" }}>
           <p>{DISCLAIMER}</p>

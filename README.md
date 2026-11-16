@@ -11,7 +11,7 @@ One Big Talk is an independent product and is not affiliated with, endorsed by, 
 ## Start here
 
 1. `START-HERE.md`: the handoff for any AI or new team member. Project instructions, non-negotiables, the state of the work, the read order and the open items. Read it first.
-2. `TEDx-OS-Master-Blueprint-v1.18.md`: the complete product definition (about 44,000 words). Source of truth for scope, pricing, design tokens, data model, prompts, legal constraints and the build order. Older versions are in `blueprint-history/`.
+2. `TEDx-OS-Master-Blueprint-v1.19.md`: the complete product definition (about 44,000 words). Source of truth for scope, pricing, design tokens, data model, prompts, legal constraints and the build order. Older versions are in `blueprint-history/`.
 3. `MVP-First-Release.md` and `TEDx-OS-Feature-Decisions.xlsx` (also `.csv`): every feature with the owner's decision of 1 November 2026. The first release is every row marked MVP.
 4. `TEDx-OS-Screen-Inventory-and-Wireframes.md`: every first-release screen, its five states and a low-fidelity wireframe. Read before any UI work.
 5. `TEDx-Event-Database-Crawler-Prompt.md`: the Claude Code prompt the owner runs on his own machine to build the event database, and how the app imports it (weekly Google Sheet sync). The app itself never crawls.
@@ -21,7 +21,7 @@ One Big Talk is an independent product and is not affiliated with, endorsed by, 
 | Path | What it holds |
 |---|---|
 | `START-HERE.md` | Handoff and project instructions for any AI or person |
-| `TEDx-OS-Master-Blueprint-v1.18.md` | Current blueprint (source of truth) |
+| `TEDx-OS-Master-Blueprint-v1.19.md` | Current blueprint (source of truth) |
 | `blueprint-history/` | Earlier blueprint versions (history only) |
 | `MVP-First-Release.md`, `TEDx-OS-Feature-Decisions.xlsx`, `.csv` | The decided feature set |
 | `TEDx-OS-Feature-Catalogue-for-Selection.md` | The original catalogue the decisions were made from |
@@ -32,7 +32,7 @@ One Big Talk is an independent product and is not affiliated with, endorsed by, 
 | `research-notes/` | Eight source-linked research files plus an independent verification report. Every number in public copy traces here or to Appendix A of the blueprint |
 | `external-reviews/` (in the owner's folder: `Chatgpt research docs/`) | Three ChatGPT-produced documents, reviewed in `build/00-review/External-Documents-Review.md`. The three StageWorthy documents from September 2026 are in the owner's folder only and are reviewed in `build/00-review/StageWorthy-Documents-Review.md`. History only; nothing in them overrides the blueprint |
 | `skills/` | Two reusable Claude skills: `product-blueprint-research` (how the blueprint was produced) and `fable-skill-builder` |
-| `build/` | Build deliverables by runbook step (`00-review`, `00-prompts`, then `01-foundation` onward; `13-optimization-review` and `14-security-hardening` are the 16 Nov work). The apper.io prompts in `00-prompts` are retired |
+| `build/` | Build deliverables by runbook step (`00-review`, `00-prompts`, then `01-foundation` onward; `13-optimization-review`, `14-security-hardening` and `15-fixes-emails-analytics-landing` are the 16 Nov work). The apper.io prompts in `00-prompts` are retired |
 | `event database/` (owner's folder only) | The 1 Nov event workbook and its build script. Kept out of the public repository because it lists organizers by name |
 | `app/` | The application monorepo (Next.js web app, Supabase migrations, design tokens, prompt library, evals) |
 | `legacy/` (in the owner's folder the file sits at the top level) | The rebuild plan for the previous app; starting point only, superseded by the blueprint |

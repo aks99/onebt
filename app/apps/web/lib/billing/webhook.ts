@@ -37,8 +37,16 @@ export interface BillingDeps {
   upsertInvoice(inv: { id: string; user_id: string; subscription_id: string | null; amount_paid_cents: number; tax_cents: number; status: string; hosted_invoice_url: string | null; paid_at: Date | null }): Promise<void>;
   recordAddon(userId: string, kind: "application_review" | "script_review", paymentIntentId: string, amountCents: number, dueOn: Date): Promise<void>;
   businessDaysFrom(start: Date, n: number): Date;
+  // Tells the member by email what happened (plan bought, payment failed, plan ended, review booked). Never throws.
+  notify(userId: string, notice: BillingNotice): Promise<void>;
   log(action: string, details: Record<string, unknown>): Promise<void>;
 }
+
+export type BillingNotice =
+  | { kind: "plan_purchased"; founding: boolean; period: Period; periodEnd: string }
+  | { kind: "payment_failed" }
+  | { kind: "plan_ended"; wasFounding: boolean; keepsFoundingPrice: boolean }
+  | { kind: "addon_purchased"; addon: "application_review" | "script_review"; dueOn: string };
 
 // A minimal shape of the Stripe events we read. Kept narrow on purpose.
 export interface StripeEventLike {
@@ -65,7 +73,9 @@ export async function handleStripeEvent(ev: StripeEventLike, d: BillingDeps): Pr
         const priceId: string | undefined = o.metadata?.price_id;
         const info = priceId ? d.priceToPlan(priceId) : null;
         if (info && "addon" in info) {
-          await d.recordAddon(userId, info.addon, String(o.payment_intent), info.amountCents, d.businessDaysFrom(created, 5));
+          const dueOn = d.businessDaysFrom(created, 5);
+          await d.recordAddon(userId, info.addon, String(o.payment_intent), info.amountCents, dueOn);
+          await d.notify(userId, { kind: "addon_purchased", addon: info.addon, dueOn: dueOn.toISOString() });
           note = `addon ${info.addon} recorded`;
         } else note = "payment without a known add-on price";
         break;
@@ -83,6 +93,7 @@ export async function handleStripeEvent(ev: StripeEventLike, d: BillingDeps): Pr
       if (founding) await d.foundingSeatPaid(userId);   // events are applied once (stripe_events), so a seat is sold once
       if (res && res.resolution !== "paid") await d.resolveReservation(o.id, "paid");
       await d.log("plan_purchased", { userId, tier, period: info.period, founding });
+      await d.notify(userId, { kind: "plan_purchased", founding, period: info.period, periodEnd: periodEnd.toISOString() });
       note = `plan applied: ${tier} ${info.period}`;
       break;
     }
@@ -121,6 +132,7 @@ export async function handleStripeEvent(ev: StripeEventLike, d: BillingDeps): Pr
         const end = mirror.current_period_end ? new Date(mirror.current_period_end) : created;
         const daysLapsed = Math.max(0, (created.getTime() - end.getTime()) / 86400000);
         await d.lapsePlan(userId, daysLapsed <= 30);
+        await d.notify(userId, { kind: "plan_ended", wasFounding: founding, keepsFoundingPrice: founding && daysLapsed <= 30 });
         note = `lapsed; founding ${daysLapsed <= 30 ? "kept for 30 days" : "lost"}`;
       } else if (o.status === "active" || o.status === "trialing") {
         await d.applyPaidPlan(userId, mirror.plan, info.period, founding, new Date(mirror.current_period_end ?? created));
@@ -141,6 +153,7 @@ export async function handleStripeEvent(ev: StripeEventLike, d: BillingDeps): Pr
         status: String(o.status ?? (ev.type === "invoice.paid" ? "paid" : "open")), hosted_invoice_url: o.hosted_invoice_url ?? null,
         paid_at: ev.type === "invoice.paid" ? created : null,
       });
+      if (ev.type === "invoice.payment_failed") await d.notify(resolvedUser, { kind: "payment_failed" });
       note = ev.type === "invoice.paid" ? "invoice recorded" : "payment failed recorded";
       break;
     }

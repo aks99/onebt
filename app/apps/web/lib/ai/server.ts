@@ -1,3 +1,5 @@
+import { trackLater } from "@/lib/analytics/server";
+import { reportError } from "@/lib/errors/report";
 import { randomUUID } from "node:crypto";
 import { currentUser } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -18,9 +20,15 @@ export async function runActionForUser<T = unknown>(action: string, req: ActionR
   const ctx = await loadGateContext(db, user.id, req);
   try {
     const result = await runAiAction<T>(action, req.vars ?? {}, member, ctx, req.idempotencyKey ?? randomUUID(), realAiDeps());
+    trackLater("ai_action", user.id, { action, ok: true, model: result.model, credits: result.creditsCharged, linter_ran: result.linterRan, blocked: result.blocking });
     return { ok: true, result };
   } catch (e) {
-    if (e instanceof AiActionError) return { ok: false, code: e.code, message: e.message, detail: e.detail };
+    if (e instanceof AiActionError) {
+      trackLater("ai_action", user.id, { action, ok: false, code: e.code });
+      if (e.code === "MODEL_FAILED" || e.code === "BAD_OUTPUT") reportError(e, "ai_action", { action, code: e.code });
+      return { ok: false, code: e.code, message: e.message, detail: e.detail };
+    }
+    reportError(e, "ai_action", { action, code: "UNEXPECTED" });
     return { ok: false, code: "MODEL_FAILED", message: "That didn't work. You weren't charged a credit. Try again." };
   }
 }

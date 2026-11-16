@@ -1,3 +1,4 @@
+import { reportError } from "@/lib/errors/report";
 import { NextResponse } from "next/server";
 import { currentUser } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -25,6 +26,7 @@ export async function POST(req: Request) {
     return NextResponse.json(await createPlanCheckout(user.id, user.email, period, origin));
   } catch (e) {
     if (e instanceof CheckoutError) return NextResponse.json({ error: e.code, message: e.message }, { status: 409 });
+    reportError(e, "checkout", { kind: String(body.kind ?? "plan") });
     return NextResponse.json({ error: "CHECKOUT_FAILED", message: "That did not work. Nothing was charged. Try again." }, { status: 500 });
   }
 }

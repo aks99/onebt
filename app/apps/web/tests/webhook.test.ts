@@ -8,6 +8,7 @@ function fakeDeps(seed: Partial<{ seatsRemaining: number; reservations: Record<s
     seatsRemaining: seed.seatsRemaining ?? 30,
     sold: [] as string[],
     holdsReleased: [] as { userId: string; sessionId: string }[],
+    notices: [] as { userId: string; notice: any }[],
     reservations: seed.reservations ?? {} as Record<string, any>,
     subs: seed.subs ?? {} as Record<string, any>,
     plans: {} as Record<string, any>,
@@ -39,6 +40,7 @@ function fakeDeps(seed: Partial<{ seatsRemaining: number; reservations: Record<s
     upsertInvoice: async (inv) => { state.invoices.push(inv); },
     recordAddon: async (u, kind, pi, amt, due) => { state.addons.push({ u, kind, pi, amt, due }); },
     businessDaysFrom,
+    notify: async (userId, notice) => { state.notices.push({ userId, notice }); },
     log: async (a, d) => { state.logs.push({ a, d }); },
   };
   return { deps, state };

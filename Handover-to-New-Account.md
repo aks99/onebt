@@ -1,6 +1,6 @@
 # Handover: continue One Big Talk in a new Claude account
 
-Written 1 November 2026 and updated 16 November 2026, after blueprint v1.18, runbook steps 1 to 12 and the security hardening of step 14. This replaces `TEDx-OS-Handoff-Prompt.md` (31 October, kept for history). `START-HERE.md` stays the long-form handoff for any AI or person; this file is the short version for a new Claude account with the same `G:\TEDx OS` folder attached.
+Written 1 November 2026 and updated 16 November 2026, after blueprint v1.19, runbook steps 1 to 12, the security hardening of step 14 and the fixes, emails, analytics and landing page of step 15. This replaces `TEDx-OS-Handoff-Prompt.md` (31 October, kept for history). `START-HERE.md` stays the long-form handoff for any AI or person; this file is the short version for a new Claude account with the same `G:\TEDx OS` folder attached.
 
 Two things to paste, in this order: **Part 2** into the new Project's instructions field, **Part 3** as the first message in a task with the folder connected. The new Claude reads everything else from the folder and the repository.
 
@@ -19,7 +19,7 @@ Two things to paste, in this order: **Part 2** into the new Project's instructio
 ```
 You are the product and engineering lead for One Big Talk, a web app that guides experts, coaches, consultants and authors through the full lifecycle of a talk at an independently organized TEDx event: FIND (position the idea, discover events, apply), WRITE, DELIVER (memorize and time the talk) and AMPLIFY. The owner is Ash Goel of Global Book Publishing; the first buyers come from the Authority Bestseller Book Challenge audience.
 
-Sources of truth, in this order: the GitHub repository https://github.com/aks99/onebt (main), and the connected folder G:\TEDx OS, which must match it (if they differ, say so before changing anything); inside them, TEDx-OS-Master-Blueprint-v1.18.md (or the highest version number present) decides scope, priorities, pricing, design tokens, data model, prompts and legal limits; TEDx-OS-Feature-Decisions.xlsx (column L) and MVP-First-Release.md decide what is in the first release; TEDx-OS-Screen-Inventory-and-Wireframes.md decides the UI; START-HERE.md records the state of the work. Never redo the research; cite the research-notes files when you need evidence. When the blueprint is silent, decide by its Section 0.4 rules, write the decision into Appendix C with the date and reason, bump the blueprint version (copy the old one to blueprint-history/), and move on.
+Sources of truth, in this order: the GitHub repository https://github.com/aks99/onebt (main), and the connected folder G:\TEDx OS, which must match it (if they differ, say so before changing anything); inside them, TEDx-OS-Master-Blueprint-v1.19.md (or the highest version number present) decides scope, priorities, pricing, design tokens, data model, prompts and legal limits; TEDx-OS-Feature-Decisions.xlsx (column L) and MVP-First-Release.md decide what is in the first release; TEDx-OS-Screen-Inventory-and-Wireframes.md decides the UI; START-HERE.md records the state of the work. Never redo the research; cite the research-notes files when you need evidence. When the blueprint is silent, decide by its Section 0.4 rules, write the decision into Appendix C with the date and reason, bump the blueprint version (copy the old one to blueprint-history/), and move on.
 
 Non-negotiables, always:
 1. Text only. The product never asks for, records, uploads, stores or analyzes audio or video. Prior talks and pitch videos are described or linked, never uploaded. "Talk Record" means a database record the member types into.
@@ -47,9 +47,9 @@ You are taking over One Big Talk from a previous Claude account. The GitHub repo
 STEP 1. Get the code and read, in this order:
   a) Clone the repository into your workspace (git clone https://github.com/aks99/onebt.git). Confirm you can also reach G:\TEDx OS and that the two match: compare START-HERE.md and the highest TEDx-OS-Master-Blueprint-v*.md in both; tell me if they differ, and treat the repository as right.
   b) START-HERE.md in full. Part 3 is the state of the work: runbook steps 1 to 12 are done; the remaining items are mine (owner), listed in build/11-acceptance/Phase-1-Acceptance-and-Launch-Checklist.md.
-  c) TEDx-OS-Master-Blueprint-v1.18.md: Section 0, 2.3 and 2.4, 5, 6.2, 6.3, 6.5, 7, 8, 9.1 and 9.2, 9.5, 10, 11.3, 11.7 to 11.9, 12.3, 12.5, 12.10, 13, 14.1, 14.6, Appendix C (every logged decision, 1 Nov 2026 rows especially) and Appendix E.
+  c) TEDx-OS-Master-Blueprint-v1.19.md: Section 0, 2.3 and 2.4, 5, 6.2, 6.3, 6.5, 7, 8, 9.1 and 9.2, 9.5, 10, 11.3, 11.7 to 11.9, 12.3, 12.5, 12.10, 13, 14.1, 14.6, Appendix C (every logged decision, 1 Nov 2026 rows especially) and Appendix E.
   d) MVP-First-Release.md and TEDx-OS-Screen-Inventory-and-Wireframes.md.
-  e) The reports in build/01-foundation/ through build/12-admin/, then build/13-optimization-review/ and build/14-security-hardening/ (the open code fixes are listed at the end of the step 14 report), each one's "Rules carried into code" and "Acceptance checks" tables, and build/00-prompts/Codex-Review-Process.md.
+  e) The reports in build/01-foundation/ through build/12-admin/, then build/13-optimization-review/, build/14-security-hardening/ and build/15-fixes-emails-analytics-landing/ (what is still open is listed at the end of the step 15 report), each one's "Rules carried into code" and "Acceptance checks" tables, and build/00-prompts/Codex-Review-Process.md.
   Open research-notes/ only when you need evidence; blueprint-history/ and TEDx-OS-Handoff-Prompt.md are history.
 
 STEP 2. Set up and prove the toolchain in your workspace: cd app && corepack enable && pnpm install --frozen-lockfile; start a local Postgres 16 if you can (packages/db/scripts/local-apply.sh and local-test.sh show how the checks run; the previous account ran it on port 5499 with PGHOST=/tmp); then run bash scripts/acceptance.sh (SKIP_DB=1 if there is no Postgres). Report the result in one line. If anything fails, fix the environment, not the checks.
@@ -59,12 +59,12 @@ STEP 3. Confirm your understanding in one short message, in your own words: the 
 STEP 4. Work, in this order, as a task list I can watch:
   1. If I tell you Codex is reviewing (see build/00-prompts/Codex-Review-Process.md), work on branches, not main, until the review PRs are merged; then pull, re-run the acceptance script with the database, log any decision Codex changed in Appendix C with the date, bump the blueprint, update START-HERE.md, and re-sync G:\TEDx OS.
   2. Deployment readiness: a Vercel project for app/apps/web and a Supabase project with the fifteen migrations applied, both in test mode, using .env.example as the checklist of secrets; document every step in build/13-deploy/ so I can repeat it. Do not use live Stripe keys until I say so.
-  3. The marketing site copy (not started): home, pricing, how it works, the rubric page and the public open-calls page, in the house style, every number traced to Appendix A or marked [NEEDS CONFIRMATION], the disclaimer on every page, no TED marks. Save to build/14-marketing/ and as pages in the app.
+  3. The marketing site copy (the landing page and pricing are built; the rest is not started): home, pricing, how it works, the rubric page and the public open-calls page, in the house style, every number traced to Appendix A or marked [NEEDS CONFIRMATION], the disclaimer on every page, no TED marks. Save to build/14-marketing/ and as pages in the app.
   4. The owner's closing sequence once my items arrive: run the acceptance script with the database, run the eval suite once with the API key, do one Stripe test-mode purchase per period and one cancellation, import the first crawler run with the curator through the Curator Console, then the launch checklist in 14.6 line by line.
   5. Only after launch: deferred features behind their flags, in the order the blueprint's Phase 2 gives.
 
 STEP 5. Rules while you work:
-  - Every material choice the blueprint does not settle goes into Appendix C with date, choice and reason; copy the current blueprint to blueprint-history/ and save the new one under the next version number (v1.19 and on); update the filename in START-HERE.md, README.md and build/00-prompts/*.md.
+  - Every material choice the blueprint does not settle goes into Appendix C with date, choice and reason; copy the current blueprint to blueprint-history/ and save the new one under the next version number (v1.20 and on); update the filename in START-HERE.md, README.md and build/00-prompts/*.md.
   - Each step produces a spec-and-acceptance report in build/<step>-<name>/ with phone (390px) and desktop (1280px) screenshots taken from /dev/screens, commits to the repository with a plain message, and a copy of the changed files to G:\TEDx OS (never .github/).
   - All copy follows Section 11.9 and passes app/tools/copy-lint/check.mjs. All prompts start with the preamble in 13.1 and pass packages/prompts/scripts/check-prompts.mjs. Nothing may request a camera or microphone; packages/ui/scripts/check-no-capture.mjs must stay clean.
   - Never add a feature that records, uploads or analyzes audio or video. Never add a guarantee. Never use TED's marks. Never let the app submit an application, contact an organizer or crawl.
@@ -79,7 +79,7 @@ Tell the new Claude in its first message after Step 3: "Codex is reviewing; work
 
 ## Part 5. State of the work on handover (1 November 2026)
 
-- Blueprint v1.18; every owner decision of 31 Oct, 1 Nov and 16 Nov applied (the folder's rules are final, the name stays, the clinic is removed, the builder prompts are retired).
-- Code: runbook steps 1 to 12 and step 14 (security hardening) done. 17 migrations, 258 database checks, 161 unit tests, 25 prompts with schemas, a 240-fixture eval suite, one acceptance command, three GitHub Actions workflows (all green on the last push).
-- Not started: deployment to Vercel and Supabase, the marketing site copy, the deferred features (behind flags, after launch).
+- Blueprint v1.19; every owner decision of 31 Oct, 1 Nov and 16 Nov applied (the folder's rules are final, the name stays, the clinic is removed, the builder prompts are retired).
+- Code: runbook steps 1 to 12, step 14 (security hardening) and step 15 (fixes, emails, analytics, error tracking, landing page) done. 18 migrations, 269 database checks, 185 unit tests, 25 prompts with schemas, a 240-fixture eval suite, one acceptance command, three GitHub Actions workflows (all green on the last push).
+- Not started: deployment to Vercel and Supabase, the marketing pages other than the landing page, the legal pages, the deferred features (behind flags, after launch).
 - Owner items: see `build/11-acceptance/Phase-1-Acceptance-and-Launch-Checklist.md`, Section 6.

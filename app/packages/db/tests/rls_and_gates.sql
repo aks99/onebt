@@ -758,6 +758,43 @@ select tests.check('step14: no unchecked owner-rights function is open to member
      and p.prosrc !~* 'auth\.uid\(\)|assert_admin|assert_curator|is_admin\(\)|is_curator\(\)|caller_may_act_for|caller_is_server'
      and p.proname not in ('founding_seats_remaining', 'ready_applications_detail', 'next_outline_version', 'next_pitch_pack_version', 'next_script_version', 'calendar_feed')));
 
+
+-- ---------------------------------------------------------------
+-- Step 15 (migration 18): one allowance per script draft, refunds after a failure, saved results for retries
+-- ---------------------------------------------------------------
+select public.admin_set_plan('bbbbbbbb-0000-0000-0000-000000000002', 'founding', 'monthly', true, now() + interval '30 days', 'step15 fixture') where false;
+update public.memberships set plan = 'founding', plan_ends_at = now() + interval '30 days' where user_id = 'bbbbbbbb-0000-0000-0000-000000000002';
+select public.ensure_allowance_row('bbbbbbbb-0000-0000-0000-000000000002');
+update public.allowances set script_drafts_used = 0, outlines_used = 0 where user_id = 'bbbbbbbb-0000-0000-0000-000000000002' and period_start = date_trunc('month', now() at time zone 'utc')::date;
+select public.consume_allowance_once('bbbbbbbb-0000-0000-0000-000000000002', 'script_draft', 'script_version:draft-1') as first_call \gset
+select public.consume_allowance_once('bbbbbbbb-0000-0000-0000-000000000002', 'script_draft', 'script_version:draft-1') as second_call \gset
+select tests.check('step15: a script draft uses one draft however many sections it has',
+  :'first_call'::boolean and not :'second_call'::boolean and (select script_drafts_used = 1 from public.allowances where user_id = 'bbbbbbbb-0000-0000-0000-000000000002' and period_start = date_trunc('month', now() at time zone 'utc')::date));
+select public.consume_allowance_once('bbbbbbbb-0000-0000-0000-000000000002', 'script_draft', 'script_version:draft-2');
+select public.consume_allowance_once('bbbbbbbb-0000-0000-0000-000000000002', 'script_draft', 'script_version:draft-3');
+select tests.expect_error('step15: the fourth draft of the month is refused', $q$select public.consume_allowance_once('bbbbbbbb-0000-0000-0000-000000000002', 'script_draft', 'script_version:draft-4')$q$, 'ALLOWANCE_EXHAUSTED');
+select tests.check('step15: a refused draft records nothing', (select count(*) from public.allowance_scopes where user_id = 'bbbbbbbb-0000-0000-0000-000000000002' and scope_id = 'script_version:draft-4') = 0);
+select public.refund_allowance('bbbbbbbb-0000-0000-0000-000000000002', 'script_draft', 'script_version:draft-3');
+select tests.check('step15: a failed generation gives the draft back',
+  (select script_drafts_used = 2 from public.allowances where user_id = 'bbbbbbbb-0000-0000-0000-000000000002' and period_start = date_trunc('month', now() at time zone 'utc')::date)
+  and (select count(*) from public.allowance_scopes where user_id = 'bbbbbbbb-0000-0000-0000-000000000002' and scope_id = 'script_version:draft-3') = 0);
+select public.refund_allowance('bbbbbbbb-0000-0000-0000-000000000002', 'outline');
+select tests.check('step15: a refund never goes below zero', (select outlines_used = 0 from public.allowances where user_id = 'bbbbbbbb-0000-0000-0000-000000000002' and period_start = date_trunc('month', now() at time zone 'utc')::date));
+select public.ai_result_put('bbbbbbbb-0000-0000-0000-000000000002', 'script:draft-1:s1', '{"output": {"text": "one"}}'::jsonb);
+select public.ai_result_put('bbbbbbbb-0000-0000-0000-000000000002', 'script:draft-1:s1', '{"output": {"text": "two"}}'::jsonb);
+select tests.check('step15: a saved result is returned for a retry and never overwritten', public.ai_result_get('bbbbbbbb-0000-0000-0000-000000000002', 'script:draft-1:s1') #>> '{output,text}' = 'one' and public.ai_result_get('aaaaaaaa-0000-0000-0000-000000000001', 'script:draft-1:s1') is null);
+update public.ai_results set created_at = now() - interval '3 days' where user_id = 'bbbbbbbb-0000-0000-0000-000000000002';
+select tests.check('step15: a saved result older than two days is not used', public.ai_result_get('bbbbbbbb-0000-0000-0000-000000000002', 'script:draft-1:s1') is null);
+set role authenticated;
+select tests.login('bbbbbbbb-0000-0000-0000-000000000002');
+select tests.expect_error('step15: member cannot use an allowance directly', $q$select public.consume_allowance_once('bbbbbbbb-0000-0000-0000-000000000002', 'script_draft', 'x')$q$, 'permission denied');
+select tests.expect_error('step15: member cannot refund an allowance', $q$select public.refund_allowance('bbbbbbbb-0000-0000-0000-000000000002', 'script_draft')$q$, 'permission denied');
+select tests.expect_error('step15: member cannot read saved results', $q$select count(*) from public.ai_results$q$, 'permission denied');
+update public.scripts set draft_doc = '{"sections": []}'::jsonb where user_id = 'bbbbbbbb-0000-0000-0000-000000000002';
+select tests.check('step15: a member cannot see another member''s draft', (select count(*) from public.scripts where user_id = 'aaaaaaaa-0000-0000-0000-000000000001') = 0);
+select tests.logout();
+reset role;
+
 select name, case when passed then 'PASS' else 'FAIL' end as result, coalesce(left(detail, 90), '') as detail from tests.results where name like 'step12:%' order by passed, name;
 
 

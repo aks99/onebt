@@ -7,7 +7,7 @@ const free: Member = { id: "u2", role: "member", plan: "spark", hasMemberAccess:
 
 // A fake world: counts every call so the tests can assert the credit flow precisely.
 function fake(opts: { flags?: Record<string, boolean>; allowanceFails?: boolean; modelFails?: boolean; badOutput?: boolean; lintBlocking?: boolean; settled?: number } = {}) {
-  const state = { reserved: [] as any[], settled: [] as any[], released: [] as any[], logs: [] as any[], allowances: [] as string[], fairUse: [] as string[], calls: 0, cache: new Map<string, any>() };
+  const state = { reserved: [] as any[], settled: [] as any[], released: [] as any[], logs: [] as any[], allowances: [] as string[], fairUse: [] as string[], calls: 0, cache: new Map<string, any>(), scopes: new Set<string>(), refunds: [] as string[], fairUseRefunds: [] as string[] };
   const okOutputs: Record<string, unknown> = {
     outline: { sections: [{ id: "s1", kind: "hook", purpose: "care", talking_points: [{ id: "p1", kind: "story", text: "the 3 am shift", source: "brief", consent: "pseudonymized" }], story_slot: true, target_seconds: 90, target_words: 220, ending_point: false, claims_needing_sources: [] }], total_words: 220, notes: [] },
     script_section: { text: "It is three in the morning and the checklist has just been read aloud.", word_count: 14, covered_point_ids: ["p1"], uncovered: [], claims: [] },
@@ -23,6 +23,13 @@ function fake(opts: { flags?: Record<string, boolean>; allowanceFails?: boolean;
     flagEnabled: async (k) => opts.flags?.[k] ?? false,
     consumeAllowance: async (_u, key) => { if (opts.allowanceFails) throw new Error("ALLOWANCE_EXHAUSTED: you have used this month's 3 script drafts. Resets 01 Dec."); state.allowances.push(key); },
     consumeFairUse: async (_u, key) => { state.fairUse.push(key); },
+    consumeAllowanceOnce: async (_u, key, scope) => {
+      if (state.scopes.has(scope)) return false;
+      if (opts.allowanceFails) throw new Error("ALLOWANCE_EXHAUSTED: you have used this month's 3 script drafts. Resets 01 Dec.");
+      state.scopes.add(scope); state.allowances.push(key); return true;
+    },
+    refundAllowance: async (_u, key, scope) => { state.refunds.push(key); if (scope) state.scopes.delete(scope); },
+    refundFairUse: async (_u, key) => { state.fairUseRefunds.push(key); },
     reserveCredits: async (u, a, c, k) => { const r = { id: state.reserved.length + 1, status: "reserved", u, a, c, k }; state.reserved.push(r); return r; },
     settleCredits: async (id, llm) => { state.settled.push({ id, llm }); },
     releaseCredits: async (id, note) => { state.released.push({ id, note }); },
@@ -147,9 +154,50 @@ describe("runAiAction credits and allowances", () => {
   });
   it("a retry with the same idempotency key returns the cached result and charges once", async () => {
     const { deps, state } = fake();
-    const a = await runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true }, "k15", deps);
-    const b = await runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true }, "k15", deps);
+    const a = await runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true, cacheResult: true }, "k15", deps);
+    const b = await runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true, cacheResult: true }, "k15", deps);
     expect(a.llmCallId).toBe(b.llmCallId); expect(state.reserved).toHaveLength(1); expect(state.allowances).toHaveLength(1);
+  });
+  it("a whole script draft uses one script draft and 60 credits, however many sections it has", async () => {
+    const { deps, state } = fake();
+    const vars = (id: string) => ({ section_id: id, kind: "evidence", target_words: "200", writing_sample: "", outline_json: "{}", prior_text: "", profile: "" });
+    const ctx = { outlineStatus: "final" as const, allowanceScopeId: "draft-1", cacheResult: true };
+    const charged: number[] = [];
+    for (const id of ["s1", "s2", "s3", "s4", "s5", "s6", "s7"]) charged.push((await runAiAction("script_section", vars(id), member, ctx, `script:draft-1:${id}`, deps)).creditsCharged);
+    expect(state.allowances).toEqual(["script_draft"]);          // one draft, not seven
+    expect(charged).toEqual([60, 0, 0, 0, 0, 0, 0]); expect(state.reserved).toHaveLength(1);
+    await runAiAction("script_section", vars("s1"), member, { ...ctx, allowanceScopeId: "draft-2" }, "script:draft-2:s1", deps);
+    expect(state.allowances).toEqual(["script_draft", "script_draft"]);   // a second draft is a second draft
+  });
+  it("refuses a script section that names no draft, so a draft can never be charged per call by mistake", async () => {
+    const { deps, state } = fake();
+    await expect(runAiAction("script_section", { section_id: "s1", kind: "hook", target_words: "200", writing_sample: "", outline_json: "{}", prior_text: "", profile: "" }, member, { outlineStatus: "final" }, "k15b", deps)).rejects.toThrow(/SCOPE_REQUIRED/);
+    expect(state.calls).toBe(0); expect(state.allowances).toHaveLength(0);
+  });
+  it("gives the allowance back when the model fails or the output is unusable", async () => {
+    const failed = fake({ modelFails: true });
+    await expect(runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true }, "k15c", failed.deps)).rejects.toMatchObject({ code: "MODEL_FAILED" });
+    expect(failed.state.allowances).toEqual(["outline"]); expect(failed.state.refunds).toEqual(["outline"]);
+    const bad = fake({ badOutput: true });
+    await expect(runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true }, "k15d", bad.deps)).rejects.toMatchObject({ code: "BAD_OUTPUT" });
+    expect(bad.state.refunds).toEqual(["outline"]);
+    const fair = fake({ modelFails: true });
+    await expect(runAiAction("idea_scorecard", { idea_json: {} }, member, {}, "k15e", fair.deps)).rejects.toMatchObject({ code: "MODEL_FAILED" });
+    expect(fair.state.fairUseRefunds).toEqual(["scorecards"]);
+  });
+  it("a failed first section frees the draft, so the retry is still the same one draft", async () => {
+    const { deps, state } = fake({ modelFails: true });   // the fake fails the first model call only
+    const vars = { section_id: "s1", kind: "hook", target_words: "200", writing_sample: "", outline_json: "{}", prior_text: "", profile: "" };
+    const ctx = { outlineStatus: "final" as const, allowanceScopeId: "draft-9", cacheResult: true };
+    await expect(runAiAction("script_section", vars, member, ctx, "script:draft-9:s1", deps)).rejects.toMatchObject({ code: "MODEL_FAILED" });
+    expect(state.refunds).toEqual(["script_draft"]); expect(state.scopes.size).toBe(0);
+    const r = await runAiAction("script_section", vars, member, ctx, "script:draft-9:s1", deps);
+    expect(r.creditsCharged).toBe(60); expect(state.allowances).toEqual(["script_draft", "script_draft"]); expect(state.refunds).toHaveLength(1);
+  });
+  it("gives the allowance back when the monthly cap stops the action", async () => {
+    const { deps, state } = fake({ settled: 1190 });
+    await expect(runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true }, "k15f", deps)).rejects.toMatchObject({ code: "COST_CAP_REACHED" });
+    expect(state.refunds).toEqual(["outline"]);
   });
   it("stops at the monthly credit cap", async () => {
     const { deps } = fake({ settled: 1190 });

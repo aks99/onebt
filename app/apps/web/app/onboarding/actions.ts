@@ -1,4 +1,5 @@
 "use server";
+import { trackLater } from "@/lib/analytics/server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
@@ -40,6 +41,7 @@ export async function startTalk(path: OnboardingPath, q: ThreeQuestions): Promis
     }
   }
   revalidatePath("/onboarding");
+  trackLater("profile_saved", user.id, { path });
   return { ok: true, data: { talkId: String(talkId) } };
 }
 
@@ -82,5 +84,6 @@ export async function trackEvent(talkId: string, eventId: string): Promise<Actio
 export async function acknowledgeExpectations() {
   const { user, sb } = await me();
   await sb.from("profiles").update({ expectation_acknowledged_at: new Date().toISOString() }).eq("user_id", user.id);
+  trackLater("onboarding_completed", user.id);
   redirect("/journey");
 }
