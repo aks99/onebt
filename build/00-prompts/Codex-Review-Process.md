@@ -24,7 +24,7 @@ One pass over 300 files is shallow. Give Codex one review per area, each with it
 | 5 | Member screens | `app/apps/web/app/(app)/`, `app/apps/web/components/` | Phone-first at 390px, 44px targets on touch, no horizontal scroll, every state (empty, loading, error, gated, filled), server actions validate input, no client-trusted plan facts |
 | 6 | Copy and compliance | all UI strings, emails, prompts | Section 11.9 house style; "independently organized TEDx event"; the disclaimer on every public page; the compliance rules in `lib/amplify/rules.ts` |
 | 7 | Ops | `.github/workflows/`, `app/scripts/acceptance.sh`, cron routes, `.env.example` | CI runs what the acceptance script runs; secrets named and never committed; cron routes check `CRON_SECRET`; the service role key is used only server-side |
-| 8 | Blueprint consistency | `TEDx-OS-Master-Blueprint-v1.17.md` Appendix C and the `build/*/` reports against the code | Every Appendix C decision is in the code as written; every acceptance table row still holds; nothing in the code lacks a decision |
+| 8 | Blueprint consistency | `TEDx-OS-Master-Blueprint-v1.18.md` Appendix C and the `build/*/` reports against the code | Every Appendix C decision is in the code as written; every acceptance table row still holds; nothing in the code lacks a decision |
 
 ## 2. Route A: Codex in ChatGPT (cloud), the simplest way to see fixes before they land
 
@@ -81,7 +81,7 @@ The newer CLI also has `codex review`, which reviews the uncommitted changes or 
 ## 4. The review prompt (paste, with the pass number)
 
 ```
-You are reviewing One Big Talk, a text-only web app for people preparing a talk at an independently organized TEDx event. The repository is the source of truth. Read START-HERE.md first (Part 1 is the rule set), then TEDx-OS-Master-Blueprint-v1.17.md Sections 0, 10, 12 and Appendix C, then the files for this pass.
+You are reviewing One Big Talk, a text-only web app for people preparing a talk at an independently organized TEDx event. The repository is the source of truth. Read START-HERE.md first (Part 1 is the rule set), then TEDx-OS-Master-Blueprint-v1.18.md Sections 0, 10, 12 and Appendix C, then the files for this pass.
 
 This is review pass <N>: <pass name from the table>. Review only that area, in depth.
 

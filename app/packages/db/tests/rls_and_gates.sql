@@ -229,12 +229,23 @@ select tests.expect_error('anon cannot read profiles', $q$select count(*) from p
 reset role;
 
 -- ---------------------------------------------------------------
--- Founding seats: 30 founding, the 31st is regular (Section 10.1 rule 7)
+-- Founding seats: 30 founding, the 31st is regular (Section 10.1 rule 7).
+-- Since migration 16 a checkout holds a seat and only a paid checkout sells one.
 -- ---------------------------------------------------------------
+insert into auth.users (id, email)
+  select ('f0000000-0000-0000-0000-' || lpad(g::text, 12, '0'))::uuid, 'seat' || g || '@example.com' from generate_series(1, 30) g;
 select tests.check('30 founding seats granted',
-  (select count(*) from (select public.claim_founding_seat('aaaaaaaa-0000-0000-0000-000000000001') t from generate_series(1, 30)) s where t = 'founding') = 30);
+  (select count(*) from (select public.claim_founding_seat(('f0000000-0000-0000-0000-' || lpad(g::text, 12, '0'))::uuid) t from generate_series(1, 30) g) s where t = 'founding') = 30);
+select public.claim_founding_seat('f0000000-0000-0000-0000-000000000001') as tier \gset
+select tests.check('a second click reuses the same hold',
+  :'tier' = 'founding' and (select count(*) from public.founding_seat_holds) = 30 and (select taken from public.founding_seats) = 30);
+select tests.check('holds do not lower the public count', public.founding_seats_remaining() = 30);
+select tests.expect_error('all seats held and none sold: nobody is charged the regular price',
+  $q$select public.claim_founding_seat('bbbbbbbb-0000-0000-0000-000000000002')$q$, 'FOUNDING_SEATS_HELD');
+select public.founding_seat_paid(('f0000000-0000-0000-0000-' || lpad(g::text, 12, '0'))::uuid) from generate_series(1, 30) g;
 select tests.check('31st purchase is regular', public.claim_founding_seat('bbbbbbbb-0000-0000-0000-000000000002') = 'regular');
-select tests.check('seats remaining is zero', public.founding_seats_remaining() = 0);
+select tests.check('seats remaining is zero', public.founding_seats_remaining() = 0 and (select count(*) from public.founding_seat_holds) = 0);
+delete from auth.users where email like 'seat%@example.com';
 
 -- business-day SLA helper for the $497 reviews
 select tests.check('5 business days from a Friday is the next Friday', public.business_days_from('2026-11-06', 5) = '2026-11-13');
@@ -288,10 +299,24 @@ select tests.check('step3: release after settle changes nothing',
 select tests.check('step3: settled credits this month = 60', public.credits_settled_this_month('bbbbbbbb-0000-0000-0000-000000000002') = 60);
 select tests.check('step3: release a reservation',
   (select (public.release_credits((select (public.reserve_credits('bbbbbbbb-0000-0000-0000-000000000002', 'outline', 20, 'key-2')).id))).status) = 'released');
--- seats: release puts one back; never below zero
-select public.release_founding_seat();
+-- seats: an expired checkout gives its hold back; an old checkout never frees a newer hold; a stale hold frees itself
+update public.founding_seats set sold = 29, taken = 29 where id = true;
 select tests.check('step3: released seat available again', public.founding_seats_remaining() = 1);
 select tests.check('step3: next claim is founding again', public.claim_founding_seat('bbbbbbbb-0000-0000-0000-000000000002') = 'founding');
+update public.founding_seat_holds set checkout_session_id = 'cs_new' where user_id = 'bbbbbbbb-0000-0000-0000-000000000002';
+select tests.check('step3: an old checkout expiring does not free the newer hold',
+  not public.release_founding_hold('bbbbbbbb-0000-0000-0000-000000000002', 'cs_old') and (select count(*) from public.founding_seat_holds) = 1);
+select public.release_founding_hold('bbbbbbbb-0000-0000-0000-000000000002', 'cs_new') as released \gset
+select tests.check('step3: the matching checkout expiring frees the hold',
+  :'released'::boolean and (select count(*) from public.founding_seat_holds) = 0 and (select taken from public.founding_seats) = 29);
+select public.claim_founding_seat('aaaaaaaa-0000-0000-0000-000000000001');
+update public.founding_seat_holds set held_at = now() - interval '2 hours';
+select public.claim_founding_seat('bbbbbbbb-0000-0000-0000-000000000002') as tier \gset
+select tests.check('step3: a stale hold frees itself',
+  :'tier' = 'founding' and (select count(*) from public.founding_seat_holds) = 1 and (select user_id = 'bbbbbbbb-0000-0000-0000-000000000002' from public.founding_seat_holds));
+select public.founding_seat_paid('bbbbbbbb-0000-0000-0000-000000000002');
+select tests.check('step3: a paid checkout sells the seat',
+  public.founding_seats_remaining() = 0 and (select sold = 30 and taken = 30 from public.founding_seats) and (select count(*) from public.founding_seat_holds) = 0);
 -- plans
 select public.apply_paid_plan('bbbbbbbb-0000-0000-0000-000000000002', 'founding', 'six_month', true, now() + interval '6 months');
 select tests.check('step3: paid plan applied', (select plan = 'founding' and billing_period = 'six_month' and founding_price from public.memberships where user_id = 'bbbbbbbb-0000-0000-0000-000000000002'));
@@ -677,10 +702,66 @@ select tests.check('step12: monthly value spreads six and twelve month prices', 
 select tests.logout();
 reset role;
 
+
+-- ---------------------------------------------------------------
+-- Step 14 (migration 16): caller checks, anonymous grants, rate limits, the open-function guard
+-- ---------------------------------------------------------------
+create temp table t14 as select public.has_member_access('bbbbbbbb-0000-0000-0000-000000000002') as b_access, public.has_member_access('aaaaaaaa-0000-0000-0000-000000000001') as a_access, public.ready_applications_sent('aaaaaaaa-0000-0000-0000-000000000001') as a_ready;
+grant select on t14 to authenticated, anon;
+select tests.check('step14: the server sees a member''s access', (select b_access from t14));
+set role authenticated;
+select tests.login('aaaaaaaa-0000-0000-0000-000000000001');
+select tests.check('step14: a member reads their own access and count', public.has_member_access('aaaaaaaa-0000-0000-0000-000000000001') = (select a_access from t14) and public.ready_applications_sent('aaaaaaaa-0000-0000-0000-000000000001') = (select a_ready from t14));
+select tests.check('step14: a member learns nothing about another member', not public.has_member_access('bbbbbbbb-0000-0000-0000-000000000002') and public.ready_applications_sent('bbbbbbbb-0000-0000-0000-000000000002') = 0 and not public.trial_limit_check('bbbbbbbb-0000-0000-0000-000000000002', 'lock_idea') and not public.is_trial_active('bbbbbbbb-0000-0000-0000-000000000002'));
+select tests.expect_error('step14: member cannot touch rate limits', $q$select public.rate_limit_hit('b', 's', 1, 60)$q$, 'permission denied');
+select tests.expect_error('step14: member cannot mark a seat paid', $q$select public.founding_seat_paid('aaaaaaaa-0000-0000-0000-000000000001')$q$, 'permission denied');
+select tests.expect_error('step14: member cannot run catalogue maintenance', $q$select public.expire_past_events()$q$, 'permission denied');
+select tests.expect_error('step14: one record cannot hold more than 512 KB', $q$insert into public.writing_samples (user_id, text, source) values ('aaaaaaaa-0000-0000-0000-000000000001', repeat('x', 300), repeat('y', 600000))$q$, 'ROW_TOO_LARGE');
+insert into public.writing_samples (user_id, text, source) values ('aaaaaaaa-0000-0000-0000-000000000001', repeat('x', 20000), 'step14-size-test');
+select tests.check('step14: ordinary long text still saves', (select count(*) from public.writing_samples where source = 'step14-size-test') = 1);
+delete from public.writing_samples where source = 'step14-size-test';
+select tests.logout();
+select tests.login('dddddddd-0000-0000-0000-000000000004');
+select tests.check('step14: an admin sees a member''s access', public.has_member_access('bbbbbbbb-0000-0000-0000-000000000002') = (select b_access from t14));
+select tests.logout();
+reset role;
+set role anon;
+select tests.expect_error('step14: a visitor cannot ask about a member', $q$select public.has_member_access('bbbbbbbb-0000-0000-0000-000000000002')$q$, 'permission denied');
+select tests.expect_error('step14: a visitor cannot read a calendar feed by function', $q$select * from public.calendar_feed('x')$q$, 'permission denied');
+select tests.check('step14: a visitor still reads the seat count', public.founding_seats_remaining() = 0);
+reset role;
+select tests.check('step14: the rate limit allows the limit and refuses the next hit',
+  public.rate_limit_hit('test', 'subject-1', 2, 3600) and public.rate_limit_hit('test', 'subject-1', 2, 3600) and not public.rate_limit_hit('test', 'subject-1', 2, 3600) and public.rate_limit_hit('test', 'subject-2', 2, 3600));
+select tests.check('step14: the public Idea Test ships switched off', (select not enabled from public.feature_flags where key = 'public_idea_test'));
+-- The guard: a function that runs with the owner's rights and has no caller check must not be open to
+-- visitors (one exception, the seat count) or to members (short allowlist). A new migration that adds one fails here.
+select tests.check('step14: no unchecked owner-rights function is open to visitors', (
+  select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public' and p.prosecdef and p.prokind = 'f' and p.prorettype <> 'trigger'::regtype
+    and has_function_privilege('anon', p.oid, 'execute')
+    and p.prosrc !~* 'auth\.uid\(\)|assert_admin|assert_curator|is_admin\(\)|is_curator\(\)|caller_may_act_for|caller_is_server'
+    and p.proname not in ('founding_seats_remaining')) = 0,
+  (select string_agg(p.proname, ', ') from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname = 'public' and p.prosecdef and p.prokind = 'f' and p.prorettype <> 'trigger'::regtype
+     and has_function_privilege('anon', p.oid, 'execute')
+     and p.prosrc !~* 'auth\.uid\(\)|assert_admin|assert_curator|is_admin\(\)|is_curator\(\)|caller_may_act_for|caller_is_server'
+     and p.proname not in ('founding_seats_remaining')));
+select tests.check('step14: no unchecked owner-rights function is open to members', (
+  select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public' and p.prosecdef and p.prokind = 'f' and p.prorettype <> 'trigger'::regtype
+    and has_function_privilege('authenticated', p.oid, 'execute')
+    and p.prosrc !~* 'auth\.uid\(\)|assert_admin|assert_curator|is_admin\(\)|is_curator\(\)|caller_may_act_for|caller_is_server'
+    and p.proname not in ('founding_seats_remaining', 'ready_applications_detail', 'next_outline_version', 'next_pitch_pack_version', 'next_script_version', 'calendar_feed')) = 0,
+  (select string_agg(p.proname, ', ') from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname = 'public' and p.prosecdef and p.prokind = 'f' and p.prorettype <> 'trigger'::regtype
+     and has_function_privilege('authenticated', p.oid, 'execute')
+     and p.prosrc !~* 'auth\.uid\(\)|assert_admin|assert_curator|is_admin\(\)|is_curator\(\)|caller_may_act_for|caller_is_server'
+     and p.proname not in ('founding_seats_remaining', 'ready_applications_detail', 'next_outline_version', 'next_pitch_pack_version', 'next_script_version', 'calendar_feed')));
+
 select name, case when passed then 'PASS' else 'FAIL' end as result, coalesce(left(detail, 90), '') as detail from tests.results where name like 'step12:%' order by passed, name;
 
 
 
-select name, case when passed then 'PASS' else 'FAIL' end as result, coalesce(left(detail, 90), '') as detail from tests.results where name like 'step3:%' order by passed, name;
+select name, case when passed then 'PASS' else 'FAIL' end as result, coalesce(left(detail, 90), '') as detail from tests.results where not passed order by name;
 select count(*) filter (where passed) as passed, count(*) filter (where not passed) as failed from tests.results;
-select 1 / (case when (select count(*) from tests.results where not passed) = 0 then 1 else 0 end) as all_green_after_step12;
+select 1 / (case when (select count(*) from tests.results where not passed) = 0 then 1 else 0 end) as all_green;

@@ -7,5 +7,16 @@
     "db:test": "bash packages/db/scripts/local-test.sh",
     "lint:copy": "node tools/copy-lint/check.mjs"
   },
-  "workspaces": ["apps/*", "packages/*", "tools/*"]
+  "workspaces": [
+    "apps/*",
+    "packages/*",
+    "tools/*"
+  ],
+  "pnpm": {
+    "overrides": {
+      "sharp": "0.35.5",
+      "yaml": ">=2.8.3",
+      "postcss": "8.5.33"
+    }
+  }
 }

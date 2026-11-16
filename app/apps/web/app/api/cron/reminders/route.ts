@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { cronAuthorized } from "@/lib/security/cron";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { deadlineReminderText, sendMail } from "@/lib/email/send";
 
@@ -8,8 +9,7 @@ export const runtime = "nodejs";
 export const maxDuration = 120;
 
 export async function GET(req: Request) {
-  const auth = req.headers.get("authorization") ?? "";
-  if (!process.env.CRON_SECRET || auth !== `Bearer ${process.env.CRON_SECRET}`) return NextResponse.json({ error: "NOT_AUTHORIZED" }, { status: 401 });
+  if (!cronAuthorized(req)) return NextResponse.json({ error: "NOT_AUTHORIZED" }, { status: 401 });
   const db = supabaseAdmin();
   const site = process.env.NEXT_PUBLIC_SITE_URL ?? "https://onebigtalk.com";
   const { data: due, error } = await db.rpc("deadline_reminders_due");

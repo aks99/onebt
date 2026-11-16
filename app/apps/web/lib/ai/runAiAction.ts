@@ -10,7 +10,7 @@ export type ErrorCode =
   | "NOT_AUTHENTICATED" | "PLAN_REQUIRED" | "FEATURE_OFF" | "BRIEF_TOO_SHORT" | "OUTLINE_NOT_FINAL"
   | "RESEARCH_STEP_INCOMPLETE" | "AI_PROHIBITED_BY_ORGANIZER" | "IDEA_NOT_LOCKED" | "SCRIPT_NOT_LOCKED"
   | "DOSSIER_TOO_SHORT" | "ALLOWANCE_EXHAUSTED" | "FAIR_USE_REACHED" | "TRIAL_LIMIT" | "COST_CAP_REACHED"
-  | "MODEL_FAILED" | "BAD_OUTPUT" | "AI_DISABLED";
+  | "MODEL_FAILED" | "BAD_OUTPUT" | "AI_DISABLED" | "INPUT_TOO_LARGE" | "RATE_LIMITED";
 
 export class AiActionError extends Error {
   constructor(public code: ErrorCode, message: string, public detail?: Record<string, unknown>) { super(message); }
@@ -47,6 +47,8 @@ export interface AiDeps {
   creditsSettledThisMonth(userId: string): Promise<number>;
   callModel(modelId: string, system: string, user: string, schema: Record<string, unknown>, maxTokens: number): Promise<ModelResult>;
   logCall(row: { userId: string; talkId?: string; actionKey: string; model: string; promptVersion: string; inputTokens: number; outputTokens: number; cacheReadTokens: number; costUsd: number; latencyMs: number; creditsCharged: number; status: string; errorCode?: string }): Promise<string>;
+  // Public actions only: true when this caller is still under the limit. The route supplies it; without it a public action is refused.
+  publicRateLimit?(actionKey: string): Promise<boolean>;
   getCachedResult?(userId: string, idempotencyKey: string): Promise<AiResult | null>;
   putCachedResult?(userId: string, idempotencyKey: string, result: AiResult): Promise<void>;
 }
@@ -55,6 +57,7 @@ export interface AiResult<T = unknown> {
   output: T;
   flags: Array<{ rule: string; quote: string; why: string; fix: string }>;
   blocking: boolean;
+  linterRan: boolean;            // false when the linter could not run; the UI says so instead of showing a clean result
   llmCallId: string;
   promptVersion: string;
   model: string;
@@ -62,6 +65,16 @@ export interface AiResult<T = unknown> {
 }
 
 export const MONTHLY_CREDIT_CAP = 1200;   // per member; about $3.50 of AI at list prices (10.3)
+export const DEFAULT_MAX_INPUT_CHARS = 40_000;   // used when an action sets no maxInputChars in the registry
+
+// Counts every character an action would send to the model: all variables, nested values included.
+export function inputChars(v: unknown): number {
+  if (typeof v === "string") return v.length;
+  if (typeof v === "number" || typeof v === "boolean") return String(v).length;
+  if (Array.isArray(v)) return v.reduce((n: number, x) => n + inputChars(x), 0);
+  if (v && typeof v === "object") return Object.entries(v as Record<string, unknown>).reduce((n, [k, x]) => n + k.length + inputChars(x), 0);
+  return 0;
+}
 
 export async function runAiAction<T = unknown>(
   actionKey: string, vars: Record<string, unknown>, member: Member | null, ctx: GateContext, idempotencyKey: string, deps: AiDeps,
@@ -76,6 +89,15 @@ export async function runAiAction<T = unknown>(
     if (spec.plan === "member" && !member.hasMemberAccess) throw new AiActionError("PLAN_REQUIRED", "This is a member feature.");
   }
   if (spec.flag && !(await deps.flagEnabled(spec.flag))) throw new AiActionError("FEATURE_OFF", "This feature is not available yet.");
+
+  // 1b. Size limit on everything sent to the model, checked before any allowance, credit or model call
+  const limit = spec.maxInputChars ?? DEFAULT_MAX_INPUT_CHARS;
+  const size = inputChars(vars);
+  if (size > limit) throw new AiActionError("INPUT_TOO_LARGE", `That is more text than this step can take (${size.toLocaleString("en-US")} characters; the limit is ${limit.toLocaleString("en-US")}). Shorten it and try again.`, { size, limit });
+
+  // 1c. Public actions have no member to meter, so they are rate limited by caller. No limiter means no call.
+  if (spec.plan === "public" && !(deps.publicRateLimit && (await deps.publicRateLimit(actionKey))))
+    throw new AiActionError("RATE_LIMITED", "Too many tries from this connection. Try again in an hour.");
 
   // 2. Gates (12.4): the two-step writing rules and the pipeline rules, enforced before any model call
   for (const gate of spec.gates) {
@@ -148,24 +170,25 @@ export async function runAiAction<T = unknown>(
   // 7. Linter on generated text (13.2): flags are returned with the output, never hidden
   let flags: AiResult["flags"] = [];
   let blocking = false;
+  let linterRan = !spec.lint;
   if (spec.lint) {
-    const text = collectText(output);
+    const text = collectText(output).slice(0, actionSpec("linter").maxInputChars ?? DEFAULT_MAX_INPUT_CHARS);
     if (text.trim()) {
       const lintSpec = actionSpec("linter");
       const lp = buildPrompt("linter", { text, context: lintContext(actionKey) });
       try {
         const lr = await deps.callModel(registry.models[lintSpec.model].id, lp.system, lp.user, outputSchema("linter"), lintSpec.maxTokens);
         const parsed = JSON.parse(lr.text) as { flags: AiResult["flags"]; blocking: boolean };
-        flags = parsed.flags ?? []; blocking = !!parsed.blocking;
+        flags = parsed.flags ?? []; blocking = !!parsed.blocking; linterRan = true;
         await deps.logCall({ userId, talkId: ctx.talkId, actionKey: "linter", model: registry.models[lintSpec.model].id, promptVersion: lp.version, inputTokens: lr.inputTokens, outputTokens: lr.outputTokens, cacheReadTokens: lr.cacheReadTokens ?? 0, costUsd: estimateCostUsd(lintSpec.model, lr.inputTokens, lr.outputTokens, lr.cacheReadTokens), latencyMs: lr.latencyMs, creditsCharged: 0, status: "ok" });
-      } catch { /* the linter failing never blocks the member's own work; the UI shows "linter unavailable" */ }
-    }
+      } catch { /* the linter failing never blocks the member's own work; linterRan stays false so the UI can say the check did not run */ }
+    } else linterRan = true;
   }
 
   // 8. Log, settle, return
   const llmCallId = await deps.logCall({ userId, talkId: ctx.talkId, actionKey, model: model.id, promptVersion: version, inputTokens: res.inputTokens, outputTokens: res.outputTokens, cacheReadTokens: res.cacheReadTokens ?? 0, costUsd: estimateCostUsd(spec.model, res.inputTokens, res.outputTokens, res.cacheReadTokens), latencyMs: res.latencyMs, creditsCharged: reservation ? spec.credits : 0, status: blocking ? "blocked_by_linter" : "ok" });
   if (reservation) await deps.settleCredits(reservation.id, llmCallId);
-  const result: AiResult<T> = { output, flags, blocking, llmCallId, promptVersion: version, model: model.id, creditsCharged: reservation ? spec.credits : 0 };
+  const result: AiResult<T> = { output, flags, blocking, linterRan, llmCallId, promptVersion: version, model: model.id, creditsCharged: reservation ? spec.credits : 0 };
   if (deps.putCachedResult) await deps.putCachedResult(userId, idempotencyKey, result);
   return result;
 }

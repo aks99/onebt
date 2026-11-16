@@ -1,7 +1,7 @@
 name: App checks (typecheck, unit tests, copy lint, tokens, contrast, no-capture)
 on:
   push:
-    paths: ["app/apps/**", "app/packages/ui/**", "app/tools/**", ".github/workflows/app-checks.yml"]
+    paths: ["app/apps/**", "app/packages/ui/**", "app/packages/prompts/**", "app/tools/**", "app/package.json", "app/pnpm-lock.yaml", ".github/workflows/app-checks.yml"]
   pull_request:
     paths: ["app/apps/**", "app/packages/ui/**", "app/tools/**"]
 jobs:
@@ -15,6 +15,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: pnpm, cache-dependency-path: app/pnpm-lock.yaml }
       - run: pnpm install --frozen-lockfile
+      - name: No known vulnerabilities in dependencies (blueprint 12.8, v1.18)
+        run: pnpm audit
       - run: node tools/copy-lint/check.mjs
       - run: node packages/ui/scripts/build-tokens.mjs && node packages/ui/scripts/check-contrast.mjs && node packages/ui/scripts/check-no-capture.mjs
       - run: pnpm --filter @onebigtalk/ui typecheck

@@ -1,6 +1,6 @@
 # Screen inventory, states and low-fidelity wireframes (v1.1, 1 November 2026, aligned to blueprint v1.5)
 
-**What changed in v1.1:** product name One Big Talk; the trial is 3 days limited to one idea and three events; no community screen; the clinic, prompter, run log, rehearsal plan and event-day kit are deferred to after launch and kept here marked DEFERRED so navigation reserves their place; the practice timer saves each run's duration so measured pace works without the run log; applications carry applied, follow-up, outcome and event dates with a quick form for applications already sent; the Curator Console gains a Sources tab for the weekly Google Sheet sync.
+**What changed in v1.1:** product name One Big Talk; the trial is 3 days limited to one idea and three events; no community screen and, since 16 Nov 2026, no clinic screen; the prompter, run log, rehearsal plan and event-day kit are deferred to after launch and kept here marked DEFERRED so navigation reserves their place; the practice timer saves each run's duration so measured pace works without the run log; applications carry applied, follow-up, outcome and event dates with a quick form for applications already sent; the Curator Console gains a Sources tab for the weekly Google Sheet sync.
 
 For the UI/UX designer and the front-end engineer. Every screen in the first release is listed with its purpose, entry points, primary actions, data, components, states and a low-fidelity wireframe. Screens marked V2 are listed so the navigation reserves space for them, without wireframes. Everything is text-only: no screen requests a camera or microphone, and there is no upload of audio or video anywhere.
 
@@ -739,23 +739,9 @@ Notes: no red, no Helvetica, no TED logo, no "TED talk" wording. Headline set in
 
 ---
 
-## 8. Clinic (deferred) and account
+## 8. Account
 
-### S7.1 Clinic DEFERRED (owner decision 1 Nov 2026; no public copy mentions a clinic until it exists; office hours deleted)
-
-- Purpose: calendar of live sessions, replays, office-hours thread.
-- Actions: Add to calendar, Join live (Member), Watch replay (90 days), Submit an anonymized application for review (Member, optional), typed questions by form.
-- States: empty = next session date and a replay list; loading; error; gated = Join live and most replays on Spark (one replay free).
-
-```
-+------------------------------------------------------------------+
-|  Clinic                                                          |
-|  NEXT  Application Clinic . Thu 6 Nov 18:00 IST . 60 min         |
-|        [Join live]  (Add to calendar)  (Submit mine anonymously)  |
-|  REPLAYS (90 days)  Oct clinic . Sep clinic* . Stage-Ready Q3*   |
-|  QUESTIONS  (Ask by form)                                        |
-+------------------------------------------------------------------+
-```
+### S7.1 Clinic: removed (owner decision 16 Nov 2026). No screen, no rail item, no tables.
 
 ### S7.2 Community: removed (owner decision 31 Oct 2026). No screen, no rail item, no tables.
 
@@ -802,7 +788,7 @@ Notes: no red, no Helvetica, no TED logo, no "TED talk" wording. Headline set in
 
 ### S8.1 Admin home
 
-- Funnel by stage (Idea locked → Brief written → Outline final → Applied → Interview → Accepted → Script locked → Published), MRR, allowances consumed, AI cost by action, clinic attendance. Charts with text alternatives.
+- Funnel by stage (Idea locked → Brief written → Outline final → Applied → Interview → Accepted → Script locked → Published), MRR, allowances consumed, AI cost by action. Charts with text alternatives.
 
 ### S8.2 Members
 

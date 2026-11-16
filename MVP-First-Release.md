@@ -1,6 +1,6 @@
 # One Big Talk: first release (decided 1 November 2026)
 
-Source of truth for scope: `TEDx-OS-Feature-Decisions.xlsx` (column L) and blueprint v1.5 Section 14.1. This file is a readable export of the same decisions. Counts: MVP 82, Keep (after launch) 23, Defer (behind flags, later) 15, Delete 7.
+Source of truth for scope: `TEDx-OS-Feature-Decisions.xlsx` (column L) and the current blueprint's Section 14.1. This file is a readable export of the same decisions. Counts: MVP 82, Keep (after launch) 23, Defer (behind flags, later) 13, Delete 9. Changed on 16 Nov 2026: the clinic (C1, C2) moved from Defer to Delete by owner decision; see blueprint v1.18, Appendix C.
 
 ## In the first release (MVP)
 
@@ -117,7 +117,7 @@ Source of truth for scope: `TEDx-OS-Feature-Decisions.xlsx` (column L) and bluep
 | F4.11 | Bio and profile updater | Correct phrasing for LinkedIn, website, signature ('an independently organized TEDx event') | yes (cheap) | S |
 | F4.12 | Second-talk guard | Reminds about serial-applicant and duplicate-talk rules; offers a new idea path only | no | S |
 
-### I. Clinic, add-ons, admin, billing
+### I. Add-ons, admin, billing
 
 | ID | Feature | What it does | AI | Effort |
 |---|---|---|---|---|
@@ -176,8 +176,6 @@ Source of truth for scope: `TEDx-OS-Feature-Decisions.xlsx` (column L) and bluep
 | F3.16 | Readiness checklist | Outline final, script locked, coverage 95%, last three runs under the slot, 4+ live audiences, dress rehearsal date | no | S |
 | F3.18 | Event-day kit | Backstage card with checkpoints, cue list, recovery lines, two ending points, logistics, the do-not list | yes (once) | S |
 | F4.10 | Paid-stage pipeline | Light CRM for conference and association outreach with fee guidance | yes | M |
-| C1 | Monthly live Application Clinic | 60-minute webinar; calendar, join link, replays for 90 days; typed questions by form | no | S + ops |
-| C2 | Quarterly Stage-Ready session | 90 minutes on memorization, timing and event day; replays | no | ops |
 
 ## Deleted from the blueprint
 
@@ -189,4 +187,6 @@ Source of truth for scope: `TEDx-OS-Feature-Decisions.xlsx` (column L) and bluep
 | C3 | Weekly text office hours | Pinned thread answered for one hour | no | ops |
 | C4 | 1:1 call (add-on) | 45-minute call | no | ops |
 | K1 | Community spaces by stage | Threads, rituals, moderation | no | M |
+| C1 | Monthly live Application Clinic | 60-minute webinar; calendar, join link, replays for 90 days; typed questions by form | no | S + ops |
+| C2 | Quarterly Stage-Ready session | 90 minutes on memorization, timing and event day; replays | no | ops |
 | K2 | Rehearsal buddy matching | Weekly pairing thread | no | S |

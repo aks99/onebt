@@ -4,14 +4,14 @@ A web app that guides experts, coaches, consultants and authors through the full
 
 Owner: Ash Goel, Global Book Publishing. Working repository for the product definition and build. Everything a person or an AI needs to continue the work is here: https://github.com/aks99/onebt
 
-Binary files (the decisions workbook `.xlsx`, screenshots `.png`, the external review PDF) are in the repository as well as in the owner's folder `G:\TEDx OS`, which mirrors this repository.
+Binary files (the decisions workbook `.xlsx`, screenshots `.png`, the external review PDF) are in the repository as well as in the owner's folder `G:\TEDx OS`, which holds the same files plus the owner-only items named in the folder map.
 
 One Big Talk is an independent product and is not affiliated with, endorsed by, or sponsored by TED Conferences, LLC. TED and TEDx are trademarks of TED Conferences, LLC. TEDx events are independently organized under license from TED. One Big Talk never charges for, sells, or guarantees speaking slots.
 
 ## Start here
 
 1. `START-HERE.md`: the handoff for any AI or new team member. Project instructions, non-negotiables, the state of the work, the read order and the open items. Read it first.
-2. `TEDx-OS-Master-Blueprint-v1.17.md`: the complete product definition (about 36,000 words). Source of truth for scope, pricing, design tokens, data model, prompts, legal constraints and the build order. Older versions are in `blueprint-history/`.
+2. `TEDx-OS-Master-Blueprint-v1.18.md`: the complete product definition (about 44,000 words). Source of truth for scope, pricing, design tokens, data model, prompts, legal constraints and the build order. Older versions are in `blueprint-history/`.
 3. `MVP-First-Release.md` and `TEDx-OS-Feature-Decisions.xlsx` (also `.csv`): every feature with the owner's decision of 1 November 2026. The first release is every row marked MVP.
 4. `TEDx-OS-Screen-Inventory-and-Wireframes.md`: every first-release screen, its five states and a low-fidelity wireframe. Read before any UI work.
 5. `TEDx-Event-Database-Crawler-Prompt.md`: the Claude Code prompt the owner runs on his own machine to build the event database, and how the app imports it (weekly Google Sheet sync). The app itself never crawls.
@@ -21,7 +21,7 @@ One Big Talk is an independent product and is not affiliated with, endorsed by, 
 | Path | What it holds |
 |---|---|
 | `START-HERE.md` | Handoff and project instructions for any AI or person |
-| `TEDx-OS-Master-Blueprint-v1.17.md` | Current blueprint (source of truth) |
+| `TEDx-OS-Master-Blueprint-v1.18.md` | Current blueprint (source of truth) |
 | `blueprint-history/` | Earlier blueprint versions (history only) |
 | `MVP-First-Release.md`, `TEDx-OS-Feature-Decisions.xlsx`, `.csv` | The decided feature set |
 | `TEDx-OS-Feature-Catalogue-for-Selection.md` | The original catalogue the decisions were made from |
@@ -30,11 +30,12 @@ One Big Talk is an independent product and is not affiliated with, endorsed by, 
 | `TEDx-OS-Critical-Review-and-Fixes.md` | The critic's review that produced blueprint v1.2 |
 | `TEDx-OS-Product-Names-20-Candidates.md`, `domains/` | Naming history; the chosen name is One Big Talk (onebigtalk.com) |
 | `research-notes/` | Eight source-linked research files plus an independent verification report. Every number in public copy traces here or to Appendix A of the blueprint |
-| `external-reviews/` | Three ChatGPT-produced documents and `build/00-review/External-Documents-Review.md`, which records what was adopted from them and what was not |
+| `external-reviews/` (in the owner's folder: `Chatgpt research docs/`) | Three ChatGPT-produced documents, reviewed in `build/00-review/External-Documents-Review.md`. The three StageWorthy documents from September 2026 are in the owner's folder only and are reviewed in `build/00-review/StageWorthy-Documents-Review.md`. History only; nothing in them overrides the blueprint |
 | `skills/` | Two reusable Claude skills: `product-blueprint-research` (how the blueprint was produced) and `fable-skill-builder` |
-| `build/` | Build deliverables by runbook step (`00-review`, `00-prompts`, then `01-foundation` onward) |
+| `build/` | Build deliverables by runbook step (`00-review`, `00-prompts`, then `01-foundation` onward; `13-optimization-review` and `14-security-hardening` are the 16 Nov work). The apper.io prompts in `00-prompts` are retired |
+| `event database/` (owner's folder only) | The 1 Nov event workbook and its build script. Kept out of the public repository because it lists organizers by name |
 | `app/` | The application monorepo (Next.js web app, Supabase migrations, design tokens, prompt library, evals) |
-| `legacy/` | The rebuild plan for the previous app; starting point only, superseded by the blueprint |
+| `legacy/` (in the owner's folder the file sits at the top level) | The rebuild plan for the previous app; starting point only, superseded by the blueprint |
 | `Speaker-Page-Project-Proposal.md` | A separate, deferred project; not part of this app |
 
 ## The ten things that never change

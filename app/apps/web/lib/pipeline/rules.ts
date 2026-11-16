@@ -111,7 +111,9 @@ export function authorshipNote(a: Authorship, productName: string) {
 export interface PipelineRow { event: string; city: string; status: string; applied_at: string; follow_up_at: string; follow_up_sent: string; outcome: string; outcome_at: string; event_date: string; deadline: string; readiness: string; counts_toward_100: string; notes: string }
 export function pipelineCsv(rows: PipelineRow[]) {
   const cols: (keyof PipelineRow)[] = ["event", "city", "status", "applied_at", "follow_up_at", "follow_up_sent", "outcome", "outcome_at", "event_date", "deadline", "readiness", "counts_toward_100", "notes"];
-  const esc = (v: string) => /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+  // A cell that starts with = + - @ or a tab would run as a formula in a spreadsheet; a leading apostrophe keeps it text.
+  const safe = (v: string) => /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
+  const esc = (raw: string) => { const v = safe(raw); return /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
   return [cols.join(","), ...rows.map((r) => cols.map((c) => esc(String(r[c] ?? ""))).join(","))].join("\r\n") + "\r\n";
 }
 

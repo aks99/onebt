@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { runAiAction, AiActionError, collectText, validate, type AiDeps, type Member } from "@/lib/ai/runAiAction";
+import { inputChars, runAiAction, AiActionError, collectText, validate, type AiDeps, type Member } from "@/lib/ai/runAiAction";
 import { buildPrompt, registry, outputSchema } from "@onebigtalk/prompts";
 
 const member: Member = { id: "u1", role: "member", plan: "founding", hasMemberAccess: true, aiEnabled: true };
@@ -77,10 +77,47 @@ describe("runAiAction gates", () => {
     const r = await runAiAction("idea_scorecard", { idea_json: {} }, free, {}, "k8", deps);
     expect((r.output as any).gate_passed).toBe(false);
   });
-  it("allows the public Idea Test with no member and charges nothing", async () => {
-    const { deps, state } = fake();
+  it("allows the public Idea Test with no member and charges nothing, once its flag is on and the caller is under the limit", async () => {
+    const { deps, state } = fake({ flags: { public_idea_test: true } });
+    deps.publicRateLimit = async () => true;
     const r = await runAiAction("idea_test", { sentence: "Be your authentic self" }, null, {}, "k9", deps);
     expect(r.creditsCharged).toBe(0); expect(state.reserved).toHaveLength(0); expect(state.logs[0].userId).toBe("public");
+  });
+  it("keeps the public Idea Test off until its flag is switched on", async () => {
+    const { deps, state } = fake();
+    deps.publicRateLimit = async () => true;
+    await expect(runAiAction("idea_test", { sentence: "Be your authentic self" }, null, {}, "k9a", deps)).rejects.toMatchObject({ code: "FEATURE_OFF" });
+    expect(state.calls).toBe(0);
+  });
+  it("refuses a public action over the rate limit, and when no limiter is supplied, before any model call", async () => {
+    const over = fake({ flags: { public_idea_test: true } });
+    over.deps.publicRateLimit = async () => false;
+    await expect(runAiAction("idea_test", { sentence: "One idea" }, null, {}, "k9b", over.deps)).rejects.toMatchObject({ code: "RATE_LIMITED" });
+    const none = fake({ flags: { public_idea_test: true } });
+    await expect(runAiAction("idea_test", { sentence: "One idea" }, null, {}, "k9c", none.deps)).rejects.toMatchObject({ code: "RATE_LIMITED" });
+    expect(over.state.calls + none.state.calls).toBe(0);
+  });
+  it("refuses input over the action's size limit before any allowance, credit or model call", async () => {
+    const pub = fake({ flags: { public_idea_test: true } });
+    pub.deps.publicRateLimit = async () => true;
+    await expect(runAiAction("idea_test", { sentence: "x".repeat(601) }, null, {}, "k9d", pub.deps)).rejects.toMatchObject({ code: "INPUT_TOO_LARGE", detail: { limit: 600 } });
+    const { deps, state } = fake();
+    await expect(runAiAction("script_section", { section_id: "s1", kind: "hook", target_words: "200", writing_sample: "", outline_json: "y".repeat(60_001), prior_text: "", profile: "" }, member, { outlineStatus: "final" }, "k9e", deps)).rejects.toMatchObject({ code: "INPUT_TOO_LARGE" });
+    expect(state.calls).toBe(0); expect(state.allowances).toHaveLength(0); expect(state.reserved).toHaveLength(0); expect(pub.state.calls).toBe(0);
+  });
+  it("every action carries a size limit, and counting covers nested values", () => {
+    for (const [key, spec] of Object.entries(registry.actions)) expect(spec.maxInputChars, key).toBeGreaterThan(0);
+    expect(inputChars({ a: "abc", b: ["de", { c: "f" }], n: 12 })).toBe(1 + 3 + 1 + 2 + 1 + 1 + 1 + 2);
+  });
+  it("says when the linter could not run instead of showing a clean result", async () => {
+    const { deps } = fake();
+    const real = deps.callModel;
+    deps.callModel = async (model, system, user, schema, max) => { if (JSON.stringify(schema) === JSON.stringify(outputSchema("linter"))) throw new Error("linter down"); return real(model, system, user, schema, max); };
+    const r = await runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true }, "k9f", deps);
+    expect(r.linterRan).toBe(false); expect(r.blocking).toBe(false);
+    const ok = fake();
+    const r2 = await runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true }, "k9g", ok.deps);
+    expect(r2.linterRan).toBe(true);
   });
   it("blocks when the member has switched AI off", async () => {
     const { deps } = fake();

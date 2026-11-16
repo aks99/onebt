@@ -11,7 +11,7 @@ export type ModelKey = "sonnet" | "haiku";
 export interface ActionSpec {
   model: ModelKey; credits: number; plan: "public" | "spark" | "member" | "curator";
   allowance?: string; allowanceOncePer?: string; fairUse?: { key: string; cap: number }; flag?: string;
-  gates: string[]; lint: boolean; version: string; maxTokens: number;
+  gates: string[]; lint: boolean; version: string; maxTokens: number; maxInputChars?: number;
 }
 export const registry = registryJson as unknown as { actions: Record<string, ActionSpec>; models: Record<ModelKey, { id: string; inputPerMTok: number; outputPerMTok: number; cacheReadPerMTok: number }> };
 

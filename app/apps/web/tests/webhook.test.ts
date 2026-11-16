@@ -6,6 +6,8 @@ function fakeDeps(seed: Partial<{ seatsRemaining: number; reservations: Record<s
   const state = {
     processed: new Set<string>(),
     seatsRemaining: seed.seatsRemaining ?? 30,
+    sold: [] as string[],
+    holdsReleased: [] as { userId: string; sessionId: string }[],
     reservations: seed.reservations ?? {} as Record<string, any>,
     subs: seed.subs ?? {} as Record<string, any>,
     plans: {} as Record<string, any>,
@@ -27,7 +29,8 @@ function fakeDeps(seed: Partial<{ seatsRemaining: number; reservations: Record<s
     priceToPlan: (id) => prices[id] ?? null,
     findReservation: async (id) => state.reservations[id] ?? null,
     resolveReservation: async (id, r) => { state.reservations[id].resolution = r; },
-    releaseFoundingSeat: async () => { state.seatsRemaining++; },
+    foundingSeatPaid: async (userId) => { state.sold.push(userId); },
+    releaseFoundingHold: async (userId, sessionId) => { state.holdsReleased.push({ userId, sessionId }); },
     getSubscription: async (id) => state.subs[id] ?? null,
     upsertSubscription: async (s) => { state.subs[s.id] = s; },
     getMembership: async () => null,
@@ -55,6 +58,7 @@ describe("Stripe webhook handler", () => {
     expect(state.plans.u1.founding).toBe(true);
     expect(state.plans.u1.end.toISOString().slice(0, 10)).toBe("2026-07-01");
     expect(state.reservations.cs_1.resolution).toBe("paid");
+    expect(state.sold).toEqual(["u1"]);   // the seat is sold once, even though the event arrived twice
     expect(state.logs).toHaveLength(1);
   });
 
@@ -62,16 +66,24 @@ describe("Stripe webhook handler", () => {
     const { deps, state } = fakeDeps({ reservations: { cs_31: { user_id: "u31", claimed_tier: "regular", resolution: null } } });
     await handleStripeEvent(ev("evt_31", "checkout.session.completed", { id: "cs_31", mode: "subscription", metadata: { user_id: "u31", price_id: "price_r_m" } }), deps);
     expect(state.plans.u31).toMatchObject({ tier: "regular", founding: false, period: "monthly" });
+    expect(state.sold).toHaveLength(0);   // a regular purchase never uses a founding seat
   });
 
-  it("gives a founding seat back when the checkout expires unpaid", async () => {
-    const { deps, state } = fakeDeps({ seatsRemaining: 12, reservations: { cs_x: { user_id: "u2", claimed_tier: "founding", resolution: null } } });
+  it("gives back only this checkout's hold when it expires unpaid, and only once", async () => {
+    const { deps, state } = fakeDeps({ reservations: { cs_x: { user_id: "u2", claimed_tier: "founding", resolution: null } } });
     const r = await handleStripeEvent(ev("evt_x", "checkout.session.expired", { id: "cs_x" }), deps);
-    expect(r.note).toContain("seat released");
-    expect(state.seatsRemaining).toBe(13);
+    expect(r.note).toContain("hold released");
+    expect(state.holdsReleased).toEqual([{ userId: "u2", sessionId: "cs_x" }]);
     const again = await handleStripeEvent(ev("evt_x2", "checkout.session.expired", { id: "cs_x" }), deps);
     expect(again.note).toBe("no open reservation");
-    expect(state.seatsRemaining).toBe(13);
+    expect(state.holdsReleased).toHaveLength(1);
+  });
+
+  it("does not release anything when an earlier checkout the member replaced expires", async () => {
+    const { deps, state } = fakeDeps({ reservations: { cs_old: { user_id: "u2", claimed_tier: "founding", resolution: "released" } } });
+    const r = await handleStripeEvent(ev("evt_old", "checkout.session.expired", { id: "cs_old" }), deps);
+    expect(r.note).toBe("no open reservation");
+    expect(state.holdsReleased).toHaveLength(0);
   });
 
   it("ignores an older subscription event that arrives after a newer one", async () => {

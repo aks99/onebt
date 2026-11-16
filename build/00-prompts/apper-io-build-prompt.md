@@ -1,3 +1,5 @@
+> RETIRED on 16 November 2026 by owner decision. This prompt is not used. The coded app in `app/` is the only build. Kept for history; it points at an older blueprint and must not be given to a builder.
+
 # apper.io build prompt for One Big Talk
 
 How to use this file: paste **Prompt 1** into apper.io as the first message. apper.io works as an ongoing chat, so after it builds the first version, paste **Prompts 2 to 9** one at a time, in order, checking each result against the acceptance list before moving on. The full specification lives in the public repository; every prompt points to the exact file. The repository is the source of truth; if apper.io's output and the repository disagree, the repository wins.

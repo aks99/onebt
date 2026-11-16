@@ -5,7 +5,8 @@
 //  * every event is applied once (stripe_events), a duplicate delivery changes nothing;
 //  * an older event never overrides a newer subscription state;
 //  * the 31st founding checkout is charged regular (the seat was decided at checkout creation);
-//  * an expired or abandoned checkout gives its founding seat back;
+//  * a paid founding checkout turns the member's hold into a sold seat, once;
+//  * an expired or abandoned checkout gives back only its own hold, never a newer checkout's;
 //  * a lapse of more than 30 days loses the founding price (10.10);
 //  * an add-on purchase creates a review with a due date 5 business days out.
 
@@ -26,7 +27,8 @@ export interface BillingDeps {
   priceToPlan(priceId: string): { tier: Tier; period: Period; amountCents: number } | { addon: "application_review" | "script_review"; amountCents: number } | null;
   findReservation(checkoutSessionId: string): Promise<{ user_id: string; claimed_tier: Tier; resolution: string | null } | null>;
   resolveReservation(checkoutSessionId: string, resolution: "paid" | "expired"): Promise<void>;
-  releaseFoundingSeat(): Promise<void>;
+  foundingSeatPaid(userId: string): Promise<void>;
+  releaseFoundingHold(userId: string, checkoutSessionId: string): Promise<void>;
   getSubscription(id: string): Promise<SubscriptionMirror | null>;
   upsertSubscription(s: SubscriptionMirror): Promise<void>;
   getMembership(userId: string): Promise<{ plan: string; founding_price: boolean; plan_ends_at: string | null } | null>;
@@ -78,7 +80,8 @@ export async function handleStripeEvent(ev: StripeEventLike, d: BillingDeps): Pr
       const months = periodMonths[info.period];
       const periodEnd = new Date(created); periodEnd.setUTCMonth(periodEnd.getUTCMonth() + months);
       await d.applyPaidPlan(userId, tier, info.period, founding, periodEnd);
-      if (res && !res.resolution) await d.resolveReservation(o.id, "paid");
+      if (founding) await d.foundingSeatPaid(userId);   // events are applied once (stripe_events), so a seat is sold once
+      if (res && res.resolution !== "paid") await d.resolveReservation(o.id, "paid");
       await d.log("plan_purchased", { userId, tier, period: info.period, founding });
       note = `plan applied: ${tier} ${info.period}`;
       break;
@@ -86,9 +89,9 @@ export async function handleStripeEvent(ev: StripeEventLike, d: BillingDeps): Pr
     case "checkout.session.expired": {
       const res = await d.findReservation(o.id);
       if (res && !res.resolution) {
-        if (res.claimed_tier === "founding") await d.releaseFoundingSeat();
+        if (res.claimed_tier === "founding") await d.releaseFoundingHold(res.user_id, o.id);
         await d.resolveReservation(o.id, "expired");
-        note = "reservation expired; seat released";
+        note = "reservation expired; hold released";
       } else note = "no open reservation";
       break;
     }

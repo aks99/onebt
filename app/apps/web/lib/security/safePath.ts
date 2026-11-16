@@ -1,0 +1,21 @@
+// Where to send someone after login. Only a path on this site is accepted: it must start with one slash and
+// carry no scheme, host, backslash or control character. Anything else falls back to the default, so a
+// crafted login link can never send a member to another site.
+export function safeNextPath(next: string | null | undefined, fallback = "/today"): string {
+  if (!next) return fallback;
+  if (!next.startsWith("/") || next.startsWith("//") || next.includes("\\")) return fallback;
+  if (/[\u0000-\u001f\u007f]/.test(next)) return fallback;
+  try {
+    const u = new URL(next, "https://site.invalid");
+    if (u.origin !== "https://site.invalid") return fallback;
+    return u.pathname + u.search + u.hash;
+  } catch { return fallback; }
+}
+
+// The site's own address for links that leave the app (Stripe return pages). The configured address wins
+// over whatever host header the request carried.
+export function siteOrigin(req: Request): string {
+  const configured = process.env.NEXT_PUBLIC_SITE_URL;
+  if (configured) { try { return new URL(configured).origin; } catch { /* fall through */ } }
+  return new URL(req.url).origin;
+}
