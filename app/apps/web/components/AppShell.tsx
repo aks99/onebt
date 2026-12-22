@@ -22,9 +22,12 @@ const SUB: Record<string, { href: string; label: string }[]> = {
     { href: "/find/idea-lab", label: "Idea Lab" }, { href: "/find/events", label: "Event Finder" }, { href: "/find/targets", label: "Targets" },
     { href: "/find/applications", label: "Applications" }, { href: "/find/pitch", label: "Pitch Pack" }, { href: "/find/prior-stages", label: "Prior Stages" },
   ],
-  "/write": [{ href: "/write/brief", label: "Idea Brief" }, { href: "/write/outline", label: "Outline" }, { href: "/write/script", label: "Script Studio" }, { href: "/write/factcheck", label: "Fact-check" }],
+  "/write": [{ href: "/write/brief", label: "Idea Brief" }, { href: "/write/outline", label: "Outline" }, { href: "/write/script", label: "Script Studio" }, { href: "/write/factcheck", label: "Fact-check" }, { href: "/write/slides", label: "Slides & Redact" }],
   "/deliver": [{ href: "/deliver/memorize", label: "Memorize" }, { href: "/deliver/timer", label: "Practice timer" }],
-  "/amplify": [{ href: "/amplify/launch", label: "Launch plan" }],
+  "/amplify": [
+    { href: "/amplify/launch", label: "Launch plan" }, { href: "/amplify/clips", label: "Clips & Quotes" }, { href: "/amplify/press-kit", label: "Press kit" },
+    { href: "/amplify/pitches", label: "Pitches" }, { href: "/amplify/stats", label: "Stats & Outcomes" },
+  ],
 };
 
 function activeFor(path: string, item: Item) {
