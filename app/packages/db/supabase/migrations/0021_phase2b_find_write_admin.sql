@@ -42,3 +42,11 @@ create or replace function public.admin_reports_v2() returns jsonb language plpg
  'ai_usage',(select jsonb_build_object('calls_30d',(select count(*) from public.llm_calls where created_at>=now()-interval '30 days'),'total_tokens_30d',(select coalesce(sum(input_tokens+output_tokens+cache_read_tokens),0) from public.llm_calls where created_at>=now()-interval '30 days'),'estimated_cost_usd_30d',(select coalesce(round(sum(cost_usd),4),0) from public.llm_calls where created_at>=now()-interval '30 days'),'by_action',(select coalesce(jsonb_agg(jsonb_build_object('action',action_key,'calls',calls,'cost_usd',cost_usd)),'[]'::jsonb) from (select action_key,count(*) calls,round(sum(cost_usd),4) cost_usd from public.llm_calls where created_at>=now()-interval '30 days' group by action_key) q))),
  'cohorts',coalesce((select jsonb_agg(to_jsonb(c)) from public.cohort_stats_summary() c),'[]'::jsonb),'generated_at',now()); end $$;
 revoke all on function public.admin_reports_v2() from public, anon; grant execute on function public.admin_reports_v2() to authenticated;
+
+-- Seed and enable Phase 2B AI action kill-switch flags
+insert into public.feature_flags (key, enabled, note) values
+  ('story_extract', true, 'F2.6 Story Extraction AI action'),
+  ('title_workshop', true, 'F2.14 Catchphrase & Title Workshop AI action'),
+  ('interview_feedback', true, 'F1.3.8 Interview & Audition Prep AI action'),
+  ('stage_ladder', true, 'F1.5.4 Stage Ladder Suggestions AI action')
+on conflict (key) do update set enabled = excluded.enabled, note = excluded.note, updated_at = now();
