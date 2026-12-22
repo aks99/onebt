@@ -1,0 +1,43 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "stage_type": {
+            "type": "string",
+            "enum": [
+              "local_talk",
+              "podcast",
+              "workshop",
+              "panel",
+              "community"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "why_it_helps": {
+            "type": "string"
+          },
+          "target_timing": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage_type",
+          "title",
+          "why_it_helps",
+          "target_timing"
+        ]
+      }
+    }
+  },
+  "required": [
+    "steps"
+  ]
+}

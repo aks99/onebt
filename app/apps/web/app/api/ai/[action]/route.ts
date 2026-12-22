@@ -19,15 +19,16 @@ export const maxDuration = 60;
 // A public action runs only when its feature flag is on, the body is small, and the caller is under the
 // rate limit (per address and site-wide). All three are checked before any model call.
 const MAX_BODY_BYTES = 4_000;
+const MEMBER_BODY_BYTES = 16_000;
 
 export async function POST(req: Request, { params }: { params: Promise<{ action: string }> }) {
   const { action } = await params;
   let spec; try { spec = actionSpec(action); } catch { return NextResponse.json({ error: "UNKNOWN_ACTION" }, { status: 404 }); }
   if (spec.plan !== "public") {
-    if (!["clip_plan", "quote_carousel", "article_pitches"].includes(action)) return NextResponse.json({ error: "UNKNOWN_ACTION" }, { status: 404 });
+    if (!["clip_plan", "quote_carousel", "article_pitches", "story_extract", "title_workshop", "interview_feedback", "stage_ladder"].includes(action)) return NextResponse.json({ error: "UNKNOWN_ACTION" }, { status: 404 });
     const user = await currentUser(); if (!user) return NextResponse.json({ error: "UNAUTHENTICATED" }, { status: 401 });
     const raw = await req.text().catch(() => "");
-    if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) return NextResponse.json({ error: "INPUT_TOO_LARGE" }, { status: 413 });
+    if (new TextEncoder().encode(raw).byteLength > MEMBER_BODY_BYTES) return NextResponse.json({ error: "INPUT_TOO_LARGE" }, { status: 413 });
     let body: { talkId?: string; vars?: Record<string, unknown> }; try { body = raw ? JSON.parse(raw) : {}; } catch { return NextResponse.json({ error: "INVALID" }, { status: 400 }); }
     if (!body.talkId || !body.vars || typeof body.vars !== "object") return NextResponse.json({ error: "INVALID" }, { status: 400 });
     const db = await supabaseServer(); const { data: talk } = await db.from("talks").select("id").eq("id", body.talkId).eq("user_id", user.id).maybeSingle();
