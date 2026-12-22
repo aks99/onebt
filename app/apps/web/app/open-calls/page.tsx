@@ -2,12 +2,11 @@ import Link from "next/link";
 import { Card } from "@onebigtalk/ui";
 import { supabaseServer } from "@/lib/supabase/server";
 import { DISCLAIMER, PRODUCT_NAME } from "@/lib/product";
-import { EmailCapture } from "@/components/public/EmailCapture";
 
 export const revalidate = 3600;
 
-// S0.3 / F1.2.9 Open calls this week: three verified open calls, no deadline dates, email capture for the full list.
-// Decision 15B: no weekly email or one-click unsubscribe is built yet, so the copy promises neither.
+// S0.3 / F1.2.9 Open calls this week: three verified open calls, no deadline dates, call to action for the full list in the app.
+// Decision 15B: no email delivery of open calls is built, so the page promises none.
 // Facts only, in the curator's words; the independence disclaimer on the page.
 export default async function OpenCallsPage() {
   const sb = await supabaseServer();
@@ -33,9 +32,12 @@ export default async function OpenCallsPage() {
         ))}
       </ul>
       <Card className="flex flex-col gap-2">
-        <h2 className="t-section">Get the open-calls email when it is ready</h2>
-        <p className="t-compact text-[var(--text-secondary)]">Leave your address and we will write once, when the full list of verified open calls is available by email. No selection promise, no hype.</p>
-        <EmailCapture source="open_calls" consentText="Email me once when the list of verified open calls is available by email. I can ask to be removed by writing to support." />
+        <h2 className="t-section">See all {counts?.open_calls ?? 0} verified open calls</h2>
+        <p className="t-compact text-[var(--text-secondary)]">Start the 3-day trial, no card needed, to see every verified open call inside the app with its deadline and why it matches you. No selection promise, no hype.</p>
+        <div className="flex gap-4 t-compact">
+          <Link href="/pricing" className="underline">See pricing and start the trial</Link>
+          <Link href="/login" className="underline">Log in</Link>
+        </div>
       </Card>
       <p className="t-metadata text-[var(--text-muted)]">{DISCLAIMER}</p>
     </main>

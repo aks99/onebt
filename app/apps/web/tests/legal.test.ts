@@ -95,6 +95,10 @@ describe("removed unbuilt promises (15B, 16C)", () => {
     const p = read("app/open-calls/page.tsx") + read("components/public/EmailCapture.tsx");
     expect(p).not.toMatch(/full list every week|weekly list|One email a week|unsubscribe in one click|arrives on Monday|unsubscribe at any time/i);
   });
+  it("open calls page promises no email delivery of any kind", () => {
+    const p = read("app/open-calls/page.tsx");
+    expect(p).not.toMatch(/write once|available by email|every Monday|weekly|unsubscribe|EmailCapture/i);
+  });
   it("email footer has no notification-settings promise", () => {
     expect(read("lib/email/send.ts")).not.toMatch(/notification settings/i);
     expect(read("lib/email/templates.ts")).not.toMatch(/notification settings/i);
