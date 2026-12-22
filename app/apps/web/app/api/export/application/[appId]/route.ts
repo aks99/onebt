@@ -16,7 +16,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ appId: 
   const { data: app } = await sb.from("applications").select("*, events(name, city, country_code, theme, form_fields, application_deadline)").eq("id", id).maybeSingle();
   if (!app) return new Response("Not found.", { status: 404 });
   const { data: membership } = await sb.from("memberships").select("plan, trial_ends_at, extension_until, extension_active").eq("user_id", user.id).maybeSingle();
-  const sparkFree = membership?.plan === "spark" && (!membership.trial_ends_at || new Date(membership.trial_ends_at) <= new Date()) && !(membership.extension_active && membership.extension_until && new Date(membership.extension_until) > new Date());
+  const sparkFree = membership?.plan === "spark" && (!membership.trial_ends_at || new Date(membership.trial_ends_at) <= new Date()) && !(membership.extension_active && (!membership.extension_until || new Date(membership.extension_until) > new Date()));
   const e = hideEventDeadlines((app as any).events ?? {}, sparkFree);
   const fields = fieldsForEvent(e.form_fields);
   const a = authorship(app.answers ?? {}, app.answer_sources ?? {}, app.ai_originals ?? {});
