@@ -26,12 +26,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ action:
   if (spec.plan !== "public") {
     if (!["clip_plan", "quote_carousel", "article_pitches"].includes(action)) return NextResponse.json({ error: "UNKNOWN_ACTION" }, { status: 404 });
     const user = await currentUser(); if (!user) return NextResponse.json({ error: "UNAUTHENTICATED" }, { status: 401 });
-    let body: { talkId?: string; vars?: Record<string, unknown> }; try { body = await req.json(); } catch { return NextResponse.json({ error: "INVALID" }, { status: 400 }); }
+    const raw = await req.text().catch(() => "");
+    if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) return NextResponse.json({ error: "INPUT_TOO_LARGE" }, { status: 413 });
+    let body: { talkId?: string; vars?: Record<string, unknown> }; try { body = raw ? JSON.parse(raw) : {}; } catch { return NextResponse.json({ error: "INVALID" }, { status: 400 }); }
     if (!body.talkId || !body.vars || typeof body.vars !== "object") return NextResponse.json({ error: "INVALID" }, { status: 400 });
     const db = await supabaseServer(); const { data: talk } = await db.from("talks").select("id").eq("id", body.talkId).eq("user_id", user.id).maybeSingle();
     if (!talk) return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 });
     const outcome = await runActionForUser(action, { talkId: body.talkId, vars: body.vars });
-    if (!outcome.ok) return NextResponse.json({ error: outcome.code, message: outcome.message }, { status: 400 });
+    if (!outcome.ok) { const status: Record<string, number> = { NOT_AUTHENTICATED: 401, PLAN_REQUIRED: 403, FORBIDDEN: 403, ALLOWANCE_EXHAUSTED: 402, COST_CAP_REACHED: 402, IN_PROGRESS: 409, RATE_LIMITED: 429 }; return NextResponse.json({ error: outcome.code, message: outcome.message }, { status: status[outcome.code] ?? 400 }); }
     if (action === "clip_plan" && !validateClipPlan((outcome.result.output as any)?.clips)) return NextResponse.json({ error: "INVALID_CLIP_PLAN", message: "Clip durations must be 60 seconds or less." }, { status: 502 });
     return NextResponse.json({ output: outcome.result.output });
   }
