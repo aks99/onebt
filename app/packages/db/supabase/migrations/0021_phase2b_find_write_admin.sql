@@ -50,3 +50,14 @@ insert into public.feature_flags (key, enabled, note) values
   ('interview_feedback', true, 'F1.3.8 Interview & Audition Prep AI action'),
   ('stage_ladder', true, 'F1.5.4 Stage Ladder Suggestions AI action')
 on conflict (key) do update set enabled = excluded.enabled, note = excluded.note, updated_at = now();
+
+-- Table-level grants for authenticated role (RLS policies enforce row-level ownership)
+grant select, insert, update, delete on
+  public.story_bank,
+  public.title_workshops,
+  public.interview_preps,
+  public.organizer_research,
+  public.speaker_one_sheets,
+  public.stage_ladder_plans,
+  public.celebration_dismissals
+to authenticated;
