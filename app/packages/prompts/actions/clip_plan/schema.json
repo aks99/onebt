@@ -8,40 +8,37 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "title": {
+            "type": "string"
+          },
           "start_cue": {
-            "type": "string",
-            "description": "first 6 words"
+            "type": "string"
           },
           "end_cue": {
-            "type": "string",
-            "description": "last 6 words"
+            "type": "string"
           },
-          "est_seconds": {
+          "duration_seconds": {
             "type": "integer",
-            "minimum": 30,
+            "minimum": 1,
             "maximum": 60
           },
           "hook": {
             "type": "string"
           },
-          "quote": {
+          "quotable_line": {
             "type": "string"
-          },
-          "caption_text": {
-            "type": "string",
-            "description": "60 characters or fewer"
           },
           "post_text": {
             "type": "string"
           }
         },
         "required": [
+          "title",
           "start_cue",
           "end_cue",
-          "est_seconds",
+          "duration_seconds",
           "hook",
-          "quote",
-          "caption_text",
+          "quotable_line",
           "post_text"
         ]
       }
