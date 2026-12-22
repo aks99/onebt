@@ -1,6 +1,7 @@
 import { supabaseServer } from "@/lib/supabase/server";
 import { rankEvents, type MatchEvent, type MatchIdea, type MatchProfile, type MatchResult } from "./matching";
 import type { EventCardData, MemberState } from "@/components/events/EventCard";
+import { hideEventDeadlines } from "./deadlines";
 
 // Loads what the Event Finder needs with RLS on: the catalogue slice, the member's locked idea and profile,
 // accepted tags, and the member's own target, watch and application sets. Ranks in memory (a few thousand rows).
@@ -25,7 +26,7 @@ export async function loadFinder(userId: string, talkId: string | null, f: Filte
   if (f.from) q = q.gte("event_date", f.from);
   if (f.to) q = q.lte("event_date", f.to);
   if (f.q) q = q.or(`name.ilike.%${f.q}%,theme.ilike.%${f.q}%`);
-  const [{ data: evs }, { data: idea }, { data: profile }, { data: access }, { data: targets }, { data: watches }, { data: apps }] = await Promise.all([
+  const [{ data: evs }, { data: idea }, { data: profile }, { data: access }, { data: targets }, { data: watches }, { data: apps }, { data: sparkFree }] = await Promise.all([
     q,
     talkId ? sb.from("ideas").select("title_working, throughline, belief_challenged").eq("talk_id", talkId).eq("status", "locked").maybeSingle() : Promise.resolve({ data: null }),
     sb.from("profiles").select("city, region, country_code, travel_radius_km, hometown, alma_mater, places_lived").eq("user_id", userId).maybeSingle(),
@@ -33,6 +34,7 @@ export async function loadFinder(userId: string, talkId: string | null, f: Filte
     sb.from("target_list").select("event_id").eq("user_id", userId),
     sb.from("event_watches").select("event_id").eq("user_id", userId),
     sb.from("applications").select("event_id").eq("user_id", userId).not("event_id", "is", null),
+    sb.rpc("is_spark_free", { p_user: userId }),
   ]);
   // F1.4.4 Local-connection finder: events in the member's city, hometown, places lived, or at the alma mater.
   let list = (evs ?? []) as any[];
@@ -59,5 +61,8 @@ export async function loadFinder(userId: string, talkId: string | null, f: Filte
   const matches = new Map<string, MatchResult>([...apply, ...watch].map((r) => [r.eventId, r]));
   const tSet = new Set((targets ?? []).map((t) => t.event_id)), wSet = new Set((watches ?? []).map((w) => w.event_id)), aSet = new Set((apps ?? []).map((a) => a.event_id as string));
   const state = new Map<string, MemberState>(ids.map((id) => [id, { targeted: tSet.has(id), tracked: aSet.has(id), watched: wSet.has(id) }]));
-  return { events: list as EventCardData[], matches, state, apply, watch, idea: matchIdea, hasMemberAccess: !!access, profile: mp };
+  const limited = sparkFree === true;
+  const publicList = list.map((e) => hideEventDeadlines(e, limited));
+  if (limited) for (const [id, match] of matches) matches.set(id, { ...match, daysToDeadline: null });
+  return { events: (limited ? publicList.slice(0, 3) : publicList) as EventCardData[], matches, state, apply: limited ? apply.slice(0, 3) : apply, watch: limited ? [] : watch, idea: matchIdea, hasMemberAccess: !!access && !limited, profile: mp };
 }

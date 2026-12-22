@@ -50,6 +50,8 @@ export async function trackEvent(eventId: string): Promise<ActionResult<{ applic
   const { user, sb } = await me();
   const talk = await currentTalk(user.id);
   if (!talk) return { ok: false, code: "NO_TALK", message: "Finish onboarding first." };
+  const { data: appAllowed } = await sb.rpc("trial_limit_check", { p_user: user.id, p_kind: "application" });
+  if (appAllowed === false) return { ok: false, code: "TRIAL_LIMIT", message: "Your Spark plan includes one application record. Become a member to track more." };
   if (!(await trialAllows(sb, user.id))) return { ok: false, code: "TRIAL_LIMIT", message: "Your trial covers three events. Become a member to track more." };
   const { data: ev } = await sb.from("events").select("application_status, event_date").eq("id", eventId).maybeSingle();
   if (ev?.application_status === "invitation_only" || ev?.application_status === "nomination") return { ok: false, code: "NOT_OPEN_CALL", message: "This event does not take applications. You can watch it instead." };

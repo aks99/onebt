@@ -17,7 +17,7 @@ export default async function EventDetailPage({ params }: { params: Promise<{ ev
   if (!user) redirect(`/login?next=/find/events/${eventId}`);
   const sb = await supabaseServer();
   const talk = await currentTalk(user.id);
-  const [{ data: ev }, { data: calls }, { data: tags }, { data: access }, { data: profile }, { data: idea }, { data: target }, { data: watch }, { data: app }, { data: org }] = await Promise.all([
+  const [{ data: ev }, { data: calls }, { data: tags }, { data: access }, { data: profile }, { data: idea }, { data: target }, { data: watch }, { data: app }, { data: org }, { data: sparkFree }] = await Promise.all([
     sb.from("events").select("*").eq("id", eventId).maybeSingle(),
     sb.from("application_calls").select("*").eq("event_id", eventId).order("edition_year", { ascending: false }),
     sb.from("event_topics").select("tag").eq("event_id", eventId).eq("accepted", true),
@@ -28,9 +28,11 @@ export default async function EventDetailPage({ params }: { params: Promise<{ ev
     sb.from("event_watches").select("event_id").eq("user_id", user.id).eq("event_id", eventId).maybeSingle(),
     sb.from("applications").select("id").eq("user_id", user.id).eq("event_id", eventId).maybeSingle(),
     sb.from("events").select("organizers(name, website_url, website_domain, instagram, linkedin_page)").eq("id", eventId).maybeSingle(),
+    sb.rpc("is_spark_free", { p_user: user.id }),
   ]);
   if (!ev) notFound();
   const member = !!access;
+  if (sparkFree) { ev.application_deadline = null; ev.deadline_time = null; ev.deadline_timezone = null; ev.deadline_timezone_status = null; }
   const match = scoreEvent(idea ? { title: idea.title_working, throughline: idea.throughline, belief: idea.belief_challenged } : { title: null, throughline: null, belief: null },
     { city: profile?.city ?? null, region: profile?.region ?? null, country_code: profile?.country_code ?? null, travel_radius_km: profile?.travel_radius_km ?? null },
     { ...ev, theme_history: (ev.theme_history as any[]) ?? [], tags: (tags ?? []).map((t) => t.tag), remote_friendly: null });

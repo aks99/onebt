@@ -16,16 +16,17 @@ export default async function TodayPage() {
   const talk = await currentTalk(user.id);
   if (!talk) redirect("/onboarding");
   const sb = await supabaseServer();
-  const [input, deadlines, lastWeek, access] = await Promise.all([
+  const [input, deadlines, lastWeek, access, sparkFree] = await Promise.all([
     loadJourneyInput(user.id, talk),
     sb.from("applications").select("id, status, event_name_manual, events(name, application_deadline, deadline_time, deadline_timezone, deadline_timezone_status, last_verified_at, city)")
       .eq("talk_id", talk.id).in("status", ["planned", "researching", "drafting", "ready"]).not("events.application_deadline", "is", null).limit(10),
     sb.from("week_commitments").select("completed, target, paused").eq("user_id", user.id).eq("week_start", mondayIso(new Date(Date.now() - 7 * 86400000))).maybeSingle(),
     sb.rpc("has_member_access", { p_user: user.id }),
+    sb.rpc("is_spark_free", { p_user: user.id }),
   ]);
   const action = nextBestAction(input);
   const missedLastWeek = !!lastWeek.data && !lastWeek.data.paused && lastWeek.data.completed < lastWeek.data.target;
-  const upcoming = ((deadlines.data ?? []) as any[])
+  const upcoming = (sparkFree.data ? [] : (deadlines.data ?? []) as any[])
     .filter((a) => a.events?.application_deadline)
     .sort((a, b) => String(a.events.application_deadline).localeCompare(String(b.events.application_deadline)))
     .slice(0, 3);

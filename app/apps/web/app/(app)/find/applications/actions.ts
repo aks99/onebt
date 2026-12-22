@@ -88,7 +88,7 @@ export async function personalize(appId: string): Promise<ActionResult<{ variant
   const eventJson = JSON.stringify({ name: ev.name, city: ev.city, region: ev.region, country: ev.country_code, theme: ev.theme, theme_history: ev.theme_history, talk_length_target: ev.talk_length_target, local_connection_required: ev.local_connection_required, criteria_in_their_words: ev.criteria_snippet, event_date: ev.event_date });
   const profileLines = [profileText(profile), profile?.hometown ? `Hometown: ${profile.hometown}` : "", profile?.alma_mater ? `Alma mater: ${profile.alma_mater}` : "", profile?.places_lived?.length ? `Places lived: ${profile.places_lived.join(", ")}` : ""].filter(Boolean).join("\n");
   const r = await runActionForUser<{ fields: { key: string; text: string }[]; what_changed: string[]; cautions: string[]; theme_phrases_used: string[] }>("personalization", {
-    talkId: app.talk_id, applicationId: appId, idempotencyKey: randomUUID(),
+    talkId: app.talk_id, applicationId: appId, idempotencyKey: `personalization:${appId}`,
     vars: { pitch_pack: JSON.stringify(pack.fields), event_json: eventJson, form_fields: JSON.stringify(fields.map((f) => ({ key: f.key, label: f.label, limit: f.limit, limit_type: f.limit_type }))), profile: profileLines },
   });
   if (!r.ok) return r;
@@ -127,7 +127,7 @@ export async function checkReadiness(appId: string): Promise<ActionResult<Readin
   const ev = app.events ?? {};
   const fields = fieldsForEvent(ev.form_fields);
   const r = await runActionForUser<Readiness>("readiness_review", {
-    talkId: app.talk_id, applicationId: appId, idempotencyKey: randomUUID(),
+    talkId: app.talk_id, applicationId: appId, idempotencyKey: `readiness:${appId}`,
     vars: { event_name: ev.name ?? app.event_name_manual ?? "the event", event_theme: ev.theme ?? "not announced", form_fields: fields.map((f) => `${f.key} (${f.label}${f.limit ? `, ${f.limit} ${f.limit_type}` : ""})`).join("; "),
       talk_length: ev.talk_length_target ?? "not stated", local_required: ev.local_connection_required == null ? "unknown" : String(ev.local_connection_required),
       answers_json: JSON.stringify(app.answers ?? {}), profile: profileText(profile), dossier: dossier ? renderDossier((dossier.answers as Answers) ?? {}, dossier.pasted_material).slice(0, 6000) : "none" },

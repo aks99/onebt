@@ -39,7 +39,14 @@ export function render(template: string, vars: Record<string, unknown>): string 
 }
 export function buildPrompt(key: string, vars: Record<string, unknown>): { system: string; user: string; version: string } {
   const spec = actionSpec(key);
-  return { system: preamble(), user: render(promptBody(key, spec.version), vars), version: `${key}.${spec.version}` };
+  const body = render(promptBody(key, spec.version), vars);
+  if (key === "script_section") {
+    const outlineLine = body.match(/^Finalized outline: (.*)$/m)?.[1] ?? "";
+    const sharedInstructions = body.split("Finalized outline:")[0];
+    const user = body.replace(/^Finalized outline: .*\n/m, "");
+    return { system: `${preamble()}\n\n${sharedInstructions}\nFinalized outline: ${outlineLine}`, user, version: `${key}.${spec.version}` };
+  }
+  return { system: preamble(), user: body, version: `${key}.${spec.version}` };
 }
 export function estimateCostUsd(model: ModelKey, inputTokens: number, outputTokens: number, cacheReadTokens = 0): number {
   const m = registry.models[model];

@@ -31,7 +31,7 @@ export async function buildBeatMap(talkId: string): Promise<ActionResult<{ count
   const { data: v } = await sb.from("script_versions").select("doc").eq("id", script.locked_version_id).maybeSingle();
   if (!v) return { ok: false, code: "NOT_FOUND", message: "Locked version not found." };
   const doc = v.doc as ScriptDoc;
-  const r = await runActionForUser<{ beats: BeatInput[] }>("beat_map", { talkId, scriptId: script.id, idempotencyKey: randomUUID(), vars: { script_json: JSON.stringify(doc.sections.map((s) => ({ id: s.id, kind: s.kind, title: s.title, text: s.text, target_seconds: s.target_seconds }))), target_wpm: String(script.target_wpm ?? 150) } });
+  const r = await runActionForUser<{ beats: BeatInput[] }>("beat_map", { talkId, scriptId: script.id, idempotencyKey: `beat-map:${script.id}`, vars: { script_json: JSON.stringify(doc.sections.map((s) => ({ id: s.id, kind: s.kind, title: s.title, text: s.text, target_seconds: s.target_seconds }))), target_wpm: String(script.target_wpm ?? 150) } });
   if (!r.ok) return r;
   let beats: BeatInput[] = r.result.output?.beats ?? [];
   let usedFallback = false;

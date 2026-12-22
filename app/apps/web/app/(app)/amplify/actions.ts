@@ -61,7 +61,7 @@ export async function generateUploadPack(talkId: string): Promise<ActionResult<U
   const { user, sb } = await me();
   const c = await context(user.id, talkId);
   if (c.ideaJson === "none") return { ok: false, code: "IDEA_NOT_LOCKED", message: "Lock your idea first; the pack is written from it." };
-  const r = await runActionForUser<UploadPack>("upload_pack", { talkId, idempotencyKey: randomUUID(), vars: { event_name: c.eventName, idea_json: c.ideaJson, summary: c.summary, profile: c.profile } });
+  const r = await runActionForUser<UploadPack>("upload_pack", { talkId, idempotencyKey: `upload-pack:${talkId}`, vars: { event_name: c.eventName, idea_json: c.ideaJson, summary: c.summary, profile: c.profile } });
   if (!r.ok) return r;
   await sb.rpc("save_launch_text", { p_talk: talkId, p_kind: "upload_pack", p_value: r.result.output });
   bump();
@@ -93,7 +93,7 @@ export async function generatePlan(talkId: string): Promise<ActionResult<PlanIte
   const { data: lp } = await sb.from("launch_plans").select("expected_upload_window").eq("talk_id", talkId).maybeSingle();
   const window = lp?.expected_upload_window as string | null;
   const expected = c.url ? nextMondayOrTuesday(new Date()) : window ? (window.match(/\d{4}-\d{2}-\d{2}/g)?.[1] ?? "unknown") : "unknown";
-  const r = await runActionForUser<{ items: PlanItem[] }>("launch_plan", { talkId, idempotencyKey: randomUUID(), vars: { expected_date: expected, idea_json: c.ideaJson, profile: c.profile } });
+  const r = await runActionForUser<{ items: PlanItem[] }>("launch_plan", { talkId, idempotencyKey: `launch-plan:${talkId}`, vars: { expected_date: expected, idea_json: c.ideaJson, profile: c.profile } });
   if (!r.ok) return r;
   let items: PlanItem[] = (r.result.output.items ?? []).map((i) => ({ ...i, done: false }));
   if (c.url) items = datePlan(items, nextMondayOrTuesday(new Date()));
@@ -133,7 +133,7 @@ export async function generateCopyKit(talkId: string): Promise<ActionResult<Copy
   const { user, sb } = await me();
   const c = await context(user.id, talkId);
   if (c.ideaJson === "none") return { ok: false, code: "IDEA_NOT_LOCKED", message: "Lock your idea first; the kit is written from it." };
-  const r = await runActionForUser<CopyKit>("launch_copy", { talkId, idempotencyKey: randomUUID(), vars: { event_name: c.eventName, idea_json: c.ideaJson, summary: c.summary, youtube_url: c.url ?? "[link]", profile: c.profile } });
+  const r = await runActionForUser<CopyKit>("launch_copy", { talkId, idempotencyKey: `launch-copy:${talkId}`, vars: { event_name: c.eventName, idea_json: c.ideaJson, summary: c.summary, youtube_url: c.url ?? "[link]", profile: c.profile } });
   if (!r.ok) return r;
   const { data: lp } = await sb.from("launch_plans").select("copy_kit").eq("talk_id", talkId).maybeSingle();
   const prev = (lp?.copy_kit as CopyKit | null) ?? {};
@@ -159,7 +159,7 @@ export async function updateBio(talkId: string, current: { linkedin_about: strin
   const { user, sb } = await me();
   const c = await context(user.id, talkId);
   const texts = Object.fromEntries(Object.entries(current).map(([k, v]) => [k, String(v ?? "").slice(0, 3000)]));
-  const r = await runActionForUser<{ linkedin_about: string; website_bio: string; signature_line: string }>("bio_updater", { talkId, idempotencyKey: randomUUID(), vars: { event_name: c.eventName, year: String(c.year), current_texts: JSON.stringify(texts), idea_json: c.ideaJson, profile: c.profile } });
+  const r = await runActionForUser<{ linkedin_about: string; website_bio: string; signature_line: string }>("bio_updater", { talkId, idempotencyKey: `bio-updater:${talkId}`, vars: { event_name: c.eventName, year: String(c.year), current_texts: JSON.stringify(texts), idea_json: c.ideaJson, profile: c.profile } });
   if (!r.ok) return r;
   const { data: lp } = await sb.from("launch_plans").select("copy_kit").eq("talk_id", talkId).maybeSingle();
   const kit = ((lp?.copy_kit as CopyKit | null) ?? {});
