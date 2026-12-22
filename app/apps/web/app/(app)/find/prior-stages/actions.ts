@@ -41,8 +41,9 @@ export async function deleteStage(id: string): Promise<ActionResult> {
 // F1.5.3 fresh-idea check against the talk's locked idea; the database function is the authority.
 export async function checkOverlap(stageId: string, talkId: string): Promise<ActionResult<{ score: number; isOverlap: boolean; sharedWords: string[] } | null>> {
   const { sb } = await me();
-  const { data, error } = await sb.rpc("prior_stage_overlap", { p_stage: stageId, p_talk: talkId });
-  if (error) return { ok: false, code: "CHECK_FAILED", message: "Could not run the check." };
+  let { data, error } = await sb.rpc("prior_stage_overlap", { p_stage: stageId, p_talk: talkId });
+  if (error) ({ data, error } = await sb.rpc("prior_stage_overlap", { p_stage: stageId, p_talk: talkId }));
+  if (error) return { ok: false, code: "CHECK_FAILED", message: "We couldn't run the fresh-idea check" };
   const row = Array.isArray(data) ? data[0] : data;
   return { ok: true, data: row ? { score: Number(row.score), isOverlap: !!row.is_overlap, sharedWords: row.shared_words ?? [] } : null };
 }
@@ -66,7 +67,7 @@ export async function generateFraming(talkId: string): Promise<ActionResult<{ ex
   if (!idea) return { ok: false, code: "IDEA_NOT_LOCKED", message: "Lock your idea first; the framing keeps it fresh against your other talks." };
   if (!stages?.length) return { ok: false, code: "NO_STAGES", message: "Add at least one stage first. If you have none, your idea carries the application." };
   const r = await runActionForUser<{ experience_sentences: string; first_time_sentence: string; overlap_warning: { entry_id: string; why: string }[] }>("prior_stages_framing", {
-    talkId, idempotencyKey: randomUUID(), vars: { prior_stages: stagesText(stages), idea_json: ideaJson(idea) },
+    talkId, idempotencyKey: `prior-framing:${talkId}`, vars: { prior_stages: stagesText(stages), idea_json: ideaJson(idea) },
   });
   if (!r.ok) return r;
   const o = r.result.output;
@@ -84,7 +85,7 @@ export async function generateExperienceSummary(talkId: string): Promise<ActionR
   ]);
   if (!idea) return { ok: false, code: "IDEA_NOT_LOCKED", message: "Lock your idea first." };
   const r = await runActionForUser<{ paragraph: string; word_count: number; used_entries: string[] }>("experience_summary", {
-    talkId, idempotencyKey: randomUUID(), vars: { prior_stages: stages?.length ? stagesText(stages) : "none", profile: profileText(profile), idea_json: ideaJson(idea) },
+    talkId, idempotencyKey: `prior-framing:${talkId}`, vars: { prior_stages: stages?.length ? stagesText(stages) : "none", profile: profileText(profile), idea_json: ideaJson(idea) },
   });
   if (!r.ok) return r;
   return { ok: true, data: { paragraph: r.result.output.paragraph, wordCount: r.result.output.word_count, violations: framingViolations(r.result.output.paragraph) } };

@@ -2,6 +2,13 @@
 
 export interface StageInput { month: number | null; year: number | null; city: string; countryCode: string | null; organization: string; audienceSize: number | null; topic: string; resultLine: string; link: string }
 
+export async function withOneRetry<T>(run: () => Promise<T>, succeeded: (value: T) => boolean): Promise<{ value: T; failed: boolean }> {
+  let value = await run();
+  if (succeeded(value)) return { value, failed: false };
+  value = await run();
+  return { value, failed: !succeeded(value) };
+}
+
 export function validateStage(s: StageInput): Record<string, string> {
   const e: Record<string, string> = {};
   if ((s.organization ?? "").trim().length < 2) e.organization = "Which organization or event?";

@@ -8,6 +8,7 @@ import { safePath, safeProps } from "@/lib/analytics/events";
 import { scrub } from "@/lib/errors/report";
 import { handleStripeEvent, businessDaysFrom, type BillingDeps, type StripeEventLike } from "@/lib/billing/webhook";
 import { PRICING, THE_PROMISE } from "@/lib/product";
+import { hideEventDeadlines } from "@/lib/catalogue/deadlines";
 
 // Build step 15: the onboarding and payment emails, the analytics and error-report filters.
 
@@ -16,6 +17,7 @@ const lintSource = readFileSync(join(dirname(fileURLToPath(import.meta.url)), ".
 const BANNED: string[] = JSON.parse(lintSource.match(/const banned = (\[[^\]]*\]);/)![1]);
 
 const site = "https://onebigtalk.com";
+const step15Migration = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../../packages/db/supabase/migrations/0019_step15_limits_and_idempotency.sql"), "utf8");
 const all = [
   welcomeEmail(site, "2026-11-19T10:00:00Z"), welcomeEmail(site, null),
   trialEndingEmail(site, "2026-11-19T10:00:00Z", 12), trialEndingEmail(site, "2026-11-19T10:00:00Z", 0),
@@ -61,6 +63,20 @@ describe("onboarding and payment emails", () => {
   it("a paid application review is described as a review of the writing, never of the member's chances", () => {
     const m = addonPurchasedEmail(site, { kind: "application_review", dueOn: "2026-11-23T00:00:00Z" });
     expect(m.text).toContain("23 November 2026"); expect(m.text).toContain("5 business days"); expect(m.text).toContain("not a view on whether an organizer will choose you");
+  });
+});
+
+describe("post-trial Spark limits", () => {
+  it("keeps trial idea and event limits while applying one batch and one application after trial", () => {
+    expect(step15Migration).toMatch(/if not public\.is_trial_active\(p_user\) and not public\.is_spark_free\(p_user\) then return true/);
+    expect(step15Migration).toMatch(/if public\.is_trial_active\(p_user\) then return true; end if;\s*select count\(distinct coalesce\(batch_id/);
+    expect(step15Migration).toMatch(/if public\.is_trial_active\(p_user\) then return true; end if;\s*select count\(\*\) into n from public\.applications/);
+    expect(step15Migration).toContain("return n < 1;"); expect(step15Migration).toContain("return n < 3;");
+  });
+  it("redacts deadline fields before data reaches Spark clients", () => {
+    const event = { application_deadline: "2027-02-01", deadline_time: "23:59", deadline_timezone: "UTC", deadline_timezone_status: "stated" };
+    expect(hideEventDeadlines(event, true)).toEqual({ application_deadline: null, deadline_time: null, deadline_timezone: null, deadline_timezone_status: null });
+    expect(hideEventDeadlines(event, false)).toEqual(event);
   });
 });
 

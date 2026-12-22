@@ -1,9 +1,10 @@
 "use server";
 import { trackLater } from "@/lib/analytics/server";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { runActionForUser, profileText } from "@/lib/ai/server";
+import { friendlyDatabaseError } from "@/lib/errors/friendly";
 import { INTERVIEW_PROMPTS, renderDossier, validateAnswer, type Answers } from "@/lib/find/interview";
 import { lockCheck, type Scorecard } from "@/lib/find/ideaRules";
 
@@ -61,23 +62,34 @@ export async function generateIdeas(talkId: string, steer?: string): Promise<Act
     dossierFor(sb, user.id, talkId),
   ]);
   const dossier = renderDossier((d.answers as Answers) ?? {}, d.pasted_material);
+  const steerText = steer?.trim() || "none";
+  const batchId = deterministicBatchId(JSON.stringify([user.id, talkId, d.id, dossier, steerText, profileText(profile), profile?.segment ?? "other"]));
+  const { data: priorBatch } = await sb.from("ideas").select("id").eq("user_id", user.id).eq("batch_id", batchId);
+  if (priorBatch?.length) return { ok: true, data: { batchId, count: priorBatch.length, flags: 0 } };
+  const { data: batchAllowed } = await sb.rpc("trial_limit_check", { p_user: user.id, p_kind: "idea_batch" });
+  if (batchAllowed === false) return { ok: false, code: "TRIAL_LIMIT", message: "Your Spark plan includes one idea batch. Become a member to make more." };
   const gen = await runActionForUser<{ ideas: GeneratedIdea[] }>("idea_generator", {
-    talkId, dossierId: d.id, idempotencyKey: randomUUID(),
-    vars: { profile: profileText(profile), dossier, steer: steer?.trim() || "none", segment: profile?.segment ?? "other" },
+    talkId, dossierId: d.id, idempotencyKey: `idea-batch:${batchId}`,
+    vars: { profile: profileText(profile), dossier, steer: steerText, segment: profile?.segment ?? "other" },
   });
   if (!gen.ok) return gen;
-  const batchId = randomUUID();
-  const rows = gen.result.output.ideas.slice(0, 5).map((i) => ({
+  const rows = gen.result.output.ideas.slice(0, 5).map((i, batch_position) => ({
     user_id: user.id, talk_id: talkId, dossier_id: d.id, batch_id: batchId, status: "candidate", source: "llm",
+    batch_position,
     title_working: i.title_working, throughline: clampWords(i.throughline, 15), belief_challenged: i.belief_challenged, antagonist: i.antagonist,
     evidence_notes: i.evidence_base, audience_action: i.audience_action, why_this_speaker: i.why_this_speaker, talk_type: i.talk_type, risk_notes: i.risk_notes,
   }));
   const { data: inserted, error } = await sb.from("ideas").insert(rows).select("id");
-  if (error || !inserted) return { ok: false, code: "SAVE_FAILED", message: "The ideas were generated but could not be saved. Try again; you were charged once." };
+  if (error || !inserted) return { ok: false, code: "SAVE_FAILED", message: error ? friendlyDatabaseError(error, "The ideas were generated but could not be saved. Try again; you were charged once.") : "The ideas were generated but could not be saved. Try again; you were charged once." };
   await sb.rpc("log_activity", { p_kind: "idea_batch", p_talk: talkId });
   await Promise.all(inserted.map((r) => scoreIdeaInternal(r.id).catch(() => null)));
   revalidatePath("/find/idea-lab"); revalidatePath("/today"); revalidatePath("/onboarding");
   return { ok: true, data: { batchId, count: inserted.length, flags: gen.result.flags.length } };
+}
+
+function deterministicBatchId(value: string) {
+  const h = createHash("sha256").update(value).digest("hex").slice(0, 32);
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20)}`;
 }
 
 function clampWords(s: string, n: number) {
@@ -94,7 +106,7 @@ async function scoreIdeaInternal(ideaId: string): Promise<ActionResult<Scorecard
   const { user, sb } = await me();
   const { data: idea } = await sb.from("ideas").select("*").eq("id", ideaId).eq("user_id", user.id).maybeSingle();
   if (!idea) return { ok: false, code: "NOT_FOUND", message: "That idea is not here." };
-  const r = await runActionForUser<Scorecard>("idea_scorecard", { talkId: idea.talk_id, idempotencyKey: randomUUID(), vars: { idea_json: ideaJson(idea) } });
+  const r = await runActionForUser<Scorecard>("idea_scorecard", { talkId: idea.talk_id, idempotencyKey: `scorecard:${idea.id}`, vars: { idea_json: ideaJson(idea) } });
   if (!r.ok) return r;
   const score = { ...r.result.output, flags: r.result.flags, scored_at: new Date().toISOString() };
   await sb.from("ideas").update({ score }).eq("id", ideaId);
@@ -118,7 +130,7 @@ export async function expandIdea(ideaId: string): Promise<ActionResult> {
     idea.dossier_id ? sb.from("idea_dossiers").select("answers, pasted_material").eq("id", idea.dossier_id).maybeSingle() : Promise.resolve({ data: null }),
   ]);
   const r = await runActionForUser<{ thesis: string; why_it_matters: string; key_points: string[]; story_candidates: unknown[]; evidence_to_find: string[]; contrast: unknown }>("idea_expansion", {
-    talkId: idea.talk_id, idempotencyKey: randomUUID(),
+    talkId: idea.talk_id, idempotencyKey: `idea-expansion:${idea.id}`,
     vars: { idea_json: ideaJson(idea), dossier: d ? renderDossier((d.answers as Answers) ?? {}, d.pasted_material) : "none provided", profile: profileText(profile) },
   });
   if (!r.ok) return r;
@@ -135,7 +147,7 @@ export async function refineThroughline(ideaId: string, steer: string): Promise<
   const { data: idea } = await sb.from("ideas").select("*").eq("id", ideaId).eq("user_id", user.id).maybeSingle();
   if (!idea) return { ok: false, code: "NOT_FOUND", message: "That idea is not here." };
   const r = await runActionForUser<{ recommended: string; alternatives: string[] }>("throughline_refine", {
-    talkId: idea.talk_id, idempotencyKey: randomUUID(), vars: { throughline: idea.throughline ?? "", idea_json: ideaJson(idea), steer: steer?.trim() || "none" },
+    talkId: idea.talk_id, idempotencyKey: `throughline:${idea.id}`, vars: { throughline: idea.throughline ?? "", idea_json: ideaJson(idea), steer: steer?.trim() || "none" },
   });
   if (!r.ok) return r;
   return { ok: true, data: { recommended: clampWords(r.result.output.recommended, 15), alternatives: r.result.output.alternatives.map((a) => clampWords(a, 15)) } };

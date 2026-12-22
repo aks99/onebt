@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { actionSpec, buildPrompt, estimateCostUsd, outputSchema, registry, type ActionSpec, type ModelKey } from "@onebigtalk/prompts";
 
 // The one door every AI action goes through (blueprint 12.10, 12.4):
@@ -10,7 +11,7 @@ export type ErrorCode =
   | "NOT_AUTHENTICATED" | "PLAN_REQUIRED" | "FEATURE_OFF" | "BRIEF_TOO_SHORT" | "OUTLINE_NOT_FINAL"
   | "RESEARCH_STEP_INCOMPLETE" | "AI_PROHIBITED_BY_ORGANIZER" | "IDEA_NOT_LOCKED" | "SCRIPT_NOT_LOCKED"
   | "DOSSIER_TOO_SHORT" | "ALLOWANCE_EXHAUSTED" | "FAIR_USE_REACHED" | "TRIAL_LIMIT" | "COST_CAP_REACHED"
-  | "MODEL_FAILED" | "BAD_OUTPUT" | "AI_DISABLED" | "INPUT_TOO_LARGE" | "RATE_LIMITED";
+  | "MODEL_FAILED" | "BAD_OUTPUT" | "AI_DISABLED" | "INPUT_TOO_LARGE" | "RATE_LIMITED" | "IN_PROGRESS";
 
 export class AiActionError extends Error {
   constructor(public code: ErrorCode, message: string, public detail?: Record<string, unknown>) { super(message); }
@@ -56,6 +57,8 @@ export interface AiDeps {
   publicRateLimit?(actionKey: string): Promise<boolean>;
   getCachedResult?(userId: string, idempotencyKey: string): Promise<AiResult | null>;
   putCachedResult?(userId: string, idempotencyKey: string, result: AiResult): Promise<void>;
+  claimAction?(userId: string, idempotencyKey: string): Promise<boolean>;
+  releaseAction?(userId: string, idempotencyKey: string): Promise<void>;
 }
 
 export interface AiResult<T = unknown> {
@@ -82,6 +85,15 @@ export function inputChars(v: unknown): number {
 }
 
 export async function runAiAction<T = unknown>(
+  actionKey: string, vars: Record<string, unknown>, member: Member | null, ctx: GateContext, idempotencyKey: string, deps: AiDeps,
+): Promise<AiResult<T>> {
+  const userId = member?.id ?? "public";
+  if (member && deps.claimAction && !(await deps.claimAction(userId, idempotencyKey))) throw new AiActionError("IN_PROGRESS", "This request is already running. Wait a moment and check again.");
+  try { return await runAiActionCore<T>(actionKey, vars, member, ctx, idempotencyKey, deps); }
+  finally { if (member) await deps.releaseAction?.(userId, idempotencyKey); }
+}
+
+async function runAiActionCore<T = unknown>(
   actionKey: string, vars: Record<string, unknown>, member: Member | null, ctx: GateContext, idempotencyKey: string, deps: AiDeps,
 ): Promise<AiResult<T>> {
   const spec = actionSpec(actionKey);
@@ -168,7 +180,9 @@ export async function runAiAction<T = unknown>(
   }
 
   // 5. Reserve credits, then call the model
-  const reservation = member && credits > 0 ? await deps.reserveCredits(member.id, actionKey, credits, idempotencyKey, ctx.talkId) : null;
+  // The result cache uses the stable request key. Once it expires, every fresh attempt gets a
+  // new ledger key so an old settled row can never make a paid retry free.
+  const reservation = member && credits > 0 ? await deps.reserveCredits(member.id, actionKey, credits, `${idempotencyKey}:attempt:${randomUUID()}`, ctx.talkId) : null;
   const { system, user, version } = buildPrompt(actionKey, vars);
   const schema = outputSchema(actionKey);
   const model = registry.models[spec.model as ModelKey];

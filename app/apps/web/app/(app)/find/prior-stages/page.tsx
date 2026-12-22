@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
 import { PriorStages, type StageRow } from "@/components/prior-stages/PriorStages";
+import { withOneRetry } from "@/lib/find/priorStages";
 
 export const dynamic = "force-dynamic";
 
@@ -19,13 +20,16 @@ export default async function PriorStagesPage() {
   ]);
   const rows = (stages ?? []) as StageRow[];
   const overlaps: Record<string, { score: number; isOverlap: boolean; sharedWords: string[] }> = {};
+  const failed: string[] = [];
   if (idea) {
     await Promise.all(rows.map(async (s) => {
-      const { data } = await sb.rpc("prior_stage_overlap", { p_stage: s.id, p_talk: talk.id });
+      const result = await withOneRetry(async () => await sb.rpc("prior_stage_overlap", { p_stage: s.id, p_talk: talk.id }), (r) => !r.error);
+      const { data, error } = result.value;
+      if (result.failed || error) { failed.push(s.id); return; }
       const row = Array.isArray(data) ? data[0] : data;
       if (row) overlaps[s.id] = { score: Number(row.score), isOverlap: !!row.is_overlap, sharedWords: row.shared_words ?? [] };
     }));
   }
   const lockedText = idea ? [idea.title_working, idea.throughline, idea.belief_challenged].filter(Boolean).join(" ") : null;
-  return <PriorStages talkId={talk.id} stages={rows} lockedIdeaText={lockedText} hasMemberAccess={!!access} overlaps={overlaps} />;
+  return <PriorStages talkId={talk.id} stages={rows} lockedIdeaText={lockedText} hasMemberAccess={!!access} overlaps={overlaps} failedChecks={failed} />;
 }

@@ -122,7 +122,7 @@ export async function suggestTags(limit = 20): Promise<ActionResult<{ tagged: nu
   let n = 0;
   for (const e of todo) {
     const themeText = [e.theme, ...((e.theme_history as { theme?: string }[] | null) ?? []).map((t) => t.theme)].filter(Boolean).join("; ");
-    const r = await runActionForUser<{ tags: string[] }>("event_tagging", { idempotencyKey: randomUUID(), vars: { taxonomy: TAXONOMY.join(", "), theme_text: themeText || e.name, past_titles: "none provided" } });
+    const r = await runActionForUser<{ tags: string[] }>("event_tagging", { idempotencyKey: `event-tagging:${e.id}`, vars: { taxonomy: TAXONOMY.join(", "), theme_text: themeText || e.name, past_titles: "none provided" } });
     if (!r.ok) continue;
     const rows = (r.result.output.tags ?? []).slice(0, 8).map((t) => ({ event_id: e.id, tag: t.toLowerCase().slice(0, 40), suggested_by: "haiku", accepted: false }));
     if (rows.length) { await db.from("event_topics").upsert(rows, { onConflict: "event_id,tag", ignoreDuplicates: true }); n++; }

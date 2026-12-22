@@ -44,7 +44,7 @@ export async function briefCompleteness(briefId: string): Promise<ActionResult<{
   const { user, sb } = await me();
   const { data: b } = await sb.from("idea_briefs").select("*").eq("id", briefId).eq("user_id", user.id).maybeSingle();
   if (!b) return { ok: false, code: "NOT_FOUND", message: "That brief is not here." };
-  const r = await runActionForUser<{ answers: { key: string; present: boolean; strength: string; ask: string }[]; ready_for_outline: boolean; note: string }>("brief_completeness", { talkId: b.talk_id, briefId, idempotencyKey: randomUUID(), vars: { char_count: String(b.char_count), brief_json: JSON.stringify(b.answers) } });
+  const r = await runActionForUser<{ answers: { key: string; present: boolean; strength: string; ask: string }[]; ready_for_outline: boolean; note: string }>("brief_completeness", { talkId: b.talk_id, briefId, idempotencyKey: `brief-completeness:${briefId}`, vars: { char_count: String(b.char_count), brief_json: JSON.stringify(b.answers) } });
   if (!r.ok) return r;
   await sb.from("idea_briefs").update({ completeness: r.result.output }).eq("id", briefId);
   bump();
@@ -89,7 +89,7 @@ export async function generateOutline(talkId: string): Promise<ActionResult<{ ve
   const { data: expansion } = await sb.from("idea_expansions").select("*").eq("idea_id", idea.id).order("created_at", { ascending: false }).limit(1).maybeSingle();
   const budget = wordBudget(talk.slot_minutes, (talk as any).target_wpm ?? 150);
   const r = await runActionForUser<OutlineDoc>("outline", {
-    talkId, briefId: brief.id, idempotencyKey: randomUUID(),
+    talkId, briefId: brief.id, idempotencyKey: `outline:${brief.id}`,
     vars: { slot_minutes: String(talk.slot_minutes), target_wpm: String((talk as any).target_wpm ?? 150), word_budget: String(budget.target), structure_template: template,
       idea_brief: renderBrief(brief.answers as Record<string, string>), idea_json: JSON.stringify({ title_working: idea.title_working, throughline: idea.throughline, belief_challenged: idea.belief_challenged, antagonist: idea.antagonist, evidence_notes: idea.evidence_notes, audience_action: idea.audience_action, why_this_speaker: idea.why_this_speaker }),
       expansion_json: expansion ? JSON.stringify({ thesis: expansion.thesis, why_it_matters: expansion.why_it_matters, key_points: expansion.key_points, story_candidates: expansion.story_candidates, contrast: expansion.contrast }) : "none", profile: profileText(profile) },
@@ -253,7 +253,7 @@ export async function runPass(scriptId: string, passKey: string, percent?: numbe
   ]);
   const pct = passKey === "cut_to_time" ? (percent ?? cutPercent(latest.word_count, script.slot_minutes, script.target_wpm)) : 0;
   const r = await runActionForUser<{ sections: { id: string; text: string }[]; notes: string[]; removed: string[] }>("editing_pass", {
-    talkId: script.talk_id, scriptId, idempotencyKey: randomUUID(),
+    talkId: script.talk_id, scriptId, idempotencyKey: `editing:${scriptId}:${passKey}:${latest.id}`,
     vars: { pass_key: passKey, percent: String(pct), sections_json: JSON.stringify(doc.sections.map((s) => ({ id: s.id, kind: s.kind, title: s.title, text: s.text }))), voice_material: [brief ? renderBrief(brief.answers as Record<string, string>) : "", sample?.text ?? ""].filter(Boolean).join("\n\n").slice(0, 6000) || "none", word_budget: String(wordBudget(script.slot_minutes, script.target_wpm).target) },
   });
   if (!r.ok) return r;
@@ -272,7 +272,7 @@ export async function scoreScript(versionId: string): Promise<ActionResult<Scrip
   const { data: v } = await sb.from("script_versions").select("*, scripts(talk_id, slot_minutes, target_wpm)").eq("id", versionId).eq("user_id", user.id).maybeSingle();
   if (!v) return { ok: false, code: "NOT_FOUND", message: "Version not found." };
   const s = (v as any).scripts;
-  const r = await runActionForUser<ScriptRubric>("script_rubric", { talkId: s.talk_id, idempotencyKey: randomUUID(), vars: { slot_minutes: String(s.slot_minutes), target_wpm: String(s.target_wpm), word_count: String(v.word_count), script_json: JSON.stringify((v.doc as ScriptDoc).sections.map((x) => ({ id: x.id, title: x.title, text: x.text }))) } });
+  const r = await runActionForUser<ScriptRubric>("script_rubric", { talkId: s.talk_id, idempotencyKey: `rubric:${versionId}`, vars: { slot_minutes: String(s.slot_minutes), target_wpm: String(s.target_wpm), word_count: String(v.word_count), script_json: JSON.stringify((v.doc as ScriptDoc).sections.map((x) => ({ id: x.id, title: x.title, text: x.text }))) } });
   if (!r.ok) return r;
   await sb.from("script_versions").update({ rubric: r.result.output }).eq("id", versionId);
   bump();
@@ -307,7 +307,7 @@ export async function runFactcheck(versionId: string): Promise<ActionResult<{ co
   const { user, sb } = await me();
   const { data: v } = await sb.from("script_versions").select("doc, scripts(talk_id)").eq("id", versionId).eq("user_id", user.id).maybeSingle();
   if (!v) return { ok: false, code: "NOT_FOUND", message: "Version not found." };
-  const r = await runActionForUser<{ claims: { text: string; section_id: string; type: string; risk: string; fact_checker_asks: string; r5_flag: boolean; overclaim_flag: boolean }[]; note: string }>("factcheck", { talkId: (v as any).scripts.talk_id, idempotencyKey: randomUUID(), vars: { script_json: JSON.stringify((v.doc as ScriptDoc).sections.map((s) => ({ id: s.id, text: s.text }))) } });
+  const r = await runActionForUser<{ claims: { text: string; section_id: string; type: string; risk: string; fact_checker_asks: string; r5_flag: boolean; overclaim_flag: boolean }[]; note: string }>("factcheck", { talkId: (v as any).scripts.talk_id, idempotencyKey: `factcheck:${versionId}`, vars: { script_json: JSON.stringify((v.doc as ScriptDoc).sections.map((s) => ({ id: s.id, text: s.text }))) } });
   if (!r.ok) return r;
   // Keep member decisions on claims already reviewed (match by text).
   const { data: existing } = await sb.from("claims").select("text, status, source_url, note").eq("script_version_id", versionId);
