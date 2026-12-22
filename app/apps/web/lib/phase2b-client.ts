@@ -14,8 +14,10 @@ export interface OneSheetContent { speaker_name: string; headline: string; locke
 export interface StageLadderStep { id: string; stage_type: StageType; title: string; why_it_helps: string; target_timing: string; status: StepStatus }
 export interface CohortRow { cohort_key: string; member_count: number; total_applications: number; accepted_count: number; acceptance_rate: number | null }
 export interface AdminReportsV2 {
-  funnel?: { total_members?: number; onboarded_talks?: number; ideas_locked?: number; applied?: number; scripts_locked?: number; published_talks?: number };
-  ai_usage?: { calls_30d?: number; cost_cents_30d?: number; by_action?: { action: string; calls: number; cost_cents?: number; tokens?: number }[] };
+  funnel?: { total_members?: number; onboarded_talks?: number; ideas_locked?: number; applied_members?: number; applied?: number; scripts_locked?: number; published_talks?: number };
+  ai_usage?: { calls_30d?: number; total_tokens_30d?: number; estimated_cost_usd_30d?: number; by_action?: { action: string; calls: number; cost_usd?: number }[] };
+  cohorts?: unknown;
+  generated_at?: string;
 }
 
 export const STORY_PROMPTS: { key: string; label: string; prompt: string }[] = [

@@ -1,11 +1,13 @@
 import { supabaseServer } from "@/lib/supabase/server";
-import { Stat, Table, td, money } from "@/components/admin/ui";
+import { Stat, Table, td } from "@/components/admin/ui";
 import { safeSelect } from "@/lib/phase2-server";
 import { CohortStatsPanel } from "@/components/find/CohortStatsPanel";
 import { cohortRows } from "@/lib/phase2b-server";
 import type { AdminReportsV2 } from "@/lib/phase2b-client";
 
 export const dynamic = "force-dynamic";
+
+const usd = (n: number) => `$${Number(n).toFixed(2)}`;
 
 // A6 Reports: cohort outcome stats, churn by plan and billing period, allowance burn, event coverage. Aggregates only;
 // cohort stats for members are shown only when the cohort is 20 or more (F1.3.10 rule), so small numbers stay private.
@@ -25,14 +27,14 @@ export default async function ReportsPage() {
         <h2 className="t-section">Member funnel</h2>
         <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
           <Stat label="Total members" value={fn.total_members ?? 0} /><Stat label="Onboarded talks" value={fn.onboarded_talks ?? 0} /><Stat label="Ideas locked" value={fn.ideas_locked ?? 0} />
-          <Stat label="Applied" value={fn.applied ?? 0} /><Stat label="Scripts locked" value={fn.scripts_locked ?? 0} /><Stat label="Published talks" value={fn.published_talks ?? 0} />
+          <Stat label="Applied" value={fn.applied_members ?? fn.applied ?? 0} /><Stat label="Scripts locked" value={fn.scripts_locked ?? 0} /><Stat label="Published talks" value={fn.published_talks ?? 0} />
         </div>
       </section>
       <section className="flex flex-col gap-2">
         <h2 className="t-section">AI usage & cost (last 30 days)</h2>
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4"><Stat label="AI calls" value={ai.calls_30d ?? 0} /><Stat label="Estimated cost" value={money(ai.cost_cents_30d ?? 0)} /></div>
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4"><Stat label="AI calls" value={ai.calls_30d ?? 0} /><Stat label="Estimated cost" value={usd(ai.estimated_cost_usd_30d ?? 0)} /></div>
         <Table head={["Action", "Calls", "Cost"]} label="AI usage by action">
-          {byAction.map((a) => <tr key={a.action}><td className={td}>{a.action.replace(/_/g, " ")}</td><td className={`${td} tabular`}>{a.calls}</td><td className={`${td} tabular`}>{money(a.cost_cents ?? 0)}</td></tr>)}
+          {byAction.map((a) => <tr key={a.action}><td className={td}>{a.action.replace(/_/g, " ")}</td><td className={`${td} tabular`}>{a.calls}</td><td className={`${td} tabular`}>{usd(a.cost_usd ?? 0)}</td></tr>)}
           {byAction.length === 0 && <tr><td className={td} colSpan={3}>No AI usage recorded in the last 30 days.</td></tr>}
         </Table>
       </section>

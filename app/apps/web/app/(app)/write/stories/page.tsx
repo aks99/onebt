@@ -15,7 +15,7 @@ export default async function StoriesPage() {
   if (!talk) redirect("/onboarding");
   const sb = await supabaseServer();
   const [rows, idea] = await Promise.all([
-    safeSelect<any[]>(sb.from("story_cards").select("*").eq("talk_id", talk.id).order("created_at", { ascending: false })),
+    safeSelect<any[]>(sb.from("story_bank").select("*").eq("talk_id", talk.id).order("created_at", { ascending: false })),
     lockedIdeaText(sb, talk.id),
   ]);
   return <StoryBank talkId={talk.id} initial={(rows ?? []) as StoryCard[]} lockedIdea={idea} />;

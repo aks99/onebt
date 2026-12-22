@@ -15,7 +15,7 @@ export default async function StageLadderPage() {
   if (!talk) redirect("/onboarding");
   const sb = await supabaseServer();
   const [row, idea, stages] = await Promise.all([
-    safeSelect<any>(sb.from("stage_ladders").select("steps").eq("talk_id", talk.id).limit(1).maybeSingle()),
+    safeSelect<any>(sb.from("stage_ladder_plans").select("steps").eq("talk_id", talk.id).limit(1).maybeSingle()),
     lockedIdeaText(sb, talk.id),
     safeSelect<any[]>(sb.from("prior_stages").select("organization, topic, year").eq("user_id", user.id)),
   ]);

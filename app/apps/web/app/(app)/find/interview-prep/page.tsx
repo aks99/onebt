@@ -15,7 +15,7 @@ export default async function InterviewPrepPage() {
   if (!talk) redirect("/onboarding");
   const sb = await supabaseServer();
   const [rows, idea] = await Promise.all([
-    safeSelect<any[]>(sb.from("interview_prep").select("*").eq("talk_id", talk.id).order("created_at", { ascending: false })),
+    safeSelect<any[]>(sb.from("interview_preps").select("*").eq("talk_id", talk.id).order("created_at", { ascending: false })),
     lockedIdeaText(sb, talk.id),
   ]);
   return <InterviewPrep talkId={talk.id} lockedIdea={idea} initial={(rows ?? []) as InterviewPrepRow[]} />;
