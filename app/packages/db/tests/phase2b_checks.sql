@@ -1,0 +1,3 @@
+-- Run after migrations in the normal authenticated/admin fixtures.
+do $$ declare t text; begin foreach t in array array['story_bank','title_workshops','interview_preps','organizer_research','speaker_one_sheets','stage_ladder_plans','celebration_dismissals'] loop if to_regclass('public.'||t) is null then raise exception 'missing table %',t; end if; if not (select relrowsecurity and relforcerowsecurity from pg_class where oid=('public.'||t)::regclass) then raise exception 'RLS not forced on %',t; end if; end loop; end $$;
+-- Row ceiling and admin RPC behavior are exercised by authenticated fixtures in the DB check runner.

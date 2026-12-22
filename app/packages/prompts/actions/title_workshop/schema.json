@@ -1,0 +1,40 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "candidates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "catchphrase": {
+            "type": "string"
+          },
+          "angle": {
+            "type": "string"
+          },
+          "tedx_compliant": {
+            "type": "boolean"
+          },
+          "notes": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "catchphrase",
+          "angle",
+          "tedx_compliant",
+          "notes"
+        ]
+      }
+    }
+  },
+  "required": [
+    "candidates"
+  ]
+}

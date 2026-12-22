@@ -1,0 +1,26 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "strength": {
+      "type": "string"
+    },
+    "tighten": {
+      "type": "string"
+    },
+    "follow_up": {
+      "type": "string"
+    },
+    "score": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 5
+    }
+  },
+  "required": [
+    "strength",
+    "tighten",
+    "follow_up",
+    "score"
+  ]
+}

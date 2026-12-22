@@ -329,6 +329,46 @@
       "version": "v1",
       "maxTokens": 6000,
       "maxInputChars": 40000
+    },
+    "story_extract": {
+      "model": "sonnet",
+      "credits": 5,
+      "plan": "member",
+      "gates": [],
+      "lint": false,
+      "version": "v1",
+      "maxTokens": 2500,
+      "maxInputChars": 16000
+    },
+    "title_workshop": {
+      "model": "sonnet",
+      "credits": 5,
+      "plan": "member",
+      "gates": [],
+      "lint": false,
+      "version": "v1",
+      "maxTokens": 2500,
+      "maxInputChars": 16000
+    },
+    "interview_feedback": {
+      "model": "sonnet",
+      "credits": 5,
+      "plan": "member",
+      "gates": [],
+      "lint": false,
+      "version": "v1",
+      "maxTokens": 2500,
+      "maxInputChars": 16000
+    },
+    "stage_ladder": {
+      "model": "sonnet",
+      "credits": 5,
+      "plan": "member",
+      "gates": [],
+      "lint": false,
+      "version": "v1",
+      "maxTokens": 2500,
+      "maxInputChars": 16000
     }
   },
   "models": {
