@@ -1,0 +1,91 @@
+"use client";
+import { useState, useTransition } from "react";
+import { Button, Card } from "@onebigtalk/ui";
+import { GuidedHint } from "@/components/ui/GuidedHint";
+import { MsgBanner, Notice, PageHead, inputClass, taClass, type Msg } from "@/components/amplify/shared";
+import { PLACEMENTS, PLACEMENT_LABELS, STORY_PROMPTS, callPhase2bAi, postPhase2b, type Placement, type StoryCard } from "@/lib/phase2b-client";
+
+const blank = (prompt_key: string, raw_notes = ""): StoryCard => ({ prompt_key, raw_notes, title: "", moment: "", turning_point: "", takeaway: "", placement: "middle" });
+
+// F2.6 Story extraction: typed notes in, editable story cards out. Text only.
+export function StoryBank({ talkId, initial, lockedIdea }: { talkId: string; initial: StoryCard[]; lockedIdea: string }) {
+  const [cards, setCards] = useState<StoryCard[]>(initial);
+  const [promptKey, setPromptKey] = useState(STORY_PROMPTS[0].key);
+  const [notes, setNotes] = useState("");
+  const [editing, setEditing] = useState<StoryCard | null>(null);
+  const [msg, setMsg] = useState<Msg>(null); const [ok, setOk] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const prompt = STORY_PROMPTS.find((p) => p.key === promptKey)!;
+  const fail = (m: string, code = "ERROR") => setMsg({ code, message: m });
+
+  const extract = () => { setMsg(null); setOk(null); start(async () => {
+    const r = await callPhase2bAi<{ stories: Omit<StoryCard, "prompt_key" | "raw_notes">[] }>("story_extract", talkId, { locked_idea: lockedIdea, prompt_key: promptKey, raw_notes: notes });
+    if (!r.ok) return fail(r.message, r.code);
+    const stories = r.data?.stories ?? [];
+    if (!stories.length) return fail("No story cards came back. Add a little more detail and try again.");
+    const saved: StoryCard[] = [];
+    for (const s of stories) {
+      const card: StoryCard = { ...blank(promptKey, notes), ...s };
+      const w = await postPhase2b<StoryCard>({ kind: "story_save", talkId, ...card });
+      saved.push(w.ok && w.data?.id ? { ...card, ...w.data } : card);
+    }
+    setCards((c) => [...saved, ...c]); setOk(`${saved.length} story card${saved.length === 1 ? "" : "s"} added. Edit them to sound like you.`);
+  }); };
+  const save = () => { if (!editing) return; start(async () => {
+    const r = await postPhase2b<StoryCard>({ kind: "story_save", talkId, ...editing });
+    if (!r.ok) return fail(r.message, r.code);
+    const saved = { ...editing, ...(r.data ?? {}) } as StoryCard;
+    setCards((c) => editing.id ? c.map((x) => x.id === editing.id ? saved : x) : [saved, ...c]); setEditing(null); setOk("Story saved.");
+  }); };
+  const del = (c: StoryCard) => { if (!c.id) return setCards((x) => x.filter((y) => y !== c)); start(async () => {
+    const r = await postPhase2b({ kind: "story_delete", talkId, id: c.id }); if (!r.ok) return fail(r.message, r.code);
+    setCards((x) => x.filter((y) => y.id !== c.id));
+  }); };
+  const set = (k: keyof StoryCard, v: string) => setEditing((e) => e && { ...e, [k]: v } as StoryCard);
+
+  return (
+    <div className="flex flex-col gap-4" aria-busy={pending || undefined}>
+      <PageHead title="Story bank">Turn your memories into story cards you can place in the talk. Typed notes only.</PageHead>
+      <GuidedHint title="How it works">Pick a prompt, type rough notes, and let AI shape them into cards. Each card is a moment, a turning point and a takeaway. Tag where it might sit: hook, middle, close or backup.</GuidedHint>
+      <Card className="flex flex-col gap-3">
+        <label className="flex flex-col gap-1 t-compact">Prompt
+          <select className={inputClass} value={promptKey} onChange={(e) => setPromptKey(e.target.value)}>{STORY_PROMPTS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}</select>
+        </label>
+        <p className="t-compact text-[var(--text-secondary)]">{prompt.prompt}</p>
+        <label className="flex flex-col gap-1 t-compact">Your raw notes<textarea className={taClass} rows={6} value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
+        <div className="flex flex-wrap gap-2">
+          <Button loading={pending} loadingLabel="Extracting" disabled={notes.trim().length < 20} onClick={extract}>Extract story cards with AI</Button>
+          <Button variant="secondary" onClick={() => setEditing(blank(promptKey, notes))}>Add a card by hand</Button>
+        </div>
+        {notes.trim().length < 20 && notes.length > 0 && <p className="t-metadata text-[var(--text-muted)]">Write a few more words (20 characters or more).</p>}
+      </Card>
+      <MsgBanner msg={msg} what="Story extraction" onClear={() => setMsg(null)} /><Notice text={ok} />
+      {editing && (
+        <Card className="flex flex-col gap-2">
+          <h2 className="t-section">{editing.id ? "Edit story" : "New story"}</h2>
+          <label className="flex flex-col gap-1 t-compact">Title<input className={inputClass} value={editing.title} onChange={(e) => set("title", e.target.value)} /></label>
+          <label className="flex flex-col gap-1 t-compact">The moment<textarea className={taClass} rows={3} value={editing.moment} onChange={(e) => set("moment", e.target.value)} /></label>
+          <label className="flex flex-col gap-1 t-compact">Turning point<textarea className={taClass} rows={2} value={editing.turning_point} onChange={(e) => set("turning_point", e.target.value)} /></label>
+          <label className="flex flex-col gap-1 t-compact">Takeaway<textarea className={taClass} rows={2} value={editing.takeaway} onChange={(e) => set("takeaway", e.target.value)} /></label>
+          <label className="flex flex-col gap-1 t-compact">Placement
+            <select className={inputClass} value={editing.placement} onChange={(e) => set("placement", e.target.value as Placement)}>{PLACEMENTS.map((p) => <option key={p} value={p}>{PLACEMENT_LABELS[p]}</option>)}</select>
+          </label>
+          <div className="flex gap-2"><Button disabled={!editing.title.trim()} onClick={save}>Save story</Button><Button variant="ghost" onClick={() => setEditing(null)}>Cancel</Button></div>
+        </Card>
+      )}
+      {cards.length === 0 && !editing ? <Card><p className="t-body text-[var(--text-secondary)]">No stories yet. Start with the turning point prompt.</p></Card> : (
+        <ul className="grid gap-3 md:grid-cols-2">
+          {cards.map((c, i) => (
+            <li key={c.id ?? i}><Card className="flex h-full flex-col gap-2">
+              <div className="flex items-start justify-between gap-2"><h3 className="t-body font-medium">{c.title || "Untitled"}</h3><span className="t-metadata rounded bg-[var(--surface-2)] px-2 py-1">{PLACEMENT_LABELS[c.placement]}</span></div>
+              {c.moment && <p className="t-compact">{c.moment}</p>}
+              {c.turning_point && <p className="t-compact text-[var(--text-secondary)]"><strong>Turning point:</strong> {c.turning_point}</p>}
+              {c.takeaway && <p className="t-compact text-[var(--text-secondary)]"><strong>Takeaway:</strong> {c.takeaway}</p>}
+              <div className="mt-auto flex gap-1"><Button size="sm" variant="ghost" className="min-h-11" onClick={() => setEditing(c)}>Edit</Button><Button size="sm" variant="ghost" className="min-h-11" onClick={() => del(c)}>Delete</Button></div>
+            </Card></li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

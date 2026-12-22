@@ -21,8 +21,9 @@ const SUB: Record<string, { href: string; label: string }[]> = {
   "/find": [
     { href: "/find/idea-lab", label: "Idea Lab" }, { href: "/find/events", label: "Event Finder" }, { href: "/find/targets", label: "Targets" },
     { href: "/find/applications", label: "Applications" }, { href: "/find/pitch", label: "Pitch Pack" }, { href: "/find/prior-stages", label: "Prior Stages" },
+    { href: "/find/interview-prep", label: "Interview Prep" }, { href: "/find/research", label: "Research" }, { href: "/find/one-sheet", label: "One-Sheet" }, { href: "/find/stage-ladder", label: "Stage Ladder" },
   ],
-  "/write": [{ href: "/write/brief", label: "Idea Brief" }, { href: "/write/outline", label: "Outline" }, { href: "/write/script", label: "Script Studio" }, { href: "/write/factcheck", label: "Fact-check" }, { href: "/write/slides", label: "Slides & Redact" }],
+  "/write": [{ href: "/write/brief", label: "Idea Brief" }, { href: "/write/outline", label: "Outline" }, { href: "/write/script", label: "Script Studio" }, { href: "/write/factcheck", label: "Fact-check" }, { href: "/write/slides", label: "Slides & Redact" }, { href: "/write/stories", label: "Stories" }, { href: "/write/titles", label: "Titles" }],
   "/deliver": [{ href: "/deliver/memorize", label: "Memorize" }, { href: "/deliver/timer", label: "Practice timer" }],
   "/amplify": [
     { href: "/amplify/launch", label: "Launch plan" }, { href: "/amplify/clips", label: "Clips & Quotes" }, { href: "/amplify/press-kit", label: "Press kit" },

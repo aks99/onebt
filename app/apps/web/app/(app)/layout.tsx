@@ -3,6 +3,9 @@ import { AppShell } from "@/components/AppShell";
 import { currentUser } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
 import { currentRole } from "@/lib/roles";
+import { supabaseServer } from "@/lib/supabase/server";
+import { safeSelect } from "@/lib/phase2-server";
+import { UiModeProvider } from "@/components/ui/GuidedHint";
 
 export const dynamic = "force-dynamic";
 
@@ -15,5 +18,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const r = await currentRole();
   const staff = !!r && (r.role === "curator" || r.role === "admin");
   if (!talk && !staff) redirect("/onboarding");
-  return <AppShell talkTitle={talk?.title ?? null} staff={staff || undefined} admin={r?.role === "admin" || undefined}>{children}</AppShell>;
+  const sb = await supabaseServer();
+  const prof = await safeSelect<any>(sb.from("profiles").select("ui_mode").eq("user_id", user.id).maybeSingle());
+  const uiMode = prof?.ui_mode === "expert" ? "expert" : "guided";
+  return <UiModeProvider mode={uiMode}><AppShell talkTitle={talk?.title ?? null} staff={staff || undefined} admin={r?.role === "admin" || undefined}>{children}</AppShell></UiModeProvider>;
 }

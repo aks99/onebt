@@ -1,5 +1,9 @@
 import { supabaseServer } from "@/lib/supabase/server";
-import { Stat, Table, td } from "@/components/admin/ui";
+import { Stat, Table, td, money } from "@/components/admin/ui";
+import { safeSelect } from "@/lib/phase2-server";
+import { CohortStatsPanel } from "@/components/find/CohortStatsPanel";
+import { cohortRows } from "@/lib/phase2b-server";
+import type { AdminReportsV2 } from "@/lib/phase2b-client";
 
 export const dynamic = "force-dynamic";
 
@@ -8,11 +12,31 @@ export const dynamic = "force-dynamic";
 export default async function ReportsPage() {
   const sb = await supabaseServer();
   const { data } = await sb.rpc("admin_reports");
+  const v2 = (await safeSelect<AdminReportsV2>(sb.rpc("admin_reports_v2"))) ?? {};
+  const cohort = await cohortRows(sb);
+  const fn = v2.funnel ?? {}; const ai = v2.ai_usage ?? {}; const byAction = ai.by_action ?? [];
   const r = (data ?? {}) as any;
   const o = r.outcomes ?? {}; const ev = r.event_coverage ?? {}; const burn = r.allowance_burn ?? {}; const churn = (r.churn ?? []) as any[]; const practice = r.practice_this_week ?? {};
   const cohortOk = Number(o.applied ?? 0) >= 20;
   return (
     <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-2"><p className="t-compact text-[var(--text-secondary)]">Aggregates only. No member-level data in this view.</p><a href="/api/admin/reports/export" className="inline-flex h-11 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-4 t-compact">Export CSV</a></div>
+      <section className="flex flex-col gap-2">
+        <h2 className="t-section">Member funnel</h2>
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
+          <Stat label="Total members" value={fn.total_members ?? 0} /><Stat label="Onboarded talks" value={fn.onboarded_talks ?? 0} /><Stat label="Ideas locked" value={fn.ideas_locked ?? 0} />
+          <Stat label="Applied" value={fn.applied ?? 0} /><Stat label="Scripts locked" value={fn.scripts_locked ?? 0} /><Stat label="Published talks" value={fn.published_talks ?? 0} />
+        </div>
+      </section>
+      <section className="flex flex-col gap-2">
+        <h2 className="t-section">AI usage & cost (last 30 days)</h2>
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4"><Stat label="AI calls" value={ai.calls_30d ?? 0} /><Stat label="Estimated cost" value={money(ai.cost_cents_30d ?? 0)} /></div>
+        <Table head={["Action", "Calls", "Cost"]} label="AI usage by action">
+          {byAction.map((a) => <tr key={a.action}><td className={td}>{a.action.replace(/_/g, " ")}</td><td className={`${td} tabular`}>{a.calls}</td><td className={`${td} tabular`}>{money(a.cost_cents ?? 0)}</td></tr>)}
+          {byAction.length === 0 && <tr><td className={td} colSpan={3}>No AI usage recorded in the last 30 days.</td></tr>}
+        </Table>
+      </section>
+      <CohortStatsPanel rows={cohort} />
       <section className="flex flex-col gap-2">
         <h2 className="t-section">Application outcomes (cohort)</h2>
         {cohortOk ? (
