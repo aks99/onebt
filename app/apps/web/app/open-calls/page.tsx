@@ -2,11 +2,11 @@ import Link from "next/link";
 import { Card } from "@onebigtalk/ui";
 import { supabaseServer } from "@/lib/supabase/server";
 import { DISCLAIMER, PRODUCT_NAME } from "@/lib/product";
-import { EmailCapture } from "@/components/public/EmailCapture";
 
 export const revalidate = 3600;
 
-// S0.3 / F1.2.9 Open calls this week: three verified open calls, no deadline dates, email capture for the full list.
+// S0.3 / F1.2.9 Open calls this week: three verified open calls, no deadline dates, call to action for the full list in the app.
+// Decision 15B: no email delivery of open calls is built, so the page promises none.
 // Facts only, in the curator's words; the independence disclaimer on the page.
 export default async function OpenCallsPage() {
   const sb = await supabaseServer();
@@ -32,9 +32,12 @@ export default async function OpenCallsPage() {
         ))}
       </ul>
       <Card className="flex flex-col gap-2">
-        <h2 className="t-section">Get the full list every week</h2>
-        <p className="t-compact text-[var(--text-secondary)]">One email a week with every verified open call. No selection promise, no hype, unsubscribe in one click.</p>
-        <EmailCapture source="open_calls" consentText="Send me the weekly list of verified open calls. I can unsubscribe at any time." />
+        <h2 className="t-section">See all {counts?.open_calls ?? 0} verified open calls</h2>
+        <p className="t-compact text-[var(--text-secondary)]">Start the 3-day trial, no card needed, to see every verified open call inside the app with its deadline and why it matches you. No selection promise, no hype.</p>
+        <div className="flex gap-4 t-compact">
+          <Link href="/pricing" className="underline">See pricing and start the trial</Link>
+          <Link href="/login" className="underline">Log in</Link>
+        </div>
       </Card>
       <p className="t-metadata text-[var(--text-muted)]">{DISCLAIMER}</p>
     </main>
