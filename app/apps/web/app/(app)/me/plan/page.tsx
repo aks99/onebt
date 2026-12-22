@@ -59,7 +59,7 @@ export default async function PlanPage() {
         <h2 className="t-section">Ready applications sent</h2>
         <p className="t-display tabular">{Number(ready ?? 0)} <span className="t-body text-[var(--text-secondary)]">of 100</span></p>
         <p className="t-compact text-[var(--text-secondary)]">If you reach 100 and are not chosen, send us the proof and we extend your access free while you keep applying every week.</p>
-        {Number(ready ?? 0) >= 100 && <a className="t-compact underline" href="/me/extension">Request the extension</a>}
+        {/* Parked under decision 16C: the "Request the extension" link (to /me/extension) stays hidden until that page is built. */}
       </Card>
       <Card className="mt-6">
         <h2 className="t-section mb-3">Allowances {resetsOn && <span className="t-compact text-[var(--text-secondary)]">(reset {resetsOn})</span>}</h2>
