@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { actionSpec, buildPrompt, estimateCostUsd, outputSchema, registry, type ActionSpec, type ModelKey } from "@onebigtalk/prompts";
 
 // The one door every AI action goes through (blueprint 12.10, 12.4):
@@ -87,9 +88,9 @@ export async function runAiAction<T = unknown>(
   actionKey: string, vars: Record<string, unknown>, member: Member | null, ctx: GateContext, idempotencyKey: string, deps: AiDeps,
 ): Promise<AiResult<T>> {
   const userId = member?.id ?? "public";
-  if (deps.claimAction && !(await deps.claimAction(userId, idempotencyKey))) throw new AiActionError("IN_PROGRESS", "This request is already running. Wait a moment and check again.");
+  if (member && deps.claimAction && !(await deps.claimAction(userId, idempotencyKey))) throw new AiActionError("IN_PROGRESS", "This request is already running. Wait a moment and check again.");
   try { return await runAiActionCore<T>(actionKey, vars, member, ctx, idempotencyKey, deps); }
-  finally { await deps.releaseAction?.(userId, idempotencyKey); }
+  finally { if (member) await deps.releaseAction?.(userId, idempotencyKey); }
 }
 
 async function runAiActionCore<T = unknown>(
@@ -179,7 +180,9 @@ async function runAiActionCore<T = unknown>(
   }
 
   // 5. Reserve credits, then call the model
-  const reservation = member && credits > 0 ? await deps.reserveCredits(member.id, actionKey, credits, idempotencyKey, ctx.talkId) : null;
+  // The result cache uses the stable request key. Once it expires, every fresh attempt gets a
+  // new ledger key so an old settled row can never make a paid retry free.
+  const reservation = member && credits > 0 ? await deps.reserveCredits(member.id, actionKey, credits, `${idempotencyKey}:attempt:${randomUUID()}`, ctx.talkId) : null;
   const { system, user, version } = buildPrompt(actionKey, vars);
   const schema = outputSchema(actionKey);
   const model = registry.models[spec.model as ModelKey];

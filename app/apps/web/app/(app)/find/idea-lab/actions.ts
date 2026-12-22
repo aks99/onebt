@@ -73,8 +73,9 @@ export async function generateIdeas(talkId: string, steer?: string): Promise<Act
     vars: { profile: profileText(profile), dossier, steer: steerText, segment: profile?.segment ?? "other" },
   });
   if (!gen.ok) return gen;
-  const rows = gen.result.output.ideas.slice(0, 5).map((i) => ({
+  const rows = gen.result.output.ideas.slice(0, 5).map((i, batch_position) => ({
     user_id: user.id, talk_id: talkId, dossier_id: d.id, batch_id: batchId, status: "candidate", source: "llm",
+    batch_position,
     title_working: i.title_working, throughline: clampWords(i.throughline, 15), belief_challenged: i.belief_challenged, antagonist: i.antagonist,
     evidence_notes: i.evidence_base, audience_action: i.audience_action, why_this_speaker: i.why_this_speaker, talk_type: i.talk_type, risk_notes: i.risk_notes,
   }));

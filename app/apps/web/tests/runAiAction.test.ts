@@ -90,8 +90,12 @@ describe("runAiAction gates", () => {
   it("allows the public Idea Test with no member and charges nothing, once its flag is on and the caller is under the limit", async () => {
     const { deps, state } = fake({ flags: { public_idea_test: true } });
     deps.publicRateLimit = async () => true;
+    const claims: string[] = []; const releases: string[] = [];
+    deps.claimAction = async (u, k) => { claims.push(`${u}:${k}`); return true; };
+    deps.releaseAction = async (u, k) => { releases.push(`${u}:${k}`); };
     const r = await runAiAction("idea_test", { sentence: "Be your authentic self" }, null, {}, "k9", deps);
     expect(r.creditsCharged).toBe(0); expect(state.reserved).toHaveLength(0); expect(state.logs[0].userId).toBe("public");
+    expect(claims).toHaveLength(0); expect(releases).toHaveLength(0);
   });
   it("keeps the public Idea Test off until its flag is switched on", async () => {
     const { deps, state } = fake();
@@ -128,6 +132,19 @@ describe("runAiAction gates", () => {
     const ok = fake();
     const r2 = await runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true }, "k9g", ok.deps);
     expect(r2.linterRan).toBe(true);
+  });
+  it("caches identical script writing instructions and outline across sections", () => {
+    const outline = JSON.stringify({ sections: Array.from({ length: 10 }, (_, i) => ({ id: `s${i + 1}`, purpose: "A detailed dramatic section purpose with concrete, sourced talking points and careful transitions.".repeat(5), talking_points: Array.from({ length: 5 }, (_, j) => ({ id: `p${i}-${j}`, text: "A grounded factual detail with context, source, uncertainty, and a clear human consequence.".repeat(2) })) })) });
+    const base = { kind: "body", target_words: 300, writing_sample: "My distinctive speaking rhythm and vocabulary.", outline_json: outline, prior_text: "", profile: "Changing speaker profile." };
+    const first = buildPrompt("script_section", { ...base, section_id: "s1" });
+    const second = buildPrompt("script_section", { ...base, section_id: "s2", prior_text: "Prior section content." });
+    expect(first.system).toBe(second.system);
+    expect(first.system.length).toBeGreaterThanOrEqual(4100);
+    expect(first.user).not.toContain("Finalized outline:");
+    expect(first.user).not.toContain("Match the speaker's rhythm");
+    expect(first.user).toContain("Write section s1");
+    expect(first.user).toContain("Profile:");
+    expect(cachedSystemBlock(first.system)).toEqual([{ type: "text", text: first.system, cache_control: { type: "ephemeral" } }]);
   });
   it("blocks when the member has switched AI off", async () => {
     const { deps } = fake();
