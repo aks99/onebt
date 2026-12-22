@@ -31,7 +31,7 @@ language plpgsql security definer set search_path = public as $$
 declare n integer; lim integer; uid uuid := coalesce((to_jsonb(new)->>'user_id')::uuid, (to_jsonb(new)->>'owner_id')::uuid);
 begin
   if uid is null then return new; end if;
-  if not public.caller_may_act_for(uid) then raise exception 'permission denied' using errcode = 'insufficient_privilege'; end if;
+  if not public.caller_may_act_for(uid) then return new; end if; -- let RLS WITH CHECK reject cross-user inserts
   lim := case tg_table_name
     when 'talks' then 50 when 'ideas' then 500 when 'idea_dossiers' then 20 when 'idea_expansions' then 500
     when 'idea_briefs' then 100 when 'outlines' then 100 when 'prior_stages' then 100 when 'writing_samples' then 20
@@ -56,7 +56,7 @@ create or replace function public.enforce_spark_write_limits() returns trigger
 language plpgsql security definer set search_path = public as $$
 declare n integer;
 begin
-  if not public.caller_may_act_for(new.user_id) then raise exception 'permission denied' using errcode = 'insufficient_privilege'; end if;
+  if not public.caller_may_act_for(new.user_id) then return new; end if; -- let RLS WITH CHECK reject cross-user inserts
   if tg_table_name = 'applications' and public.is_spark_free(new.user_id) then
     select count(*) into n from public.applications where user_id = new.user_id;
     if n >= 1 then raise exception 'SPARK_APPLICATION_LIMIT' using errcode = 'check_violation'; end if;
