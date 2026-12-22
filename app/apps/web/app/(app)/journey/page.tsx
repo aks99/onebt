@@ -3,6 +3,9 @@ import { redirect } from "next/navigation";
 import { Card, cx } from "@onebigtalk/ui";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk, loadJourneyInput } from "@/lib/talks";
+import { CelebrationBanner } from "@/components/celebrations/CelebrationBanner";
+import { safeSelect } from "@/lib/phase2-server";
+import { computeActiveCelebrations } from "@/lib/phase2b-client";
 import { computeJourney, type JourneyStage } from "@/lib/journey/recommender";
 
 export const dynamic = "force-dynamic";
@@ -28,6 +31,8 @@ export default async function JourneyPage() {
     loadJourneyInput(user.id, talk),
     sb.from("milestones").select("key, earned_at").eq("talk_id", talk.id).order("earned_at"),
   ]);
+  const dismissals = await safeSelect<{ milestone_key: string }[]>(sb.from("celebration_dismissals").select("milestone_key").eq("talk_id", talk.id));
+  const celebrations = computeActiveCelebrations({ ideaLocked: input.ideaLocked, applicationsCount: input.applications.filter((a) => !!a.appliedAt).length, scriptLocked: input.scriptLocked, talkPublished: input.published, dismissedKeys: (dismissals ?? []).map((d) => d.milestone_key) });
   const stages = computeJourney(input);
   const here = stages.find((s) => s.state === "in_progress") ?? stages[stages.length - 1];
   const fmt = (d: string) => new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
@@ -35,6 +40,7 @@ export default async function JourneyPage() {
   return (
     <div className="flex flex-col gap-6">
       <h1 className="t-page-title">Your path</h1>
+      <CelebrationBanner talkId={talk.id} items={celebrations} />
       <ol className="flex flex-col gap-0 md:grid md:grid-cols-7 md:gap-2" aria-label="Seven stages">
         {stages.map((s, i) => {
           const isHere = s.stage === here.stage;

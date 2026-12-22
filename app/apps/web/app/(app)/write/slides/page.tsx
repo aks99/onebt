@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
 import { latestScriptText, safeSelect } from "@/lib/phase2-server";
+import { GuidedHint } from "@/components/ui/GuidedHint";
 import { SlidesRedact } from "@/components/write/SlidesRedact";
 import type { ChecklistItem } from "@/lib/phase2-client";
 
@@ -17,5 +18,10 @@ export default async function SlidesPage() {
     safeSelect<any>(sb.from("slides_checklists").select("*").eq("talk_id", talk.id).limit(1).maybeSingle()),
     latestScriptText(sb, talk.id),
   ]);
-  return <SlidesRedact talkId={talk.id} initialItems={(row?.items as ChecklistItem[] | undefined) ?? null} initialNotes={row?.notes ?? ""} scriptText={text} />;
+  return (
+    <div className="flex flex-col gap-4">
+      <GuidedHint title="Slides and redaction" compliance>Slides are optional and text-only here. Remove names, emails and amounts before sharing, and keep TED and TEDx logos off every slide.</GuidedHint>
+      <SlidesRedact talkId={talk.id} initialItems={(row?.items as ChecklistItem[] | undefined) ?? null} initialNotes={row?.notes ?? ""} scriptText={text} />
+    </div>
+  );
 }

@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
 import { PriorStages, type StageRow } from "@/components/prior-stages/PriorStages";
+import { GuidedHint } from "@/components/ui/GuidedHint";
 import { withOneRetry } from "@/lib/find/priorStages";
 
 export const dynamic = "force-dynamic";
@@ -31,5 +32,10 @@ export default async function PriorStagesPage() {
     }));
   }
   const lockedText = idea ? [idea.title_working, idea.throughline, idea.belief_challenged].filter(Boolean).join(" ") : null;
-  return <PriorStages talkId={talk.id} stages={rows} lockedIdeaText={lockedText} hasMemberAccess={!!access} overlaps={overlaps} failedChecks={failed} />;
+  return (
+    <div className="flex flex-col gap-4">
+      <GuidedHint title="Why log prior stages">Past talks give organizers context. We check each against your locked idea so this one stays fresh. Logging is optional.</GuidedHint>
+      <PriorStages talkId={talk.id} stages={rows} lockedIdeaText={lockedText} hasMemberAccess={!!access} overlaps={overlaps} failedChecks={failed} />
+    </div>
+  );
 }
