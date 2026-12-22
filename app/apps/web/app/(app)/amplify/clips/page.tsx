@@ -1,0 +1,24 @@
+import { redirect } from "next/navigation";
+import { currentUser, supabaseServer } from "@/lib/supabase/server";
+import { currentTalk } from "@/lib/talks";
+import { lockedScript, safeSelect } from "@/lib/phase2-server";
+import { ClipsQuotes } from "@/components/amplify/ClipsQuotes";
+import type { CarouselSlide, Clip, Quote } from "@/lib/phase2-client";
+
+export const dynamic = "force-dynamic";
+
+export default async function ClipsPage() {
+  const user = await currentUser();
+  if (!user) redirect("/login?next=/amplify/clips");
+  const talk = await currentTalk(user.id);
+  if (!talk) redirect("/onboarding");
+  const sb = await supabaseServer();
+  const [plan, kit, script, profile] = await Promise.all([
+    safeSelect<any>(sb.from("clip_plans").select("clips").eq("talk_id", talk.id).order("created_at", { ascending: false }).limit(1).maybeSingle()),
+    safeSelect<any>(sb.from("quote_kits").select("*").eq("talk_id", talk.id).limit(1).maybeSingle()),
+    lockedScript(sb, talk.id),
+    safeSelect<any>(sb.from("profiles").select("display_name").eq("user_id", user.id).maybeSingle()),
+  ]);
+  return <ClipsQuotes talkId={talk.id} initialClips={(plan?.clips as Clip[]) ?? []} initialQuotes={(kit?.quotes as Quote[]) ?? []} initialCarousel={(kit?.carousel as CarouselSlide[]) ?? []}
+    scriptText={script.text} scriptLocked={script.locked} speakerName={profile?.display_name ?? ""} />;
+}

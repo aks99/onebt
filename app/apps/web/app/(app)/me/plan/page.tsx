@@ -4,6 +4,9 @@ import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { readAllowances } from "@/lib/allowances";
 import { AddonButtons, PlanButtons, PortalButton } from "@/components/PlanButtons";
 import { redirect } from "next/navigation";
+import { UiModeToggle } from "@/components/me/UiModeToggle";
+import { currentTalk } from "@/lib/talks";
+import { safeSelect } from "@/lib/phase2-server";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +24,10 @@ export default async function PlanPage() {
     readAllowances(user.id),
     sb.from("invoices").select("paid_at").eq("user_id", user.id).order("paid_at", { ascending: true }).limit(1).maybeSingle(),
   ]);
+  // Phase 2A: profiles.ui_mode may not exist before the migration lands; default to guided.
+  const prof = await safeSelect<any>(sb.from("profiles").select("ui_mode").eq("user_id", user.id).maybeSingle());
+  const uiMode = prof?.ui_mode === "expert" ? "expert" : "guided";
+  const talk = await currentTalk(user.id);
   const seats = Number(counts?.founding_seats_remaining ?? 0);
   const paid = m?.plan === "founding" || m?.plan === "regular";
   const trialActive = m?.plan === "spark" && m?.trial_ends_at && new Date(m.trial_ends_at) > new Date();
@@ -66,6 +73,11 @@ export default async function PlanPage() {
         <div className="grid gap-4 sm:grid-cols-2">
           {rows.map((r) => <AllowanceMeter key={r.key} label={r.label} used={r.used} allowed={r.allowed} resetsOn={resetsOn} />)}
         </div>
+      </Card>
+      <Card className="mt-6">
+        <h2 className="t-section mb-1">Workspace mode</h2>
+        <p className="t-compact mb-3 text-[var(--text-secondary)]">Switch any time. Your work is the same in both.</p>
+        <UiModeToggle talkId={talk?.id ?? null} initial={uiMode} />
       </Card>
       {paid && (
         <Card className="mt-6">

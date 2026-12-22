@@ -1,0 +1,30 @@
+import { redirect } from "next/navigation";
+import { currentUser, supabaseServer } from "@/lib/supabase/server";
+import { currentTalk } from "@/lib/talks";
+import { safeSelect } from "@/lib/phase2-server";
+import { PressKit } from "@/components/amplify/PressKit";
+import type { PressKitContent } from "@/lib/phase2-client";
+
+export const dynamic = "force-dynamic";
+
+export default async function PressKitPage() {
+  const user = await currentUser();
+  if (!user) redirect("/login?next=/amplify/press-kit");
+  const talk = await currentTalk(user.id);
+  if (!talk) redirect("/onboarding");
+  const sb = await supabaseServer();
+  const [kit, profile, stages, idea, t] = await Promise.all([
+    safeSelect<any>(sb.from("press_kits").select("content").eq("talk_id", talk.id).maybeSingle()),
+    safeSelect<any>(sb.from("profiles").select("display_name").eq("user_id", user.id).maybeSingle()),
+    safeSelect<any[]>(sb.from("prior_stages").select("organization, city, year, topic").eq("user_id", user.id).order("year", { ascending: false }).limit(10)),
+    safeSelect<any>(sb.from("ideas").select("*").eq("talk_id", talk.id).eq("status", "locked").limit(1).maybeSingle()),
+    safeSelect<any>(sb.from("talks").select("title, published_url, event_name_manual, events(name)").eq("id", talk.id).maybeSingle()),
+  ]);
+  const priorStages = (stages ?? []).map((s) => [s.organization, s.city, s.year].filter(Boolean).join(", ") + (s.topic ? `: ${s.topic}` : ""));
+  const defaults: PressKitContent = {
+    one_sentence_idea: idea?.one_sentence ?? idea?.statement ?? idea?.title ?? talk.title ?? "", bio: "", abstract: "", pull_quotes: [], official_video_url: t?.published_url ?? "",
+    speaking_topics: talk.title ? [talk.title] : [], prior_stages: priorStages, contact_email: user.email ?? "", contact_website: "", speaker_name: profile?.display_name ?? "",
+    event_name: t?.events?.name ?? t?.event_name_manual ?? "",
+  };
+  return <PressKit talkId={talk.id} initial={{ ...defaults, ...(kit?.content ?? {}) }} />;
+}
