@@ -1,9 +1,10 @@
 "use client";
 import * as React from "react";
 import { Button } from "@onebigtalk/ui";
+import { foundingPriceAvailable } from "@/lib/billing/subscription-selection";
 
 // Starts a Stripe Checkout for a plan or an add-on. Shows the fixed error text if anything fails.
-export function PlanButtons({ seatsRemaining, signedIn }: { seatsRemaining: number; signedIn: boolean }) {
+export function PlanButtons({ seatsRemaining, foundingGrace = false, signedIn }: { seatsRemaining: number; foundingGrace?: boolean; signedIn: boolean }) {
   const [busy, setBusy] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   async function go(body: Record<string, string>, key: string) {
@@ -15,7 +16,7 @@ export function PlanButtons({ seatsRemaining, signedIn }: { seatsRemaining: numb
       if (j.url) window.location.href = j.url; else { setError(j.message ?? "That did not work. Nothing was charged. Try again."); setBusy(null); }
     } catch { setError("We couldn't reach checkout. Nothing was charged. Please try again."); setBusy(null); }
   }
-  const founding = seatsRemaining > 0;
+  const founding = foundingPriceAvailable(seatsRemaining, foundingGrace);
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap gap-2">

@@ -2,6 +2,7 @@ import { Card } from "@onebigtalk/ui";
 import { PRICING, THE_PROMISE } from "@/lib/product";
 import { supabaseServer, currentUser } from "@/lib/supabase/server";
 import { PlanButtons } from "@/components/PlanButtons";
+import { isFoundingGrace } from "@/lib/billing/subscription-selection";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +12,12 @@ export default async function PricingPage() {
   const { data: counts } = await sb.from("public_counts").select("*").maybeSingle();
   const seats = Number(counts?.founding_seats_remaining ?? 0);
   const user = await currentUser();
+  let foundingGrace = false;
+  if (user) {
+    const { data: membership } = await sb.from("memberships").select("founding_price,plan_ends_at").eq("user_id", user.id).maybeSingle();
+    foundingGrace = isFoundingGrace(!!membership?.founding_price, membership?.plan_ends_at ?? null);
+  }
+  const foundingAvailable = seats > 0 || foundingGrace;
   return (
     <main className="mx-auto max-w-5xl px-4 py-12">
       <h1 className="t-page-title mb-8">Pricing</h1>
@@ -24,12 +31,12 @@ export default async function PricingPage() {
           </ul>
         </Card>
         <Card milestone>
-          <h2 className="t-title">{seats > 0 ? "Founding Member" : "Member"}</h2>
-          {seats > 0 ? (
+          <h2 className="t-title">{foundingAvailable ? "Founding Member" : "Member"}</h2>
+          {foundingAvailable ? (
             <>
               <p className="t-display mt-2">${PRICING.founding.monthly}<span className="t-body text-[var(--text-secondary)]"> a month</span></p>
               <p className="t-compact text-[var(--text-secondary)]">${PRICING.founding.sixMonth} for six months (save 25%). ${PRICING.founding.twelveMonth} for twelve months (save 28%). Price kept for life while active.</p>
-              <p className="t-label mt-2 tabular">{seats} of {PRICING.founding.seats} founding seats left. After that, membership is ${PRICING.regular.monthly} a month.</p>
+              {seats > 0 && <p className="t-label mt-2 tabular">{seats} of {PRICING.founding.seats} founding seats left. After that, membership is ${PRICING.regular.monthly} a month.</p>}
             </>
           ) : (
             <p className="t-display mt-2">${PRICING.regular.monthly}<span className="t-body text-[var(--text-secondary)]"> a month</span></p>
@@ -38,7 +45,7 @@ export default async function PricingPage() {
             <li>10 idea batches a month</li><li>Full catalogue, alerts, 50 targets, watch alerts</li><li>15 tailored applications a month</li>
             <li>5 outlines, 3 script drafts, 30 editing passes</li><li>Memorization system and practice timer</li><li>Launch kit</li>
           </ul>
-          <div className="mt-6"><PlanButtons seatsRemaining={seats} signedIn={!!user} /></div>
+          <div className="mt-6"><PlanButtons seatsRemaining={seats} foundingGrace={foundingGrace} signedIn={!!user} /></div>
         </Card>
       </div>
       <Card className="mt-8">

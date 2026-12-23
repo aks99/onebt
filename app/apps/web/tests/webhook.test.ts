@@ -166,6 +166,24 @@ describe("Stripe webhook handler", () => {
     expect(r.note).toBe("plan applied: regular monthly"); expect(state.duplicateRefunds).toHaveLength(0);
   });
 
+  it("stores Stripe unpaid status and ends the plan", async () => {
+    const { deps, state } = fakeDeps({ subs: { sub_unpaid: { id: "sub_unpaid", user_id: "u1", stripe_customer_id: "cus_1", status: "past_due", plan: "regular", billing_period: "monthly", founding_price: false, price_id: "price_r_m", amount_cents: 9700, current_period_end: new Date(t0 * 1000).toISOString(), cancel_at: null, canceled_at: null, last_event_created: null } } });
+    const r = await handleStripeEvent(ev("evt_unpaid", "customer.subscription.updated", { id: "sub_unpaid", customer: "cus_1", status: "unpaid", metadata: { user_id: "u1" }, items: { data: [{ price: { id: "price_r_m" }, current_period_end: t0 }] } }), deps);
+    expect(r.note).toContain("lapsed"); expect(state.subs.sub_unpaid.status).toBe("unpaid"); expect(state.lapses).toHaveLength(1);
+  });
+
+  it("records invoices with no stored subscription without violating the invoice FK", async () => {
+    const { deps, state } = fakeDeps();
+    await handleStripeEvent(ev("evt_invoice_first", "invoice.paid", { id: "in_first", subscription: "sub_not_stored", metadata: { user_id: "u1" }, amount_paid: 9700 }), deps);
+    expect(state.invoices).toHaveLength(1); expect(state.invoices[0]).toMatchObject({ user_id: "u1", subscription_id: null });
+  });
+
+  it("records duplicate subscription invoices without linking the retired duplicate", async () => {
+    const { deps, state } = fakeDeps({ reservations: { cs_dup: { user_id: "u1", claimed_tier: "regular", resolution: "duplicate", subscription_id: "sub_dup" } } });
+    await handleStripeEvent(ev("evt_invoice_dup", "invoice.paid", { id: "in_dup", subscription: "sub_dup", metadata: { user_id: "u1" }, amount_paid: 9700 }), deps);
+    expect(state.invoices[0].subscription_id).toBeNull();
+  });
+
   it("the subscription of a refunded duplicate never grants, extends or ends the member's plan", async () => {
     const { deps, state } = fakeDeps({ reservations: { cs_b: { user_id: "u1", claimed_tier: "founding", resolution: "duplicate", subscription_id: "sub_b" } } });
     const sub = (id: string, type: string, status: string, metadata: any) => ev(`evt_${type}_${id}`, type, { id, customer: "cus_1", status, metadata, items: { data: [{ price: { id: "price_f_12" }, current_period_end: t0 + 365 * 86400 }] } });

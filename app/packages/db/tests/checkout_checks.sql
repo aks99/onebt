@@ -85,4 +85,22 @@ begin
     if not has_function_privilege('service_role', ('public.' || fn)::regprocedure, 'execute') then raise exception '% is closed to the server', fn; end if;
   end loop;
 end $$;
+-- Fable audit: Stripe statuses and invoice subscription references must tolerate arrival order.
+do $$
+declare u uuid := 'c1000000-0000-0000-0000-000000000001'; s text; failed boolean := false;
+begin
+  foreach s in array array['incomplete','unpaid','incomplete_expired'] loop
+    insert into public.subscriptions(id,user_id,stripe_customer_id,status,plan,billing_period,price_id,amount_cents)
+      values ('sub_status_'||s,u,'cus_fable',s::public.subscription_status,'regular','monthly','price_regular',9700);
+  end loop;
+  if (select count(*) from public.subscriptions where id like 'sub_status_%') <> 3 then raise exception 'all Stripe subscription statuses must be storable'; end if;
+  insert into public.invoices(id,user_id,subscription_id,amount_paid_cents,status)
+    values ('in_fable_orphan',u,null,9700,'paid');
+  if not exists(select 1 from public.invoices where id='in_fable_orphan' and subscription_id is null) then raise exception 'invoice without stored subscription must be storable'; end if;
+  begin
+    insert into public.invoices(id,user_id,subscription_id,amount_paid_cents,status)
+      values ('in_fable_bad_fk',u,'sub_not_stored',9700,'paid');
+  exception when foreign_key_violation then failed := true; end;
+  if not failed then raise exception 'invoice FK must still reject a non-null unknown subscription'; end if;
+end $$;
 rollback;

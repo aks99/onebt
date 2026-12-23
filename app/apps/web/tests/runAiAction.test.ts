@@ -103,6 +103,12 @@ describe("runAiAction gates", () => {
     await expect(runAiAction("idea_test", { sentence: "Be your authentic self" }, null, {}, "k9a", deps)).rejects.toMatchObject({ code: "FEATURE_OFF" });
     expect(state.calls).toBe(0);
   });
+  it.each([["quote_carousel", "quote_cards"], ["article_pitches", "article_pitches"]])("checks the %s feature flag before reserving credits", async (action, flag) => {
+    const { deps, state } = fake({ flags: { [flag]: false, phase2_amplify: false } });
+    await expect(runAiAction(action, {}, member, {}, `flag-${action}`, deps)).rejects.toMatchObject({ code: "FEATURE_OFF" });
+    expect(state.calls).toBe(0); expect(state.reserved).toHaveLength(0);
+    expect(registry.actions[action].flag).toBe(flag);
+  });
   it("refuses a public action over the rate limit, and when no limiter is supplied, before any model call", async () => {
     const over = fake({ flags: { public_idea_test: true } });
     over.deps.publicRateLimit = async () => false;

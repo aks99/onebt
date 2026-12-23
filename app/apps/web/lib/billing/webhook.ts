@@ -216,8 +216,11 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
       const subId: string | null = typeof o.subscription === "string" ? o.subscription : o.parent?.subscription_details?.subscription ?? null;
       const resolvedUser = userId ?? (subId ? (await d.getSubscription(subId))?.user_id : undefined);
       if (!resolvedUser) { note = "invoice without user"; break; }
+      // Invoice delivery can precede subscription.created, and refunded duplicate checkouts are
+      // intentionally never mirrored. Keep the invoice while leaving its optional FK unset.
+      const storedSubscriptionId = subId && !(await d.isDuplicateSubscription(subId)) && await d.getSubscription(subId) ? subId : null;
       await d.upsertInvoice({
-        id: o.id, user_id: resolvedUser, subscription_id: subId, payment_intent_id: typeof o.payment_intent === "string" ? o.payment_intent : o.payments?.data?.[0]?.payment?.payment_intent ?? null, amount_paid_cents: Number(o.amount_paid ?? 0), tax_cents: Number(o.total_taxes?.[0]?.amount ?? o.tax ?? 0),
+        id: o.id, user_id: resolvedUser, subscription_id: storedSubscriptionId, payment_intent_id: typeof o.payment_intent === "string" ? o.payment_intent : o.payments?.data?.[0]?.payment?.payment_intent ?? null, amount_paid_cents: Number(o.amount_paid ?? 0), tax_cents: Number(o.total_taxes?.[0]?.amount ?? o.tax ?? 0),
         status: String(o.status ?? (ev.type === "invoice.paid" ? "paid" : "open")), hosted_invoice_url: o.hosted_invoice_url ?? null,
         paid_at: ev.type === "invoice.paid" ? created : null,
       });

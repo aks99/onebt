@@ -8,6 +8,7 @@ import Link from "next/link";
 import { UiModeToggle } from "@/components/me/UiModeToggle";
 import { currentTalk } from "@/lib/talks";
 import { safeSelect } from "@/lib/phase2-server";
+import { isFoundingGrace, preferredSubscription } from "@/lib/billing/subscription-selection";
 
 export const dynamic = "force-dynamic";
 
@@ -17,9 +18,9 @@ export default async function PlanPage() {
   const user = await currentUser();
   if (!user) redirect("/login?next=/me/plan");
   const sb = await supabaseServer();
-  const [{ data: m }, { data: sub }, { data: counts }, { data: ready }, { rows, resetsOn }, { data: inv }] = await Promise.all([
+  const [{ data: m }, { data: subs }, { data: counts }, { data: ready }, { rows, resetsOn }, { data: inv }] = await Promise.all([
     sb.from("memberships").select("*").eq("user_id", user.id).single(),
-    sb.from("subscriptions").select("*").eq("user_id", user.id).order("updated_at", { ascending: false }).limit(1).maybeSingle(),
+    sb.from("subscriptions").select("*").eq("user_id", user.id).order("updated_at", { ascending: false }),
     sb.from("public_counts").select("*").maybeSingle(),
     sb.rpc("ready_applications_sent", { p_user: user.id }),
     readAllowances(user.id),
@@ -30,6 +31,8 @@ export default async function PlanPage() {
   const uiMode = prof?.ui_mode === "expert" ? "expert" : "guided";
   const talk = await currentTalk(user.id);
   const seats = counts?.founding_seats_remaining == null ? null : Number(counts.founding_seats_remaining);
+  const sub = preferredSubscription(subs ?? []);
+  const grace = isFoundingGrace(!!m?.founding_price, m?.plan_ends_at ?? null);
   const paid = (m?.plan === "founding" || m?.plan === "regular") && (!m.plan_ends_at || new Date(m.plan_ends_at) > new Date());
   const trialActive = m?.plan === "spark" && m?.trial_ends_at && new Date(m.trial_ends_at) > new Date();
   const periodLabel = { monthly: "a month", six_month: "for six months", twelve_month: "for twelve months" } as const;
@@ -59,7 +62,7 @@ export default async function PlanPage() {
           <>
             <h2 className="t-title">Free{trialActive ? ", trial active" : ""}</h2>
             {trialActive && <p className="t-compact text-[var(--text-secondary)]">Member tools are open for one idea and three events until {new Date(m.trial_ends_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}.</p>}
-            <div className="mt-4">{seats == null ? <p className="t-compact text-[var(--text-secondary)]">Plan availability is temporarily unavailable. Please try again shortly.</p> : <PlanButtons seatsRemaining={seats} signedIn />}</div>
+            <div className="mt-4">{seats == null ? <p className="t-compact text-[var(--text-secondary)]">Plan availability is temporarily unavailable. Please try again shortly.</p> : <PlanButtons seatsRemaining={seats} foundingGrace={grace} signedIn />}</div>
           </>
         )}
       </Card>

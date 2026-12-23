@@ -318,7 +318,8 @@
       "lint": true,
       "version": "v1",
       "maxTokens": 4000,
-      "maxInputChars": 30000
+      "maxInputChars": 30000,
+      "flag": "quote_cards"
     },
     "article_pitches": {
       "model": "sonnet",
@@ -328,7 +329,8 @@
       "lint": true,
       "version": "v1",
       "maxTokens": 6000,
-      "maxInputChars": 40000
+      "maxInputChars": 40000,
+      "flag": "article_pitches"
     },
     "story_extract": {
       "model": "sonnet",

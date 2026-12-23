@@ -42,6 +42,7 @@ export function businessDaysBetween(from: Date, to: Date): number {
 
 export interface Sla { label: string; tone: "ok" | "warn" | "late" | "done" | "idle" }
 export function slaBadge(r: Pick<ReviewRow, "status" | "due_at"> & Partial<Pick<ReviewRow, "sla_status" | "business_days_remaining">>, now: Date = new Date()): Sla {
+  if (r.status === "purchased") return { label: "Awaiting your submission", tone: "idle" };
   if (r.status === "returned") return { label: "Returned", tone: "done" };
   if (r.status === "refunded" || r.status === "cancelled") return { label: r.status === "refunded" ? "Refunded" : "Cancelled", tone: "idle" };
   // Prefer the server-computed SLA; fall back to the client calculation only when absent.
