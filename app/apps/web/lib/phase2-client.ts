@@ -105,16 +105,21 @@ export const svgDataUrl = (svg: string) => `data:image/svg+xml;charset=utf-8,${e
 export function svgToPngBlob(svg: string): Promise<Blob> {
   return new Promise((resolve, reject) => {
     const img = new Image();
+    // Object URL (not data:) so it works under stricter img-src blob: CSPs. Revoked in every exit path.
+    const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
+    const done = () => URL.revokeObjectURL(url);
     img.onload = () => {
-      const canvas = document.createElement("canvas");
-      canvas.width = QUOTE_CARD_SIZE.width; canvas.height = QUOTE_CARD_SIZE.height;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return reject(new Error("Canvas is not available in this browser."));
-      ctx.drawImage(img, 0, 0, QUOTE_CARD_SIZE.width, QUOTE_CARD_SIZE.height);
-      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Could not create the PNG."))), "image/png");
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = QUOTE_CARD_SIZE.width; canvas.height = QUOTE_CARD_SIZE.height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return reject(new Error("Canvas is not available in this browser."));
+        ctx.drawImage(img, 0, 0, QUOTE_CARD_SIZE.width, QUOTE_CARD_SIZE.height);
+        canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Could not create the PNG."))), "image/png");
+      } catch (e) { reject(e); } finally { done(); }
     };
-    img.onerror = () => reject(new Error("Could not render the card."));
-    img.src = svgDataUrl(svg);
+    img.onerror = () => { done(); reject(new Error("Could not render the card.")); };
+    img.src = url;
   });
 }
 

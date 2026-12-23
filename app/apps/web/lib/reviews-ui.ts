@@ -13,15 +13,20 @@ export interface ReviewResult { organizer_eyes: string; edits: TrackedEdit[]; ne
 export interface ReviewRow {
   id: string; kind: string; status: string; created_at?: string | null; purchased_at?: string | null; submitted_at?: string | null; due_at?: string | null; returned_at?: string | null;
   submission_text?: string | null; submission_notes?: string | null; application_id?: string | null; script_id?: string | null; member_email?: string | null;
-  result?: Partial<ReviewResult> | null; organizer_eyes?: string | null; edits?: TrackedEdit[] | null; next_step?: string | null;
+  result?: Partial<ReviewResult> | null; rubric?: Partial<ReviewResult> | null; notes?: Partial<ReviewResult> | string | null;
+  sla_status?: string | null; business_days_remaining?: number | null; organizer_eyes?: string | null; edits?: TrackedEdit[] | null; next_step?: string | null;
 }
 
 export function reviewResult(r: ReviewRow): ReviewResult {
-  const src = r.result ?? {};
+  // Coach feedback lives in `notes` ({ organizer_eyes, edits, next_step }); also accept `rubric`, `result` and flat fields.
+  let notes: Partial<ReviewResult> = {};
+  if (typeof r.notes === "string") { try { const p = JSON.parse(r.notes); if (p && typeof p === "object") notes = p; } catch { /* plain-text notes */ } }
+  else if (r.notes) notes = r.notes;
+  const pick = <K extends keyof ReviewResult>(k: K) => notes[k] ?? r.rubric?.[k] ?? r.result?.[k] ?? (r as Partial<ReviewResult>)[k];
   return {
-    organizer_eyes: src.organizer_eyes ?? r.organizer_eyes ?? "",
-    edits: (src.edits ?? r.edits ?? []) as TrackedEdit[],
-    next_step: src.next_step ?? r.next_step ?? "",
+    organizer_eyes: pick("organizer_eyes") ?? "",
+    edits: (pick("edits") ?? []) as TrackedEdit[],
+    next_step: pick("next_step") ?? "",
   };
 }
 
@@ -36,9 +41,16 @@ export function businessDaysBetween(from: Date, to: Date): number {
 }
 
 export interface Sla { label: string; tone: "ok" | "warn" | "late" | "done" | "idle" }
-export function slaBadge(r: Pick<ReviewRow, "status" | "due_at">, now: Date = new Date()): Sla {
+export function slaBadge(r: Pick<ReviewRow, "status" | "due_at"> & Partial<Pick<ReviewRow, "sla_status" | "business_days_remaining">>, now: Date = new Date()): Sla {
   if (r.status === "returned") return { label: "Returned", tone: "done" };
   if (r.status === "refunded" || r.status === "cancelled") return { label: r.status === "refunded" ? "Refunded" : "Cancelled", tone: "idle" };
+  // Prefer the server-computed SLA; fall back to the client calculation only when absent.
+  const bd = r.business_days_remaining; const s = (r.sla_status ?? "").toLowerCase();
+  if (typeof bd === "number" || s) {
+    if (/overdue|breach|late/.test(s) || (typeof bd === "number" && bd < 0)) return { label: "Overdue", tone: "late" };
+    if (typeof bd === "number") return { label: `Due in ${bd} business day${bd === 1 ? "" : "s"}`, tone: /risk|warn/.test(s) || bd <= 1 ? "warn" : "ok" };
+    return { label: s.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()), tone: "idle" };
+  }
   if (!r.due_at) return { label: r.status === "purchased" ? "Awaiting your submission" : "In progress", tone: "idle" };
   const left = businessDaysBetween(now, new Date(r.due_at));
   if (left < 0 || (left === 0 && new Date(r.due_at) < now)) return { label: "Overdue", tone: "late" };

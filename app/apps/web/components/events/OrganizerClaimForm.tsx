@@ -14,12 +14,12 @@ export function OrganizerClaimForm({ eventId, eventName }: { eventId: string; ev
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setErr(null);
-    const updates = Object.fromEntries(Object.entries({ call_status: v.call_status, application_deadline: v.application_deadline, application_form_url: v.application_form_url.trim(), public_contact_email: v.public_contact_email.trim(), notes: v.notes.trim() }).filter(([, x]) => x));
+    const updates = Object.fromEntries(Object.entries({ call_status: v.call_status, application_deadline: v.application_deadline, application_url: v.application_form_url.trim(), public_contact_email: v.public_contact_email.trim(), notes: v.notes.trim() }).filter(([, x]) => x));
     if (!v.claimant_name.trim() || !v.claimant_email.trim() || !v.role.trim()) { setErr("Please add your name, your official organization email and your role."); return; }
     if (Object.keys(updates).length === 0) { setErr("Add at least one update you would like us to make."); return; }
     setBusy(true);
     try {
-      const r = await fetch(`/api/public/events/${eventId}/claim`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ claimant_name: v.claimant_name.trim(), claimant_email: v.claimant_email.trim(), role: v.role.trim(), proposed_updates: updates }) });
+      const r = await fetch(`/api/public/events/${eventId}/claim`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ claimant_name: v.claimant_name.trim(), claimant_email: v.claimant_email.trim(), claimant_role: v.role.trim(), proposed_updates: updates }) });
       if (!r.ok) { const j = await r.json().catch(() => ({})); setErr(j?.message ?? (r.status === 429 ? "Too many requests. Please try again later." : "We couldn't send that. Please check the form and try again.")); }
       else setSent(true);
     } catch { setErr("We couldn't reach the server. Please try again."); } finally { setBusy(false); }

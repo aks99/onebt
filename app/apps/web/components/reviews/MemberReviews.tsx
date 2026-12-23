@@ -89,7 +89,7 @@ function SubmitForm({ row, choices, isApp, onDone }: { row: ReviewRow; choices: 
     if (!text.trim() && !notes.trim() && !pick) { setErr("Paste your text or add notes, or choose something to review."); return; }
     setBusy(true);
     try {
-      const r = await fetch(`/api/reviews/${row.id}/submit`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: text.trim() || undefined, notes: notes.trim() || undefined, ...(isApp ? { applicationId: pick || undefined } : { scriptId: pick || undefined }) }) });
+      const r = await fetch(`/api/reviews/${row.id}/submit`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ submission_text: text.trim() || undefined, submission_notes: notes.trim() || undefined, ...(isApp ? { application_id: pick || undefined } : { script_version_id: pick || undefined }) }) });
       if (!r.ok) { const j = await r.json().catch(() => ({})); setErr(j?.message ?? "We couldn't submit that. Please try again."); } else onDone();
     } catch { setErr("We couldn't reach the server. Please try again."); } finally { setBusy(false); }
   };
