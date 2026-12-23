@@ -11,57 +11,113 @@ import type { Period, Tier } from "./webhook";
 //  * if Stripe refuses to create the session the hold is given back at once;
 //  * a member who already has a plan cannot buy a second one;
 //  * when unsold seats exist but all are in checkouts, nobody is quietly charged the regular price.
+//
+// One payable checkout per member (migration 0024):
+//  * the member's single open reservation is claimed in the database BEFORE Stripe is called, so two
+//    requests at the same moment cannot both create a session;
+//  * an earlier checkout is replaced only after Stripe confirms it is expired. If Stripe cannot say,
+//    or refuses to expire it, the request stops and the earlier checkout stays on record;
+//  * the checkout address is handed out only after the new session is recorded against the claim. If the
+//    claim was lost in the meantime the new session is expired and its address is never returned.
 // The work is a pure function over injected dependencies so every rule is unit-tested without Stripe or a database.
 
 export class CheckoutError extends Error {
-  constructor(public code: "ALREADY_MEMBER" | "FOUNDING_SEATS_HELD" | "RATE_LIMITED", message: string) { super(message); }
+  constructor(public code: "ALREADY_MEMBER" | "FOUNDING_SEATS_HELD" | "RATE_LIMITED" | "CHECKOUT_IN_PROGRESS" | "CHECKOUT_UNCONFIRMED", message: string) { super(message); }
 }
+
+// A claim with no Stripe session after this long belongs to a request that died. The same limit is in claim_plan_checkout.
+export const PENDING_CLAIM_STALE_MS = 2 * 60_000;
 
 export interface CheckoutDeps {
   hasPaidPlan(userId: string): Promise<boolean>;
   hasFoundingGrace(userId: string): Promise<boolean>;
-  openReservations(userId: string): Promise<string[]>;                      // checkout session ids still unresolved
-  sessionStatus(sessionId: string): Promise<"open" | "complete" | "expired" | "unknown">;
+  // The member's one unresolved reservation. pending: claimed, but no Stripe session recorded yet.
+  openReservation(userId: string): Promise<{ id: string; pending: boolean; ageMs: number } | null>;
+  // Must throw when Stripe cannot give a definite answer. A failed lookup is never "probably closed".
+  sessionStatus(sessionId: string): Promise<"open" | "complete" | "expired">;
   expireSession(sessionId: string): Promise<void>;
-  markReservationReleased(sessionId: string): Promise<void>;
+  // Atomically resolves `replace` (if given and still open) and claims the member's single open
+  // reservation. Returns the claim token, or null when another checkout of this member is unresolved.
+  claimCheckout(userId: string, replace: string | null): Promise<string | null>;
+  // Gives back a claim that has no session. True when the claim was still this request's.
+  abandonCheckout(userId: string, token: string): Promise<boolean>;
   claimSeat(userId: string): Promise<Tier>;                                 // throws an Error starting FOUNDING_SEATS_HELD
   releaseHold(userId: string): Promise<void>;
   priceIdFor(tier: Tier, period: Period): string;
-  createSession(args: { userId: string; email: string; priceId: string; tier: Tier; period: Period; origin: string }): Promise<{ id: string; url: string }>;
-  recordReservation(sessionId: string, userId: string, tier: Tier, seatHeld: boolean): Promise<void>;
+  createSession(args: { userId: string; email: string; priceId: string; tier: Tier; period: Period; origin: string; idempotencyKey: string }): Promise<{ id: string; url: string }>;
+  // Swaps the session id into the claim. False when the claim is gone.
+  recordReservation(token: string, sessionId: string, userId: string, tier: Tier, seatHeld: boolean): Promise<boolean>;
+}
+
+const inProgress = () => new CheckoutError("CHECKOUT_IN_PROGRESS", "A checkout is already being opened for you. Wait a moment, then try again. Nothing was charged.");
+const unconfirmed = () => new CheckoutError("CHECKOUT_UNCONFIRMED", "We could not confirm that your earlier checkout is closed, so we did not open a second one. Nothing was charged. Try again in a moment.");
+
+// Returns only when Stripe has confirmed the earlier session can no longer be paid.
+async function closeEarlierCheckout(d: CheckoutDeps, sessionId: string): Promise<void> {
+  let status: "open" | "complete" | "expired";
+  try { status = await d.sessionStatus(sessionId); } catch { throw unconfirmed(); }
+  if (status === "open") {
+    try { await d.expireSession(sessionId); status = "expired"; }
+    catch {
+      // It may have been paid or have expired in the same moment. Ask again; anything but a clear answer stops here.
+      try { status = await d.sessionStatus(sessionId); } catch { throw unconfirmed(); }
+      if (status === "open") throw unconfirmed();
+    }
+  }
+  if (status === "complete") throw new CheckoutError("ALREADY_MEMBER", "Your payment is being confirmed. Your plan will show under Me, Plan in a moment.");
+  if (status !== "expired") throw unconfirmed();
 }
 
 export async function createPlanCheckoutWith(d: CheckoutDeps, userId: string, email: string, period: Period, origin: string) {
   if (await d.hasPaidPlan(userId)) throw new CheckoutError("ALREADY_MEMBER", "You already have a plan. Change or cancel it under Me, Plan.");
   const foundingGrace = await d.hasFoundingGrace(userId);
 
-  // Close this member's earlier checkouts first, so an old tab can neither be paid twice nor free the new hold when it expires.
-  for (const sessionId of await d.openReservations(userId)) {
-    const status = await d.sessionStatus(sessionId);
-    if (status === "complete") throw new CheckoutError("ALREADY_MEMBER", "Your payment is being confirmed. Your plan will show under Me, Plan in a moment.");
-    if (status === "open") { try { await d.expireSession(sessionId); } catch { /* it closed on its own in the meantime */ } }
-    await d.markReservationReleased(sessionId);
-  }
+  // Close this member's earlier checkout and claim the single open reservation, so an old tab can neither
+  // be paid twice nor free the new hold when it expires, and a second request cannot run beside this one.
+  // A request that loses the claim to another one stops; it never retries against the winner's new session.
+  const open = await d.openReservation(userId);
+  if (open?.pending && open.ageMs < PENDING_CLAIM_STALE_MS) throw inProgress();
+  if (open && !open.pending) await closeEarlierCheckout(d, open.id);
+  const token = await d.claimCheckout(userId, open?.id ?? null);
+  if (!token) throw inProgress();
+  const claim = token;
+
+  // Gives the claim back. The hold goes back with it only while the claim is still ours: if another
+  // request has taken the claim over, the hold now belongs to that request's checkout.
+  const giveBack = async (seatHeld: boolean) => {
+    const stillOurs = await d.abandonCheckout(userId, claim).catch(() => false);
+    if (stillOurs && seatHeld) await d.releaseHold(userId).catch(() => {});
+  };
 
   let tier: Tier;
   try { tier = foundingGrace ? "founding" : await d.claimSeat(userId); }
   catch (e) {
+    await giveBack(false);
     if (String((e as Error)?.message ?? e).includes("FOUNDING_SEATS_HELD"))
       throw new CheckoutError("FOUNDING_SEATS_HELD", "Every remaining founding seat is in someone's checkout right now. Try again in about 30 minutes. You will not be charged the regular price while a founding seat may still open.");
     throw e;
   }
+  const seatHeld = tier === "founding" && !foundingGrace;
   // Regular members only have a monthly price until the owner sets six- and twelve-month regular prices [NEEDS CONFIRMATION]
   const effectivePeriod: Period = tier === "regular" ? "monthly" : period;
   let session: { id: string; url: string };
   try {
     const priceId = d.priceIdFor(tier, effectivePeriod);
-    session = await d.createSession({ userId, email, priceId, tier, period: effectivePeriod, origin });
+    session = await d.createSession({ userId, email, priceId, tier, period: effectivePeriod, origin, idempotencyKey: `plan-checkout:${claim}` });
   } catch (e) {
-    if (tier === "founding" && !foundingGrace) await d.releaseHold(userId).catch(() => {});
+    await giveBack(seatHeld);
     throw e;
   }
-  try { await d.recordReservation(session.id, userId, tier, tier === "founding" && !foundingGrace); }
-  catch (e) { if (tier === "founding" && !foundingGrace) await d.releaseHold(userId).catch(() => {}); throw e; }
+  let recorded = false; let recordError: unknown = null;
+  try { recorded = await d.recordReservation(claim, session.id, userId, tier, seatHeld); }
+  catch (e) { recordError = e; }
+  if (!recorded) {
+    // The session exists but is not on record, so its address is never returned. Close it as well; if
+    // that fails it still expires on its own, and a payment on it is caught by the webhook.
+    await d.expireSession(session.id).catch(() => {});
+    await giveBack(seatHeld);
+    throw recordError ?? inProgress();
+  }
   return { url: session.url, tier, period: effectivePeriod };
 }
 
@@ -78,17 +134,29 @@ export function realCheckoutDeps(): CheckoutDeps {
       const elapsed = Date.now() - new Date(data.plan_ends_at).getTime();
       return elapsed >= 0 && elapsed <= 30 * 86400000;
     },
-    async openReservations(userId) {
-      const { data } = await db.from("founding_seat_reservations").select("checkout_session_id").eq("user_id", userId).is("resolution", null);
-      return (data ?? []).map((r) => r.checkout_session_id as string);
+    async openReservation(userId) {
+      const { data, error } = await db.from("founding_seat_reservations").select("checkout_session_id, created_at").eq("user_id", userId).is("resolution", null).order("created_at", { ascending: false }).limit(1);
+      if (error) throw new Error(`Could not read checkout reservations: ${error.message}`);
+      const row = data?.[0];
+      if (!row) return null;
+      const id = row.checkout_session_id as string;
+      return { id, pending: id.startsWith("pending:"), ageMs: Date.now() - new Date(row.created_at as string).getTime() };
     },
     async sessionStatus(sessionId) {
-      try { const s = await stripe().checkout.sessions.retrieve(sessionId); return (s.status as "open" | "complete" | "expired" | null) ?? "unknown"; }
-      catch { return "unknown"; }
+      const s = await stripe().checkout.sessions.retrieve(sessionId);
+      if (s.status !== "open" && s.status !== "complete" && s.status !== "expired") throw new Error(`Checkout session ${sessionId} has no status`);
+      return s.status;
     },
     async expireSession(sessionId) { await stripe().checkout.sessions.expire(sessionId); },
-    async markReservationReleased(sessionId) {
-      await db.from("founding_seat_reservations").update({ resolution: "released", resolved_at: new Date().toISOString() }).eq("checkout_session_id", sessionId).is("resolution", null);
+    async claimCheckout(userId, replace) {
+      const { data, error } = await db.rpc("claim_plan_checkout", { p_user: userId, p_replace: replace });
+      if (error) throw new Error(`Could not claim checkout: ${error.message}`);
+      return (data as string | null) ?? null;
+    },
+    async abandonCheckout(userId, token) {
+      const { data, error } = await db.rpc("abandon_plan_checkout", { p_user: userId, p_token: token });
+      if (error) throw new Error(`Could not give back checkout claim: ${error.message}`);
+      return !!data;
     },
     async claimSeat(userId) {
       const { data, error } = await db.rpc("claim_founding_seat", { p_user: userId });
@@ -97,7 +165,8 @@ export function realCheckoutDeps(): CheckoutDeps {
     },
     async releaseHold(userId) { await db.rpc("release_founding_hold", { p_user: userId, p_session: null }); },
     priceIdFor,
-    async createSession({ userId, email, priceId, tier, period, origin }) {
+    async createSession({ userId, email, priceId, tier, period, origin, idempotencyKey }) {
+      // Bounded well under PENDING_CLAIM_STALE_MS, so a claim is not taken over while this call is still running.
       const session = await stripe().checkout.sessions.create({
         mode: "subscription",
         customer_email: email,
@@ -110,16 +179,13 @@ export function realCheckoutDeps(): CheckoutDeps {
         success_url: `${origin}/me/plan?purchased=1`,
         cancel_url: `${origin}/pricing?canceled=1`,
         expires_at: Math.floor(Date.now() / 1000) + 30 * 60,
-      });
+      }, { idempotencyKey, timeout: 25_000, maxNetworkRetries: 0 });
       return { id: session.id, url: String(session.url) };
     },
-    async recordReservation(sessionId, userId, tier, seatHeld) {
-      const { error } = await db.from("founding_seat_reservations").insert({ checkout_session_id: sessionId, user_id: userId, claimed_tier: tier, seat_held: seatHeld });
-      if (error) {
-        await stripe().checkout.sessions.expire(sessionId).catch(() => null);
-        throw new Error(`Could not record checkout reservation: ${error.message}`);
-      }
-      if (tier === "founding") await db.from("founding_seat_holds").update({ checkout_session_id: sessionId }).eq("user_id", userId);
+    async recordReservation(token, sessionId, userId, tier, seatHeld) {
+      const { data, error } = await db.rpc("record_plan_checkout", { p_user: userId, p_token: token, p_session: sessionId, p_tier: tier, p_seat_held: seatHeld });
+      if (error) throw new Error(`Could not record checkout reservation: ${error.message}`);
+      return !!data;
     },
   };
 }

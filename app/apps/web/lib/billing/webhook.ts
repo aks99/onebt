@@ -7,6 +7,8 @@
 //  * the 31st founding checkout is charged regular (the seat was decided at checkout creation);
 //  * a paid founding checkout turns the member's hold into a sold seat, once;
 //  * an expired or abandoned checkout gives back only its own hold, never a newer checkout's;
+//  * a member pays for one plan: if a second checkout of the same member is paid while the first
+//    existed, its subscription is canceled and its payment refunded, and it changes nothing else;
 //  * a lapse of more than 30 days loses the founding price (10.10);
 //  * an add-on purchase creates a review with a due date 5 business days out.
 
@@ -28,7 +30,15 @@ export interface BillingDeps {
   // lookups
   priceToPlan(priceId: string): { tier: Tier; period: Period; amountCents: number } | { addon: "application_review" | "script_review"; amountCents: number } | null;
   findReservation(checkoutSessionId: string): Promise<{ user_id: string; claimed_tier: Tier; resolution: string | null } | null>;
-  resolveReservation(checkoutSessionId: string, resolution: "paid" | "expired"): Promise<void>;
+  resolveReservation(checkoutSessionId: string, resolution: "expired"): Promise<void>;
+  // Decides, atomically per member, whether a paid plan checkout is the member's plan ("paid") or a second
+  // payment beside another paid checkout ("duplicate"). The same session always gets the same answer.
+  settlePlanCheckout(c: { userId: string; sessionId: string; sessionCreated: Date; tier: Tier; subscriptionId: string | null }): Promise<"paid" | "duplicate">;
+  // Cancels the duplicate subscription and refunds its payment. Must throw if either is not confirmed, so the event is retried.
+  refundDuplicateCheckout(c: { sessionId: string; subscriptionId: string | null; invoiceId: string | null; paymentIntentId: string | null; amountTotal: number }): Promise<void>;
+  isDuplicateSubscription(subscriptionId: string): Promise<boolean>;
+  // Best effort: closes any other checkout the member still has open once a plan is paid.
+  closeOtherCheckouts?(userId: string, paidSessionId: string): Promise<void>;
   foundingSeatPaid(userId: string, checkoutSessionId: string): Promise<void>;
   releaseFoundingHold(userId: string, checkoutSessionId: string): Promise<void>;
   getSubscription(id: string): Promise<SubscriptionMirror | null>;
@@ -111,9 +121,20 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
       const founding = tier === "founding";
       const months = periodMonths[info.period];
       const periodEnd = new Date(created); periodEnd.setUTCMonth(periodEnd.getUTCMonth() + months);
+      const idOf = (v: any): string | null => (typeof v === "string" ? v : v?.id ?? null);
+      const subscriptionId = idOf(o.subscription);
+      const verdict = await d.settlePlanCheckout({ userId, sessionId: o.id, sessionCreated: new Date(Number(o.created ?? ev.created) * 1000), tier, subscriptionId });
+      if (verdict === "duplicate") {
+        // A second checkout was paid for the same member. Nothing is applied and no seat is counted;
+        // the second subscription is canceled and the money goes back.
+        await d.refundDuplicateCheckout({ sessionId: o.id, subscriptionId, invoiceId: idOf(o.invoice), paymentIntentId: idOf(o.payment_intent), amountTotal: Number(o.amount_total ?? 0) });
+        await d.log("duplicate_checkout_refunded", { userId, sessionId: o.id, subscriptionId, tier, period: info.period });
+        note = "duplicate checkout: subscription canceled and payment refunded";
+        break;
+      }
       await d.applyPaidPlan(userId, tier, info.period, founding, periodEnd);
       if (founding && res) await d.foundingSeatPaid(userId, o.id);
-      if (res && res.resolution !== "paid") await d.resolveReservation(o.id, "paid");
+      await d.closeOtherCheckouts?.(userId, o.id).catch(() => {});
       await d.log("plan_purchased", { userId, tier, period: info.period, founding });
       await d.notify(userId, { kind: "plan_purchased", founding, period: info.period, periodEnd: periodEnd.toISOString() });
       note = `plan applied: ${tier} ${info.period}`;
@@ -121,7 +142,7 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
     }
     case "checkout.session.expired": {
       const res = await d.findReservation(o.id);
-      if (res && !res.resolution) {
+      if (res && (!res.resolution || res.resolution === "superseded")) {
         if (res.claimed_tier === "founding") await d.releaseFoundingHold(res.user_id, o.id);
         await d.resolveReservation(o.id, "expired");
         note = "reservation expired; hold released";
@@ -131,6 +152,8 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
     case "customer.subscription.created":
     case "customer.subscription.updated":
     case "customer.subscription.deleted": {
+      // The subscription of a refunded duplicate checkout must never grant, extend or end the member's plan.
+      if (o.metadata?.duplicate_checkout === "1" || await d.isDuplicateSubscription(o.id)) { note = "duplicate checkout subscription ignored"; break; }
       const existing = await d.getSubscription(o.id);
       if (existing?.last_event_created && new Date(existing.last_event_created) > created) { note = "older event ignored"; break; }
       const item = o.items?.data?.[0];

@@ -25,7 +25,7 @@ export async function POST(req: Request) {
     const period = (["monthly", "six_month", "twelve_month"] as const).find((p) => p === body.period) ?? "monthly";
     return NextResponse.json(await createPlanCheckout(user.id, user.email, period, origin));
   } catch (e) {
-    if (e instanceof CheckoutError) return NextResponse.json({ error: e.code, message: e.message }, { status: 409 });
+    if (e instanceof CheckoutError) return NextResponse.json({ error: e.code, message: e.message }, { status: e.code === "CHECKOUT_UNCONFIRMED" ? 503 : 409 });
     reportError(e, "checkout", { kind: String(body.kind ?? "plan") });
     return NextResponse.json({ error: "CHECKOUT_FAILED", message: "That did not work. Nothing was charged. Try again." }, { status: 500 });
   }

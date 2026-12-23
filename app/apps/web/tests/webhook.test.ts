@@ -18,6 +18,9 @@ function fakeDeps(seed: Partial<{ seatsRemaining: number; reservations: Record<s
     refunds: [] as any[],
     disputes: [] as any[],
     logs: [] as any[],
+    duplicateRefunds: [] as any[],
+    refundFails: false,
+    clock: 1000,
   };
   const prices: Record<string, any> = {
     price_f_m: { tier: "founding", period: "monthly", amountCents: 1700 },
@@ -32,6 +35,19 @@ function fakeDeps(seed: Partial<{ seatsRemaining: number; reservations: Record<s
     priceToPlan: (id) => prices[id] ?? null,
     findReservation: async (id) => state.reservations[id] ?? null,
     resolveReservation: async (id, r) => { state.reservations[id].resolution = r; },
+    // Mirrors settle_plan_checkout (migration 0024): duplicate when another checkout of the member was paid while this one existed.
+    settlePlanCheckout: async ({ userId, sessionId, tier, subscriptionId }) => {
+      const now = ++state.clock;
+      let r = state.reservations[sessionId];
+      if (r && (r.resolution === "paid" || r.resolution === "duplicate")) return r.resolution;
+      if (!r) r = state.reservations[sessionId] = { user_id: userId, claimed_tier: tier, resolution: null, created: now };
+      const since = r.created ?? 0;
+      const dup = Object.entries(state.reservations).some(([id, o]: [string, any]) => id !== sessionId && o.user_id === userId && o.resolution === "paid" && (o.resolvedAt ?? 0) >= since);
+      Object.assign(r, { resolution: dup ? "duplicate" : "paid", resolvedAt: now, subscription_id: subscriptionId });
+      return r.resolution;
+    },
+    refundDuplicateCheckout: async (c) => { if (state.refundFails) throw new Error("stripe refund failed"); state.duplicateRefunds.push(c); },
+    isDuplicateSubscription: async (id) => Object.values(state.reservations).some((r: any) => r.subscription_id === id && r.resolution === "duplicate"),
     foundingSeatPaid: async (userId) => { state.sold.push(userId); },
     releaseFoundingHold: async (userId, sessionId) => { state.holdsReleased.push({ userId, sessionId }); },
     getSubscription: async (id) => state.subs[id] ?? null,
@@ -91,6 +107,61 @@ describe("Stripe webhook handler", () => {
     const r = await handleStripeEvent(ev("evt_old", "checkout.session.expired", { id: "cs_old" }), deps);
     expect(r.note).toBe("no open reservation");
     expect(state.holdsReleased).toHaveLength(0);
+  });
+
+  // Codex audit C1: the safeguard behind the checkout rules. Two paid checkouts for one member end as one plan and one charge.
+  it("cancels and refunds a second paid checkout of the same member, and counts one seat", async () => {
+    const { deps, state } = fakeDeps({ reservations: {
+      cs_a: { user_id: "u1", claimed_tier: "founding", resolution: "released", created: 1 },   // replaced, yet still paid
+      cs_b: { user_id: "u1", claimed_tier: "founding", resolution: null, created: 2 },
+    } });
+    const paid = (id: string, sub: string) => ev(`evt_${id}`, "checkout.session.completed", { id, mode: "subscription", subscription: sub, invoice: `in_${id}`, amount_total: 1700, metadata: { user_id: "u1", price_id: "price_f_m" } });
+    const first = await handleStripeEvent(paid("cs_a", "sub_a"), deps);
+    const second = await handleStripeEvent(paid("cs_b", "sub_b"), deps);
+    expect(first.note).toBe("plan applied: founding monthly");
+    expect(second.note).toBe("duplicate checkout: subscription canceled and payment refunded");
+    expect(state.duplicateRefunds).toEqual([{ sessionId: "cs_b", subscriptionId: "sub_b", invoiceId: "in_cs_b", paymentIntentId: null, amountTotal: 1700 }]);
+    expect(state.sold).toEqual(["u1"]);
+    expect(state.notices.filter((n) => n.notice.kind === "plan_purchased")).toHaveLength(1);
+    expect(state.logs.map((l) => l.a)).toEqual(["plan_purchased", "duplicate_checkout_refunded"]);
+    expect(state.reservations.cs_a.resolution).toBe("paid"); expect(state.reservations.cs_b.resolution).toBe("duplicate");
+  });
+
+  it("retries the duplicate refund until Stripe confirms it, with the same verdict", async () => {
+    const { deps, state } = fakeDeps({ reservations: { cs_a: { user_id: "u1", claimed_tier: "regular", resolution: "paid", created: 1, resolvedAt: 5 }, cs_b: { user_id: "u1", claimed_tier: "regular", resolution: null, created: 2 } } });
+    const e = ev("evt_b", "checkout.session.completed", { id: "cs_b", mode: "subscription", subscription: "sub_b", invoice: "in_b", amount_total: 9700, metadata: { user_id: "u1", price_id: "price_r_m" } });
+    state.refundFails = true;
+    await expect(handleStripeEvent(e, deps)).rejects.toThrow("stripe refund failed");
+    expect(state.plans.u1).toBeUndefined();
+    state.refundFails = false;
+    const r = await handleStripeEvent(e, deps);
+    expect(r.note).toContain("duplicate checkout"); expect(state.duplicateRefunds).toHaveLength(1); expect(state.plans.u1).toBeUndefined();
+  });
+
+  it("a paid checkout that was never recorded is still judged against the member's other checkout", async () => {
+    const { deps, state } = fakeDeps();
+    const paid = (id: string) => ev(`evt_${id}`, "checkout.session.completed", { id, mode: "subscription", subscription: `sub_${id}`, invoice: `in_${id}`, amount_total: 9700, metadata: { user_id: "u9", price_id: "price_r_m" } });
+    await handleStripeEvent(paid("cs_orphan"), deps);
+    expect(state.plans.u9).toMatchObject({ tier: "regular" });
+    state.reservations.cs_next = { user_id: "u9", claimed_tier: "regular", resolution: null, created: 0 };   // existed before the first was paid
+    const r = await handleStripeEvent(paid("cs_next"), deps);
+    expect(r.note).toContain("duplicate checkout"); expect(state.duplicateRefunds.map((d) => d.sessionId)).toEqual(["cs_next"]);
+  });
+
+  it("a later purchase after the first plan ended is a normal purchase, not a duplicate", async () => {
+    const { deps, state } = fakeDeps({ reservations: { cs_2025: { user_id: "u1", claimed_tier: "regular", resolution: "paid", created: 1, resolvedAt: 2 }, cs_2026: { user_id: "u1", claimed_tier: "regular", resolution: null, created: 500 } } });
+    const r = await handleStripeEvent(ev("evt_2026", "checkout.session.completed", { id: "cs_2026", mode: "subscription", subscription: "sub_2026", metadata: { user_id: "u1", price_id: "price_r_m" } }), deps);
+    expect(r.note).toBe("plan applied: regular monthly"); expect(state.duplicateRefunds).toHaveLength(0);
+  });
+
+  it("the subscription of a refunded duplicate never grants, extends or ends the member's plan", async () => {
+    const { deps, state } = fakeDeps({ reservations: { cs_b: { user_id: "u1", claimed_tier: "founding", resolution: "duplicate", subscription_id: "sub_b" } } });
+    const sub = (id: string, type: string, status: string, metadata: any) => ev(`evt_${type}_${id}`, type, { id, customer: "cus_1", status, metadata, items: { data: [{ price: { id: "price_f_12" }, current_period_end: t0 + 365 * 86400 }] } });
+    const created = await handleStripeEvent(sub("sub_b", "customer.subscription.created", "active", { user_id: "u1" }), deps);
+    const deleted = await handleStripeEvent(sub("sub_b", "customer.subscription.deleted", "canceled", { user_id: "u1" }), deps);
+    const flagged = await handleStripeEvent(sub("sub_c", "customer.subscription.deleted", "canceled", { user_id: "u1", duplicate_checkout: "1" }), deps);
+    for (const r of [created, deleted, flagged]) expect(r.note).toBe("duplicate checkout subscription ignored");
+    expect(state.plans.u1).toBeUndefined(); expect(state.lapses).toHaveLength(0); expect(state.subs.sub_b).toBeUndefined(); expect(state.notices).toHaveLength(0);
   });
 
   it("ignores an older subscription event that arrives after a newer one", async () => {

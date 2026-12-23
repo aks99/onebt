@@ -53,6 +53,48 @@ export function realDeps(): BillingDeps {
     priceToPlan,
     async findReservation(id) { return await checked(db.from("founding_seat_reservations").select("user_id, claimed_tier, resolution").eq("checkout_session_id", id).maybeSingle()) as any; },
     async resolveReservation(id, resolution) { await checked(db.from("founding_seat_reservations").update({ resolution, resolved_at: new Date().toISOString() }).eq("checkout_session_id", id)); },
+    async settlePlanCheckout(c) {
+      const verdict = await checked(db.rpc("settle_plan_checkout", { p_user: c.userId, p_session: c.sessionId, p_created: c.sessionCreated.toISOString(), p_tier: c.tier, p_subscription: c.subscriptionId }));
+      if (verdict !== "paid" && verdict !== "duplicate") throw new Error(`Billing database error: unexpected checkout verdict for ${c.sessionId}`);
+      return verdict;
+    },
+    async refundDuplicateCheckout(c) {
+      const s = stripe();
+      if (c.subscriptionId) {
+        const sub = await s.subscriptions.retrieve(c.subscriptionId);
+        if (sub.status !== "canceled") {
+          // Marked first, so the subscription events that follow are recognised whatever order they arrive in.
+          await s.subscriptions.update(c.subscriptionId, { metadata: { duplicate_checkout: "1" } });
+          await s.subscriptions.cancel(c.subscriptionId, { invoice_now: false, prorate: false });
+        }
+      }
+      let paymentIntentId = c.paymentIntentId;
+      if (!paymentIntentId && c.invoiceId) {
+        const payments = await s.invoicePayments.list({ invoice: c.invoiceId, limit: 10 });
+        const paid = payments.data.find((p) => p.payment?.type === "payment_intent" && p.payment.payment_intent);
+        const pi = paid?.payment?.payment_intent;
+        paymentIntentId = typeof pi === "string" ? pi : pi?.id ?? null;
+      }
+      if (!paymentIntentId) {
+        if (c.amountTotal > 0) throw new Error(`Duplicate checkout ${c.sessionId}: no payment found to refund yet`);
+        return;
+      }
+      try { await s.refunds.create({ payment_intent: paymentIntentId, reason: "duplicate" }, { idempotencyKey: `duplicate-checkout-refund:${c.sessionId}` }); }
+      catch (e) { if ((e as { code?: string })?.code !== "charge_already_refunded") throw e; }
+    },
+    async isDuplicateSubscription(subscriptionId) {
+      const rows = await checked(db.from("founding_seat_reservations").select("checkout_session_id").eq("subscription_id", subscriptionId).eq("resolution", "duplicate").limit(1));
+      return !!rows?.length;
+    },
+    async closeOtherCheckouts(userId, paidSessionId) {
+      const rows = await checked(db.from("founding_seat_reservations").select("checkout_session_id").eq("user_id", userId).is("resolution", null).neq("checkout_session_id", paidSessionId));
+      for (const row of rows ?? []) {
+        const id = row.checkout_session_id as string;
+        if (id.startsWith("pending:")) continue;   // its request is still running; a payment on it would be settled as a duplicate
+        await stripe().checkout.sessions.expire(id);   // throws unless Stripe closed it; then it stays on record as open
+        await checked(db.from("founding_seat_reservations").update({ resolution: "released", resolved_at: new Date().toISOString() }).eq("checkout_session_id", id).is("resolution", null));
+      }
+    },
     async foundingSeatPaid(userId, checkoutSessionId) { await checked(db.rpc("founding_seat_paid", { p_user: userId, p_session: checkoutSessionId })); },
     async releaseFoundingHold(userId, checkoutSessionId) { await checked(db.rpc("release_founding_hold", { p_user: userId, p_session: checkoutSessionId })); },
     async getSubscription(id) { return await checked(db.from("subscriptions").select("*").eq("id", id).maybeSingle()) as any; },
