@@ -1,5 +1,5 @@
 "use client";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button, CharCountField } from "@onebigtalk/ui";
 import { Gate, gateFor } from "@/components/Gate";
@@ -15,19 +15,23 @@ export function IdeaSpark({ talkId, initialText = "", allowanceLeft, interviewHr
   const [phase, setPhase] = useState<"idle" | "reading" | "writing">("idle");
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
   const [pending, start] = useTransition();
+  const running = useRef(false);
   const router = useRouter();
   const canGo = text.trim().length >= PASTE_MINIMUM && !pending;
 
   function go() {
+    if (running.current) return;
+    running.current = true;
     setError(null);
     start(async () => {
       setPhase("reading");
       const saved = await savePastedMaterial(talkId, text);
-      if (!saved.ok) { setError(saved); setPhase("idle"); return; }
+      if (!saved.ok) { setError(saved); setPhase("idle"); running.current = false; return; }
       setPhase("writing");
-      const r = await generateIdeas(talkId, steer);
+      const r = await generateIdeas(talkId, steer, crypto.randomUUID());
       setPhase("idle");
-      if (!r.ok) { setError(r); return; }
+      if (!r.ok) { setError(r); running.current = false; return; }
+      running.current = false;
       onDone?.(); router.refresh();
     });
   }

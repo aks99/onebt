@@ -10,10 +10,10 @@ export async function GET(req: Request) {
   const user = await currentUser(); if (!user) return fail("UNAUTHENTICATED", 401);
   const u = new URL(req.url), resource = u.searchParams.get("resource"), talkId = u.searchParams.get("talkId"), db = await supabaseServer();
   if (resource !== "ui_mode") { const gate = await phase2Gate(db, user.id, "phase2_amplify"); if (!gate.ok) return fail(gate.error, gate.status); }
-  if (resource === "cohort_stats") { const { data, error } = await db.rpc("cohort_stats_summary"); return error ? fail("LOAD_FAILED") : NextResponse.json({ data }); }
   const featureFor: Record<string, string> = { clip_plan: "clip_plan", quote_kit: "quote_cards", press_kit: "press_kit", talk_stat: "talk_stats", pitch_article: "article_pitches", slides_checklist: "slides_checklist", cohort_stats: "cohort_stats" };
   const feature = featureFor[resource ?? ""];
   if (feature) { const { data } = await db.from("feature_flags").select("enabled").eq("key", feature).maybeSingle(); if (!data?.enabled) return fail("FEATURE_OFF", 404); }
+  if (resource === "cohort_stats") { const { data, error } = await db.rpc("cohort_stats_summary"); return error ? fail("LOAD_FAILED") : NextResponse.json({ data }); }
   if (!talkId) return fail("TALK_REQUIRED");
   const table: Record<string, string> = { clip_plan: "clip_plans", quote_kit: "quote_kits", press_kit: "press_kits", pitch_article: "pitch_articles", slides_checklist: "slides_checklists" };
   if (resource === "talk_stat") { const { data, error } = await db.from("talk_stats").select("*").eq("talk_id", talkId).order("on_date"); return error ? fail("LOAD_FAILED") : NextResponse.json({ data }); }
@@ -33,7 +33,7 @@ export async function POST(req: Request) {
   const featureFor: Record<string, string> = { clip_plan: "clip_plan", quote_kit: "quote_cards", press_kit: "press_kit", talk_stat: "talk_stats", pitch_article: "article_pitches", slides_checklist: "slides_checklist", outcome: "outcome_capture" };
   const feature = featureFor[resource];
   if (feature) { const { data } = await db.from("feature_flags").select("enabled").eq("key", feature).maybeSingle(); if (!data?.enabled) return fail("FEATURE_OFF", 404); }
-  if (resource === "ui_mode") { if (!["guided", "expert"].includes(payload.mode)) return fail("INVALID_MODE"); const { error } = await db.from("profiles").update({ ui_mode: payload.mode }).eq("user_id", user.id); return error ? fail("SAVE_FAILED") : NextResponse.json({ ok: true, mode: payload.mode }); }
+  if (resource === "ui_mode") { if (!["guided", "expert"].includes(payload.mode)) return fail("INVALID_MODE"); const { data, error } = await db.from("profiles").update({ ui_mode: payload.mode }).eq("user_id", user.id).select("user_id").maybeSingle(); return error || !data ? fail("SAVE_FAILED") : NextResponse.json({ ok: true, mode: payload.mode }); }
   if (!talkId) return fail("TALK_REQUIRED");
   const { data: talk } = await db.from("talks").select("id").eq("id", talkId).eq("user_id", user.id).maybeSingle(); if (!talk) return fail("NOT_FOUND", 404);
   let result: any, error: any;

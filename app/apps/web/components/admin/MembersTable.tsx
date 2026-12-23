@@ -58,7 +58,7 @@ export function MembersTable({ rows, query, selected, timeline, allowances }: { 
               <select name="plan" defaultValue={member.plan ?? "spark"} className={sel} aria-label="Plan">{["spark", "founding", "regular"].map((x) => <option key={x}>{x}</option>)}</select>
               <select name="period" defaultValue={member.billing_period ?? ""} className={sel} aria-label="Billing period"><option value="">no period</option>{["monthly", "six_month", "twelve_month"].map((x) => <option key={x} value={x}>{x.replace("_", " ")}</option>)}</select>
               <label className="flex items-center gap-2 t-compact"><input type="checkbox" name="founding" defaultChecked={!!member.founding_price} /> founding price kept for life</label>
-              <label className="flex flex-col t-metadata">Ends (optional)<input type="date" name="ends" defaultValue={member.plan_ends_at?.slice(0, 10) ?? ""} className={sel} /></label>
+              <label className="flex flex-col t-metadata">Ends (optional)<input type="datetime-local" name="ends" defaultValue={member.plan_ends_at?.slice(0, 16) ?? ""} className={sel} /></label>
               <input name="note" placeholder="Why (goes to the audit log)" className={sel} aria-label="Note" />
               <div><Button size="sm" type="submit" loading={pending}>Save plan</Button></div>
             </form>

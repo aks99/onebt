@@ -1,0 +1,15 @@
+"use client";
+import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { Button } from "@onebigtalk/ui";
+import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
+
+export function ExpectationsAck({ action }: { action: () => Promise<ActionResult> }) {
+  const [message, setMessage] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const router = useRouter();
+  return <div className="flex flex-col gap-2">
+    <Button loading={pending} onClick={() => start(async () => { setMessage(null); const result = await action(); if (!result.ok) setMessage(result.message); else router.push("/journey"); })}>I understand, show me my path</Button>
+    {message && <p role="alert" className="t-compact text-[var(--danger-text)]">{message}</p>}
+  </div>;
+}

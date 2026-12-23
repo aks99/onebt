@@ -7,6 +7,7 @@ import { PRODUCT_NAME, THE_PROMISE } from "@/lib/product";
 import { IdeaSpark } from "@/components/idea-lab/IdeaSpark";
 import { PathAndQuestions, PickAndMatch, type MatchRow, type OnboardingIdea } from "@/components/onboarding/Steps";
 import { acknowledgeExpectations } from "./actions";
+import { ExpectationsAck } from "@/components/onboarding/ExpectationsAck";
 
 export const dynamic = "force-dynamic";
 
@@ -75,7 +76,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
         )}
         {step === "pick" && talk && <PickAndMatch talkId={talk.id} ideas={ideas} matches={matches} showDeadlines={showDeadlines} path={talk.path} />}
         {step === "expect" && (
-          <form action={acknowledgeExpectations} className="flex flex-col gap-4">
+          <div className="flex flex-col gap-4">
             <h1 className="t-page-title">What to expect</h1>
             <Card className="flex flex-col gap-3 t-body">
               <p>Most open-call city events accept a single-digit percentage of applicants. Expect to apply to 10 to 20 well-matched events over 3 to 12 months. Many speakers hear no dozens of times before a yes.</p>
@@ -85,10 +86,10 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
               <p className="t-compact text-[var(--text-secondary)]">{THE_PROMISE}</p>
             </Card>
             <div className="flex flex-wrap items-center gap-3">
-              <button type="submit" className="inline-flex h-11 items-center rounded-[var(--radius)] bg-[var(--primary)] px-5 font-medium text-[var(--primary-foreground)]">I understand, show me my path</button>
+              <ExpectationsAck action={acknowledgeExpectations} />
               {!profile?.expectation_acknowledged_at && <Link href="/onboarding" className="t-compact underline">Back</Link>}
             </div>
-          </form>
+          </div>
         )}
       </main>
     </div>

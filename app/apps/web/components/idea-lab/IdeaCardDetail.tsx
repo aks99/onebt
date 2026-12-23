@@ -61,7 +61,7 @@ export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft }: { i
           return (
             <AIDraftBlock key={f.key} label={idea.source === "user" ? "your_words" : "ai_draft"} title={f.title}
               steers={f.key === "throughline" ? ["shorter", "more personal", "sharper claim"] : undefined}
-              onRegenerate={f.key === "throughline" ? (steer) => run("Throughline builder", async () => { const r = await refineThroughline(idea.id, steer ?? ""); if (r.ok && r.data) setTl(r.data); return r; }) : undefined}
+              onRegenerate={f.key === "throughline" ? (steer) => run("Throughline builder", async () => { const r = await refineThroughline(idea.id, steer ?? "", crypto.randomUUID()); if (r.ok && r.data) setTl(r.data); return r; }) : undefined}
               whyThis={f.hint}>
               {isEditing ? (
                 <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); run("Edit", async () => { const r = await updateIdeaField(idea.id, f.key, draft); if (r.ok) setEditing(null); return r; }); }}>

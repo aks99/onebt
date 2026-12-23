@@ -19,11 +19,11 @@ export async function startTalk(path: OnboardingPath, q: ThreeQuestions): Promis
   const errors = validateThreeQuestions(path, q);
   if (Object.keys(errors).length) return { ok: false, code: "INVALID", message: Object.values(errors)[0], detail: errors };
   const { user, sb } = await me();
-  const { error: pe } = await sb.from("profiles").update({
+  const { data: savedProfile, error: pe } = await sb.from("profiles").update({
     expertise_line: q.expertise.trim(), city: q.city.trim(), country_code: q.countryCode,
     target_talk_month: q.targetMonth ? `${q.targetMonth}-01` : null,
-  }).eq("user_id", user.id);
-  if (pe) return { ok: false, code: "SAVE_FAILED", message: "Could not save your answers. Try again." };
+  }).eq("user_id", user.id).select("user_id").maybeSingle();
+  if (pe || !savedProfile) return { ok: false, code: "SAVE_FAILED", message: "Could not save your answers. Try again." };
   const { data: existing } = await sb.from("talks").select("id").eq("user_id", user.id).is("archived_at", null).limit(1).maybeSingle();
   let talkId = existing?.id as string | undefined;
   if (!talkId) {
@@ -81,9 +81,10 @@ export async function trackEvent(talkId: string, eventId: string): Promise<Actio
 }
 
 // S1.5 Expectation screen, acknowledged once per account.
-export async function acknowledgeExpectations() {
+export async function acknowledgeExpectations(): Promise<ActionResult> {
   const { user, sb } = await me();
-  await sb.from("profiles").update({ expectation_acknowledged_at: new Date().toISOString() }).eq("user_id", user.id);
+  const { data, error } = await sb.from("profiles").update({ expectation_acknowledged_at: new Date().toISOString() }).eq("user_id", user.id).select("user_id").maybeSingle();
+  if (error || !data) return { ok: false, code: "SAVE_FAILED", message: "Could not save your acknowledgement. Please try again." };
   trackLater("onboarding_completed", user.id);
   redirect("/journey");
 }

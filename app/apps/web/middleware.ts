@@ -14,10 +14,12 @@ export async function middleware(req: NextRequest) {
   });
   const { data } = await sb.auth.getUser();
   const path = req.nextUrl.pathname;
+  req.headers.set("x-pathname", path);
+  res = NextResponse.next({ request: req });
   if (data.user) {
     const { data: role } = await sb.from("user_roles").select("access").eq("user_id", data.user.id).maybeSingle();
     if (role?.access === "paused" || role?.access === "removed") {
-      if (path.startsWith("/api/")) return NextResponse.json({ error: "ACCOUNT_INACTIVE" }, { status: 403 });
+      if (path.startsWith("/api/") && path !== "/api/billing/portal") return NextResponse.json({ error: "ACCOUNT_INACTIVE" }, { status: 403 });
       if (memberPrefixes.some((p) => path.startsWith(p)) && path !== "/login") { const url = req.nextUrl.clone(); url.pathname = "/login"; url.searchParams.set("access", role.access); return NextResponse.redirect(url); }
     }
   }

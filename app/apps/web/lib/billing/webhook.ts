@@ -22,6 +22,7 @@ export interface SubscriptionMirror {
 export interface BillingDeps {
   // idempotency
   claimEvent(id: string, type: string, created: Date): Promise<boolean>;
+  eventState?(id: string): Promise<"processing" | "done" | null>;
   releaseEvent(id: string): Promise<void>;
   completeEvent(id: string): Promise<void>;
   // lookups
@@ -64,7 +65,10 @@ export interface StripeEventLike {
 export const periodMonths: Record<Period, number> = { monthly: 1, six_month: 6, twelve_month: 12 };
 
 export async function handleStripeEvent(ev: StripeEventLike, d: BillingDeps): Promise<{ handled: boolean; note: string }> {
-  if (!(await d.claimEvent(ev.id, ev.type, new Date(ev.created * 1000)))) return { handled: false, note: "duplicate event ignored" };
+  if (!(await d.claimEvent(ev.id, ev.type, new Date(ev.created * 1000)))) {
+    const state = await d.eventState?.(ev.id);
+    return { handled: false, note: state === "processing" ? "event is already processing" : "duplicate event ignored" };
+  }
   try {
     const result = await processClaimedEvent(ev, d);
     await d.completeEvent(ev.id);

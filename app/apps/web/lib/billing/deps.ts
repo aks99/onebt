@@ -47,6 +47,7 @@ export function realDeps(): BillingDeps {
     async claimEvent(id, type, created) {
       return !!await checked(db.rpc("claim_stripe_event", { p_id: id, p_type: type, p_created: created.toISOString() }));
     },
+    async eventState(id) { return await checked(db.from("stripe_events").select("status").eq("id", id).maybeSingle()).then((r: any) => r?.status ?? null); },
     async releaseEvent(id) { await checked(db.from("stripe_events").update({ processing_at: new Date(Date.now() - 6 * 60_000).toISOString() }).eq("id", id).eq("status", "processing")); },
     async completeEvent(id) { await checked(db.from("stripe_events").update({ status: "done", processed_at: new Date().toISOString() }).eq("id", id)); },
     priceToPlan,
@@ -65,14 +66,21 @@ export function realDeps(): BillingDeps {
       await checked(db.rpc("apply_paid_plan", { p_user: userId, p_plan: tier, p_period: period, p_founding: founding, p_period_end: periodEnd.toISOString() }));
     },
     async lapsePlan(userId, keepFounding) { await checked(db.rpc("lapse_plan", { p_user: userId, p_keep_founding: keepFounding })); },
-    async upsertInvoice(inv) { await checked(db.from("invoices").upsert({ ...inv, stripe_payment_intent_id: inv.payment_intent_id, paid_at: inv.paid_at?.toISOString() ?? null }, { onConflict: "id" })); },
+    async upsertInvoice(inv) { const { payment_intent_id, ...row } = inv; await checked(db.from("invoices").upsert({ ...row, stripe_payment_intent_id: payment_intent_id, paid_at: inv.paid_at?.toISOString() ?? null }, { onConflict: "id" })); },
     async recordRefund(charge) {
       const invoiceQuery = db.from("invoices").select("id, amount_paid_cents");
-      const inv = charge.invoiceId ? await checked(invoiceQuery.eq("id", charge.invoiceId).maybeSingle()) : charge.paymentIntentId ? await checked(invoiceQuery.eq("stripe_payment_intent_id", charge.paymentIntentId).maybeSingle()) : null;
+      let invoiceId = charge.invoiceId;
+      if (!invoiceId && charge.paymentIntentId) {
+        const payments = await stripe().invoicePayments.list({ payment: { type: "payment_intent", payment_intent: charge.paymentIntentId }, limit: 1 });
+        const invoice = payments.data[0]?.invoice;
+        invoiceId = typeof invoice === "string" ? invoice : invoice?.id ?? null;
+      }
+      const inv = invoiceId ? await checked(invoiceQuery.eq("id", invoiceId).maybeSingle()) : charge.paymentIntentId ? await checked(invoiceQuery.eq("stripe_payment_intent_id", charge.paymentIntentId).maybeSingle()) : null;
       if (inv) await checked(db.from("invoices").update({ refunded_cents: charge.amountRefunded, status: charge.amountRefunded >= inv.amount_paid_cents ? "refunded" : "paid" }).eq("id", inv.id));
       if (charge.paymentIntentId) {
         const purchase = await checked(db.from("addon_purchases").update({ refunded_at: charge.refundedAt.toISOString() }).eq("stripe_payment_intent_id", charge.paymentIntentId).select("id").maybeSingle());
-        if (purchase && charge.amountRefunded >= 49700) await checked(db.from("reviews").update({ status: "refunded" }).eq("purchase_id", purchase.id).neq("status", "returned"));
+        const addon = purchase ? await checked(db.from("addon_purchases").select("amount_cents").eq("id", purchase.id).single()) : null;
+        if (purchase && addon && charge.amountRefunded >= addon.amount_cents) await checked(db.from("reviews").update({ status: "refunded" }).eq("purchase_id", purchase.id).neq("status", "returned"));
       }
     },
     async recordDispute(charge) {

@@ -6,6 +6,7 @@ import { currentRole } from "@/lib/roles";
 import { supabaseServer } from "@/lib/supabase/server";
 import { safeSelect } from "@/lib/phase2-server";
 import { UiModeProvider } from "@/components/ui/GuidedHint";
+import { headers } from "next/headers";
 
 export const dynamic = "force-dynamic";
 
@@ -18,10 +19,15 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const r = await currentRole();
   const sb = await supabaseServer();
   const { data: accessRow } = await sb.from("user_roles").select("access").eq("user_id", user.id).maybeSingle();
+  const { data: enabledFlags } = await sb.from("feature_flags").select("key").eq("enabled", true);
   const staff = !!r && (r.role === "curator" || r.role === "admin");
-  if (accessRow?.access === "paused" || accessRow?.access === "removed") redirect("/login?access=paused");
+  if (accessRow?.access === "paused" || accessRow?.access === "removed") redirect(`/login?access=${accessRow.access}`);
   if (!talk && !staff) redirect("/onboarding");
+  const flagByPath: Record<string, string[]> = { "/write/stories": ["story_extract"], "/write/titles": ["title_workshop"], "/write/slides": ["slides_checklist"], "/find/interview-prep": ["interview_prep"], "/find/research": ["event_intel"], "/find/stage-ladder": ["stage_ladder"], "/amplify/clips": ["clip_plan", "quote_cards"], "/amplify/press-kit": ["press_kit"], "/amplify/pitches": ["article_pitches"], "/amplify/stats": ["talk_stats", "outcome_capture"] };
+  const path = (await headers()).get("x-pathname") ?? "";
+  const requiredFlags = flagByPath[path];
+  if (requiredFlags && !requiredFlags.some((requiredFlag) => enabledFlags?.some((f) => f.key === requiredFlag))) redirect("/today");
   const prof = await safeSelect<any>(sb.from("profiles").select("ui_mode").eq("user_id", user.id).maybeSingle());
   const uiMode = prof?.ui_mode === "expert" ? "expert" : "guided";
-  return <UiModeProvider mode={uiMode}><AppShell talkTitle={talk?.title ?? null} staff={staff || undefined} admin={r?.role === "admin" || undefined}>{children}</AppShell></UiModeProvider>;
+  return <UiModeProvider mode={uiMode}><AppShell talkTitle={talk?.title ?? null} staff={staff || undefined} admin={r?.role === "admin" || undefined} featureFlags={(enabledFlags ?? []).map((f) => f.key)}>{children}</AppShell></UiModeProvider>;
 }

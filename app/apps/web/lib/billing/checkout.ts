@@ -60,7 +60,8 @@ export async function createPlanCheckoutWith(d: CheckoutDeps, userId: string, em
     if (tier === "founding" && !foundingGrace) await d.releaseHold(userId).catch(() => {});
     throw e;
   }
-  await d.recordReservation(session.id, userId, tier, tier === "founding" && !foundingGrace);
+  try { await d.recordReservation(session.id, userId, tier, tier === "founding" && !foundingGrace); }
+  catch (e) { if (tier === "founding" && !foundingGrace) await d.releaseHold(userId).catch(() => {}); throw e; }
   return { url: session.url, tier, period: effectivePeriod };
 }
 
@@ -113,7 +114,11 @@ export function realCheckoutDeps(): CheckoutDeps {
       return { id: session.id, url: String(session.url) };
     },
     async recordReservation(sessionId, userId, tier, seatHeld) {
-      await db.from("founding_seat_reservations").insert({ checkout_session_id: sessionId, user_id: userId, claimed_tier: tier, seat_held: seatHeld });
+      const { error } = await db.from("founding_seat_reservations").insert({ checkout_session_id: sessionId, user_id: userId, claimed_tier: tier, seat_held: seatHeld });
+      if (error) {
+        await stripe().checkout.sessions.expire(sessionId).catch(() => null);
+        throw new Error(`Could not record checkout reservation: ${error.message}`);
+      }
       if (tier === "founding") await db.from("founding_seat_holds").update({ checkout_session_id: sessionId }).eq("user_id", userId);
     },
   };

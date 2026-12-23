@@ -135,8 +135,8 @@ values ('2a000000-0000-0000-0000-000000000001', 'aaaaaaaa-0000-0000-0000-0000000
 -- Application gates (Section 6.3)
 insert into public.applications (id, user_id, talk_id, event_id, status) values ('8a000000-0000-0000-0000-000000000001', 'aaaaaaaa-0000-0000-0000-000000000001', '7a000000-0000-0000-0000-000000000001', 'e0000000-0000-0000-0000-000000000001', 'planned');
 select tests.expect_error('member cannot directly write readiness gate', $q$update public.applications set readiness_passed=true, readiness_checked_at=now() where id='8a000000-0000-0000-0000-000000000001'$q$, 'server-managed application gate columns');
-select public.save_application_readiness('8a000000-0000-0000-0000-000000000001', '{"scores":[]}', false, now());
-select tests.check('member readiness RPC works for owned application', (select readiness is not null from public.applications where id='8a000000-0000-0000-0000-000000000001'));
+select tests.expect_error('member cannot call readiness save function', $q$select public.save_application_readiness('8a000000-0000-0000-0000-000000000001', '{"scores":[]}', true, now())$q$, 'permission denied');
+select tests.check('readiness save function is service role only', not has_function_privilege('authenticated', 'public.save_application_readiness(uuid,jsonb,boolean,timestamptz)', 'execute'));
 insert into public.ideas(id,user_id,talk_id,status,throughline) values ('1a000000-0000-0000-0000-000000000002','aaaaaaaa-0000-0000-0000-000000000001','7a000000-0000-0000-0000-000000000001','candidate','Another idea');
 select public.archive_idea('1a000000-0000-0000-0000-000000000002');
 select tests.check('member can archive own unlocked idea', (select status='archived' from public.ideas where id='1a000000-0000-0000-0000-000000000002'));

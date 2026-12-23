@@ -3,6 +3,7 @@ import { trackLater } from "@/lib/analytics/server";
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
+import { supabaseAdmin } from "@/lib/supabase/admin";
 import { runActionForUser, profileText } from "@/lib/ai/server";
 import { PRODUCT_NAME } from "@/lib/product";
 import { authorship, canMove, feedbackRequestDraft, followUpDraft, readinessPassed, researchComplete, type PipelineStatus, type Readiness } from "@/lib/pipeline/rules";
@@ -74,7 +75,7 @@ export async function saveAnswer(appId: string, key: string, text: string): Prom
 
 // F1.3.3 per-event personalization: gates (research complete, organizer AI policy, allowance) are applied in
 // runAiAction from database facts. The result is a diff the member accepts field by field.
-export async function personalize(appId: string): Promise<ActionResult<{ variantId: string; fields: { key: string; text: string }[]; what_changed: string[]; cautions: string[] }>> {
+export async function personalize(appId: string, attempt?: string): Promise<ActionResult<{ variantId: string; fields: { key: string; text: string }[]; what_changed: string[]; cautions: string[] }>> {
   const { user, sb } = await me();
   const app = await loadApp(sb, user.id, appId);
   if (!app) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
@@ -88,7 +89,7 @@ export async function personalize(appId: string): Promise<ActionResult<{ variant
   const eventJson = JSON.stringify({ name: ev.name, city: ev.city, region: ev.region, country: ev.country_code, theme: ev.theme, theme_history: ev.theme_history, talk_length_target: ev.talk_length_target, local_connection_required: ev.local_connection_required, criteria_in_their_words: ev.criteria_snippet, event_date: ev.event_date });
   const profileLines = [profileText(profile), profile?.hometown ? `Hometown: ${profile.hometown}` : "", profile?.alma_mater ? `Alma mater: ${profile.alma_mater}` : "", profile?.places_lived?.length ? `Places lived: ${profile.places_lived.join(", ")}` : ""].filter(Boolean).join("\n");
   const r = await runActionForUser<{ fields: { key: string; text: string }[]; what_changed: string[]; cautions: string[]; theme_phrases_used: string[] }>("personalization", {
-    talkId: app.talk_id, applicationId: appId, idempotencyKey: `personalization:${appId}`,
+    talkId: app.talk_id, applicationId: appId, attempt, idempotencyKey: `personalization:${appId}:${attempt ?? randomUUID()}`,
     vars: { pitch_pack: JSON.stringify(pack.fields), event_json: eventJson, form_fields: JSON.stringify(fields.map((f) => ({ key: f.key, label: f.label, limit: f.limit, limit_type: f.limit_type }))), profile: profileLines },
   });
   if (!r.ok) return r;
@@ -136,7 +137,8 @@ export async function checkReadiness(appId: string): Promise<ActionResult<Readin
   if (!r.ok) return r;
   const out = r.result.output;
   const verdict = readinessPassed(out);
-  const { error } = await sb.rpc("save_application_readiness", { p_application: appId, p_readiness: out, p_passed: verdict.ok, p_checked_at: new Date().toISOString() });
+  if (!await loadApp(sb, user.id, appId)) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
+  const { error } = await supabaseAdmin().rpc("save_application_readiness", { p_application: appId, p_readiness: out, p_passed: verdict.ok, p_checked_at: new Date().toISOString() });
   if (error) return { ok: false, code: "SAVE_FAILED", message: "Readiness was checked but could not be saved." };
   bump(appId);
   return { ok: true, data: { ...out, passed: verdict.ok, reason: verdict.reason } };

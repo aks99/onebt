@@ -76,7 +76,7 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
               <h2 className="t-section">Step 2. The organizer's fields</h2>
               <div className="flex flex-wrap gap-2">
                 {hasPack ? <Button size="sm" variant="secondary" loading={pending} onClick={() => run("Pitch Pack", () => prefillFromPack(app.id))}>Fill empty fields from my Pitch Pack</Button> : <Link href="/find/pitch" className="inline-flex h-9 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact">Build your Pitch Pack first (8 min)</Link>}
-                {!aiOff && <Button size="sm" variant="milestone" disabled={!researchDone || !hasPack} loading={pending} onClick={() => run("Personalize for this event", () => personalize(app.id), (d) => setVariant(d))}>Personalize for this event{tailoredLeft !== null ? ` (${tailoredLeft} left)` : ""}</Button>}
+                {!aiOff && <Button size="sm" variant="milestone" disabled={!researchDone || !hasPack || pending} loading={pending} onClick={() => run("Personalize for this event", () => personalize(app.id, crypto.randomUUID()), (d) => setVariant(d))}>Personalize for this event{tailoredLeft !== null ? ` (${tailoredLeft} left)` : ""}</Button>}
               </div>
             </div>
             {!researchDone && <p className="t-metadata text-[var(--text-muted)]">Personalize opens once Step 1 is complete.</p>}

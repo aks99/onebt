@@ -28,6 +28,12 @@ end $$;
 -- Cohort privacy behavior: isolate the role count, then exercise both sides of 100 and 20.
 update public.user_roles set access='invited';
 update public.user_roles set access='active' where user_id in ('d2300000-0000-0000-0000-000000000001','d2300000-0000-0000-0000-000000000002','d2300000-0000-0000-0000-000000000003','d2300000-0000-0000-0000-000000000004');
+set role authenticated;
+select set_config('request.jwt.claims','{"sub":"d2300000-0000-0000-0000-000000000001","role":"authenticated"}',true);
+update public.profiles set ui_mode='expert', expertise_line='profile policy test' where user_id='d2300000-0000-0000-0000-000000000001';
+do $$ begin if not exists(select 1 from public.profiles where user_id='d2300000-0000-0000-0000-000000000001' and ui_mode='expert' and expertise_line='profile policy test') then raise exception 'active member profile update was not saved'; end if; end $$;
+reset role;
+select set_config('request.jwt.claims','{}',true);
 insert into public.events(id,name,country_code,city,event_date,curator_verified,expired)
  values('d2300000-0000-0000-0000-000000000030','Cohort check','US','Test',current_date+30,true,false);
 do $$ declare i int; uid uuid; talk_id uuid; begin

@@ -218,18 +218,15 @@ grant execute on function public.decide_organizer_claim(uuid, uuid, text, text) 
 create or replace function public.save_application_readiness(p_application uuid, p_readiness jsonb, p_passed boolean, p_checked_at timestamptz)
 returns void language plpgsql security definer set search_path = public as $$
 begin
-  if auth.uid() is null or not exists (select 1 from public.applications where id = p_application and user_id = auth.uid()) then
-    raise exception 'application not owned by caller' using errcode = 'insufficient_privilege';
-  end if;
   update public.applications set readiness = p_readiness, readiness_passed = p_passed, readiness_checked_at = p_checked_at where id = p_application;
 end $$;
-revoke all on function public.save_application_readiness(uuid, jsonb, boolean, timestamptz) from public, anon;
-grant execute on function public.save_application_readiness(uuid, jsonb, boolean, timestamptz) to authenticated;
+revoke all on function public.save_application_readiness(uuid, jsonb, boolean, timestamptz) from public, anon, authenticated;
+grant execute on function public.save_application_readiness(uuid, jsonb, boolean, timestamptz) to service_role;
 
 create or replace function public.archive_idea(p_idea uuid)
 returns void language plpgsql security definer set search_path = public as $$
 begin
-  if auth.uid() is null then raise exception 'authentication required' using errcode = 'insufficient_privilege'; end if;
+  if auth.uid() is null or not public.account_is_active() then raise exception 'active account required' using errcode = 'insufficient_privilege'; end if;
   update public.ideas set status = 'archived', archived_at = now()
     where id = p_idea and user_id = auth.uid() and status <> 'locked';
   if not found then raise exception 'IDEA_NOT_FOUND_OR_LOCKED' using errcode = 'check_violation'; end if;
@@ -280,6 +277,9 @@ do $$ declare t text; begin
     execute format('drop policy if exists %I on public.%I', t || '_own_update', t);
     execute format('drop policy if exists %I on public.%I', t || '_own_delete', t);
     execute format('create policy %I on public.%I for select to authenticated using ((user_id = auth.uid() and public.account_is_active()) or public.is_admin())', t || '_own_select', t);
+    if t = 'profiles' then
+      execute format('create policy profiles_own_update on public.profiles for update to authenticated using (user_id = auth.uid() and public.account_is_active()) with check (user_id = auth.uid() and public.account_is_active())');
+    end if;
     if t not in ('profiles','allowances','credits_ledger','llm_calls','subscriptions','invoices','addon_purchases','reviews','milestones','activity_log','calendar_tokens') then
       execute format('create policy %I on public.%I for insert to authenticated with check (user_id = auth.uid() and public.account_is_active())', t || '_own_insert', t);
       execute format('create policy %I on public.%I for update to authenticated using (user_id = auth.uid() and public.account_is_active()) with check (user_id = auth.uid() and public.account_is_active())', t || '_own_update', t);
@@ -287,6 +287,26 @@ do $$ declare t text; begin
     end if;
   end loop;
 end $$;
+drop policy if exists reviews_owner_select on public.reviews;
+-- Phase 2 owner policies also require active access, including their direct data API paths.
+do $$ declare t text; begin
+  foreach t in array array['quote_kits','pitch_articles','slides_checklists','story_bank','title_workshops','interview_preps','organizer_research','speaker_one_sheets','stage_ladder_plans','celebration_dismissals'] loop
+    execute format('drop policy if exists %I on public.%I', t||'_owner_select', t);
+    execute format('drop policy if exists %I on public.%I', t||'_owner_insert', t);
+    execute format('drop policy if exists %I on public.%I', t||'_owner_update', t);
+    execute format('drop policy if exists %I on public.%I', t||'_owner_delete', t);
+    execute format('create policy %I on public.%I for select to authenticated using ((user_id=auth.uid() and public.account_is_active() and exists(select 1 from public.talks x where x.id=talk_id and x.user_id=auth.uid())) or public.is_admin())', t||'_owner_select', t);
+    execute format('create policy %I on public.%I for insert to authenticated with check (user_id=auth.uid() and public.account_is_active() and exists(select 1 from public.talks x where x.id=talk_id and x.user_id=auth.uid()))', t||'_owner_insert', t);
+    execute format('create policy %I on public.%I for update to authenticated using ((user_id=auth.uid() and public.account_is_active() and exists(select 1 from public.talks x where x.id=talk_id and x.user_id=auth.uid())) or public.is_admin()) with check ((user_id=auth.uid() and public.account_is_active() and exists(select 1 from public.talks x where x.id=talk_id and x.user_id=auth.uid())) or public.is_admin())', t||'_owner_update', t);
+    execute format('create policy %I on public.%I for delete to authenticated using ((user_id=auth.uid() and public.account_is_active() and exists(select 1 from public.talks x where x.id=talk_id and x.user_id=auth.uid())) or public.is_admin())', t||'_owner_delete', t);
+  end loop;
+end $$;
+drop policy if exists talk_stats_owner_insert on public.talk_stats;
+drop policy if exists talk_stats_owner_update on public.talk_stats;
+drop policy if exists talk_stats_owner_delete on public.talk_stats;
+create policy talk_stats_owner_insert on public.talk_stats for insert to authenticated with check (public.account_is_active() and exists(select 1 from public.talks t where t.id=talk_stats.talk_id and t.user_id=auth.uid()));
+create policy talk_stats_owner_update on public.talk_stats for update to authenticated using (public.account_is_active() and exists(select 1 from public.talks t where t.id=talk_stats.talk_id and t.user_id=auth.uid())) with check (public.account_is_active() and exists(select 1 from public.talks t where t.id=talk_stats.talk_id and t.user_id=auth.uid()));
+create policy talk_stats_owner_delete on public.talk_stats for delete to authenticated using (public.account_is_active() and exists(select 1 from public.talks t where t.id=talk_stats.talk_id and t.user_id=auth.uid()));
 drop policy if exists talk_stats_owner on public.talk_stats;
 create policy talk_stats_owner on public.talk_stats for select to authenticated
   using ((exists(select 1 from public.talks t where t.id=talk_stats.talk_id and t.user_id=auth.uid()) and public.account_is_active()) or public.is_admin());

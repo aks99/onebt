@@ -63,13 +63,14 @@ export async function generateIdeas(talkId: string, steer?: string, attempt?: st
   ]);
   const dossier = renderDossier((d.answers as Answers) ?? {}, d.pasted_material);
   const steerText = steer?.trim() || "none";
-  const batchId = deterministicBatchId(JSON.stringify([user.id, talkId, d.id, dossier, steerText, profileText(profile), profile?.segment ?? "other"]));
+  const attemptId = attempt ?? randomUUID();
+  const batchId = deterministicBatchId(JSON.stringify([user.id, talkId, d.id, dossier, steerText, profileText(profile), profile?.segment ?? "other", attemptId]));
   const { data: priorBatch } = await sb.from("ideas").select("id").eq("user_id", user.id).eq("batch_id", batchId);
   if (priorBatch?.length) return { ok: true, data: { batchId, count: priorBatch.length, flags: 0 } };
   const { data: batchAllowed } = await sb.rpc("trial_limit_check", { p_user: user.id, p_kind: "idea_batch" });
   if (batchAllowed === false) return { ok: false, code: "TRIAL_LIMIT", message: "Your Spark plan includes one idea batch. Become a member to make more." };
   const gen = await runActionForUser<{ ideas: GeneratedIdea[] }>("idea_generator", {
-    talkId, dossierId: d.id, attempt, idempotencyKey: `idea-batch:${batchId}`,
+    talkId, dossierId: d.id, attempt: attemptId, idempotencyKey: `idea-batch:${batchId}`,
     vars: { profile: profileText(profile), dossier, steer: steerText, segment: profile?.segment ?? "other" },
   });
   if (!gen.ok) return gen;
@@ -144,12 +145,12 @@ export async function expandIdea(ideaId: string, attempt?: string): Promise<Acti
 }
 
 // F1.1.5 Throughline Builder: returns options; the member picks or edits. Nothing is written until they do.
-export async function refineThroughline(ideaId: string, steer: string): Promise<ActionResult<{ recommended: string; alternatives: string[] }>> {
+export async function refineThroughline(ideaId: string, steer: string, attempt?: string): Promise<ActionResult<{ recommended: string; alternatives: string[] }>> {
   const { user, sb } = await me();
   const { data: idea } = await sb.from("ideas").select("*").eq("id", ideaId).eq("user_id", user.id).maybeSingle();
   if (!idea) return { ok: false, code: "NOT_FOUND", message: "That idea is not here." };
   const r = await runActionForUser<{ recommended: string; alternatives: string[] }>("throughline_refine", {
-    talkId: idea.talk_id, idempotencyKey: `throughline:${idea.id}`, vars: { throughline: idea.throughline ?? "", idea_json: ideaJson(idea), steer: steer?.trim() || "none" },
+    talkId: idea.talk_id, attempt, idempotencyKey: `throughline:${idea.id}:${attempt ?? randomUUID()}`, vars: { throughline: idea.throughline ?? "", idea_json: ideaJson(idea), steer: steer?.trim() || "none" },
   });
   if (!r.ok) return r;
   return { ok: true, data: { recommended: clampWords(r.result.output.recommended, 15), alternatives: r.result.output.alternatives.map((a) => clampWords(a, 15)) } };

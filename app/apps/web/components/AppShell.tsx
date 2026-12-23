@@ -36,10 +36,18 @@ function activeFor(path: string, item: Item) {
   return path === item.href || path.startsWith(root + "/") || path === root;
 }
 
-export function AppShell({ children, talkTitle, rings, staff, admin }: { children: React.ReactNode; talkTitle?: string | null; rings?: Partial<Record<"find" | "write" | "deliver" | "amplify", number>>; staff?: boolean; admin?: boolean }) {
+const LINK_FLAGS: Record<string, string[]> = {
+  "/find/interview-prep": ["interview_prep"], "/find/research": ["event_intel"], "/find/stage-ladder": ["stage_ladder"],
+  "/write/stories": ["story_extract"], "/write/titles": ["title_workshop"], "/write/slides": ["slides_checklist"],
+  "/amplify/clips": ["clip_plan", "quote_cards"], "/amplify/press-kit": ["press_kit"],
+  "/amplify/pitches": ["article_pitches"], "/amplify/stats": ["talk_stats", "outcome_capture"],
+};
+export function AppShell({ children, talkTitle, rings, staff, admin, featureFlags = [] }: { children: React.ReactNode; talkTitle?: string | null; rings?: Partial<Record<"find" | "write" | "deliver" | "amplify", number>>; staff?: boolean; admin?: boolean; featureFlags?: string[] }) {
   const path = usePathname() ?? "";
   const section = "/" + path.split("/")[1];
-  const sub = SUB[section];
+  const enabled = new Set(featureFlags);
+  const visibleItems = ITEMS.filter((item) => item.href !== "/amplify/launch" || ["clip_plan", "quote_cards", "press_kit", "article_pitches", "talk_stats", "outcome_capture"].some((key) => enabled.has(key)));
+  const sub = SUB[section]?.filter((link) => !LINK_FLAGS[link.href] || LINK_FLAGS[link.href].some((flag) => enabled.has(flag)));
   return (
     <div className="min-h-dvh bg-[var(--bg)] text-[var(--text)]">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded focus:bg-[var(--surface)] focus:p-2">Skip to content</a>
@@ -57,7 +65,7 @@ export function AppShell({ children, talkTitle, rings, staff, admin }: { childre
       {/* Desktop rail */}
       <nav aria-label="Main" className="fixed inset-y-0 left-0 z-40 hidden w-[var(--rail)] flex-col border-r border-[var(--border-subtle)] bg-[var(--surface)] p-3 md:flex">
         <Link href="/today" className="t-title mb-6 block px-2 pt-2">{PRODUCT_NAME}</Link>
-        {ITEMS.map((it) => {
+        {visibleItems.map((it) => {
           const active = activeFor(path, it);
           const ringKey = it.href.split("/")[1] as keyof NonNullable<typeof rings>;
           const ring = rings?.[ringKey];

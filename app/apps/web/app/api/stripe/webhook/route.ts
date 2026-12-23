@@ -15,6 +15,7 @@ export async function POST(req: Request) {
   catch { return NextResponse.json({ error: "bad signature" }, { status: 400 }); }
   try {
     const result = await handleStripeEvent(event as any, realDeps());
+    if (result.note === "event is already processing") return NextResponse.json(result, { status: 409 });
     return NextResponse.json(result);
   } catch (e) {
     // A 500 makes Stripe deliver the event again later; the handler applies each event once.
