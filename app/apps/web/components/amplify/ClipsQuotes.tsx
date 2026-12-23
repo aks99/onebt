@@ -1,0 +1,150 @@
+"use client";
+import { useMemo, useState, useTransition } from "react";
+import { Button, Card, cx } from "@onebigtalk/ui";
+import { MAX_CLIP_SECONDS, buildQuoteCardSvg, clipProblems, clipsValid, emptyClip, postAi, postAmplify, svgDataUrl, type CarouselSlide, type Clip, type Quote } from "@/lib/phase2-client";
+import { ComplianceNote, CopyButton, MsgBanner, Notice, PageHead, inputClass, taClass, type Msg } from "./shared";
+
+// F4.5 Clip Plan (cues and captions only; the member cuts with their own tools) and F4.6 Quote Cards + 7-slide carousel.
+export interface ClipsQuotesProps { talkId: string; initialClips: Clip[]; initialQuotes: Quote[]; initialCarousel: CarouselSlide[]; scriptText: string; scriptLocked: boolean; speakerName: string }
+
+export function ClipsQuotes(p: ClipsQuotesProps) {
+  const [msg, setMsg] = useState<Msg>(null); const [ok, setOk] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const [source, setSource] = useState<"script" | "paste">(p.scriptText ? "script" : "paste");
+  const [pasted, setPasted] = useState("");
+  const [clips, setClips] = useState<Clip[]>(p.initialClips);
+  const [quotes, setQuotes] = useState<Quote[]>(p.initialQuotes);
+  const [carousel, setCarousel] = useState<CarouselSlide[]>(p.initialCarousel);
+  const [sel, setSel] = useState(0);
+  const sourceText = source === "script" ? p.scriptText : pasted;
+
+  const fail = (r: { code?: string; message?: string }) => setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work." });
+  const run = (fn: () => Promise<void>) => { setMsg(null); setOk(null); start(fn); };
+
+  const genClips = () => run(async () => {
+    const r = await postAi("clip_plan", p.talkId, { source: source === "script" ? "locked_script" : "transcript", transcript: source === "paste" ? pasted : "" });
+    if (!r.ok) return fail(r);
+    const out = (r.output?.clips ?? []) as Clip[]; setClips(out); setOk(`${out.length} clips drafted. Check each one against the ${MAX_CLIP_SECONDS}-second cap, then save.`);
+  });
+  const saveClips = () => run(async () => {
+    const r = await postAmplify("clip_plan", p.talkId, { clips }); if (!r.ok) return fail(r); setOk("Clip plan saved.");
+  });
+  const genQuotes = () => run(async () => {
+    const r = await postAi("quote_carousel", p.talkId, { source: source === "script" ? "locked_script" : "transcript", transcript: source === "paste" ? pasted : "" });
+    if (!r.ok) return fail(r);
+    setQuotes((r.output?.quotes ?? []) as Quote[]); setCarousel((r.output?.carousel ?? []) as CarouselSlide[]); setSel(0); setOk("Quotes and carousel drafted. Edit, then save.");
+  });
+  const saveKit = () => run(async () => {
+    const r = await postAmplify("quote_kit", p.talkId, { quotes, carousel }); if (!r.ok) return fail(r); setOk("Quote kit saved.");
+  });
+
+  const upd = (i: number, patch: Partial<Clip>) => setClips((c) => c.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  const cur = quotes[sel] ?? null;
+  const svg = useMemo(() => buildQuoteCardSvg({ text: cur?.text ?? "", attribution: cur?.attribution ?? (p.speakerName || undefined) }), [cur, p.speakerName]);
+  const carouselText = carousel.map((s) => `${s.slide}. ${s.heading}\n${s.body}`).join("\n\n");
+  const valid = clipsValid(clips);
+
+  return (
+    <div className="flex flex-col gap-4" aria-busy={pending || undefined}>
+      <PageHead title="Clips & Quotes">Plan short clips and shareable quote cards from your talk. These are text cues only: you cut the video with your own tools. We never ask for your camera or microphone.</PageHead>
+      <ComplianceNote />
+      <MsgBanner msg={msg} what="Clip and quote tools" onClear={() => setMsg(null)} />
+      <Notice text={ok} />
+
+      <Card className="flex flex-col gap-3">
+        <h2 className="t-section">Source text</h2>
+        <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Source">
+          <button role="radio" aria-checked={source === "script"} disabled={!p.scriptText} onClick={() => setSource("script")} className={cx("min-h-11 rounded-[var(--radius)] border px-3 t-compact disabled:opacity-60", source === "script" ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--border)]")}>{p.scriptLocked ? "Locked script" : "Latest script"}</button>
+          <button role="radio" aria-checked={source === "paste"} onClick={() => setSource("paste")} className={cx("min-h-11 rounded-[var(--radius)] border px-3 t-compact", source === "paste" ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--border)]")}>Paste a transcript</button>
+        </div>
+        {source === "paste" ? <textarea value={pasted} onChange={(e) => setPasted(e.target.value)} rows={6} className={taClass} aria-label="Transcript" placeholder="Paste the transcript of your talk" />
+          : <p className="t-compact text-[var(--text-secondary)]">{p.scriptText ? `Using your ${p.scriptLocked ? "locked" : "latest"} script (${p.scriptText.split(/\s+/).length.toLocaleString("en-US")} words).` : "No script yet. Paste a transcript instead."}</p>}
+      </Card>
+
+      {/* F4.5 */}
+      <Card className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="t-section">Clip plan</h2>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" loading={pending} disabled={!sourceText.trim()} onClick={genClips}>{clips.length ? "Regenerate" : "Draft clips"}</Button>
+            <Button variant="ghost" onClick={() => setClips((c) => [...c, emptyClip()])}>Add clip</Button>
+          </div>
+        </div>
+        <p className="t-metadata text-[var(--text-secondary)]">Post each clip natively, tag @TEDx, keep it to {MAX_CLIP_SECONDS} seconds or less, and use the official video only. No TED or TEDx logo.</p>
+        {clips.length === 0 && <p className="t-compact text-[var(--text-secondary)]">No clips yet. Draft from your script or add one by hand.</p>}
+        <ul className="flex flex-col gap-3">
+          {clips.map((c, i) => {
+            const probs = clipProblems(c); const bad = c.duration_seconds > MAX_CLIP_SECONDS;
+            return (
+              <li key={i} className="flex flex-col gap-2 rounded-[var(--radius)] border border-[var(--border-subtle)] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className={cx("t-metadata rounded-full px-2 py-1", bad ? "bg-[var(--surface-2)] text-[var(--danger-text)]" : "bg-[var(--surface-2)] text-[var(--accent-text)]")}>{bad ? `Over ${MAX_CLIP_SECONDS}s` : `${c.duration_seconds || 0}s, within cap`}</span>
+                  <div className="flex gap-1"><CopyButton text={c.post_text} label="Copy post" /><Button size="sm" variant="ghost" className="min-h-11" onClick={() => setClips((x) => x.filter((_, j) => j !== i))}>Remove</Button></div>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <label className="flex flex-col t-metadata sm:col-span-2">Title<input value={c.title} onChange={(e) => upd(i, { title: e.target.value })} className={inputClass} /></label>
+                  <label className="flex flex-col t-metadata">Start cue<input value={c.start_cue} onChange={(e) => upd(i, { start_cue: e.target.value })} className={inputClass} placeholder="e.g. 02:10, “When I was nine…”" /></label>
+                  <label className="flex flex-col t-metadata">End cue<input value={c.end_cue} onChange={(e) => upd(i, { end_cue: e.target.value })} className={inputClass} /></label>
+                  <label className="flex flex-col t-metadata">Duration (seconds)<input type="number" min={1} inputMode="numeric" value={c.duration_seconds || ""} onChange={(e) => upd(i, { duration_seconds: Number(e.target.value) })} className={cx(inputClass, bad && "border-[var(--danger-text)]")} /></label>
+                  <label className="flex flex-col t-metadata">Hook<input value={c.hook} onChange={(e) => upd(i, { hook: e.target.value })} className={inputClass} /></label>
+                  <label className="flex flex-col t-metadata sm:col-span-2">Quotable line<input value={c.quotable_line} onChange={(e) => upd(i, { quotable_line: e.target.value })} className={inputClass} /></label>
+                  <label className="flex flex-col t-metadata sm:col-span-2">Post text<textarea value={c.post_text} onChange={(e) => upd(i, { post_text: e.target.value })} rows={3} className={taClass} /></label>
+                </div>
+                {probs.length > 0 && <p role="alert" className="t-metadata text-[var(--danger-text)]">{probs.join(" ")}</p>}
+                {c.post_text && !/@TEDx/i.test(c.post_text) && <p className="t-metadata text-[var(--warning-text)]">Reminder: tag @TEDx in the post.</p>}
+              </li>
+            );
+          })}
+        </ul>
+        <div><Button loading={pending} disabled={clips.length === 0 || !valid} onClick={saveClips}>Save clip plan</Button>{!valid && <span className="t-metadata ml-2 text-[var(--danger-text)]">Fix the clips marked above first.</span>}</div>
+      </Card>
+
+      {/* F4.6 */}
+      <Card className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="t-section">Quote cards & carousel</h2>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" loading={pending} disabled={!sourceText.trim()} onClick={genQuotes}>{quotes.length ? "Regenerate" : "Draft quotes"}</Button>
+            <Button variant="ghost" onClick={() => { setQuotes((q) => [...q, { text: "" }]); setSel(quotes.length); }}>Add quote</Button>
+          </div>
+        </div>
+        {quotes.length === 0 ? <p className="t-compact text-[var(--text-secondary)]">No quotes yet. Draft from your script or add one by hand.</p> : (
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="flex min-w-0 flex-col gap-2">
+              <div className="flex flex-wrap gap-1" role="tablist" aria-label="Quotes">
+                {quotes.map((_, i) => <button key={i} role="tab" aria-selected={i === sel} onClick={() => setSel(i)} className={cx("h-11 min-w-11 rounded-[var(--radius)] border px-3 t-compact", i === sel ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--border)]")}>{i + 1}</button>)}
+              </div>
+              {cur && <>
+                <label className="flex flex-col t-metadata">Quote<textarea value={cur.text} rows={4} onChange={(e) => setQuotes((q) => q.map((x, j) => (j === sel ? { ...x, text: e.target.value } : x)))} className={taClass} /></label>
+                <label className="flex flex-col t-metadata">Attribution<input value={cur.attribution ?? ""} placeholder={p.speakerName} onChange={(e) => setQuotes((q) => q.map((x, j) => (j === sel ? { ...x, attribution: e.target.value } : x)))} className={inputClass} /></label>
+                <div className="flex flex-wrap gap-2">
+                  <a download={`quote-card-${sel + 1}.svg`} href={svgDataUrl(svg)} className="inline-flex min-h-11 items-center rounded-[var(--radius)] border border-[var(--border)] px-3 t-compact hover:bg-[var(--surface-2)]">Download SVG</a>
+                  <a href={`/api/export/quote-card/${p.talkId}?index=${sel}`} className="inline-flex min-h-11 items-center rounded-[var(--radius)] border border-[var(--border)] px-3 t-compact hover:bg-[var(--surface-2)]">Download saved card</a>
+                  <CopyButton text={cur.text} label="Copy quote" />
+                  <Button size="sm" variant="ghost" className="min-h-11" onClick={() => { setQuotes((q) => q.filter((_, j) => j !== sel)); setSel(0); }}>Remove</Button>
+                </div>
+              </>}
+            </div>
+            <div className="min-w-0"><div className="overflow-hidden rounded-[var(--radius)] border border-[var(--border-subtle)]" dangerouslySetInnerHTML={{ __html: svg.replace(/ width="1200" height="630"/, ' style="display:block;width:100%;height:auto"') }} /><p className="t-metadata mt-1 text-[var(--text-muted)]">Live preview, 1200×630. “Download saved card” uses the last saved version.</p></div>
+          </div>
+        )}
+
+        <h3 className="t-label mt-2 text-[var(--text-muted)]">LinkedIn carousel (7 slides)</h3>
+        {carousel.length === 0 && <div><Button variant="ghost" onClick={() => setCarousel(Array.from({ length: 7 }, (_, i) => ({ slide: i + 1, heading: "", body: "" })))}>Start a blank 7-slide carousel</Button></div>}
+        <ol className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {carousel.map((s, i) => (
+            <li key={i} className="flex flex-col gap-1 rounded-[var(--radius)] border border-[var(--border-subtle)] p-3">
+              <span className="t-metadata text-[var(--text-muted)]">Slide {s.slide}</span>
+              <input aria-label={`Slide ${s.slide} heading`} value={s.heading} onChange={(e) => setCarousel((c) => c.map((x, j) => (j === i ? { ...x, heading: e.target.value } : x)))} className={inputClass} />
+              <textarea aria-label={`Slide ${s.slide} body`} value={s.body} rows={3} onChange={(e) => setCarousel((c) => c.map((x, j) => (j === i ? { ...x, body: e.target.value } : x)))} className={taClass} />
+            </li>
+          ))}
+        </ol>
+        <div className="flex flex-wrap gap-2">
+          <Button loading={pending} disabled={quotes.length === 0 && carousel.length === 0} onClick={saveKit}>Save quote kit</Button>
+          {carousel.length > 0 && <CopyButton text={carouselText} label="Copy carousel text" />}
+        </div>
+      </Card>
+    </div>
+  );
+}
