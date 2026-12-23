@@ -1,0 +1,46 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "stories": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "moment": {
+            "type": "string"
+          },
+          "turning_point": {
+            "type": "string"
+          },
+          "takeaway": {
+            "type": "string"
+          },
+          "placement": {
+            "type": "string",
+            "enum": [
+              "hook",
+              "middle",
+              "close",
+              "backup"
+            ]
+          }
+        },
+        "required": [
+          "title",
+          "moment",
+          "turning_point",
+          "takeaway",
+          "placement"
+        ]
+      }
+    }
+  },
+  "required": [
+    "stories"
+  ]
+}

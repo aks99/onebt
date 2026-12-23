@@ -5,6 +5,10 @@ import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk, loadJourneyInput, mondayIso } from "@/lib/talks";
 import { nextBestAction, weekMessage } from "@/lib/journey/recommender";
 import { WeekControls } from "@/components/today/WeekControls";
+import { CelebrationBanner } from "@/components/celebrations/CelebrationBanner";
+import { GuidedHint } from "@/components/ui/GuidedHint";
+import { safeSelect } from "@/lib/phase2-server";
+import { computeActiveCelebrations } from "@/lib/phase2b-client";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +28,8 @@ export default async function TodayPage() {
     sb.rpc("has_member_access", { p_user: user.id }),
     sb.rpc("is_spark_free", { p_user: user.id }),
   ]);
+  const dismissals = await safeSelect<{ milestone_key: string }[]>(sb.from("celebration_dismissals").select("milestone_key").eq("talk_id", talk.id));
+  const celebrations = computeActiveCelebrations({ ideaLocked: input.ideaLocked, applicationsCount: input.applications.filter((a) => !!a.appliedAt).length, scriptLocked: input.scriptLocked, talkPublished: input.published, dismissedKeys: (dismissals ?? []).map((d) => d.milestone_key) });
   const action = nextBestAction(input);
   const missedLastWeek = !!lastWeek.data && !lastWeek.data.paused && lastWeek.data.completed < lastWeek.data.target;
   const upcoming = (sparkFree.data ? [] : (deadlines.data ?? []) as any[])
@@ -42,6 +48,8 @@ export default async function TodayPage() {
     <div className="grid gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
       <section className="flex flex-col gap-4 md:col-span-2">
         <h1 className="t-page-title">Today</h1>
+        <CelebrationBanner talkId={talk.id} items={celebrations} />
+        <GuidedHint title="How Today works">One next action, picked from where you are on your path. Do that, and the rest of the page keeps track of your week, deadlines and pipeline.</GuidedHint>
         <Card className="flex flex-col gap-3 border-[var(--border-strong)]">
           <div className="flex items-center justify-between"><span className="t-label text-[var(--text-muted)]">NEXT</span><span className="t-metadata tabular text-[var(--text-muted)]">{action.minutes} min</span></div>
           <h2 className="t-title">{action.title}</h2>
