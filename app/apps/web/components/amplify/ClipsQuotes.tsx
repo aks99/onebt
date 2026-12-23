@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState, useTransition } from "react";
 import { Button, Card, cx } from "@onebigtalk/ui";
-import { MAX_CLIP_SECONDS, buildQuoteCardSvg, clipProblems, clipsValid, emptyClip, postAi, postAmplify, svgDataUrl, type CarouselSlide, type Clip, type Quote } from "@/lib/phase2-client";
+import { DEFAULT_QUOTE_THEME, MAX_CLIP_SECONDS, QUOTE_THEMES, buildQuoteCardSvg, clipProblems, clipsValid, emptyClip, postAi, postAmplify, svgDataUrl, svgToPngBlob, type CarouselSlide, type Clip, type Quote, type QuoteThemeKey } from "@/lib/phase2-client";
 import { ComplianceNote, CopyButton, MsgBanner, Notice, PageHead, inputClass, taClass, type Msg } from "./shared";
 
 // F4.5 Clip Plan (cues and captions only; the member cuts with their own tools) and F4.6 Quote Cards + 7-slide carousel.
@@ -40,7 +40,17 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
 
   const upd = (i: number, patch: Partial<Clip>) => setClips((c) => c.map((x, j) => (j === i ? { ...x, ...patch } : x)));
   const cur = quotes[sel] ?? null;
-  const svg = useMemo(() => buildQuoteCardSvg({ text: cur?.text ?? "", attribution: cur?.attribution ?? (p.speakerName || undefined) }), [cur, p.speakerName]);
+  const [theme, setTheme] = useState<QuoteThemeKey>(DEFAULT_QUOTE_THEME);
+  const svg = useMemo(() => buildQuoteCardSvg({ text: cur?.text ?? "", attribution: cur?.attribution ?? (p.speakerName || undefined) }, theme), [cur, p.speakerName, theme]);
+  const downloadPng = async () => {
+    setMsg(null);
+    try {
+      const blob = await svgToPngBlob(svg);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a"); a.href = url; a.download = `quote-card-${sel + 1}-${theme}.png`;
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) { setMsg({ code: "PNG_FAILED", message: e instanceof Error ? e.message : "Could not create the PNG. Download the SVG instead." }); }
+  };
   const carouselText = carousel.map((s) => `${s.slide}. ${s.heading}\n${s.body}`).join("\n\n");
   const valid = clipsValid(clips);
 
@@ -117,8 +127,19 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
               {cur && <>
                 <label className="flex flex-col t-metadata">Quote<textarea value={cur.text} rows={4} onChange={(e) => setQuotes((q) => q.map((x, j) => (j === sel ? { ...x, text: e.target.value } : x)))} className={taClass} /></label>
                 <label className="flex flex-col t-metadata">Attribution<input value={cur.attribution ?? ""} placeholder={p.speakerName} onChange={(e) => setQuotes((q) => q.map((x, j) => (j === sel ? { ...x, attribution: e.target.value } : x)))} className={inputClass} /></label>
+                <div className="flex flex-col gap-1" role="radiogroup" aria-label="Card theme">
+                  <span className="t-metadata">Theme</span>
+                  <div className="flex flex-wrap gap-2">
+                    {QUOTE_THEMES.map((t) => (
+                      <button key={t.key} type="button" role="radio" aria-checked={theme === t.key} onClick={() => setTheme(t.key)} className={cx("inline-flex min-h-11 items-center gap-2 rounded-[var(--radius)] border px-3 t-compact", theme === t.key ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--border)]")}>
+                        <span aria-hidden className="inline-block size-4 rounded-full border border-[var(--border)]" style={{ background: `linear-gradient(135deg, ${t.bg} 50%, ${t.accent} 50%)` }} />{t.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <div className="flex flex-wrap gap-2">
-                  <a download={`quote-card-${sel + 1}.svg`} href={svgDataUrl(svg)} className="inline-flex min-h-11 items-center rounded-[var(--radius)] border border-[var(--border)] px-3 t-compact hover:bg-[var(--surface-2)]">Download SVG</a>
+                  <a download={`quote-card-${sel + 1}-${theme}.svg`} href={svgDataUrl(svg)} className="inline-flex min-h-11 items-center rounded-[var(--radius)] border border-[var(--border)] px-3 t-compact hover:bg-[var(--surface-2)]">Download SVG</a>
+                  <Button variant="secondary" className="min-h-11" onClick={downloadPng}>Download PNG</Button>
                   <a href={`/api/export/quote-card/${p.talkId}?index=${sel}`} className="inline-flex min-h-11 items-center rounded-[var(--radius)] border border-[var(--border)] px-3 t-compact hover:bg-[var(--surface-2)]">Download saved card</a>
                   <CopyButton text={cur.text} label="Copy quote" />
                   <Button size="sm" variant="ghost" className="min-h-11" onClick={() => { setQuotes((q) => q.filter((_, j) => j !== sel)); setSel(0); }}>Remove</Button>
