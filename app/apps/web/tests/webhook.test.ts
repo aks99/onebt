@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { handleStripeEvent, businessDaysFrom, type BillingDeps, type StripeEventLike } from "@/lib/billing/webhook";
+import { readFileSync } from "node:fs";
+import { handleStripeEvent, businessDaysFrom, HELD_SUBSCRIPTION_STATUSES, isHeldSubscriptionStatus, type BillingDeps, type StripeEventLike } from "@/lib/billing/webhook";
 
 // A fake data layer that records everything the handler does.
 function fakeDeps(seed: Partial<{ seatsRemaining: number; reservations: Record<string, any>; subs: Record<string, any> }> = {}) {
@@ -57,7 +58,7 @@ function fakeDeps(seed: Partial<{ seatsRemaining: number; reservations: Record<s
       const live = kept ? state.stripeSubs[kept.subscription_id] : null;
       return live ? { id: kept.subscription_id, ...live, founding: kept.claimed_tier === "founding", tier: kept.claimed_tier } : null;
     },
-    hasOtherActiveSubscription: async (userId, exceptId) => Object.values(state.subs).some((s: any) => s.user_id === userId && s.id !== exceptId && (s.status === "active" || s.status === "trialing")),
+    hasOtherActiveSubscription: async (userId, exceptId) => Object.values(state.subs).some((s: any) => s.user_id === userId && s.id !== exceptId && isHeldSubscriptionStatus(s.status)),
     foundingSeatPaid: async (userId) => { state.sold.push(userId); },
     releaseFoundingHold: async (userId, sessionId) => { state.holdsReleased.push({ userId, sessionId }); },
     getSubscription: async (id) => state.subs[id] ?? null,
@@ -307,6 +308,41 @@ describe("Stripe webhook handler", () => {
       expect(state.endedAsOf).toEqual([{ u: "u1", founding: true, endedAt: new Date(t0 * 1000) }]);
     });
 
+    // Codex re-audit 4, B3: another subscription that is past due (or active, or trialing) still holds the plan.
+    it.each(["past_due", "active", "trialing"])("does not end the plan when the kept subscription ended but another subscription is %s", async (status) => {
+      const s = seed();
+      s.state.stripeSubs.sub_a = { status: "canceled", period: "monthly", periodEnd: new Date((t0 - 2 * day) * 1000) };
+      await handleStripeEvent(paid("cs_a", "sub_a", "price_f_m"), s.deps);
+      s.state.subs.sub_c = { id: "sub_c", user_id: "u1", status, plan: "founding", founding_price: true };
+      await handleStripeEvent(subEv("sub_b", "customer.subscription.created", "active", "price_f_12", endB), s.deps);
+      await handleStripeEvent(paid("cs_b", "sub_b", "price_f_12"), s.deps);
+      expect(s.state.endedAsOf).toHaveLength(0); expect(s.state.lapses).toHaveLength(0);
+      expect(s.state.plans.u1).toBeDefined(); expect(s.state.subs.sub_b.status).toBe("canceled");
+      expect(s.state.logs.find((l) => l.a === "duplicate_checkout_plan_restored").d).toMatchObject({ lapsed: false, anotherActive: true });
+    });
+
+    it.each(["canceled", "paused", "expired"])("still ends the plan when the member's only other subscription is %s", async (status) => {
+      const s = seed();
+      s.state.stripeSubs.sub_a = { status: "canceled", period: "monthly", periodEnd: new Date((t0 - 2 * day) * 1000) };
+      await handleStripeEvent(paid("cs_a", "sub_a", "price_f_m"), s.deps);
+      s.state.subs.sub_c = { id: "sub_c", user_id: "u1", status, plan: "founding", founding_price: true };
+      await handleStripeEvent(subEv("sub_b", "customer.subscription.created", "active", "price_f_12", endB), s.deps);
+      await handleStripeEvent(paid("cs_b", "sub_b", "price_f_12"), s.deps);
+      expect(s.state.endedAsOf).toHaveLength(1); expect(s.state.plans.u1).toBeUndefined();
+    });
+
+    it("a normal subscription end does not lapse the plan while another subscription is past due", async () => {
+      const { deps, state } = seed();
+      await handleStripeEvent(paid("cs_a", "sub_a", "price_f_m"), deps);
+      state.subs.sub_c = { id: "sub_c", user_id: "u1", status: "past_due", plan: "founding", founding_price: true };
+      const held = await handleStripeEvent(subEv("sub_a", "customer.subscription.deleted", "canceled", "price_f_m", endA, endA), deps);
+      expect(held.note).toBe("ended subscription ignored; another subscription still holds the plan");
+      expect(state.lapses).toHaveLength(0); expect(state.notices.filter((n) => n.notice.kind === "plan_ended")).toHaveLength(0);
+      state.subs.sub_c.status = "canceled";   // once that one ends too, the plan lapses
+      const ended = await handleStripeEvent(subEv("sub_a", "customer.subscription.deleted", "canceled", "price_f_m", endA, endA + 1), deps);
+      expect(ended.note).toContain("lapsed"); expect(state.lapses).toHaveLength(1);
+    });
+
     it("only logs when there is nothing to restore from", async () => {
       const b = seed();   // the provider has no record of the kept subscription
       await handleStripeEvent(paid("cs_a", "sub_a", "price_f_m"), b.deps);
@@ -409,6 +445,21 @@ describe("Stripe webhook handler", () => {
     const r = await handleStripeEvent(ev("evt_nou", "checkout.session.completed", { id: "cs_nou", mode: "subscription", metadata: { price_id: "price_f_m" } }), deps);
     expect(r.note).toBe("no user on session");
     expect(Object.keys(state.plans)).toHaveLength(0);
+  });
+});
+
+// Codex re-audit 4, B3: one list decides which subscriptions still hold a plan, and the data layer reads it.
+describe("held subscription statuses", () => {
+  it("counts active, trialing and past due, and nothing else", () => {
+    expect([...HELD_SUBSCRIPTION_STATUSES].sort()).toEqual(["active", "past_due", "trialing"]);
+    for (const s of ["canceled", "paused", "expired", "unpaid", "incomplete", "incomplete_expired", "", null, undefined]) expect(isHeldSubscriptionStatus(s)).toBe(false);
+  });
+  it("the data layer filters stored subscriptions with that list, never its own", () => {
+    const src = readFileSync(new URL("../lib/billing/deps.ts", import.meta.url), "utf8");
+    const filters = src.match(/\.in\("status",[^)]*\)/g) ?? [];
+    expect(filters).toHaveLength(2);
+    for (const f of filters) expect(f).toBe('.in("status", [...HELD_SUBSCRIPTION_STATUSES])');
+    expect(src).toMatch(/hasOtherActiveSubscription\(userId, exceptId\) \{\s*const rows = [^\n]*HELD_SUBSCRIPTION_STATUSES/);
   });
 });
 

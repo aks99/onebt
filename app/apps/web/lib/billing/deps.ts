@@ -2,7 +2,7 @@ import { track } from "@/lib/analytics/server";
 import Stripe from "stripe";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { notifyMember } from "@/lib/email/notify";
-import { businessDaysFrom, type BillingDeps, type Period, type Tier } from "./webhook";
+import { businessDaysFrom, HELD_SUBSCRIPTION_STATUSES, type BillingDeps, type Period, type Tier } from "./webhook";
 
 // Real implementations of BillingDeps against Supabase (service role) and the Stripe price map in env.
 
@@ -100,7 +100,7 @@ export function realDeps(): BillingDeps {
       if (!id) {
         const duplicates = await checked(db.from("founding_seat_reservations").select("subscription_id").eq("user_id", userId).eq("resolution", "duplicate").not("subscription_id", "is", null));
         const skip = new Set([duplicateSubscriptionId, ...(duplicates ?? []).map((r) => r.subscription_id as string)]);
-        const mirrors = await checked(db.from("subscriptions").select("id, founding_price").eq("user_id", userId).in("status", ["active", "trialing", "past_due"]).order("current_period_end", { ascending: false }));
+        const mirrors = await checked(db.from("subscriptions").select("id, founding_price").eq("user_id", userId).in("status", [...HELD_SUBSCRIPTION_STATUSES]).order("current_period_end", { ascending: false }));
         const mirror = (mirrors ?? []).find((m) => !skip.has(m.id as string));
         if (!mirror) return null;
         id = mirror.id as string; founding = !!mirror.founding_price;
@@ -126,7 +126,7 @@ export function realDeps(): BillingDeps {
     async releaseFoundingHold(userId, checkoutSessionId) { await checked(db.rpc("release_founding_hold", { p_user: userId, p_session: checkoutSessionId })); },
     async getSubscription(id) { return await checked(db.from("subscriptions").select("*").eq("id", id).maybeSingle()) as any; },
     async hasOtherActiveSubscription(userId, exceptId) {
-      const rows = await checked(db.from("subscriptions").select("id").eq("user_id", userId).neq("id", exceptId).in("status", ["active", "trialing"]).limit(1));
+      const rows = await checked(db.from("subscriptions").select("id").eq("user_id", userId).neq("id", exceptId).in("status", [...HELD_SUBSCRIPTION_STATUSES]).limit(1));
       return !!rows?.length;
     },
     async upsertSubscription(s) { await checked(db.from("subscriptions").upsert(s, { onConflict: "id" })); },

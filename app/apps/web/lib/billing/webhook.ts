@@ -49,6 +49,7 @@ export interface BillingDeps {
   foundingSeatPaid(userId: string, checkoutSessionId: string): Promise<void>;
   releaseFoundingHold(userId: string, checkoutSessionId: string): Promise<void>;
   getSubscription(id: string): Promise<SubscriptionMirror | null>;
+  // True when the member has another subscription that still holds their plan (HELD_SUBSCRIPTION_STATUSES).
   hasOtherActiveSubscription?(userId: string, exceptId: string): Promise<boolean>;
   upsertSubscription(s: SubscriptionMirror): Promise<void>;
   getMembership(userId: string): Promise<{ plan: string; founding_price: boolean; plan_ends_at: string | null } | null>;
@@ -192,7 +193,7 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
         const anotherActive = await d.hasOtherActiveSubscription?.(userId, o.id) ?? false;
         if (!anotherActive) await d.lapsePlan(userId, daysLapsed <= 30);
         if (!anotherActive) await d.notify(userId, { kind: "plan_ended", wasFounding: founding, keepsFoundingPrice: founding && daysLapsed <= 30 });
-        note = anotherActive ? "ended subscription ignored; another subscription remains active" : `lapsed; founding ${daysLapsed <= 30 ? "kept for 30 days" : "lost"}`;
+        note = anotherActive ? "ended subscription ignored; another subscription still holds the plan" : `lapsed; founding ${daysLapsed <= 30 ? "kept for 30 days" : "lost"}`;
       } else if (o.status === "active" || o.status === "trialing") {
         // Active subscriptions must never be granted only until the webhook event timestamp.
         if (!mirror.current_period_end) throw new Error(`Active subscription ${o.id} has no current period end`);
@@ -245,6 +246,14 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
   return { handled: note !== "ignored", note };
 }
 
+// Subscription statuses under which the member still holds their plan. Past due counts: the plan stays
+// while payment is retried (the dunning banner shows), and it only ends when the subscription does.
+// Every check of "does another subscription still hold the plan" must use this list (Codex re-audit 4, B3).
+export const HELD_SUBSCRIPTION_STATUSES = ["active", "trialing", "past_due"] as const;
+export function isHeldSubscriptionStatus(status: string | null | undefined): boolean {
+  return (HELD_SUBSCRIPTION_STATUSES as readonly string[]).includes(String(status));
+}
+
 // A duplicate subscription's events may have been applied before its checkout was settled as a duplicate.
 // This takes them back: the stored copy stops counting as active, and the member's plan (tier, period,
 // founding price, end date) is set again from the subscription of the checkout that was kept.
@@ -258,7 +267,7 @@ async function restorePlanAfterDuplicate(d: BillingDeps, userId: string, duplica
   if (!(await d.retireDuplicateSubscription(duplicateSubscriptionId))) return;
   const kept = await d.getPlanSubscription(userId, duplicateSubscriptionId);
   const details = { userId, duplicateSubscriptionId, subscriptionId: kept?.id ?? null, status: kept?.status ?? null };
-  if (kept && ["active", "trialing", "past_due"].includes(kept.status) && kept.periodEnd) {
+  if (kept && isHeldSubscriptionStatus(kept.status) && kept.periodEnd) {
     await d.applyPaidPlan(userId, kept.tier, kept.period, kept.founding, kept.periodEnd);
     await d.log("duplicate_checkout_plan_restored", { ...details, periodEnd: kept.periodEnd.toISOString() });
   } else if (kept && ["canceled", "unpaid", "incomplete_expired"].includes(kept.status)) {
