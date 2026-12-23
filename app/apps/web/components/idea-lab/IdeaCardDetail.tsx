@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AIDraftBlock, Button, Card, LinterFlag } from "@onebigtalk/ui";
@@ -122,17 +123,19 @@ export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft }: { i
           {idea.status === "locked" ? (
             <>
               <p className="t-body">This is the idea your talk is built on. Later stages read only this.</p>
+              <Link href="/find/events" className="inline-flex min-h-11 items-center justify-center rounded-[var(--radius)] bg-[var(--primary)] px-4 t-compact font-medium text-[var(--primary-foreground)]">Next: find events that fit it</Link>
               <UnlockButton talkId={idea.talk_id} onDone={() => router.refresh()} />
             </>
           ) : (
             <>
-              {verdict.ok ? <p className="t-compact text-[var(--text-secondary)]">Locking snapshots your profile and sends you to the Event Finder.</p>
+              {verdict.ok ? <p className="t-compact text-[var(--text-secondary)]">Locking makes this the idea every later step reads. The Event Finder comes next.</p>
                 : <p className="t-compact text-[var(--warning-text)]">{verdict.message}</p>}
               {!verdict.ok && verdict.code === "IDEA_NEEDS_WORK" && (
                 <div className="flex flex-col gap-2">
                   {!showOverride ? <Button size="sm" variant="ghost" onClick={() => setShowOverride(true)}>Lock it anyway</Button> : (
                     <label className="t-compact">Why lock it anyway? (20 characters at least)
                       <textarea value={override} onChange={(e) => setOverride(e.target.value)} rows={2} className="mt-1 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-2 t-compact" />
+                      <span className="t-metadata tabular text-[var(--text-muted)]">{override.trim().length} / 20</span>
                     </label>
                   )}
                 </div>

@@ -9,12 +9,15 @@ import { UiModeToggle } from "@/components/me/UiModeToggle";
 import { currentTalk } from "@/lib/talks";
 import { safeSelect } from "@/lib/phase2-server";
 import { isFoundingGrace, preferredSubscription } from "@/lib/billing/subscription-selection";
+import { signOut } from "@/app/(auth)/login/actions";
+import { Button } from "@onebigtalk/ui";
 
 export const dynamic = "force-dynamic";
 
 // S7.3 Me > Plan: plan, founding badge, renewal, change period, pause, cancel in two clicks,
 // money-back status, the 100-applications counter, allowances with the reset date.
-export default async function PlanPage() {
+export default async function PlanPage({ searchParams }: { searchParams: Promise<{ purchased?: string; addon?: string }> }) {
+  const sp = await searchParams;
   const user = await currentUser();
   if (!user) redirect("/login?next=/me/plan");
   const sb = await supabaseServer();
@@ -40,8 +43,20 @@ export default async function PlanPage() {
   const moneyBackUntil = inv?.paid_at ? new Date(new Date(inv.paid_at).getTime() + 30 * 86400000) : null;
   const dunning = sub?.status === "past_due";
   return (
-    <main className="mx-auto max-w-3xl px-4 py-10">
-      <h1 className="t-page-title mb-6">Plan</h1>
+    <div className="mx-auto max-w-3xl">
+      <h1 className="t-page-title mb-6">Me: plan and settings</h1>
+      {/* Back from Stripe: say what happened. The plan itself is switched on by Stripe's confirmation, which can take a moment. */}
+      {sp.purchased === "1" && (
+        <div role="status" className="mb-4 rounded-[var(--radius)] border border-[var(--accent-outline)] bg-[var(--surface-2)] p-3 t-compact">
+          {paid ? "Payment received. Your membership is active. Thank you." : "Payment received. Thank you. Your membership switches on as soon as Stripe confirms it, usually within a minute. Refresh this page if it still shows Free."}
+          {" "}<Link href="/today" className="underline">Go to Today</Link>
+        </div>
+      )}
+      {sp.addon === "1" && (
+        <div role="status" className="mb-4 rounded-[var(--radius)] border border-[var(--accent-outline)] bg-[var(--surface-2)] p-3 t-compact">
+          Review purchased. Thank you. Next, send us what you want reviewed. <Link href="/reviews" className="underline">Open your reviews</Link>
+        </div>
+      )}
       {dunning && (
         <div role="alert" className="mb-4 rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">
           Your last payment did not go through. Update your card to keep your plan and your founding price. <PortalButton label="Update card" variant="ghost" />
@@ -91,6 +106,13 @@ export default async function PlanPage() {
           <p className="t-compact mt-3"><Link href="/reviews" className="underline">Your human reviews: buy, submit and read them</Link></p>
         </Card>
       )}
-    </main>
+      <Card className="mt-6 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="t-section">Account</h2>
+          <p className="t-compact text-[var(--text-secondary)]">Signed in as <span className="break-all">{user.email}</span>. You log in with an emailed link, so there is no password to change.</p>
+        </div>
+        <form action={signOut}><Button type="submit" variant="secondary" size="sm">Log out</Button></form>
+      </Card>
+    </div>
   );
 }

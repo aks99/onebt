@@ -1,9 +1,11 @@
 "use client";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AIDraftBlock, Button, Card } from "@onebigtalk/ui";
 import { generatePack, resetPackField, savePitchKit, saveWritingSample, updatePackField, type PackFields } from "@/app/(app)/find/pitch/actions";
 import { Gate, gateFor } from "@/components/Gate";
+import { CopyButton } from "@/components/amplify/shared";
+import { useServerFields } from "@/components/ui/useServerState";
 
 export interface PackRow { id: string; version: number; fields: PackFields; ai_fields: PackFields; field_sources: Record<string, string>; stale: boolean; pitch_kit: { length_seconds?: number; checklist?: Record<string, boolean>; self_review?: Record<string, string>; link?: string | null } | null; created_at: string }
 
@@ -24,7 +26,9 @@ const SELF_REVIEW = [{ key: "first_sentence", q: "Did I state the idea in the fi
 
 // S3.8 Pitch Pack and the text-only Pitch Video Kit (F1.4.1, F1.4.2). The member films on their own device.
 export function PitchStudio({ pack, hasLockedIdea, hasSample, packsLeft }: { pack: PackRow | null; hasLockedIdea: boolean; hasSample: boolean; packsLeft: number | null }) {
-  const [drafts, setDrafts] = useState<Record<string, string>>(() => flatten(pack?.fields ?? {}));
+  // Follows the server field by field, so a generated or regenerated pack shows at once and typing elsewhere is kept.
+  const serverFields = useMemo(() => flatten(pack?.fields ?? {}), [pack?.fields]);
+  const [drafts, setDrafts] = useServerFields(serverFields);
   const [msg, setMsg] = useState<{ code: string; message: string; what: string } | null>(null);
   const [steer, setSteer] = useState("");
   const [sample, setSample] = useState("");
@@ -37,8 +41,8 @@ export function PitchStudio({ pack, hasLockedIdea, hasSample, packsLeft }: { pac
     <div className="flex flex-col gap-4" aria-busy={pending || undefined}>
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div><h1 className="t-page-title">Pitch Pack</h1><p className="t-compact text-[var(--text-secondary)]">The reusable material every form asks for, written from your locked idea and your own words. Personalize it per event from each application.</p></div>
-        <div className="flex flex-col items-end gap-1">
-          <div className="flex gap-2"><input value={steer} onChange={(e) => setSteer(e.target.value)} placeholder="Steer (optional): plainer, warmer, for a health audience" className="h-11 w-64 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-compact" /><Button variant={pack ? "secondary" : "milestone"} disabled={!hasLockedIdea} loading={pending} loadingLabel="Writing your pack" onClick={() => run("Pitch Pack", () => generatePack(steer, pack ? crypto.randomUUID() : undefined))}>{pack ? `Regenerate (v${pack.version + 1})` : "Generate from my idea"}</Button></div>
+        <div className="flex w-full flex-col gap-1 sm:w-auto sm:items-end">
+          <div className="flex flex-wrap gap-2"><input value={steer} onChange={(e) => setSteer(e.target.value)} placeholder="Steer (optional): plainer, warmer, for a health audience" aria-label="Steer the pack (optional)" className="h-11 w-full min-w-0 sm:w-64 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-compact" /><Button variant={pack ? "secondary" : "milestone"} disabled={!hasLockedIdea} loading={pending} loadingLabel="Writing your pack" onClick={() => run("Pitch Pack", () => generatePack(steer, pack ? crypto.randomUUID() : undefined))}>{pack ? `Regenerate (v${pack.version + 1})` : "Generate from my idea"}</Button></div>
           {packsLeft !== null && <span className="t-metadata text-[var(--text-muted)]">{packsLeft === 0 ? "Free plan: one generation. Members regenerate as they like." : ""}</span>}
         </div>
       </div>
@@ -50,8 +54,8 @@ export function PitchStudio({ pack, hasLockedIdea, hasSample, packsLeft }: { pac
         <Card className="flex flex-col gap-2">
           <h2 className="t-section">Sound like you (optional, 2 min)</h2>
           <p className="t-compact text-[var(--text-secondary)]">Paste 200 characters or more of something you wrote: an email, a post, a page from your book. The pack borrows your rhythm, never your facts.</p>
-          <textarea rows={4} value={sample} onChange={(e) => setSample(e.target.value)} className="w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-3 t-body" />
-          <div><Button size="sm" variant="secondary" disabled={sample.trim().length < 200} loading={pending} onClick={() => run("Writing sample", () => saveWritingSample(sample))}>Save sample</Button></div>
+          <textarea rows={4} value={sample} onChange={(e) => setSample(e.target.value)} aria-label="A sample of your own writing" className="w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-3 t-body" />
+          <div className="flex flex-wrap items-center gap-3"><Button size="sm" variant="secondary" disabled={sample.trim().length < 200} loading={pending} onClick={() => run("Writing sample", () => saveWritingSample(sample))}>Save sample</Button><span className="t-metadata tabular text-[var(--text-muted)]">{sample.trim().length} / 200 characters</span></div>
         </Card>
       )}
 
@@ -64,7 +68,7 @@ export function PitchStudio({ pack, hasLockedIdea, hasSample, packsLeft }: { pac
                 <textarea rows={b.rows ?? 4} value={v} onChange={(e) => setDrafts({ ...drafts, [b.key]: e.target.value })} onBlur={() => { if (v !== (flatten(pack.fields)[b.key] ?? "")) run("Edit", () => updatePackField(pack.id, b.key, v)); }} className="w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-3 t-body" aria-label={b.title} />
                 <div className="mt-1 flex flex-wrap items-center gap-2 t-metadata text-[var(--text-muted)]">
                   <span className="tabular">{words(v)} words</span>
-                  <Button size="sm" variant="ghost" onClick={() => navigator.clipboard?.writeText(v)}>Copy</Button>
+                  <CopyButton compact text={v} />
                   {pack.field_sources?.[b.key] === "user" && (pack.ai_fields as any)?.[b.key] !== undefined && <Button size="sm" variant="ghost" onClick={() => run("Reset", () => resetPackField(pack.id, b.key))}>Reset to AI version</Button>}
                 </div>
               </AIDraftBlock>

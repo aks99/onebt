@@ -7,6 +7,8 @@ import { Button, Card, RubricChip, cx } from "@onebigtalk/ui";
 import { lockScript, restoreVersion, runPass, saveScriptEdit, scoreScript, setScriptDeadline, startScript, unlockScript, writeNextSection } from "@/app/(app)/write/actions";
 import { LOCK_CRITERIA, SCRIPT_RUBRIC, coverage, cutPercent, formatClock, jargon, lockCheck, paceLine, quirks, readability, scriptWords, wordBudget, wordsIn, type OutlineDoc, type ScriptDoc, type ScriptRubric } from "@/lib/write/rules";
 import { Gate, gateFor } from "@/components/Gate";
+import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
+import { useServerState } from "@/components/ui/useServerState";
 
 export interface VersionRow { id: string; version: number; source: string; pass_key: string | null; word_count: number; est_seconds: number; post_lock: boolean; created_at: string; rubric: ScriptRubric | null }
 export interface StudioProps { talkId: string; scriptId: string | null; outline: OutlineDoc | null; outlineFinal: boolean; outlineChangedAfterScript: boolean; doc: ScriptDoc | null; draft: ScriptDoc | null; versionId: string | null; versions: VersionRow[]; lockedVersionId: string | null; slotMinutes: number; targetWpm: number; measuredWpm: number | null; rubric: ScriptRubric | null; deadline: string | null; hasMemberAccess: boolean; draftsLeft: number | null; passesLeft: number | null }
@@ -26,7 +28,8 @@ const PASSES: { key: string; label: string; hint: string }[] = [
 // lock, exports, and the reading-level, jargon and quirk meters. The AI drafts; the speaker owns.
 export function ScriptStudio(p: StudioProps) {
   // A saved version if there is one; otherwise the draft in progress, which the server keeps section by section.
-  const [doc, setDoc] = useState<ScriptDoc | null>(p.doc ?? p.draft);
+  // It follows the server, so an editing pass, a restore or another version shows without a reload.
+  const [doc, setDoc] = useServerState<ScriptDoc | null>(p.doc ?? p.draft);
   const [dirty, setDirty] = useState(false);
   const [writing, setWriting] = useState<string | null>(null);
   const [passNote, setPassNote] = useState<{ pass: string; notes: string[]; removed: string[]; changed: string[]; prevVersionId: string | null } | null>(null);
@@ -37,6 +40,10 @@ export function ScriptStudio(p: StudioProps) {
   const [pending, start] = useTransition();
   const router = useRouter();
   const locked = !!p.lockedVersionId;
+  useUnsavedWarning(dirty);
+  // The member sees "section 2: Why it matters", never an internal id.
+  const writingIndex = writing && doc ? doc.sections.findIndex((s) => s.id === writing) : -1;
+  const writingName = writingIndex >= 0 ? `section ${writingIndex + 1}${doc!.sections[writingIndex].title ? `: ${doc!.sections[writingIndex].title}` : ""}` : writing ? "the next section" : null;
   const isLockedVersion = locked && p.lockedVersionId === p.versionId;
   const wpm = p.measuredWpm ?? p.targetWpm;
   const words = doc ? scriptWords(doc) : 0;
@@ -72,9 +79,9 @@ export function ScriptStudio(p: StudioProps) {
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div><h1 className="t-page-title">Script Studio</h1><p className="t-compact text-[var(--text-secondary)]">Written from your finalized outline, section by section. Every talking point is covered or listed as uncovered. You own every word.</p></div>
         <div className="flex flex-wrap gap-2">
-          {!doc && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess} loading={pending} loadingLabel={writing ? `Writing ${writing}` : "Starting"} onClick={() => writeAll()}>Write the script from my finalized outline{p.draftsLeft !== null ? ` (${p.draftsLeft} left)` : ""}</Button>}
-          {unfinished && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess} loading={pending} loadingLabel={writing ? `Writing ${writing}` : "Continuing"} onClick={() => writeAll()}>Continue writing ({progress.written} of {progress.total} sections written)</Button>}
-          {doc && !locked && !unfinished && <Button disabled={!dirty} loading={pending} onClick={() => run("Save", () => saveScriptEdit(p.scriptId!, doc))}>Save edits</Button>}
+          {!doc && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Starting"} onClick={() => writeAll()}>Write the script from my finalized outline{p.draftsLeft !== null ? ` (${p.draftsLeft} left)` : ""}</Button>}
+          {unfinished && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Continuing"} onClick={() => writeAll()}>Continue writing ({progress.written} of {progress.total} sections written)</Button>}
+          {doc && !locked && !unfinished && <Button disabled={!dirty} loading={pending} onClick={() => run("Save", () => saveScriptEdit(p.scriptId!, doc), () => setDirty(false))}>Save edits</Button>}
           {doc && p.versionId && <a href={`/api/export/script/${p.versionId}.pdf`} className="inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact">PDF</a>}
           {doc && p.versionId && <a href={`/api/export/script/${p.versionId}.docx`} className="inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact">DOCX</a>}
           {doc && p.versionId && <a href={`/api/export/script/${p.versionId}.txt`} className="inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact">Prompter text</a>}
@@ -83,10 +90,11 @@ export function ScriptStudio(p: StudioProps) {
       {!p.outlineFinal && <Card><p className="t-body text-[var(--text-secondary)]">"Write the script" opens once an outline is final. <Link href="/write/outline" className="underline">Open the Outline Builder</Link>.</p></Card>}
       {!p.hasMemberAccess && p.outlineFinal && !doc && <Gate what="Script drafts" reason="Members get 3 full drafts a month and 30 editing passes." />}
       {p.outlineChangedAfterScript && <div role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">The outline was finalized again after this script was written. Re-read the sections or write a fresh draft.</div>}
-      {locked && <div role="status" className="rounded-[var(--radius)] border border-[var(--accent-outline)] bg-[var(--surface-2)] p-3 t-compact">Script locked{isLockedVersion ? "" : ` (version ${p.versions.find((v) => v.id === p.lockedVersionId)?.version ?? ""} is the locked one; you are viewing another)`}. This is the rehearsal baseline. Edits need an unlock and are marked post-lock.</div>}
+      {locked && <div role="status" className="rounded-[var(--radius)] border border-[var(--accent-outline)] bg-[var(--surface-2)] p-3 t-compact">Script locked{isLockedVersion ? "" : ` (version ${p.versions.find((v) => v.id === p.lockedVersionId)?.version ?? ""} is the locked one; you are viewing another)`}. This is the rehearsal baseline. Edits need an unlock and are marked post-lock. <Link href="/deliver/memorize" className="underline">Next: build your beat map in Memorize</Link></div>}
       {msg && (gateFor(msg.code, msg.message, msg.what) ? <Gate {...gateFor(msg.code, msg.message, msg.what)!} onNotNow={() => setMsg(null)} /> : <p role="alert" className="rounded-[var(--radius)] border border-[var(--danger-text)] p-3 t-compact">{msg.message}</p>)}
+      {dirty && <p role="status" className="t-compact text-[var(--warning-text)]">Unsaved edits. Save before running a pass, scoring, locking or leaving this page.</p>}
       {unfinished && !pending && <div role="status" className="rounded-[var(--radius)] border border-[var(--border-strong)] bg-[var(--surface-2)] p-3 t-compact">This draft is saved as it is written: {progress.written} of {progress.total} sections so far. Continue writing picks up at the next section and uses nothing more from your allowance. You can edit every section once the draft is complete.</div>}
-      {writing && <p role="status" className="t-compact text-[var(--ai-text)]">Writing section {writing}. Each section cites the talking points it covers.</p>}
+      {writingName && <p role="status" className="t-compact text-[var(--ai-text)]">Writing {writingName}. Each section cites the talking points it covers.</p>}
 
       {doc && (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
@@ -150,13 +158,13 @@ export function ScriptStudio(p: StudioProps) {
               {locked ? (
                 <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); run("Unlock", () => unlockScript(p.scriptId!, String(f.get("reason") ?? ""))); }}>
                   <p>Locked on {p.versions.find((v) => v.id === p.lockedVersionId) ? `version ${p.versions.find((v) => v.id === p.lockedVersionId)!.version}` : "this version"}. Unlocking keeps it in history; later versions are marked post-lock.</p>
-                  <input name="reason" required minLength={10} placeholder="Why unlock (10 characters at least)" className="h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3" />
+                  <input name="reason" required minLength={10} placeholder="Why unlock (10 characters at least)" aria-label="Why unlock (10 characters at least)" className="h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3" />
                   <div><Button size="sm" type="submit" variant="ghost" loading={pending}>Unlock</Button></div>
                 </form>
               ) : (
                 <>
                   <p className={lock.ok ? "text-[var(--text-secondary)]" : "text-[var(--warning-text)]"}>{lock.reason}</p>
-                  {!lock.ok && lock.overridable && <textarea value={override} onChange={(e) => setOverride(e.target.value)} rows={2} placeholder="Why lock it anyway (20 characters at least); this is logged" className="w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-2" />}
+                  {!lock.ok && lock.overridable && <textarea value={override} onChange={(e) => setOverride(e.target.value)} rows={2} placeholder="Why lock it anyway (20 characters at least); this is logged" aria-label="Why lock it anyway (20 characters at least)" className="w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-2" />}
                   <Button variant="milestone" disabled={!p.versionId || dirty || !lock.ok} loading={pending} onClick={() => run("Lock", () => lockScript(p.versionId!, override || undefined))}>Lock this version as the rehearsal baseline</Button>
                 </>
               )}

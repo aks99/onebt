@@ -6,6 +6,7 @@ import { checkOverlap, deleteStage, generateExperienceSummary, generateFraming, 
 import { validateStage, type StageInput } from "@/lib/find/priorStages";
 import { OVERLAP_THRESHOLD, topicOverlap } from "@/lib/find/ideaRules";
 import { Gate, gateFor } from "@/components/Gate";
+import { CopyButton } from "@/components/amplify/shared";
 
 export interface StageRow { id: string; month: number | null; year: number | null; city: string | null; country_code: string | null; organization: string; audience_size: number | null; topic: string; result_line: string | null; link: string | null }
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -14,6 +15,7 @@ const empty: StageInput = { month: null, year: null, city: "", countryCode: null
 // S3.9 Prior Stages: optional log, fresh-idea warning per entry, framing and the 60-word summary (member tools).
 export function PriorStages({ talkId, stages, lockedIdeaText, hasMemberAccess, overlaps, failedChecks = [] }: { talkId: string; stages: StageRow[]; lockedIdeaText: string | null; hasMemberAccess: boolean; overlaps: Record<string, { score: number; isOverlap: boolean; sharedWords: string[] }>; failedChecks?: string[] }) {
   const [editing, setEditing] = useState<StageRow | "new" | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
   const [framing, setFraming] = useState<{ experience: string; firstTime: string; overlap: { entry_id: string; why: string }[]; violations: string[] } | null>(null);
   const [summary, setSummary] = useState<{ paragraph: string; wordCount: number; violations: string[] } | null>(null);
   const [msg, setMsg] = useState<{ code: string; message: string; what: string } | null>(null);
@@ -50,7 +52,9 @@ export function PriorStages({ talkId, stages, lockedIdeaText, hasMemberAccess, o
                     <span className="text-[var(--text-secondary)]">{s.month ? `${MONTHS[s.month - 1]} ` : ""}{s.year ?? ""}{s.city ? ` · ${s.city}` : ""}</span> · {s.organization}{s.audience_size ? ` · ${s.audience_size} people` : ""} · {s.topic}{s.result_line ? <span className="text-[var(--text-secondary)]"> · "{s.result_line}"</span> : null}
                     {s.link && <> · <a href={s.link} target="_blank" rel="noreferrer" className="underline">public link</a></>}
                   </p>
-                  <div className="flex gap-1"><Button size="sm" variant="ghost" onClick={() => setEditing(s)}>Edit</Button><Button size="sm" variant="ghost" onClick={() => run("Remove", async () => { const r = await deleteStage(s.id); if (r.ok) router.refresh(); return r; })}>Remove</Button></div>
+                  <div className="flex gap-1"><Button size="sm" variant="ghost" onClick={() => setEditing(s)}>Edit</Button>{removing === s.id
+                    ? <><Button size="sm" variant="secondary" loading={pending} onClick={() => run("Remove", async () => { const r = await deleteStage(s.id); setRemoving(null); if (r.ok) router.refresh(); return r; })}>Yes, remove it</Button><Button size="sm" variant="ghost" onClick={() => setRemoving(null)}>Keep</Button></>
+                    : <Button size="sm" variant="ghost" onClick={() => setRemoving(s.id)}>Remove</Button>}</div>
                 </div>
                 {ov?.isOverlap && (
                   <div role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">
@@ -80,10 +84,11 @@ export function PriorStages({ talkId, stages, lockedIdeaText, hasMemberAccess, o
               <p className="t-body">{framing.experience} {framing.firstTime}</p>
               {framing.violations.length > 0 && <p role="alert" className="mt-2 t-compact text-[var(--danger-text)]">This draft ties a prior stage to the idea, which breaks the fresh-idea rule. Regenerate or edit before using it. Sentence: "{framing.violations[0]}"</p>}
               {framing.overlap.length > 0 && <p className="mt-2 t-compact text-[var(--warning-text)]">Left out as overlapping: {framing.overlap.map((o) => o.why).join("; ")}</p>}
-              <div className="mt-2"><Button size="sm" variant="secondary" onClick={() => navigator.clipboard?.writeText(`${framing.experience} ${framing.firstTime}`)}>Copy</Button></div>
+              <div className="mt-2"><CopyButton compact variant="secondary" text={`${framing.experience} ${framing.firstTime}`} /></div>
             </AIDraftBlock>
           )}
           {!framing && <div><Button variant="secondary" loading={pending} disabled={stages.length === 0 || !hasMemberAccess} onClick={() => run("Framing", async () => { const r = await generateFraming(talkId); if (r.ok && r.data) setFraming(r.data); return r; })}>Generate framing</Button></div>}
+          {!framing && hasMemberAccess && stages.length === 0 && <p className="t-metadata text-[var(--text-muted)]">Add a stage first; the framing is written from what you log.</p>}
           {!hasMemberAccess && <p className="t-metadata text-[var(--text-muted)]">The log is free. Framing and the summary are member tools.</p>}
         </Card>
         <Card className="flex flex-col gap-3">
@@ -93,7 +98,7 @@ export function PriorStages({ talkId, stages, lockedIdeaText, hasMemberAccess, o
             <AIDraftBlock label="ai_draft" title={`${summary.wordCount} words`} onRegenerate={() => run("Summary", async () => { const r = await generateExperienceSummary(talkId, crypto.randomUUID()); if (r.ok && r.data) setSummary(r.data); return r; })}>
               <p className="t-body">{summary.paragraph}</p>
               {summary.violations.length > 0 && <p role="alert" className="mt-2 t-compact text-[var(--danger-text)]">This draft breaks the fresh-idea rule. Regenerate before using it.</p>}
-              <div className="mt-2"><Button size="sm" variant="secondary" onClick={() => navigator.clipboard?.writeText(summary.paragraph)}>Copy</Button></div>
+              <div className="mt-2"><CopyButton compact variant="secondary" text={summary.paragraph} /></div>
             </AIDraftBlock>
           )}
           {!summary && <div><Button variant="secondary" loading={pending} disabled={!hasMemberAccess} onClick={() => run("Summary", async () => { const r = await generateExperienceSummary(talkId); if (r.ok && r.data) setSummary(r.data); return r; })}>Generate</Button></div>}

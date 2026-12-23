@@ -26,6 +26,7 @@ export function DrillRunner({ kind, rows, onlyDue, sample, talkId }: { kind: Dri
   const [outcomes, setOutcomes] = useState<Outcome[]>([]);
   const [done, setDone] = useState(false);
   const [reduced, setReduced] = useState(false);
+  const [unsaved, setUnsaved] = useState(0);
   const logged = useRef(false);
   useEffect(() => { try { setReduced(window.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch { /* fine */ } }, []);
 
@@ -47,7 +48,7 @@ export function DrillRunner({ kind, rows, onlyDue, sample, talkId }: { kind: Dri
     if (!beat || done) return;
     let next = "";
     if (sample) next = recordSampleResult(beat.id, result).next_review_at;
-    else { const r = await drillResult(beat.id, result); next = r.ok ? r.data!.next_review_at : ""; }
+    else { const r = await drillResult(beat.id, result).catch(() => ({ ok: false as const })); if (r.ok) next = r.data!.next_review_at; else setUnsaved((n) => n + 1); }
     setOutcomes((o) => [...o, { beat, result, next }]);
     advance();
   };
@@ -63,6 +64,7 @@ export function DrillRunner({ kind, rows, onlyDue, sample, talkId }: { kind: Dri
         <p className="t-body">{up.length} marked got it, {down.length} missed. Missed beats are due again tomorrow; the rest moved to their next review date.</p>
         {down.length > 0 && <ul className="t-compact flex flex-col gap-1">{down.map((o) => <li key={o.beat.id}>{o.beat.order} "{o.beat.first_words} ..." due {o.next || "tomorrow"}</li>)}</ul>}
         {kind === "blank_fill" && level + 1 < BLANK_LEVELS.length && <p className="t-compact text-[var(--text-secondary)]">Next time this drill removes {BLANK_LEVELS[level + 1]} percent of the words.</p>}
+        {unsaved > 0 && <p role="alert" className="t-compact text-[var(--danger-text)]">{unsaved} {unsaved === 1 ? "result was" : "results were"} not saved because the connection dropped. Those beats keep their earlier review dates; run the drill again to record them.</p>}
         {sample && <p className="t-metadata text-[var(--text-muted)]">Sample progress is kept in this browser only.</p>}
         <div className="flex flex-wrap gap-2">
           <Link href="/deliver/memorize" className="inline-flex min-h-11 items-center rounded-[var(--radius)] bg-[var(--primary)] px-4 t-compact font-medium text-[var(--primary-foreground)]">Back to Memorize</Link>
@@ -97,6 +99,7 @@ export function DrillRunner({ kind, rows, onlyDue, sample, talkId }: { kind: Dri
         resultLabel={score ? `${score.correct} of ${score.total} missing words${score.hit ? ", that is a got it" : ", under 80 percent, so a miss"}` : undefined}
         onResult={(r) => void mark(r)} onSkip={advance} onEnd={() => setDone(true)}
       />
+      {unsaved > 0 && <p role="alert" className="t-compact text-[var(--danger-text)]">That result could not be saved. Check your connection; you can keep going and repeat the beat later.</p>}
       {reduced && <p className="t-metadata text-[var(--text-muted)]">Reduced motion: cards swap without animation.</p>}
     </div>
   );

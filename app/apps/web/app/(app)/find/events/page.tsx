@@ -36,14 +36,14 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
       </div>
 
       <form method="get" className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6" aria-label="Filters">
-        <input name="q" defaultValue={sp.q ?? ""} placeholder="Name or theme" className={sel} disabled={!member} />
-        <input name="country" defaultValue={sp.country ?? ""} placeholder="Country (US, IN, GB)" maxLength={2} className={sel} disabled={!member} />
-        <input name="city" defaultValue={sp.city ?? ""} placeholder="City" className={sel} disabled={!member} />
+        <input name="q" defaultValue={sp.q ?? ""} placeholder="Name or theme" aria-label="Event name or theme" className={sel} disabled={!member} />
+        <input name="country" defaultValue={sp.country ?? ""} placeholder="Country (US, IN, GB)" aria-label="Country, two-letter code" maxLength={2} className={sel} disabled={!member} />
+        <input name="city" defaultValue={sp.city ?? ""} placeholder="City" aria-label="City" className={sel} disabled={!member} />
         <select name="type" defaultValue={sp.type ?? ""} className={sel} disabled={!member} aria-label="Event type"><option value="">Any type</option>{TYPES.map((t) => <option key={t} value={t}>{t}</option>)}</select>
-        <select name="status" defaultValue={sp.status ?? ""} className={sel} disabled={!member} aria-label="Call status"><option value="">Any status</option>{STATUSES.map((s) => <option key={s} value={s}>{s.replace("_", " ")}</option>)}</select>
+        <select name="status" defaultValue={sp.status ?? ""} className={sel} disabled={!member} aria-label="Call status"><option value="">Any status</option>{STATUSES.map((s) => <option key={s} value={s}>{s.replace(/_/g, " ")}</option>)}</select>
         <select name="deadline" defaultValue={sp.deadline ?? ""} className={sel} disabled={!member} aria-label="Deadline window"><option value="">Any deadline</option><option value="14">Within 14 days</option><option value="30">Within 30 days</option><option value="90">Within 90 days</option></select>
-        <input type="date" name="from" defaultValue={sp.from ?? ""} className={sel} disabled={!member} aria-label="Events from" />
-        <input type="date" name="to" defaultValue={sp.to ?? ""} className={sel} disabled={!member} aria-label="Events to" />
+        <input type="date" name="from" defaultValue={sp.from ?? ""} className={sel} disabled={!member} aria-label="Event date from" title="Event date from" />
+        <input type="date" name="to" defaultValue={sp.to ?? ""} className={sel} disabled={!member} aria-label="Event date to" title="Event date to" />
         <select name="slot" defaultValue={sp.slot ?? ""} className={sel} disabled={!member} aria-label="Talk length"><option value="">Any talk length</option><option value="10">10 minutes or more</option><option value="14">14 minutes or more</option><option value="18">18 minutes</option></select>
         <button type="submit" disabled={!member} className="h-11 rounded-[var(--radius)] bg-[var(--primary)] px-4 t-compact font-medium text-[var(--primary-foreground)] disabled:opacity-60">Apply filters</button>
         <Link href="/find/events" className="flex h-11 items-center justify-center rounded-[var(--radius)] border border-[var(--border-subtle)] t-compact">Clear</Link>
@@ -54,6 +54,7 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
 
       <section className="flex flex-col gap-3">
         <h2 className="t-section">Apply {member ? `(${applyList.length})` : "(top 3)"}</h2>
+        {applyList.length > 0 && <p className="t-compact text-[var(--text-secondary)]">Track starts an application for the event. Save keeps it on your Targets list for later. Watch tells you when its call opens.</p>}
         {applyList.length === 0 ? <Card><p className="t-compact text-[var(--text-secondary)]">No events match these filters. Loosen one: widen the country, drop the deadline window, or allow any type.</p></Card>
           : applyList.map((ev) => <EventCard key={ev.id} ev={ev} match={data.matches.get(ev.id) ?? null} state={data.state.get(ev.id)!} showDeadline={member} />)}
       </section>

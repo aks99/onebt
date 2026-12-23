@@ -6,6 +6,8 @@ import { Button, Card, cx } from "@onebigtalk/ui";
 import { finalizeOutline, generateOutline, reopenOutline, saveOutline } from "@/app/(app)/write/actions";
 import { formatClock, storyConsentProblems, type OutlineDoc, type OutlineSection, type TalkingPoint } from "@/lib/write/rules";
 import { Gate, gateFor } from "@/components/Gate";
+import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
+import { useServerState } from "@/components/ui/useServerState";
 
 export interface OutlineVersionRow { id: string; version: number; status: "draft" | "final"; source: string; created_at: string; finalized_at: string | null }
 
@@ -16,12 +18,14 @@ const CONSENT = [["not_a_story", "not a story"], ["named_with_permission", "name
 // S4.2 Outline Builder: every line editable in place, reorder, add or delete points, running time total,
 // story consent chips, Finalize. Editing saves a new user version; history is kept.
 export function OutlineEditor({ talkId, versionId, doc: initial, status, versions, slotMinutes, hasBrief, outlinesLeft, hasScript }: { talkId: string; versionId: string | null; doc: OutlineDoc | null; status: "draft" | "final" | null; versions: OutlineVersionRow[]; slotMinutes: number; hasBrief: boolean; outlinesLeft: number | null; hasScript: boolean }) {
-  const [doc, setDoc] = useState<OutlineDoc | null>(initial);
+  // Follows the server: a generated outline, a saved edit or another version shows as soon as it exists.
+  const [doc, setDoc] = useServerState<OutlineDoc | null>(initial);
   const [dirty, setDirty] = useState(false);
   const [msg, setMsg] = useState<{ code: string; message: string } | null>(null);
   const [pending, start] = useTransition();
   const router = useRouter();
   const final = status === "final";
+  useUnsavedWarning(dirty);
   const total = doc?.sections.reduce((n, s) => n + (s.target_seconds || 0), 0) ?? 0;
   const slot = slotMinutes * 60;
   const consentIssues = doc ? storyConsentProblems(doc) : [];
@@ -51,7 +55,7 @@ export function OutlineEditor({ talkId, versionId, doc: initial, status, version
       </div>
       {!hasBrief && <Card><p className="t-body text-[var(--text-secondary)]">Save your <Link href="/write/brief" className="underline">Idea Brief</Link> first (500 characters at least). The outline is written only from it.</p></Card>}
       {final && <div role="status" className="rounded-[var(--radius)] border border-[var(--accent-outline)] bg-[var(--surface-2)] p-3 t-compact">Finalized. {hasScript ? "A script exists for this outline; reopening and changing it marks the script as written from an earlier outline." : "Write the script whenever you are ready."}</div>}
-      {dirty && <p className="t-compact text-[var(--warning-text)]">Unsaved edits. Save before finalizing.</p>}
+      {dirty && <p role="status" className="t-compact text-[var(--warning-text)]">Unsaved edits. Save before finalizing or leaving this page.</p>}
       {consentIssues.length > 0 && <div role="alert" className="rounded-[var(--radius)] border border-[var(--warning-text)] p-3 t-compact">Each story needs a consent chip before finalizing: named with permission, pseudonymized, or composite (said so on stage). {consentIssues.length} to set.</div>}
       {msg && (gateFor(msg.code, msg.message, "Outlines") ? <Gate {...gateFor(msg.code, msg.message, "Outlines")!} onNotNow={() => setMsg(null)} /> : <p role="alert" className="t-compact text-[var(--danger-text)]">{msg.message}</p>)}
 
@@ -75,10 +79,10 @@ export function OutlineEditor({ talkId, versionId, doc: initial, status, version
                 <ul className="flex flex-col gap-1 pl-4">
                   {s.talking_points.map((p, j) => (
                     <li key={p.id} className="flex flex-wrap items-start gap-2">
-                      <select disabled={final} value={p.kind} onChange={(e) => setPoint(i, j, { kind: e.target.value as any })} className="h-9 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 t-metadata" aria-label="Point kind">{POINT_KINDS.map((k) => <option key={k} value={k}>{k.replace("_", " ")}</option>)}</select>
+                      <select disabled={final} value={p.kind} onChange={(e) => setPoint(i, j, { kind: e.target.value as any })} className="h-9 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 t-metadata" aria-label="Point kind">{POINT_KINDS.map((k) => <option key={k} value={k}>{k.replace(/_/g, " ")}</option>)}</select>
                       <textarea disabled={final} value={p.text} onChange={(e) => setPoint(i, j, { text: e.target.value })} rows={2} className={cx(input, "min-w-[220px] flex-1")} aria-label="Talking point" />
                       {p.kind === "story" && <select disabled={final} value={p.consent} onChange={(e) => setPoint(i, j, { consent: e.target.value as any })} className={cx("h-9 rounded-[var(--radius)] border px-2 t-metadata", p.consent === "not_a_story" ? "border-[var(--warning-text)]" : "border-[var(--input)] bg-[var(--surface)]")} aria-label="Story consent">{CONSENT.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>}
-                      <span className="t-metadata text-[var(--text-muted)]">{p.source === "to_find" ? "you supply this" : `from ${p.source.replace("_", " ")}`}</span>
+                      <span className="t-metadata text-[var(--text-muted)]">{p.source === "to_find" ? "you supply this" : `from ${p.source.replace(/_/g, " ")}`}</span>
                       {!final && <Button size="sm" variant="ghost" onClick={() => delPoint(i, j)} aria-label="Delete point">×</Button>}
                     </li>
                   ))}

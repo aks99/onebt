@@ -20,7 +20,7 @@ export default async function IdeaCardPage({ params }: { params: Promise<{ ideaI
   const canLock = !locked || locked.id === idea.id;
   return (
     <div className="flex flex-col gap-4">
-      <Link href="/find/idea-lab" className="t-compact text-[var(--text-secondary)]">← Idea Lab</Link>
+      <Link href="/find/idea-lab" className="inline-flex min-h-11 items-center self-start t-compact text-[var(--text-secondary)] hover:text-[var(--text)]">← Idea Lab</Link>
       <IdeaCardDetail idea={idea as IdeaDetail} expansion={(expansion as Expansion) ?? null} canLock={canLock} scorecardsLeft={allowance ? Math.max(0, 60 - allowance.fair_use_scorecards_used) : null} />
     </div>
   );

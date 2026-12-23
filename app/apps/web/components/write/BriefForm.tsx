@@ -25,10 +25,13 @@ export function BriefForm(p: BriefProps) {
   function onChange(key: string, v: string) {
     const next = { ...answers, [key]: v }; setAnswers(next);
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => start(async () => { const r = await saveBrief(p.talkId, next, false); if (r.ok) setSavedAt("draft saved"); }), 1500);
+    timer.current = setTimeout(() => start(async () => { const r = await saveBrief(p.talkId, next, false); setSavedAt(r.ok ? "draft saved" : "draft not saved; check your connection"); }), 1500);
   }
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   const budget = wordBudget(p.slotMinutes, p.measuredWpm ?? p.targetWpm);
+  const [sideMsg, setSideMsg] = useState<string | null>(null);
+  // Talk length, pace and structure save as soon as they change; a failure is said, not swallowed.
+  const side = (fn: () => Promise<{ ok: boolean; message?: string }>) => { setSideMsg(null); start(async () => { const r = await fn(); if (!r.ok) setSideMsg(r.message ?? "Could not save that. Try again."); else router.refresh(); }); };
 
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
@@ -54,15 +57,16 @@ export function BriefForm(p: BriefProps) {
       <aside className="flex flex-col gap-4">
         <Card className="flex flex-col gap-2 t-compact">
           <h2 className="t-section">Talk length and pace</h2>
-          <label>Slot (minutes)<input type="number" min={3} max={18} defaultValue={p.slotMinutes} className="mt-1 h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3" onBlur={(e) => start(async () => { await setTalkLength(p.talkId, Number(e.target.value), p.targetWpm); router.refresh(); })} /></label>
-          <label>Target pace (words a minute, 130 to 160)<input type="number" min={110} max={190} defaultValue={p.targetWpm} className="mt-1 h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3" onBlur={(e) => start(async () => { await setTalkLength(p.talkId, p.slotMinutes, Number(e.target.value)); router.refresh(); })} /></label>
+          <label>Slot (minutes)<input type="number" min={3} max={18} defaultValue={p.slotMinutes} className="mt-1 h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3" onBlur={(e) => { const n = Number(e.target.value); if (n !== p.slotMinutes) side(() => setTalkLength(p.talkId, n, p.targetWpm)); }} /></label>
+          <label>Target pace (words a minute, 130 to 160)<input type="number" min={110} max={190} defaultValue={p.targetWpm} className="mt-1 h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3" onBlur={(e) => { const n = Number(e.target.value); if (n !== p.targetWpm) side(() => setTalkLength(p.talkId, p.slotMinutes, n)); }} /></label>
+          {sideMsg && <p role="alert" className="text-[var(--danger-text)]">{sideMsg}</p>}
           <p>Word budget: <strong className="tabular">{budget.low.toLocaleString()} to {budget.high.toLocaleString()}</strong>, aim for about <strong className="tabular">{budget.target.toLocaleString()}</strong> with a {Math.round(budget.bufferSeconds / 6) / 10}-minute buffer.</p>
           <p className="text-[var(--text-muted)]">{p.measuredWpm ? `Using your measured pace of ${p.measuredWpm} words a minute.` : `Assumed ${p.targetWpm} words a minute until three timed runs measure your pace.`}</p>
         </Card>
         <Card className="flex flex-col gap-2 t-compact">
           <h2 className="t-section">Structure</h2>
           {Object.entries(TEMPLATES).map(([key, t]) => (
-            <label key={key} className="flex items-start gap-2"><input type="radio" name="template" className="mt-0.5 h-6 w-6" defaultChecked={p.template === key} onChange={() => start(async () => { await setStructure(p.talkId, key); router.refresh(); })} /><span><strong>{t.name}</strong> <span className="text-[var(--text-muted)]">{t.sections.map((s) => s.title).join(" · ")}</span><br /><span className="text-[var(--text-secondary)]">{t.source}</span></span></label>
+            <label key={key} className="flex items-start gap-2"><input type="radio" name="template" className="mt-0.5 h-6 w-6" defaultChecked={p.template === key} onChange={() => side(() => setStructure(p.talkId, key))} /><span><strong>{t.name}</strong> <span className="text-[var(--text-muted)]">{t.sections.map((s) => s.title).join(" · ")}</span><br /><span className="text-[var(--text-secondary)]">{t.source}</span></span></label>
           ))}
         </Card>
       </aside>

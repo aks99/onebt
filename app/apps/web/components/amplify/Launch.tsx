@@ -3,6 +3,8 @@ import Link from "next/link";
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Card, cx } from "@onebigtalk/ui";
+import { useServerState } from "@/components/ui/useServerState";
+import { fingerprint } from "@/lib/ui/serverState";
 import { datePlanFromLaunch, generateCopyKit, generatePlan, generateUploadPack, saveCopyKit, savePlan, saveUploadPack, setItemDone, setPublication, updateBio, useStandardPlan } from "@/app/(app)/amplify/actions";
 import { KIT_BLOCKS, PHASE_LABEL, PUBLICATION, SECOND_TALK_GUARD, bioLine, complianceFlags, dueNow, isOfficialUrl, isRelative, kitText, nextMondayOrTuesday, planProgress, uploadPackChecks, uploadPackText, type CopyKit, type PlanItem, type PublicationState, type UploadPack } from "@/lib/amplify/rules";
 import { Gate, gateFor } from "@/components/Gate";
@@ -48,12 +50,15 @@ export function Launch(p: LaunchProps) {
   const byPhase = useMemo(() => { const m = new Map<string, { item: PlanItem; index: number }[]>(); p.plan.forEach((item, index) => { const k = item.phase; if (!m.has(k)) m.set(k, []); m.get(k)!.push({ item, index }); }); return m; }, [p.plan]);
 
   // --- Copy kit ---
-  const [kit, setKit] = useState<CopyKit>(p.kit);
+  // A generated kit shows as soon as the server has it. Unsaved edits are kept when only the bio lines changed.
   const [kitDirty, setKitDirty] = useState(false);
+  const [kit, setKit] = useState<CopyKit>(p.kit);
+  const [kitSeen, setKitSeen] = useState(() => fingerprint(p.kit));
+  if (fingerprint(p.kit) !== kitSeen) { setKitSeen(fingerprint(p.kit)); setKit(kitDirty ? { ...kit, bio_updates: p.kit.bio_updates } : p.kit); }
   const kitFlags = useMemo(() => complianceFlags(kitText(kit), { requirePhrase: true }), [kit]);
 
   // --- Upload pack ---
-  const [pack, setPack] = useState<UploadPack>(p.pack);
+  const [pack, setPack] = useServerState<UploadPack>(p.pack);
   const [packDirty, setPackDirty] = useState(false);
   const packChecks = useMemo(() => uploadPackChecks(pack, p.displayName, eventName || p.eventName), [pack, p.displayName, eventName, p.eventName]);
 
@@ -143,7 +148,7 @@ export function Launch(p: LaunchProps) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="t-section">Copy kit</h2>
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant={Object.keys(p.kit).filter((k) => k !== "bio_updates").length ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={() => { if (kitDirty && !confirm("Regenerate and lose unsaved edits?")) return; run(() => generateCopyKit(p.talkId, Object.keys(p.kit).filter((k) => k !== "bio_updates").length ? crypto.randomUUID() : undefined), () => setKitDirty(false)); }}>{Object.keys(p.kit).filter((k) => k !== "bio_updates").length ? "Regenerate (15 credits)" : "Write the kit (15 credits)"}</Button>
+              <Button size="sm" variant={Object.keys(p.kit).filter((k) => k !== "bio_updates").length ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={() => { if (kitDirty && !confirm("Regenerate and lose unsaved edits?")) return; setKitDirty(false); run(() => generateCopyKit(p.talkId, Object.keys(p.kit).filter((k) => k !== "bio_updates").length ? crypto.randomUUID() : undefined), () => setKitDirty(false)); }}>{Object.keys(p.kit).filter((k) => k !== "bio_updates").length ? "Regenerate (15 credits)" : "Write the kit (15 credits)"}</Button>
               {kitDirty && <Button size="sm" loading={pending} disabled={kitFlags.some((f) => f.blocking)} onClick={() => run(() => saveCopyKit(p.talkId, kit), () => setKitDirty(false))}>Save edits</Button>}
               {Object.keys(kit).length > 0 && <Copy text={kitText(kit)} label="Copy all" />}
             </div>
@@ -216,7 +221,7 @@ export function Launch(p: LaunchProps) {
           <div><Link href="/find/idea-lab" className="inline-flex min-h-11 items-center rounded-[var(--radius)] border border-[var(--border)] px-4 t-compact">{SECOND_TALK_GUARD.cta}</Link></div>
         </Card>
       )}
-      <p className="t-metadata text-[var(--text-muted)]">Clip plans, quote cards, the press kit, talk stats and outcome capture arrive after launch. Nothing here edits video; you cut any clip with your own tools, 60 seconds at most, tagged to the event's TEDx account.</p>
+      <p className="t-metadata text-[var(--text-muted)]">Nothing here edits video; you cut any clip with your own tools, 60 seconds at most, tagged to the event's TEDx account.</p>
     </div>
   );
 }

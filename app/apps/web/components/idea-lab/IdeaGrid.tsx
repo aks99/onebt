@@ -67,7 +67,7 @@ export function IdeaGrid({ ideas, compare }: { ideas: IdeaRow[]; compare?: boole
                   <Link href={`/find/idea-lab/${i.id}`} className="inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact">Open</Link>
                   {!locked && verdict.ok && <Button size="sm" variant="milestone" onClick={() => start(async () => { const r = await lockIdea(i.id); if (!r.ok) setMsg(r); else router.refresh(); })}>Lock</Button>}
                   {compare !== false && <Button size="sm" variant="ghost" aria-pressed={sel} onClick={() => toggle(i.id)}>{sel ? "Picked" : "Compare"}</Button>}
-                  <Button size="sm" variant="ghost" onClick={() => start(async () => { await archiveIdea(i.id); router.refresh(); })}>Archive</Button>
+                  <Button size="sm" variant="ghost" onClick={() => start(async () => { const r = await archiveIdea(i.id); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "Could not archive that idea. Try again." }); else { setMsg(null); setPicked((p) => p.filter((x) => x !== i.id)); router.refresh(); } })}>Archive</Button>
                 </div>
               </Card>
             </li>

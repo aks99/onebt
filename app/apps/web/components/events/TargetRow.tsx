@@ -13,19 +13,20 @@ export function TargetRow({ t, showDeadline }: { t: TargetData; showDeadline: bo
   const [pending, start] = useTransition();
   const router = useRouter();
   const run = (fn: () => Promise<{ ok: boolean; message?: string }>) => start(async () => { const r = await fn(); setMsg(r.ok ? null : r.message ?? "That didn't work."); if (r.ok) router.refresh(); });
+  const fmt = (iso: string) => new Date(iso + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   const days = t.application_deadline ? Math.ceil((new Date(t.application_deadline + "T00:00:00Z").getTime() - Date.now()) / 86400000) : null;
   return (
     <Card className="flex flex-col gap-2" aria-busy={pending || undefined}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <Link href={`/find/events/${t.eventId}`} className="t-section">{t.name}</Link>
-        <span className="t-compact text-[var(--text-secondary)]">{[t.city, t.country_code].filter(Boolean).join(", ")}{t.event_date ? ` · ${t.event_date}` : ""}{t.expired ? " · event cancelled or past" : ""}</span>
+        <span className="t-compact text-[var(--text-secondary)]">{[t.city, t.country_code].filter(Boolean).join(", ")}{t.event_date ? ` · event ${fmt(t.event_date)}` : ""}{t.expired ? " · event cancelled or past" : ""}</span>
       </div>
       <div className="flex flex-wrap items-center gap-2 t-compact">
         <label className="flex items-center gap-1">Priority
           <select value={t.priority} onChange={(e) => run(() => updateTarget(t.eventId, { priority: Number(e.target.value) }))} className="h-9 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2" aria-label={`Priority for ${t.name}`}><option value={1}>1 apply first</option><option value={2}>2 soon</option><option value={3}>3 maybe</option></select>
         </label>
-        <span>call {t.application_status.replace("_", " ")}</span>
-        {days !== null && <span className="tabular">{days >= 0 ? `${days} d to deadline` : "deadline passed"}{showDeadline ? ` (${t.application_deadline})` : ""}</span>}
+        <span>call {t.application_status.replace(/_/g, " ")}</span>
+        {days !== null && <span className="tabular">{days > 1 ? `${days} days to the deadline` : days === 1 ? "deadline tomorrow" : days === 0 ? "deadline today" : "deadline passed"}{showDeadline && t.application_deadline ? ` (${fmt(t.application_deadline)})` : ""}</span>}
         {t.appStatus && <StatusBadge status={t.appStatus as PipelineStatus} />}
       </div>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">

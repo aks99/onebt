@@ -78,7 +78,7 @@ export default async function JourneyPage() {
           ) : (
             <ul className="flex flex-col gap-1 t-compact">
               {input.applications.map((a, i) => (
-                <li key={i}>{a.eventName}: {a.status.replace("_", " ")}{a.appliedAt ? `, applied ${fmt(a.appliedAt)}` : ""}{a.followUpAt && a.status === "applied" ? `, follow-up ${fmt(a.followUpAt)}` : ""}</li>
+                <li key={i}>{a.eventName}: {a.status.replace(/_/g, " ")}{a.appliedAt ? `, applied ${fmt(a.appliedAt)}` : ""}{a.followUpAt && a.status === "applied" ? `, follow-up ${fmt(a.followUpAt)}` : ""}</li>
               ))}
               <li><Link href="/find/applications?log=1" className="underline">Log one I already sent</Link></li>
             </ul>

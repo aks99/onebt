@@ -18,3 +18,11 @@
 
 /* WCAG 2.2 Target Size (2.5.8): checkboxes and radios are 24px everywhere; inline links in sentences are exempt. */
 input[type="checkbox"], input[type="radio"] { width: 24px; height: 24px; min-width: 24px; min-height: 24px; accent-color: var(--accent-solid); }
+
+/* Inside the member shell the site footer (disclaimer and legal links) must clear the fixed navigation:
+   the tab bar on phones and the left rail from md up. */
+/* !important because the footer sets its padding inline in app/layout.tsx. */
+body:has([data-app-shell]) > footer { padding-bottom: calc(80px + env(safe-area-inset-bottom)) !important; }
+@media (min-width: 768px) { body:has([data-app-shell]) > footer { padding-bottom: 24px !important; padding-left: calc(var(--rail) + 24px) !important; } }
+/* Footer legal links: 24px tall targets (WCAG 2.5.8) without changing their look. */
+body > footer nav a { display: inline-flex; min-height: 24px; align-items: center; }

@@ -8,7 +8,7 @@ export function LegalPage({ doc }: { doc: LegalDoc }) {
     <main className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-4 py-10">
       {doc.isDraft && <p role="note" className="t-metadata rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-2)] p-2 text-[var(--text-muted)]">{DRAFT_NOTICE}</p>}
       <header className="flex flex-col gap-2">
-        <Link href="/" className="t-compact text-[var(--text-secondary)]">{PRODUCT_NAME}</Link>
+        <Link href="/" className="inline-flex min-h-11 items-center self-start t-compact text-[var(--text-secondary)] hover:text-[var(--text)]">← {PRODUCT_NAME}</Link>
         <h1 className="t-page-title">{doc.title}</h1>
         {doc.summary && <p className="t-body text-[var(--text-secondary)]">{doc.summary}</p>}
       </header>
@@ -19,7 +19,7 @@ export function LegalPage({ doc }: { doc: LegalDoc }) {
         </section>
       ))}
       <nav aria-label="Legal" className="t-compact flex flex-wrap gap-x-4 gap-y-1 text-[var(--text-secondary)]">
-        {LEGAL_LINKS.map((l) => <Link key={l.href} href={l.href} className="underline">{l.label}</Link>)}
+        {LEGAL_LINKS.map((l) => <Link key={l.href} href={l.href} className="inline-flex min-h-6 items-center underline">{l.label}</Link>)}
       </nav>
     </main>
   );

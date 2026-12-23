@@ -44,18 +44,18 @@ export default async function EventDetailPage({ params }: { params: Promise<{ ev
 
   return (
     <div className="flex flex-col gap-4">
-      <Link href="/find/events" className="t-compact text-[var(--text-secondary)]">← Event Finder</Link>
+      <Link href="/find/events" className="inline-flex min-h-11 items-center self-start t-compact text-[var(--text-secondary)] hover:text-[var(--text)]">← Event Finder</Link>
       {verified !== null && verified > 60 && <div role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">Last verified {verified} days ago. Check the organizer's site before relying on the status or the deadline.</div>}
-      <EventCard ev={ev as EventCardData} match={match} state={{ targeted: !!target, tracked: !!app, watched: !!watch }} showDeadline={member} />
+      <EventCard ev={ev as EventCardData} match={match} state={{ targeted: !!target, tracked: !!app, watched: !!watch, applicationId: app?.id ?? null }} showDeadline={member} />
 
       <p className="t-metadata text-[var(--text-muted)]"><Link href={`/events/${eventId}`} className="underline">Organizer? Suggest an update</Link></p>
 
       <div className="grid gap-4 md:grid-cols-2">
         <Card className="flex flex-col gap-2 t-compact">
           <h2 className="t-section">The call</h2>
-          <p>Status: <strong>{ev.application_status.replace("_", " ")}</strong>{ev.call_opens_on ? `, opens ${fmt(ev.call_opens_on)}` : ""}{ev.status_evidence ? <span className="block text-[var(--text-secondary)]">"{ev.status_evidence}"{ev.status_source_url && <> · <a className="underline" href={ev.status_source_url} target="_blank" rel="noreferrer">source</a></>}</span> : null}</p>
+          <p>Status: <strong>{ev.application_status.replace(/_/g, " ")}</strong>{ev.call_opens_on ? `, opens ${fmt(ev.call_opens_on)}` : ""}{ev.status_evidence ? <span className="block text-[var(--text-secondary)]">"{ev.status_evidence}"{ev.status_source_url && <> · <a className="underline" href={ev.status_source_url} target="_blank" rel="noreferrer">source</a></>}</span> : null}</p>
           {ev.application_deadline && <div>Deadline: {member ? <DeadlineChip deadline={ev.application_deadline} deadlineTime={ev.deadline_time} organizerTimezone={ev.deadline_timezone} timezoneStatus={ev.deadline_timezone_status} verifiedAt={ev.last_verified_at ?? new Date().toISOString()} sourceType="curator" /> : <span>shown to members</span>}</div>}
-          {member && ev.form_url && ev.application_status !== "invitation_only" && <p><a className="underline" href={ev.form_url} target="_blank" rel="noreferrer">Open the organizer's form</a> {ev.form_type ? `(${ev.form_type.replace("_", " ")})` : ""}. You submit it yourself; the app never submits for you.</p>}
+          {member && ev.form_url && ev.application_status !== "invitation_only" && <p><a className="underline" href={ev.form_url} target="_blank" rel="noreferrer">Open the organizer's form</a> {ev.form_type ? `(${ev.form_type.replace(/_/g, " ")})` : ""}. You submit it yourself; the app never submits for you.</p>}
           {!member && ev.form_url && <p className="text-[var(--text-secondary)]">The form link is shown to members.</p>}
           {fields.length > 0 && <p>Form asks for: {fields.map((f) => `${f.label ?? f.key}${f.limit ? ` (${f.limit} ${f.limit_type ?? "chars"})` : ""}`).join(", ")}</p>}
           {ev.talk_length_target && <p>Talk length: {ev.talk_length_target}</p>}

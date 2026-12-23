@@ -7,9 +7,13 @@ import { PRODUCT_NAME, THE_PROMISE } from "@/lib/product";
 import { IdeaSpark } from "@/components/idea-lab/IdeaSpark";
 import { PathAndQuestions, PickAndMatch, type MatchRow, type OnboardingIdea } from "@/components/onboarding/Steps";
 import { acknowledgeExpectations } from "./actions";
+import { signOut } from "@/app/(auth)/login/actions";
 import { ExpectationsAck } from "@/components/onboarding/ExpectationsAck";
 
 export const dynamic = "force-dynamic";
+
+const STEPS = ["path", "spark", "pick", "expect"] as const;
+const STEP_LABEL: Record<(typeof STEPS)[number], string> = { path: "Your path and three questions", spark: "Your material", pick: "Pick an idea and events", expect: "What to expect" };
 
 // Onboarding (5.4): the first session produces a scored idea and a shortlist in under 12 minutes.
 // The step is derived from what exists, so a member who leaves and returns resumes where they were.
@@ -62,9 +66,12 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
     <div className="min-h-dvh bg-[var(--bg)] text-[var(--text)]">
       <header className="flex h-14 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface)] px-4">
         <span className="t-title">{PRODUCT_NAME}</span>
-        <ol className="flex gap-1" aria-label="Onboarding progress">
-          {(["path", "spark", "pick", "expect"] as const).map((s, i) => <li key={s} aria-current={s === step ? "step" : undefined} className={`h-1.5 w-8 rounded-full ${s === step ? "bg-[var(--text)]" : i < ["path", "spark", "pick", "expect"].indexOf(step) ? "bg-[var(--accent-solid)]" : "bg-[var(--surface-2)]"}`} />)}
-        </ol>
+        <div className="flex items-center gap-3">
+          <ol className="flex gap-1" aria-label={`Onboarding progress: step ${STEPS.indexOf(step) + 1} of ${STEPS.length}`}>
+            {STEPS.map((s, i) => <li key={s} aria-current={s === step ? "step" : undefined} className={`h-1.5 w-8 rounded-full ${s === step ? "bg-[var(--text)]" : i < STEPS.indexOf(step) ? "bg-[var(--accent-solid)]" : "bg-[var(--surface-2)]"}`}><span className="sr-only">{STEP_LABEL[s]}{s === step ? " (current step)" : i < STEPS.indexOf(step) ? " (done)" : ""}</span></li>)}
+          </ol>
+          <form action={signOut}><button type="submit" className="inline-flex min-h-11 items-center rounded-[var(--radius)] px-2 t-compact text-[var(--text-secondary)] hover:bg-[var(--surface-2)]">Log out</button></form>
+        </div>
       </header>
       <main className="mx-auto w-full max-w-3xl px-4 py-8">
         {step === "path" && <PathAndQuestions initialPath={talk?.path} />}

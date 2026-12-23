@@ -1,4 +1,4 @@
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
 import { currentUser } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
@@ -10,11 +10,19 @@ import { headers } from "next/headers";
 
 export const dynamic = "force-dynamic";
 
+const MEMBER_SECTIONS = ["/today", "/journey", "/find", "/write", "/deliver", "/amplify", "/me", "/admin", "/curate", "/reviews"];
+
 // Every member screen sits inside the shell (rail on desktop, tabs on phones). A member with no Talk Record
 // yet is sent to onboarding, which creates one. Curators and admins may have no talk; they still get the shell.
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await currentUser();
-  if (!user) redirect("/login");
+  if (!user) {
+    // The catch-all placeholder route sits in this group, so an unknown address reaches this layout too.
+    // A signed-out visitor who mistypes a public address gets the not-found page, not a login form.
+    const signedOutPath = (await headers()).get("x-pathname") ?? "";
+    if (signedOutPath && !MEMBER_SECTIONS.some((p) => signedOutPath === p || signedOutPath.startsWith(p + "/"))) notFound();
+    redirect("/login");
+  }
   const talk = await currentTalk(user.id);
   const r = await currentRole();
   const sb = await supabaseServer();

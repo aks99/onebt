@@ -2,7 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
 // Refreshes the session cookie and sends signed-out visitors away from member screens.
-const memberPrefixes = ["/today", "/journey", "/find", "/write", "/deliver", "/amplify", "/me", "/admin", "/curate", "/onboarding"];
+const memberPrefixes = ["/today", "/journey", "/find", "/write", "/deliver", "/amplify", "/me", "/admin", "/curate", "/onboarding", "/reviews"];
 
 export async function middleware(req: NextRequest) {
   req.headers.set("x-pathname", req.nextUrl.pathname);

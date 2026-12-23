@@ -7,6 +7,7 @@ import { pickIdea } from "@/app/(app)/find/idea-lab/actions";
 import { validateThreeQuestions, validateExistingApplication, todayIso, type OnboardingPath, type ThreeQuestions, type ExistingApplication } from "@/lib/onboarding/validate";
 import { totalScore, type Scorecard } from "@/lib/find/ideaRules";
 import { Gate, gateFor } from "@/components/Gate";
+import { COUNTRIES } from "@/lib/onboarding/countries";
 
 const input = "h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-body";
 
@@ -50,9 +51,9 @@ export function PathAndQuestions({ initialPath }: { initialPath?: OnboardingPath
       <h1 className="t-page-title">Three questions</h1>
       <p className="t-compact text-[var(--text-secondary)]">Everything else is asked when it is needed.</p>
       <Field label="Your expertise in one line" error={errors.expertise}><input className={input} value={q.expertise} maxLength={120} onChange={(e) => set("expertise", e.target.value)} placeholder="for example: patient safety in surgical teams" autoFocus /></Field>
-      <div className="grid gap-3 sm:grid-cols-[1fr_140px]">
+      <div className="grid gap-3 sm:grid-cols-2">
         <Field label="City" error={errors.city}><input className={input} value={q.city} onChange={(e) => set("city", e.target.value)} /></Field>
-        <Field label="Country" error={errors.countryCode}><input className={input} value={q.countryCode} maxLength={2} placeholder="two letters, e.g. US" onChange={(e) => set("countryCode", e.target.value.toUpperCase())} /></Field>
+        <Field label="Country" error={errors.countryCode}><select className={input} value={q.countryCode} autoComplete="country" onChange={(e) => set("countryCode", e.target.value)}><option value="">Pick a country</option>{COUNTRIES.map(([code, name]) => <option key={code} value={code}>{name}</option>)}</select></Field>
       </div>
       <Field label="When would you like to give the talk?" error={errors.targetMonth}>
         <div className="flex flex-wrap items-center gap-3">
@@ -85,25 +86,29 @@ export interface OnboardingIdea { id: string; title_working: string | null; thro
 export function PickAndMatch({ talkId, ideas, matches, showDeadlines, path }: { talkId: string; ideas: OnboardingIdea[]; matches: MatchRow[]; showDeadlines: boolean; path: OnboardingPath }) {
   const [picked, setPicked] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ code: string; message: string } | null>(null);
+  const [ideaMsg, setIdeaMsg] = useState<string | null>(null);
   const [logOpen, setLogOpen] = useState(false);
   const [pending, start] = useTransition();
   const router = useRouter();
-  const days = (iso: string) => Math.ceil((new Date(iso + "T00:00:00Z").getTime() - Date.now()) / 86400000);
+  const days = (iso: string) => Math.max(0, Math.ceil((new Date(iso + "T00:00:00Z").getTime() - Date.now()) / 86400000));
+  const inDays = (iso: string) => { const n = days(iso); return n === 0 ? "today" : n === 1 ? "1 day" : `${n} days`; };
+  const NUMBER_WORDS = ["", "One idea", "Two ideas", "Three ideas", "Four ideas", "Five ideas"];
   return (
     <div className="flex flex-col gap-6" aria-busy={pending || undefined}>
       <section className="flex flex-col gap-3">
-        <h1 className="t-page-title">Five ideas, scored. Pick the one you would fight for.</h1>
+        <h1 className="t-page-title">{NUMBER_WORDS[ideas.length] ?? "Your ideas"}, scored. {ideas.length === 1 ? "Pick it if you would fight for it." : "Pick the one you would fight for."}</h1>
         <ul className="grid gap-3 sm:grid-cols-2">
           {ideas.map((i) => { const t = totalScore(i.score); const sel = picked === i.id; return (
             <li key={i.id}><Card className={cx("flex h-full flex-col gap-2", sel && "border-[var(--accent-outline)]")}>
               <div className="flex items-center justify-between"><span className="t-metadata text-[var(--ai-text)]">AI draft</span>{t && <span className="t-compact tabular">Score {t.total}/{t.max}</span>}</div>
               <h2 className="t-section">{i.title_working}</h2><p className="t-compact text-[var(--text-secondary)]">{i.throughline}</p>
               <div className="mt-auto flex gap-2 pt-2">
-                <Button size="sm" variant={sel ? "milestone" : "secondary"} onClick={() => start(async () => { const r = await pickIdea(i.id); if (r.ok) setPicked(i.id); else setMsg(r); })}>{sel ? "Picked" : "Pick this"}</Button>
+                <Button size="sm" variant={sel ? "milestone" : "secondary"} onClick={() => start(async () => { setIdeaMsg(null); const r = await pickIdea(i.id); if (r.ok) setPicked(i.id); else setIdeaMsg(r.message || "Could not pick that idea. Try again."); })} aria-pressed={sel}>{sel ? "Picked" : "Pick this"}</Button>
                 <a href={`/find/idea-lab/${i.id}`} className="inline-flex h-9 items-center px-2 t-compact underline-offset-2 hover:underline">Why this</a>
               </div>
             </Card></li>); })}
         </ul>
+        {ideaMsg && <p role="alert" className="t-compact text-[var(--danger-text)]">{ideaMsg}</p>}
         <p className="t-metadata text-[var(--text-muted)]">Picking marks your preference. Locking happens in the Idea Lab once the scorecard says it is ready.</p>
       </section>
 
@@ -117,7 +122,7 @@ export function PickAndMatch({ talkId, ideas, matches, showDeadlines, path }: { 
                   <div className="flex flex-col gap-1">
                     <span className="t-section">{m.name} <span className="t-compact text-[var(--text-secondary)]">{[m.city, m.country_code].filter(Boolean).join(", ")}</span></span>
                     <span className="t-compact text-[var(--text-secondary)]">Why: {m.reasons.join("; ")}</span>
-                    {m.application_deadline && <span className="t-compact tabular">{showDeadlines ? `Deadline ${new Date(m.application_deadline + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })} (${days(m.application_deadline)} days)` : `Deadline in ${days(m.application_deadline)} days (members see the date)`}</span>}
+                    {m.application_deadline && <span className="t-compact tabular">{showDeadlines ? `Deadline ${new Date(m.application_deadline + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })} (${inDays(m.application_deadline)})` : `Deadline ${days(m.application_deadline) === 0 ? "today" : `in ${inDays(m.application_deadline)}`} (members see the date)`}</span>}
                   </div>
                   <Button size="sm" variant={m.tracked ? "ghost" : "secondary"} disabled={m.tracked} onClick={() => start(async () => { const r = await trackEvent(talkId, m.id); if (!r.ok) setMsg(r); else router.refresh(); })}>{m.tracked ? "Tracked" : "Track"}</Button>
                 </Card></li>

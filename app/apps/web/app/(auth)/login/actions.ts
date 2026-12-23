@@ -15,3 +15,10 @@ export async function sendMagicLink(form: FormData) {
   if (error && !/rate/i.test(error.message)) redirect("/login?error=1");
   redirect(`/login?sent=${encodeURIComponent(email)}&next=${encodeURIComponent(next)}`);
 }
+
+// Ends the session on this device and returns to the login page, which says so.
+export async function signOut() {
+  const sb = await supabaseServer();
+  await sb.auth.signOut();
+  redirect("/login?out=1");
+}

@@ -5,7 +5,7 @@ import { cx } from "@onebigtalk/ui";
 import { PRODUCT_NAME } from "@/lib/product";
 
 // Navigation (5.2): a left rail with five top-level items on desktop, a bottom tab bar on phones
-// (Today, Journey, Find, Write, Practice; Me in the header). Built phone-first: 16px gutters, 44px targets,
+// (Today, Journey, Find, Write, Practice, Amplify; Reviews and Me in the header). Built phone-first: 16px gutters, 44px targets,
 // no horizontal scroll. The rail shows under md (768px) as tabs.
 
 interface Item { href: string; label: string; short: string; glyph: string }
@@ -49,16 +49,16 @@ export function AppShell({ children, talkTitle, rings, staff, admin, featureFlag
   const visibleItems = ITEMS;
   const sub = SUB[section]?.filter((link) => !LINK_FLAGS[link.href] || LINK_FLAGS[link.href].some((flag) => enabled.has(flag)));
   return (
-    <div className="min-h-dvh bg-[var(--bg)] text-[var(--text)]">
+    <div data-app-shell className="min-h-dvh bg-[var(--bg)] text-[var(--text)]">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded focus:bg-[var(--surface)] focus:p-2">Skip to content</a>
       <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface)] px-4 md:pl-[calc(var(--rail)+16px)]">
         <div className="flex min-w-0 items-center gap-3">
-          <Link href="/today" className="t-title md:hidden">{PRODUCT_NAME}</Link>
+          <Link href="/today" className="t-title shrink-0 whitespace-nowrap md:hidden">{PRODUCT_NAME}</Link>
           {talkTitle && <span className="t-compact truncate text-[var(--text-secondary)]">Talk: {talkTitle}</span>}
         </div>
         <div className="flex items-center">
           <Link href="/reviews" aria-current={path.startsWith("/reviews") ? "page" : undefined} className="flex h-11 min-w-11 items-center justify-center rounded-[var(--radius)] px-3 t-compact hover:bg-[var(--surface-2)] md:hidden">Reviews</Link>
-          <Link href="/me/plan" className="flex h-11 min-w-11 items-center justify-center rounded-[var(--radius)] px-3 t-compact hover:bg-[var(--surface-2)]" aria-label="Me: profile, plan and settings">Me</Link>
+          <Link href="/me/plan" aria-current={path.startsWith("/me") ? "page" : undefined} className={cx("flex h-11 min-w-11 items-center justify-center rounded-[var(--radius)] px-3 t-compact hover:bg-[var(--surface-2)]", path.startsWith("/me") && "bg-[var(--surface-2)] font-medium")} aria-label="Me: plan, settings and log out">Me</Link>
         </div>
       </header>
 
@@ -81,7 +81,7 @@ export function AppShell({ children, talkTitle, rings, staff, admin, featureFlag
           {(staff || path.startsWith("/curate") || path.startsWith("/admin")) && <Link href="/curate" aria-current={path.startsWith("/curate") ? "page" : undefined} className={cx("flex h-11 items-center rounded-[var(--radius)] px-3 t-body", path.startsWith("/curate") ? "bg-[var(--surface-2)] font-medium" : "hover:bg-[var(--surface-2)]")}>Curator Console</Link>}
           {(admin || path.startsWith("/admin")) && <Link href="/admin" aria-current={path.startsWith("/admin") ? "page" : undefined} className={cx("flex h-11 items-center rounded-[var(--radius)] px-3 t-body", path.startsWith("/admin") ? "bg-[var(--surface-2)] font-medium" : "hover:bg-[var(--surface-2)]")}>Admin</Link>}
           <Link href="/reviews" aria-current={path.startsWith("/reviews") ? "page" : undefined} className={cx("flex h-11 items-center rounded-[var(--radius)] px-3 t-body", path.startsWith("/reviews") ? "bg-[var(--surface-2)] font-medium" : "hover:bg-[var(--surface-2)]")}>Reviews</Link>
-          <Link href="/me/plan" className="flex h-11 items-center rounded-[var(--radius)] px-3 t-body hover:bg-[var(--surface-2)]">Me</Link>
+          <Link href="/me/plan" aria-current={path.startsWith("/me") ? "page" : undefined} className={cx("flex h-11 items-center rounded-[var(--radius)] px-3 t-body", path.startsWith("/me") ? "bg-[var(--surface-2)] font-medium" : "hover:bg-[var(--surface-2)]")}>Me</Link>
         </div>
       </nav>
 
@@ -102,12 +102,12 @@ export function AppShell({ children, talkTitle, rings, staff, admin, featureFlag
       <main id="main" className="mx-auto w-full max-w-[var(--content-max)] px-4 pb-24 pt-6 md:pb-10 md:pl-[calc(var(--rail)+24px)] md:pr-6">{children}</main>
 
       {/* Phone tab bar */}
-      <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-[var(--border-subtle)] bg-[var(--surface)] pb-[env(safe-area-inset-bottom)] md:hidden">
-        {ITEMS.slice(0, 5).map((it) => {
+      <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-6 border-t border-[var(--border-subtle)] bg-[var(--surface)] pb-[env(safe-area-inset-bottom)] md:hidden">
+        {ITEMS.map((it) => {
           const active = activeFor(path, it);
           return (
             <Link key={it.href} href={it.href} aria-current={active ? "page" : undefined}
-              className={cx("flex h-14 flex-col items-center justify-center gap-0.5 t-metadata", active ? "text-[var(--text)] font-medium" : "text-[var(--text-secondary)]")}>
+              className={cx("flex h-14 min-w-0 flex-col items-center justify-center gap-0.5 t-metadata", active ? "text-[var(--text)] font-medium" : "text-[var(--text-secondary)]")}>
               <span aria-hidden className="text-[18px] leading-none">{it.glyph}</span>{it.short}
             </Link>
           );
