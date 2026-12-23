@@ -30,7 +30,7 @@ export default async function PlanPage() {
   const uiMode = prof?.ui_mode === "expert" ? "expert" : "guided";
   const talk = await currentTalk(user.id);
   const seats = Number(counts?.founding_seats_remaining ?? 0);
-  const paid = m?.plan === "founding" || m?.plan === "regular";
+  const paid = (m?.plan === "founding" || m?.plan === "regular") && (!m.plan_ends_at || new Date(m.plan_ends_at) > new Date());
   const trialActive = m?.plan === "spark" && m?.trial_ends_at && new Date(m.trial_ends_at) > new Date();
   const periodLabel = { monthly: "a month", six_month: "for six months", twelve_month: "for twelve months" } as const;
   const price = m?.plan === "founding" ? { monthly: 17, six_month: 77, twelve_month: 147 }[m.billing_period as keyof typeof periodLabel] : PRICING.regular.monthly;

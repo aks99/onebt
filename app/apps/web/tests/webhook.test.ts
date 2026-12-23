@@ -90,12 +90,32 @@ describe("Stripe webhook handler", () => {
 
   it("ignores an older subscription event that arrives after a newer one", async () => {
     const { deps, state } = fakeDeps();
-    const newer = ev("evt_n", "customer.subscription.updated", { id: "sub_1", customer: "cus_1", status: "active", metadata: { user_id: "u3" }, items: { data: [{ price: { id: "price_f_m" } }] }, current_period_end: t0 + 30 * 86400 }, t0 + 100);
+    const newer = ev("evt_n", "customer.subscription.updated", { id: "sub_1", customer: "cus_1", status: "active", metadata: { user_id: "u3" }, items: { data: [{ price: { id: "price_f_m" }, current_period_end: t0 + 30 * 86400 }] } }, t0 + 100);
     const older = ev("evt_o", "customer.subscription.updated", { id: "sub_1", customer: "cus_1", status: "past_due", metadata: { user_id: "u3" }, items: { data: [{ price: { id: "price_f_m" } }] } }, t0 + 50);
     await handleStripeEvent(newer, deps);
     const r = await handleStripeEvent(older, deps);
     expect(r.note).toBe("older event ignored");
     expect(state.subs.sub_1.status).toBe("active");
+  });
+
+  it("reads Basil subscription item period end and never uses event time for an active plan", async () => {
+    const { deps, state } = fakeDeps();
+    const end = t0 + 45 * 86400;
+    await handleStripeEvent(ev("evt_basil", "customer.subscription.updated", {
+      id: "sub_basil", customer: "cus_basil", status: "active", metadata: { user_id: "u_basil" },
+      items: { data: [{ price: { id: "price_f_m" }, current_period_end: end }] },
+    }, t0 + 10), deps);
+    expect(state.subs.sub_basil.current_period_end).toBe(new Date(end * 1000).toISOString());
+    expect(state.plans.u_basil.end.toISOString()).toBe(new Date(end * 1000).toISOString());
+  });
+
+  it("does not grant access for an unpaid checkout completion", async () => {
+    const { deps, state } = fakeDeps();
+    const result = await handleStripeEvent(ev("evt_unpaid", "checkout.session.completed", {
+      id: "cs_unpaid", mode: "subscription", payment_status: "unpaid", metadata: { user_id: "u_unpaid", price_id: "price_f_m" },
+    }), deps);
+    expect(result.note).toBe("checkout payment is not settled");
+    expect(state.plans.u_unpaid).toBeUndefined();
   });
 
   it("keeps the founding price on a lapse of 30 days or less and drops it after", async () => {

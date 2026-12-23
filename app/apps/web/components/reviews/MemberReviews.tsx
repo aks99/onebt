@@ -75,7 +75,7 @@ function ReviewCard({ row, applications, scripts, onChanged }: { row: ReviewRow;
         <span className={cx("t-metadata rounded-full bg-[var(--surface-2)] px-2 py-1", toneClass[sla.tone])}>{sla.label}</span>
       </div>
       {row.status === "purchased" && <SubmitForm row={row} choices={choices} isApp={isApp} onDone={onChanged} />}
-      {row.status === "submitted" && <p className="t-compact text-[var(--text-secondary)]">Submitted. A coach is reading it. You'll see the written notes here, within {PRICING.addons.slaBusinessDays} business days of your submission.</p>}
+      {row.status === "in_progress" && <p className="t-compact text-[var(--text-secondary)]">Submitted. A coach is reading it. You'll see the written notes here, within {PRICING.addons.slaBusinessDays} business days of your submission.</p>}
       {row.status === "returned" && <Returned row={row} />}
     </Card>
   );

@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# Applies all migrations to a fresh database and runs the RLS and gate tests. Exits non-zero on any failure.
+# Apply all migrations to a fresh database and run the complete SQL regression suite.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 DB="${1:-obt_test}"
 scripts/local-apply.sh "$DB" >/dev/null
-psql -v ON_ERROR_STOP=1 -q -d "$DB" -f tests/rls_and_gates.sql
+for test_file in tests/rls_and_gates.sql tests/dec23_checks.sql tests/phase2_checks.sql tests/phase2b_checks.sql; do
+  echo "Running $test_file"
+  psql -v ON_ERROR_STOP=1 -q -d "$DB" -f "$test_file"
+done

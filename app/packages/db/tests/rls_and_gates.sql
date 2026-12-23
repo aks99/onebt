@@ -63,7 +63,7 @@ select tests.check('new user: trial allowances unlocked', (select script_drafts_
 
 -- Catalogue fixtures as the curator would import them
 insert into public.events (id, tedx_event_id, name, name_key, city, country_code, event_date, event_type, application_status, application_deadline, curator_verified, lat, lng, last_verified_at)
-values ('e0000000-0000-0000-0000-000000000001', 'tedx-wilson-park-2027', 'TEDxWilson Park', 'wilson park', 'Edinburgh', 'GB', '2027-03-14', 'standard', 'open', '2026-12-09', true, 55.95, -3.19, now()),
+values ('e0000000-0000-0000-0000-000000000001', 'tedx-wilson-park-2027', 'TEDxWilson Park', 'wilson park', 'Edinburgh', 'GB', '2027-03-14', 'standard', 'open', current_date + 30, true, 55.95, -3.19, now()),
        ('e0000000-0000-0000-0000-000000000002', 'tedx-wilsonpark-2027-dup', 'TEDxWilsonPark 2027', 'wilsonpark', 'Edinburgh', 'GB', '2027-03-20', 'standard', 'unknown', null, false, 55.96, -3.20, now()),
        ('e0000000-0000-0000-0000-000000000003', 'tedx-pune-2027', 'TEDxPune', 'pune', 'Pune', 'IN', '2027-05-02', 'standard', 'invitation_only', null, true, 18.52, 73.86, now());
 insert into public.organizers (id, name, website_domain) values ('0a000000-0000-0000-0000-000000000001', 'Wilson Park Ideas CIC', 'tedxwilsonpark.com');
@@ -77,9 +77,13 @@ set role authenticated;
 select tests.login('aaaaaaaa-0000-0000-0000-000000000001');
 
 insert into public.talks (id, user_id, title) values ('7a000000-0000-0000-0000-000000000001', 'aaaaaaaa-0000-0000-0000-000000000001', 'Checklists fail when nurses cannot stop a surgeon');
+select tests.logout();
+reset role;
 insert into public.ideas (id, user_id, talk_id, status, throughline, locked_at)
 values ('1a000000-0000-0000-0000-000000000001', 'aaaaaaaa-0000-0000-0000-000000000001', '7a000000-0000-0000-0000-000000000001', 'locked', 'Safety checklists fail when the most junior person cannot stop the room', now());
 update public.talks set idea_id = '1a000000-0000-0000-0000-000000000001' where id = '7a000000-0000-0000-0000-000000000001';
+set role authenticated;
+select tests.login('aaaaaaaa-0000-0000-0000-000000000001');
 insert into public.pitch_packs (id, user_id, talk_id) values ('9a000000-0000-0000-0000-000000000001', 'aaaaaaaa-0000-0000-0000-000000000001', '7a000000-0000-0000-0000-000000000001');
 insert into public.prior_stages (user_id, organization, topic, year, month, city, audience_size)
 values ('aaaaaaaa-0000-0000-0000-000000000001', 'Hospital leadership summit', 'Leading hospital teams', 2025, 3, 'Mumbai', 400);
@@ -141,7 +145,11 @@ select tests.expect_error('sixth concurrent draft refused',
   $q$insert into public.applications (user_id, talk_id, event_name_manual, status) values ('aaaaaaaa-0000-0000-0000-000000000001', '7a000000-0000-0000-0000-000000000001', 'Manual event 6', 'drafting')$q$,
   'DRAFT_LIMIT_REACHED');
 -- marking applied dates it today and counts toward 100 only when readiness passed
+select tests.logout();
+reset role;
 update public.applications set readiness_passed = true, status = 'applied' where id = '8a000000-0000-0000-0000-000000000001';
+set role authenticated;
+select tests.login('aaaaaaaa-0000-0000-0000-000000000001');
 select tests.check('applied_at defaults to today', (select applied_at = (now() at time zone 'utc')::date from public.applications where id = '8a000000-0000-0000-0000-000000000001'));
 select tests.check('follow-up defaults to 14 days later', (select follow_up_at = applied_at + 14 from public.applications where id = '8a000000-0000-0000-0000-000000000001'));
 select tests.check('ready application counts toward 100', (select counts_toward_100 from public.applications where id = '8a000000-0000-0000-0000-000000000001'));
@@ -211,10 +219,11 @@ select tests.check('removal request sets a 7-day due date', (select removal_due_
 -- Admin D reads everything
 -- ---------------------------------------------------------------
 select tests.login('dddddddd-0000-0000-0000-000000000004');
+insert into public.audit_log (actor_id, action, resource_type, details) values ('dddddddd-0000-0000-0000-000000000004', 'test.audit', 'test', '{}');
 select tests.check('admin reads all talks', (select count(*) from public.talks) = 2);
 select tests.check('A talk title untouched by B', (select title from public.talks where id = '7a000000-0000-0000-0000-000000000001') like 'Checklists%');
 select tests.check('A applications untouched by B delete', (select count(*) from public.applications where user_id = 'aaaaaaaa-0000-0000-0000-000000000001') = 6);
-select tests.check('admin reads audit log (empty is fine)', (select count(*) >= 0 from public.audit_log));
+select tests.check('admin reads audit log', (select count(*) > 0 from public.audit_log));
 
 -- ---------------------------------------------------------------
 -- Anonymous: public views only
@@ -267,7 +276,6 @@ select tests.check('no media columns anywhere',
 -- ---------------------------------------------------------------
 select name, case when passed then 'PASS' else 'FAIL' end as result, coalesce(left(detail, 90), '') as detail from tests.results order by passed, name;
 select count(*) filter (where passed) as passed, count(*) filter (where not passed) as failed from tests.results;
-select 1 / (case when (select count(*) from tests.results where not passed) = 0 then 1 else 0 end) as all_green;
 
 -- ---------------------------------------------------------------
 -- Step 3 additions: trial checks, allowances, credit reservation, seat release
@@ -801,4 +809,6 @@ select name, case when passed then 'PASS' else 'FAIL' end as result, coalesce(le
 
 select name, case when passed then 'PASS' else 'FAIL' end as result, coalesce(left(detail, 90), '') as detail from tests.results where not passed order by name;
 select count(*) filter (where passed) as passed, count(*) filter (where not passed) as failed from tests.results;
-select 1 / (case when (select count(*) from tests.results where not passed) = 0 then 1 else 0 end) as all_green;
+do $$ begin
+  if exists (select 1 from tests.results where not passed) then raise exception 'SQL checks failed: %', (select string_agg(name, ', ') from tests.results where not passed); end if;
+end $$;

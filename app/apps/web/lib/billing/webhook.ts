@@ -65,7 +65,9 @@ export async function handleStripeEvent(ev: StripeEventLike, d: BillingDeps): Pr
   let note = "ignored";
 
   switch (ev.type) {
-    case "checkout.session.completed": {
+    case "checkout.session.completed":
+    case "checkout.session.async_payment_succeeded": {
+      if (o.payment_status === "unpaid") { note = "checkout payment is not settled"; break; }
       const userId: string | undefined = o.metadata?.user_id ?? o.client_reference_id;
       if (!userId) { note = "no user on session"; break; }
       if (o.mode === "payment") {
@@ -121,7 +123,7 @@ export async function handleStripeEvent(ev: StripeEventLike, d: BillingDeps): Pr
       const mirror: SubscriptionMirror = {
         id: o.id, user_id: userId, stripe_customer_id: String(o.customer), status: String(o.status), plan: founding ? "founding" : "regular",
         billing_period: info.period, founding_price: founding, price_id: priceId, amount_cents: info.amountCents,
-        current_period_end: o.current_period_end ? new Date(o.current_period_end * 1000).toISOString() : existing?.current_period_end ?? null,
+        current_period_end: item?.current_period_end ? new Date(item.current_period_end * 1000).toISOString() : o.current_period_end ? new Date(o.current_period_end * 1000).toISOString() : existing?.current_period_end ?? null,
         cancel_at: o.cancel_at ? new Date(o.cancel_at * 1000).toISOString() : null,
         canceled_at: o.canceled_at ? new Date(o.canceled_at * 1000).toISOString() : null,
         last_event_created: created.toISOString(),
@@ -135,7 +137,8 @@ export async function handleStripeEvent(ev: StripeEventLike, d: BillingDeps): Pr
         await d.notify(userId, { kind: "plan_ended", wasFounding: founding, keepsFoundingPrice: founding && daysLapsed <= 30 });
         note = `lapsed; founding ${daysLapsed <= 30 ? "kept for 30 days" : "lost"}`;
       } else if (o.status === "active" || o.status === "trialing") {
-        await d.applyPaidPlan(userId, mirror.plan, info.period, founding, new Date(mirror.current_period_end ?? created));
+        // Active subscriptions must never be granted only until the webhook event timestamp.
+        if (mirror.current_period_end) await d.applyPaidPlan(userId, mirror.plan, info.period, founding, new Date(mirror.current_period_end));
         note = `subscription ${o.status} mirrored`;
       } else {
         note = `subscription ${o.status} mirrored (dunning banner shows while past_due)`;

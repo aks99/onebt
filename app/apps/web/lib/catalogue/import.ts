@@ -129,7 +129,8 @@ export async function runImport(db: SupabaseClient, input: ImportInput, opts: { 
   // --- expire rows the sheet no longer lists (sheet syncs only) ----------------------------
   let expired = 0;
   if (opts.kind === "google_sheet" && opts.sourceId && input.events && events.length > 0) {
-    const { data: n } = await db.rpc("expire_events_missing", { p_run: runId, p_source: opts.sourceId, p_present_keys: eventKeys });
+    const { data: n, error } = await db.rpc("expire_events_missing", { p_run: runId, p_source: opts.sourceId, p_present_keys: eventKeys });
+    if (error) throw new Error(`Could not expire missing catalogue events: ${error.message}`);
     expired = Number(n ?? 0);
   }
   await db.rpc("expire_past_events");

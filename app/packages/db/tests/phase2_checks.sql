@@ -1,3 +1,4 @@
+\set ON_ERROR_STOP on
 -- Phase 2A RLS, policy, ui_mode, and cohort privacy floor (>= 20 members) checks.
 begin;
 

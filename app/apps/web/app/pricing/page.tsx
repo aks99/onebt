@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 export default async function PricingPage() {
   const sb = await supabaseServer();
   const { data: counts } = await sb.from("public_counts").select("*").maybeSingle();
-  const seats = Number(counts?.founding_seats_remaining ?? PRICING.founding.seats);
+  const seats = Number(counts?.founding_seats_remaining ?? 0);
   const user = await currentUser();
   return (
     <main className="mx-auto max-w-5xl px-4 py-12">
