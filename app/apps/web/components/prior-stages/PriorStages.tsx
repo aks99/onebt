@@ -2,7 +2,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AIDraftBlock, Button, Card } from "@onebigtalk/ui";
-import { deleteStage, generateExperienceSummary, generateFraming, saveStage } from "@/app/(app)/find/prior-stages/actions";
+import { checkOverlap, deleteStage, generateExperienceSummary, generateFraming, saveStage } from "@/app/(app)/find/prior-stages/actions";
 import { validateStage, type StageInput } from "@/lib/find/priorStages";
 import { OVERLAP_THRESHOLD, topicOverlap } from "@/lib/find/ideaRules";
 import { Gate, gateFor } from "@/components/Gate";
@@ -12,11 +12,12 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 const empty: StageInput = { month: null, year: null, city: "", countryCode: null, organization: "", audienceSize: null, topic: "", resultLine: "", link: "" };
 
 // S3.9 Prior Stages: optional log, fresh-idea warning per entry, framing and the 60-word summary (member tools).
-export function PriorStages({ talkId, stages, lockedIdeaText, hasMemberAccess, overlaps }: { talkId: string; stages: StageRow[]; lockedIdeaText: string | null; hasMemberAccess: boolean; overlaps: Record<string, { score: number; isOverlap: boolean; sharedWords: string[] }> }) {
+export function PriorStages({ talkId, stages, lockedIdeaText, hasMemberAccess, overlaps, failedChecks = [] }: { talkId: string; stages: StageRow[]; lockedIdeaText: string | null; hasMemberAccess: boolean; overlaps: Record<string, { score: number; isOverlap: boolean; sharedWords: string[] }>; failedChecks?: string[] }) {
   const [editing, setEditing] = useState<StageRow | "new" | null>(null);
   const [framing, setFraming] = useState<{ experience: string; firstTime: string; overlap: { entry_id: string; why: string }[]; violations: string[] } | null>(null);
   const [summary, setSummary] = useState<{ paragraph: string; wordCount: number; violations: string[] } | null>(null);
   const [msg, setMsg] = useState<{ code: string; message: string; what: string } | null>(null);
+  const [checkFailed, setCheckFailed] = useState<Record<string, boolean>>(() => Object.fromEntries(failedChecks.map((id) => [id, true])));
   const [pending, start] = useTransition();
   const router = useRouter();
 
@@ -60,6 +61,7 @@ export function PriorStages({ talkId, stages, lockedIdeaText, hasMemberAccess, o
                     </ul>
                   </div>
                 )}
+                {checkFailed[s.id] && <div role="status" className="flex items-center gap-2 rounded-[var(--radius)] border border-[var(--border-subtle)] p-2 t-compact"><span>We couldn't run the fresh-idea check</span><Button size="sm" variant="secondary" onClick={() => start(async () => { const r = await checkOverlap(s.id, talkId); if (r.ok) { setCheckFailed((old) => ({ ...old, [s.id]: false })); router.refresh(); } else setCheckFailed((old) => ({ ...old, [s.id]: true })); })}>Check again</Button></div>}
               </Card>
             </li>
           );

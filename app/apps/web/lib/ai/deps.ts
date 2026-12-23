@@ -9,13 +9,17 @@ export function anthropic() {
   return new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 }
 
+export function cachedSystemBlock(system: string) {
+  return [{ type: "text" as const, text: system, cache_control: { type: "ephemeral" as const } }];
+}
+
 export async function callClaude(modelId: string, system: string, user: string, schema: Record<string, unknown>, maxTokens: number): Promise<ModelResult> {
   const t0 = Date.now();
   const client = anthropic();
   const msg = await client.messages.create({
     model: modelId,
     max_tokens: maxTokens,
-    system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
+    system: cachedSystemBlock(system),
     messages: [{ role: "user", content: user }],
     tools: [{ name: "return_result", description: "Return the result in the required structure.", input_schema: schema as any }],
     tool_choice: { type: "tool", name: "return_result" },
@@ -73,5 +77,11 @@ export function realAiDeps(): AiDeps {
       if (userId === "public") { publicCache.set(key, result); return; }
       await db.rpc("ai_result_put", { p_user: userId, p_key: key, p_result: result });
     },
+    async claimAction(userId, key) {
+      const { data, error } = await db.rpc("ai_action_claim", { p_user: userId, p_key: key });
+      if (error) throw new Error(error.message);
+      return data === true;
+    },
+    async releaseAction(userId, key) { await db.rpc("ai_action_release", { p_user: userId, p_key: key }); },
   };
 }

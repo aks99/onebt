@@ -10,7 +10,7 @@ export interface Mail { to: string; subject: string; text: string; kind: string;
 export async function sendMail(db: SupabaseClient, m: Mail, fetchFn: typeof fetch = fetch): Promise<{ ok: boolean; id?: string; skipped?: boolean; error?: string }> {
   const key = process.env.RESEND_API_KEY;
   const from = process.env.EMAIL_FROM ?? `${PRODUCT_NAME} <hello@onebigtalk.com>`;
-  const footer = `\n\n${PRODUCT_NAME}\n${DISCLAIMER}\nYou can change your notification settings under Me.`;
+  const footer = `\n\n${PRODUCT_NAME}\n${DISCLAIMER}`;
   const text = m.text + footer;
   const html = `<div style="font-family:Inter,system-ui,sans-serif;font-size:16px;line-height:1.5;color:#1b1b1f;max-width:560px">${text.split("\n\n").map((p) => `<p>${escapeHtml(p).replace(/\n/g, "<br>")}</p>`).join("")}</div>`;
   if (!key) {

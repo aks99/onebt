@@ -1,6 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { inputChars, runAiAction, AiActionError, collectText, validate, type AiDeps, type Member } from "@/lib/ai/runAiAction";
 import { buildPrompt, registry, outputSchema } from "@onebigtalk/prompts";
+import { withOneRetry } from "@/lib/find/priorStages";
+import { friendlyDatabaseError } from "@/lib/errors/friendly";
+import { cachedSystemBlock } from "@/lib/ai/deps";
 
 const member: Member = { id: "u1", role: "member", plan: "founding", hasMemberAccess: true, aiEnabled: true };
 const free: Member = { id: "u2", role: "member", plan: "spark", hasMemberAccess: false, aiEnabled: true };
@@ -87,8 +90,12 @@ describe("runAiAction gates", () => {
   it("allows the public Idea Test with no member and charges nothing, once its flag is on and the caller is under the limit", async () => {
     const { deps, state } = fake({ flags: { public_idea_test: true } });
     deps.publicRateLimit = async () => true;
+    const claims: string[] = []; const releases: string[] = [];
+    deps.claimAction = async (u, k) => { claims.push(`${u}:${k}`); return true; };
+    deps.releaseAction = async (u, k) => { releases.push(`${u}:${k}`); };
     const r = await runAiAction("idea_test", { sentence: "Be your authentic self" }, null, {}, "k9", deps);
     expect(r.creditsCharged).toBe(0); expect(state.reserved).toHaveLength(0); expect(state.logs[0].userId).toBe("public");
+    expect(claims).toHaveLength(0); expect(releases).toHaveLength(0);
   });
   it("keeps the public Idea Test off until its flag is switched on", async () => {
     const { deps, state } = fake();
@@ -126,6 +133,19 @@ describe("runAiAction gates", () => {
     const r2 = await runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true }, "k9g", ok.deps);
     expect(r2.linterRan).toBe(true);
   });
+  it("caches identical script writing instructions and outline across sections", () => {
+    const outline = JSON.stringify({ sections: Array.from({ length: 10 }, (_, i) => ({ id: `s${i + 1}`, purpose: "A detailed dramatic section purpose with concrete, sourced talking points and careful transitions.".repeat(5), talking_points: Array.from({ length: 5 }, (_, j) => ({ id: `p${i}-${j}`, text: "A grounded factual detail with context, source, uncertainty, and a clear human consequence.".repeat(2) })) })) });
+    const base = { kind: "body", target_words: 300, writing_sample: "My distinctive speaking rhythm and vocabulary.", outline_json: outline, prior_text: "", profile: "Changing speaker profile." };
+    const first = buildPrompt("script_section", { ...base, section_id: "s1" });
+    const second = buildPrompt("script_section", { ...base, section_id: "s2", prior_text: "Prior section content." });
+    expect(first.system).toBe(second.system);
+    expect(first.system.length).toBeGreaterThanOrEqual(4100);
+    expect(first.user).not.toContain("Finalized outline:");
+    expect(first.user).not.toContain("Match the speaker's rhythm");
+    expect(first.user).toContain("Write section s1");
+    expect(first.user).toContain("Profile:");
+    expect(cachedSystemBlock(first.system)).toEqual([{ type: "text", text: first.system, cache_control: { type: "ephemeral" } }]);
+  });
   it("blocks when the member has switched AI off", async () => {
     const { deps } = fake();
     await expect(runAiAction("idea_scorecard", { idea_json: {} }, { ...member, aiEnabled: false }, {}, "k10", deps)).rejects.toMatchObject({ code: "AI_DISABLED" });
@@ -157,6 +177,16 @@ describe("runAiAction credits and allowances", () => {
     const a = await runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true, cacheResult: true }, "k15", deps);
     const b = await runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true, cacheResult: true }, "k15", deps);
     expect(a.llmCallId).toBe(b.llmCallId); expect(state.reserved).toHaveLength(1); expect(state.allowances).toHaveLength(1);
+  });
+  it("blocks an identical concurrent request before it can call or charge the model", async () => {
+    const { deps, state } = fake();
+    let held = false;
+    deps.claimAction = async () => { if (held) return false; held = true; return true; };
+    deps.releaseAction = async () => { held = false; };
+    const first = runAiAction("idea_scorecard", { idea_json: {} }, member, { cacheResult: true }, "same", deps);
+    await expect(runAiAction("idea_scorecard", { idea_json: {} }, member, { cacheResult: true }, "same", deps)).rejects.toMatchObject({ code: "IN_PROGRESS" });
+    await first;
+    expect(state.calls).toBe(1); expect(state.reserved).toHaveLength(1);
   });
   it("a whole script draft uses one script draft and 60 credits, however many sections it has", async () => {
     const { deps, state } = fake();
@@ -251,7 +281,32 @@ describe("prompt library", () => {
     expect(() => validate({ scores: [{ criterion: 1, level: 5, reason: "x" }], gate_passed: true, fixes: [], similar_talks_to_check: [] }, outputSchema("idea_scorecard"))).toThrow(/above maximum/);
     expect(() => validate({ extra: 1 }, outputSchema("idea_test"))).toThrow(/missing|unexpected/);
   });
+  it("puts shared script outline context in the cached system prefix", () => {
+    const p = buildPrompt("script_section", { section_id: "s1", kind: "hook", target_words: 200, writing_sample: "my voice", outline_json: "OUTLINE_CONTEXT", prior_text: "prior", profile: "profile" });
+    expect(p.system).toContain("Finalized outline: OUTLINE_CONTEXT");
+    expect(p.user).toContain("Prior sections: prior");
+    expect(p.system.length).toBeGreaterThan(3000);
+    expect(cachedSystemBlock(p.system)[0]).toMatchObject({ text: expect.stringContaining("Finalized outline: OUTLINE_CONTEXT"), cache_control: { type: "ephemeral" } });
+  });
   it("collectText gathers every string for the linter", () => {
     expect(collectText({ a: "one", b: ["two", { c: "three" }], d: 4 })).toBe("one\ntwo\nthree");
   });
+});
+
+describe("fresh idea check retries", () => {
+  it("retries a failed check once and hides the banner when the retry succeeds", async () => {
+    let calls = 0;
+    const result = await withOneRetry(async () => ++calls === 1 ? { ok: false } : { ok: true }, (r) => r.ok);
+    expect(calls).toBe(2); expect(result.failed).toBe(false);
+  });
+  it("shows failure only after both attempts fail", async () => {
+    let calls = 0;
+    const result = await withOneRetry(async () => { calls++; return { ok: false }; }, (r) => r.ok);
+    expect(calls).toBe(2); expect(result.failed).toBe(true);
+  });
+});
+
+it("maps row limit errors to friendly member copy", () => {
+  expect(friendlyDatabaseError({ message: "MEMBER_ROW_LIMIT:500" }, "Fallback")).toContain("storage limit");
+  expect(friendlyDatabaseError({ message: "other" }, "Fallback")).toBe("Fallback");
 });

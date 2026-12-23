@@ -39,7 +39,21 @@ export function render(template: string, vars: Record<string, unknown>): string 
 }
 export function buildPrompt(key: string, vars: Record<string, unknown>): { system: string; user: string; version: string } {
   const spec = actionSpec(key);
-  return { system: preamble(), user: render(promptBody(key, spec.version), vars), version: `${key}.${spec.version}` };
+  const body = render(promptBody(key, spec.version), vars);
+  if (key === "script_section") {
+    const [main, priorAndProfile] = body.split("\nPrior sections:");
+    const styleStart = main.indexOf("\nMatch the speaker's rhythm");
+    const variableSection = styleStart < 0 ? main : main.slice(0, styleStart);
+    const style = styleStart < 0 ? "" : main.slice(styleStart + 1);
+    // Static writing rules, writing sample, and the finalized outline stay in the cached system.
+    // Only section-specific instructions and continuity context are sent in the user message.
+    const outlineMatch = style.match(/Finalized outline: ([\s\S]*)$/);
+    const staticRules = style.replace(/\nFinalized outline: [\s\S]*$/, "");
+    const cachedSystem = `${preamble()}\n\n${staticRules}\nFinalized outline: ${outlineMatch?.[1] ?? ""}`;
+    const variableContext = priorAndProfile ?? "";
+    return { system: cachedSystem, user: `${variableSection}${variableContext ? `\nPrior sections:${variableContext}` : ""}`, version: `${key}.${spec.version}` };
+  }
+  return { system: preamble(), user: body, version: `${key}.${spec.version}` };
 }
 export function estimateCostUsd(model: ModelKey, inputTokens: number, outputTokens: number, cacheReadTokens = 0): number {
   const m = registry.models[model];
