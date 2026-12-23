@@ -23,7 +23,8 @@ export function Board({ cards }: { cards: BoardCard[] }) {
   const fmt = (iso: string) => new Date(iso + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
   function move(id: string, to: PipelineStatus, confirmed = false) {
     setMsg(null);
-    start(async () => { const r = await moveStatus(id, to, { confirmed }); if (!r.ok) setMsg(r.message); else if (r.data?.confirm) setConfirm({ id, to, text: r.data.confirm }); else { setConfirm(null); router.refresh(); } });
+    const d = new Date(); const appliedAt = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    start(async () => { const r = await moveStatus(id, to, { confirmed, appliedAt }); if (!r.ok) setMsg(r.message); else if (r.data?.confirm) setConfirm({ id, to, text: r.data.confirm }); else { setConfirm(null); router.refresh(); } });
   }
   const visible = COLUMNS.filter((c) => cards.some((k) => k.status === c.key) || ["planned", "drafting", "applied"].includes(c.key));
   return (

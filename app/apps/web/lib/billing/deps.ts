@@ -44,8 +44,13 @@ export function realDeps(): BillingDeps {
     return result.data;
   };
   return {
-    async hasProcessedEvent(id) { return !!(await checked(db.from("stripe_events").select("id").eq("id", id).maybeSingle())); },
-    async markProcessed(id, type, created) { await checked(db.from("stripe_events").insert({ id, type, created: created.toISOString() })); },
+    async claimEvent(id, type, created) {
+      const { error } = await db.from("stripe_events").insert({ id, type, created: created.toISOString() });
+      if (error?.code === "23505") return false;
+      if (error) throw new Error(`Billing database error: ${error.message}`);
+      return true;
+    },
+    async releaseEvent(id) { await checked(db.from("stripe_events").delete().eq("id", id)); },
     priceToPlan,
     async findReservation(id) { return await checked(db.from("founding_seat_reservations").select("user_id, claimed_tier, resolution").eq("checkout_session_id", id).maybeSingle()) as any; },
     async resolveReservation(id, resolution) { await checked(db.from("founding_seat_reservations").update({ resolution, resolved_at: new Date().toISOString() }).eq("checkout_session_id", id)); },
@@ -63,6 +68,21 @@ export function realDeps(): BillingDeps {
     },
     async lapsePlan(userId, keepFounding) { await checked(db.rpc("lapse_plan", { p_user: userId, p_keep_founding: keepFounding })); },
     async upsertInvoice(inv) { await checked(db.from("invoices").upsert({ ...inv, paid_at: inv.paid_at?.toISOString() ?? null }, { onConflict: "id" })); },
+    async recordRefund(charge) {
+      if (charge.invoiceId) await checked(db.from("invoices").update({ refunded_cents: charge.amountRefunded, status: "refunded" }).eq("id", charge.invoiceId));
+      if (charge.paymentIntentId) {
+        const purchase = await checked(db.from("addon_purchases").update({ refunded_at: charge.refundedAt.toISOString() }).eq("stripe_payment_intent_id", charge.paymentIntentId).select("id").maybeSingle());
+        if (purchase) await checked(db.from("reviews").update({ status: "refunded" }).eq("purchase_id", purchase.id));
+      }
+    },
+    async recordDispute(charge) {
+      if (charge.invoiceId) await checked(db.from("invoices").update({ status: charge.status }).eq("id", charge.invoiceId));
+    },
+    async getCharge(id) {
+      const charge = await stripe().charges.retrieve(id);
+      const shape = charge as any;
+      return { invoiceId: typeof shape.invoice === "string" ? shape.invoice : shape.invoice?.id ?? null, paymentIntentId: typeof shape.payment_intent === "string" ? shape.payment_intent : shape.payment_intent?.id ?? null, amount: charge.amount };
+    },
     async recordAddon(userId, kind, paymentIntentId, amountCents, dueOn) {
       const purchase = await checked(db.from("addon_purchases").upsert({ user_id: userId, kind, amount_cents: amountCents, stripe_payment_intent_id: paymentIntentId }, { onConflict: "stripe_payment_intent_id" }).select("id").single());
       if (purchase) await checked(db.from("reviews").upsert({ user_id: userId, purchase_id: purchase.id, kind, due_at: dueOn.toISOString().slice(0, 10) }, { onConflict: "purchase_id" }));

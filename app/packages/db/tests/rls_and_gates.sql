@@ -138,6 +138,15 @@ select tests.expect_error('one application per event per cycle',
   'duplicate key');
 select tests.expect_error('ready refused without readiness pass',
   $q$update public.applications set status = 'ready' where id = '8a000000-0000-0000-0000-000000000001'$q$, 'NOT_READY');
+select tests.expect_error('members cannot set application readiness gate columns',
+  $q$update public.applications set readiness_passed = true where id = '8a000000-0000-0000-0000-000000000001'$q$, 'server-managed application gate columns');
+select tests.logout();
+reset role;
+update public.applications set readiness_passed = true, readiness_checked_at = now() where id = '8a000000-0000-0000-0000-000000000001';
+set role authenticated;
+select tests.login('aaaaaaaa-0000-0000-0000-000000000001');
+update public.applications set answers = '{"one_sentence":"changed after readiness"}' where id = '8a000000-0000-0000-0000-000000000001';
+select tests.check('answer changes invalidate readiness', (select not readiness_passed and readiness_checked_at is null from public.applications where id = '8a000000-0000-0000-0000-000000000001'));
 -- five drafts allowed, the sixth refused
 insert into public.applications (user_id, talk_id, event_name_manual, status)
 select 'aaaaaaaa-0000-0000-0000-000000000001', '7a000000-0000-0000-0000-000000000001', 'Manual event ' || g, 'drafting' from generate_series(1, 5) g;
@@ -252,6 +261,8 @@ select tests.check('holds do not lower the public count', public.founding_seats_
 select tests.expect_error('all seats held and none sold: nobody is charged the regular price',
   $q$select public.claim_founding_seat('bbbbbbbb-0000-0000-0000-000000000002')$q$, 'FOUNDING_SEATS_HELD');
 select public.founding_seat_paid(('f0000000-0000-0000-0000-' || lpad(g::text, 12, '0'))::uuid) from generate_series(1, 30) g;
+select public.founding_seat_paid('bbbbbbbb-0000-0000-0000-000000000002');
+select tests.check('returning founder without a seat hold does not consume a new seat', (select sold = 30 from public.founding_seats where id = true));
 select tests.check('31st purchase is regular', public.claim_founding_seat('bbbbbbbb-0000-0000-0000-000000000002') = 'regular');
 select tests.check('seats remaining is zero', public.founding_seats_remaining() = 0 and (select count(*) from public.founding_seat_holds) = 0);
 delete from auth.users where email like 'seat%@example.com';
@@ -436,6 +447,9 @@ select tests.expect_error('step6: member cannot merge events', $q$select public.
 select tests.check('step6: member cannot read import diffs', (select count(*) from public.import_diffs) = 0);
 -- a member tracks Leeds (deadline in 7 days) and reports it; reminders due today include the 7-day one
 insert into public.target_list (user_id, event_id, talk_id) values ('aaaaaaaa-0000-0000-0000-000000000001', 'e0000000-0000-0000-0000-000000000011', '7a000000-0000-0000-0000-000000000001');
+insert into public.target_list (user_id, event_id, talk_id) values ('aaaaaaaa-0000-0000-0000-000000000001', 'e0000000-0000-0000-0000-000000000012', '7a000000-0000-0000-0000-000000000001');
+select tests.expect_error('step6: trial event limit also blocks application inserts',
+  $q$insert into public.applications (user_id, talk_id, event_id, status) values ('aaaaaaaa-0000-0000-0000-000000000001', '7a000000-0000-0000-0000-000000000001', 'e0000000-0000-0000-0000-000000000013', 'planned')$q$, 'TRIAL_EVENT_LIMIT');
 select tests.check('step6: member can report an outdated listing', public.report_event('e0000000-0000-0000-0000-000000000011', 'outdated', null, 'The form says closed') is not null);
 select tests.check('step6: calendar token is created once', public.my_calendar_token() = public.my_calendar_token());
 select tests.check('step6: calendar feed lists the tracked deadline', (select count(*) from public.calendar_feed(public.my_calendar_token()) where event_name = 'TEDxLeeds') = 1);
@@ -542,7 +556,10 @@ insert into public.pitch_packs (user_id, talk_id, version, fields) values ('bbbb
 select tests.check('step7: next pitch pack version increments', public.next_pitch_pack_version('7b000000-0000-0000-0000-000000000005') = 3);
 select tests.logout();
 reset role;
-select tests.check('step7: follow-ups due pass moves applied to follow_up_due', public.mark_follow_ups_due() >= 0);
+update public.applications set status = 'applied', applied_at = (now() at time zone 'utc')::date, follow_up_sent_at = null, follow_up_at = (now() at time zone 'utc')::date + 1, no_enquiries = false, decision_date = null where id = 'ab000000-0000-0000-0000-000000000072';
+update public.applications set follow_up_at = (now() at time zone 'utc')::date - 1 where id = 'ab000000-0000-0000-0000-000000000072';
+select public.mark_follow_ups_due();
+select tests.check('step7: overdue application is in the follow-up queue', (select status = 'follow_up_due' and follow_up_at < (now() at time zone 'utc')::date and follow_up_sent_at is null from public.applications where id = 'ab000000-0000-0000-0000-000000000072'));
 
 select name, case when passed then 'PASS' else 'FAIL' end as result, coalesce(left(detail, 90), '') as detail from tests.results where name like 'step7:%' order by passed, name;
 
@@ -700,6 +717,9 @@ select public.admin_set_role('bbbbbbbb-0000-0000-0000-000000000002', 'member', '
 select tests.expect_error('step12: an admin cannot demote themselves', $q$select public.admin_set_role('dddddddd-0000-0000-0000-000000000004', 'member', 'active')$q$, 'CANNOT_DEMOTE_SELF');
 select public.admin_set_plan('bbbbbbbb-0000-0000-0000-000000000002', 'founding', 'twelve_month', true, now() + interval '365 days', 'comped seat for a launch partner');
 select tests.check('step12: plan assignment saved with the founding flag and audited', (select plan = 'founding' and founding_price and billing_period = 'twelve_month' from public.memberships where user_id = 'bbbbbbbb-0000-0000-0000-000000000002') and (select count(*) from public.audit_log where action = 'set_plan') = 1);
+select tests.expect_error('step12: admin cannot set their own paid plan', $q$select public.admin_set_plan('dddddddd-0000-0000-0000-000000000004', 'founding', 'monthly', true, null, 'self test')$q$, 'CANNOT_CHANGE_SELF_PLAN');
+select public.admin_set_plan('bbbbbbbb-0000-0000-0000-000000000002', 'regular', 'monthly', false, null, 'open-ended plan test');
+select tests.check('step12: paid plan with no end date has access', (select plan_ends_at is null from public.memberships where user_id = 'bbbbbbbb-0000-0000-0000-000000000002') and public.has_member_access('bbbbbbbb-0000-0000-0000-000000000002'));
 select public.admin_grant_extension('bbbbbbbb-0000-0000-0000-000000000002', now() + interval '180 days');
 select tests.check('step12: extension granted and audited with the ready count', (select extension_active from public.memberships where user_id = 'bbbbbbbb-0000-0000-0000-000000000002') and (select details ? 'ready_applications' from public.audit_log where action = 'grant_extension' limit 1));
 select tests.check('step12: AI settings carry flags, prompt versions and eval runs', (select jsonb_array_length(v->'flags') >= 10 and (v ? 'prompt_versions') and (v ? 'eval_runs') from public.admin_ai_settings() v));

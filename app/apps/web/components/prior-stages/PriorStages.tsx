@@ -75,7 +75,7 @@ export function PriorStages({ talkId, stages, lockedIdeaText, hasMemberAccess, o
           <h2 className="t-section">Strong-candidate framing</h2>
           <p className="t-compact text-[var(--text-secondary)]">One or two sentences for applications: specific, measurable, and clear that the TEDx idea would be shared for the first time.</p>
           {framing && (
-            <AIDraftBlock label="ai_draft" title="Framing" onRegenerate={() => run("Framing", async () => { const r = await generateFraming(talkId); if (r.ok && r.data) setFraming(r.data); return r; })}
+            <AIDraftBlock label="ai_draft" title="Framing" onRegenerate={() => run("Framing", async () => { const r = await generateFraming(talkId, crypto.randomUUID()); if (r.ok && r.data) setFraming(r.data); return r; })}
               whyThis="Written only from the stages you logged and your locked idea. Prior talks are described as other topics (rule R10).">
               <p className="t-body">{framing.experience} {framing.firstTime}</p>
               {framing.violations.length > 0 && <p role="alert" className="mt-2 t-compact text-[var(--danger-text)]">This draft ties a prior stage to the idea, which breaks the fresh-idea rule. Regenerate or edit before using it. Sentence: "{framing.violations[0]}"</p>}
@@ -83,20 +83,20 @@ export function PriorStages({ talkId, stages, lockedIdeaText, hasMemberAccess, o
               <div className="mt-2"><Button size="sm" variant="secondary" onClick={() => navigator.clipboard?.writeText(`${framing.experience} ${framing.firstTime}`)}>Copy</Button></div>
             </AIDraftBlock>
           )}
-          {!framing && <div><Button variant="secondary" loading={pending} disabled={stages.length === 0 || !hasMemberAccess} onClick={() => run("Framing", async () => { const r = await generateFraming(talkId); if (r.ok && r.data) setFraming(r.data); return r; })}>Generate framing</Button></div>}
+          {!framing && <div><Button variant="secondary" loading={pending} disabled={stages.length === 0 || !hasMemberAccess} onClick={() => run("Framing", async () => { const r = await generateFraming(talkId, crypto.randomUUID()); if (r.ok && r.data) setFraming(r.data); return r; })}>Generate framing</Button></div>}
           {!hasMemberAccess && <p className="t-metadata text-[var(--text-muted)]">The log is free. Framing and the summary are member tools.</p>}
         </Card>
         <Card className="flex flex-col gap-3">
           <h2 className="t-section">Experience summary for forms</h2>
           <p className="t-compact text-[var(--text-secondary)]">About 60 words for a "speaking experience" field. Works with no stages too.</p>
           {summary && (
-            <AIDraftBlock label="ai_draft" title={`${summary.wordCount} words`} onRegenerate={() => run("Summary", async () => { const r = await generateExperienceSummary(talkId); if (r.ok && r.data) setSummary(r.data); return r; })}>
+            <AIDraftBlock label="ai_draft" title={`${summary.wordCount} words`} onRegenerate={() => run("Summary", async () => { const r = await generateExperienceSummary(talkId, crypto.randomUUID()); if (r.ok && r.data) setSummary(r.data); return r; })}>
               <p className="t-body">{summary.paragraph}</p>
               {summary.violations.length > 0 && <p role="alert" className="mt-2 t-compact text-[var(--danger-text)]">This draft breaks the fresh-idea rule. Regenerate before using it.</p>}
               <div className="mt-2"><Button size="sm" variant="secondary" onClick={() => navigator.clipboard?.writeText(summary.paragraph)}>Copy</Button></div>
             </AIDraftBlock>
           )}
-          {!summary && <div><Button variant="secondary" loading={pending} disabled={!hasMemberAccess} onClick={() => run("Summary", async () => { const r = await generateExperienceSummary(talkId); if (r.ok && r.data) setSummary(r.data); return r; })}>Generate</Button></div>}
+          {!summary && <div><Button variant="secondary" loading={pending} disabled={!hasMemberAccess} onClick={() => run("Summary", async () => { const r = await generateExperienceSummary(talkId, crypto.randomUUID()); if (r.ok && r.data) setSummary(r.data); return r; })}>Generate</Button></div>}
         </Card>
       </div>
     </div>

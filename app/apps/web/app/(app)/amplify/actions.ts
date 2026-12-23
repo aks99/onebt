@@ -63,7 +63,11 @@ export async function generateUploadPack(talkId: string): Promise<ActionResult<U
   if (c.ideaJson === "none") return { ok: false, code: "IDEA_NOT_LOCKED", message: "Lock your idea first; the pack is written from it." };
   const r = await runActionForUser<UploadPack>("upload_pack", { talkId, idempotencyKey: `upload-pack:${talkId}`, vars: { event_name: c.eventName, idea_json: c.ideaJson, summary: c.summary, profile: c.profile } });
   if (!r.ok) return r;
-  await sb.rpc("save_launch_text", { p_talk: talkId, p_kind: "upload_pack", p_value: r.result.output });
+  const generatedText = [...(r.result.output.titles ?? []), r.result.output.description ?? "", r.result.output.bio ?? ""].join("\n");
+  const generatedFlags = complianceFlags(generatedText).filter((f) => f.blocking);
+  if (r.result.blocking || generatedFlags.length) return { ok: false, code: "COMPLIANCE", message: generatedFlags[0] ? `${generatedFlags[0].rule}: ${generatedFlags[0].fix}` : "The generated copy did not pass the compliance review. Try again." };
+  const { error } = await sb.rpc("save_launch_text", { p_talk: talkId, p_kind: "upload_pack", p_value: r.result.output });
+  if (error) return { ok: false, code: codeOf(error.message), message: "The pack was generated but could not be saved." };
   bump();
   return { ok: true, data: r.result.output };
 }
@@ -129,17 +133,21 @@ export async function datePlanFromLaunch(talkId: string, launchIso: string): Pro
 }
 
 // F4.4 Launch copy kit (15 credits, Sonnet, linted)
-export async function generateCopyKit(talkId: string): Promise<ActionResult<CopyKit>> {
+export async function generateCopyKit(talkId: string, attempt: string = randomUUID()): Promise<ActionResult<CopyKit>> {
   const { user, sb } = await me();
   const c = await context(user.id, talkId);
   if (c.ideaJson === "none") return { ok: false, code: "IDEA_NOT_LOCKED", message: "Lock your idea first; the kit is written from it." };
-  const r = await runActionForUser<CopyKit>("launch_copy", { talkId, idempotencyKey: `launch-copy:${talkId}`, vars: { event_name: c.eventName, idea_json: c.ideaJson, summary: c.summary, youtube_url: c.url ?? "[link]", profile: c.profile } });
+  const r = await runActionForUser<CopyKit>("launch_copy", { talkId, attempt, idempotencyKey: `launch-copy:${talkId}`, vars: { event_name: c.eventName, idea_json: c.ideaJson, summary: c.summary, youtube_url: c.url ?? "[link]", profile: c.profile } });
   if (!r.ok) return r;
+  if (r.result.blocking) return { ok: false, code: "COMPLIANCE", message: "The generated copy did not pass the compliance review. Try generating it again." };
+  const generatedFlags = complianceFlags(Object.values(r.result.output).flatMap((v) => Array.isArray(v) ? v : typeof v === "string" ? [v] : []).join("\n"), { requirePhrase: true }).filter((f) => f.blocking);
+  if (generatedFlags.length) return { ok: false, code: "COMPLIANCE", message: `${generatedFlags[0].rule}: ${generatedFlags[0].fix}` };
   const { data: lp } = await sb.from("launch_plans").select("copy_kit").eq("talk_id", talkId).maybeSingle();
   const prev = (lp?.copy_kit as CopyKit | null) ?? {};
   let kit: CopyKit = { ...r.result.output, bio_updates: prev.bio_updates };
   if (c.url) kit = insertLink(kit, c.url);
-  await sb.rpc("save_launch_text", { p_talk: talkId, p_kind: "copy_kit", p_value: kit });
+  const { error } = await sb.rpc("save_launch_text", { p_talk: talkId, p_kind: "copy_kit", p_value: kit });
+  if (error) return { ok: false, code: codeOf(error.message), message: "The copy was generated but could not be saved." };
   bump();
   return { ok: true, data: kit };
 }
@@ -161,9 +169,12 @@ export async function updateBio(talkId: string, current: { linkedin_about: strin
   const texts = Object.fromEntries(Object.entries(current).map(([k, v]) => [k, String(v ?? "").slice(0, 3000)]));
   const r = await runActionForUser<{ linkedin_about: string; website_bio: string; signature_line: string }>("bio_updater", { talkId, idempotencyKey: `bio-updater:${talkId}`, vars: { event_name: c.eventName, year: String(c.year), current_texts: JSON.stringify(texts), idea_json: c.ideaJson, profile: c.profile } });
   if (!r.ok) return r;
+  const generatedFlags = complianceFlags(Object.values(r.result.output).join("\n")).filter((f) => f.blocking);
+  if (r.result.blocking || generatedFlags.length) return { ok: false, code: "COMPLIANCE", message: generatedFlags[0] ? `${generatedFlags[0].rule}: ${generatedFlags[0].fix}` : "The generated copy did not pass the compliance review. Try again." };
   const { data: lp } = await sb.from("launch_plans").select("copy_kit").eq("talk_id", talkId).maybeSingle();
   const kit = ((lp?.copy_kit as CopyKit | null) ?? {});
-  await sb.rpc("save_launch_text", { p_talk: talkId, p_kind: "copy_kit", p_value: { ...kit, bio_updates: r.result.output } });
+  const { error } = await sb.rpc("save_launch_text", { p_talk: talkId, p_kind: "copy_kit", p_value: { ...kit, bio_updates: r.result.output } });
+  if (error) return { ok: false, code: codeOf(error.message), message: "The copy was generated but could not be saved." };
   bump();
   return { ok: true, data: r.result.output };
 }

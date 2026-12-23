@@ -18,6 +18,7 @@ export interface ActionRequest {
   talkId?: string; briefId?: string; outlineVersionId?: string; applicationId?: string; scriptId?: string; dossierId?: string;
   vars: Record<string, unknown>;
   idempotencyKey?: string;
+  attempt?: string | number;
   allowanceScopeId?: string;     // set by the server action, never by the browser (a script draft id)
   cacheResult?: boolean;
 }

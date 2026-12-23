@@ -25,7 +25,11 @@ export async function loadFinder(userId: string, talkId: string | null, f: Filte
   if (f.status) q = q.eq("application_status", f.status);
   if (f.from) q = q.gte("event_date", f.from);
   if (f.to) q = q.lte("event_date", f.to);
-  if (f.q) q = q.or(`name.ilike.%${f.q}%,theme.ilike.%${f.q}%`);
+  if (f.q) {
+    // PostgREST's .or() accepts a filter expression, so pass only plain search characters.
+    const search = f.q.replace(/[^\p{L}\p{N} ]/gu, "").trim().slice(0, 100);
+    if (search) q = q.or(`name.ilike.%${search}%,theme.ilike.%${search}%`);
+  }
   const [{ data: evs }, { data: idea }, { data: profile }, { data: access }, { data: targets }, { data: watches }, { data: apps }, { data: sparkFree }] = await Promise.all([
     q,
     talkId ? sb.from("ideas").select("title_working, throughline, belief_challenged").eq("talk_id", talkId).eq("status", "locked").maybeSingle() : Promise.resolve({ data: null }),

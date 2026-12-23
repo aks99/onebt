@@ -32,7 +32,8 @@ export async function saveTarget(eventId: string, priority = 2, note = ""): Prom
 
 export async function removeTarget(eventId: string): Promise<ActionResult> {
   const { user, sb } = await me();
-  await sb.from("target_list").delete().eq("user_id", user.id).eq("event_id", eventId);
+  const { error } = await sb.from("target_list").delete().eq("user_id", user.id).eq("event_id", eventId);
+  if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not remove this target." };
   bump();
   return { ok: true };
 }

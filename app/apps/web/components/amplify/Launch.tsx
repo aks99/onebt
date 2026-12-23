@@ -143,7 +143,7 @@ export function Launch(p: LaunchProps) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="t-section">Copy kit</h2>
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant={Object.keys(p.kit).filter((k) => k !== "bio_updates").length ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={() => { if (kitDirty && !confirm("Regenerate and lose unsaved edits?")) return; run(() => generateCopyKit(p.talkId), () => setKitDirty(false)); }}>{Object.keys(p.kit).filter((k) => k !== "bio_updates").length ? "Regenerate (15 credits)" : "Write the kit (15 credits)"}</Button>
+              <Button size="sm" variant={Object.keys(p.kit).filter((k) => k !== "bio_updates").length ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={() => { if (kitDirty && !confirm("Regenerate and lose unsaved edits?")) return; run(() => generateCopyKit(p.talkId, crypto.randomUUID()), () => setKitDirty(false)); }}>{Object.keys(p.kit).filter((k) => k !== "bio_updates").length ? "Regenerate (15 credits)" : "Write the kit (15 credits)"}</Button>
               {kitDirty && <Button size="sm" loading={pending} disabled={kitFlags.some((f) => f.blocking)} onClick={() => run(() => saveCopyKit(p.talkId, kit), () => setKitDirty(false))}>Save edits</Button>}
               {Object.keys(kit).length > 0 && <Copy text={kitText(kit)} label="Copy all" />}
             </div>

@@ -51,7 +51,7 @@ function ClaimItem({ claim: c, onDone }: { claim: Claim; onDone: () => void }) {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div><h3 className="t-title">{c.event_name ?? "Event"}</h3><p className="t-compact text-[var(--text-secondary)]">{c.claimant_name} · {c.claimant_role} · {c.claimant_email}</p></div>
         <span className={cx("t-metadata rounded-full bg-[var(--surface-2)] px-2 py-1", match ? "text-[var(--success-text)]" : "text-[var(--warning-text)]")}>
-          {match == null ? "Domain not checked" : match ? `Domain matches${c.official_domain ? ` (${c.official_domain})` : ""}` : `Domain does not match${c.official_domain ? ` (official: ${c.official_domain})` : ""}`}
+          {match == null ? "Domain not checked" : match ? `Claimant email domain appears to match (unverified${c.official_domain ? `: ${c.official_domain}` : ""})` : `Claimant email domain does not match${c.official_domain ? ` (official: ${c.official_domain})` : ""}`}
         </span>
       </div>
       <p className="t-metadata text-[var(--text-muted)]">The domain match is advisory only. Verify the claimant yourself before approving.</p>

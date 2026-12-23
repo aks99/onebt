@@ -9,9 +9,11 @@ export function PlanButtons({ seatsRemaining, signedIn }: { seatsRemaining: numb
   async function go(body: Record<string, string>, key: string) {
     if (!signedIn) { window.location.href = `/login?next=${encodeURIComponent("/pricing")}`; return; }
     setBusy(key); setError(null);
-    const r = await fetch("/api/billing/checkout", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    const j = await r.json();
-    if (j.url) window.location.href = j.url; else { setError(j.message ?? "That did not work. Nothing was charged. Try again."); setBusy(null); }
+    try {
+      const r = await fetch("/api/billing/checkout", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const j = await r.json().catch(() => ({}));
+      if (j.url) window.location.href = j.url; else { setError(j.message ?? "That did not work. Nothing was charged. Try again."); setBusy(null); }
+    } catch { setError("We couldn't reach checkout. Nothing was charged. Please try again."); setBusy(null); }
   }
   const founding = seatsRemaining > 0;
   return (
@@ -37,8 +39,9 @@ export function AddonButtons() {
   const [error, setError] = React.useState<string | null>(null);
   async function go(kind: string) {
     setBusy(kind); setError(null);
-    const r = await fetch("/api/billing/checkout", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind }) });
-    const j = await r.json(); if (j.url) window.location.href = j.url; else { setError(j.message ?? "That did not work. Nothing was charged. Try again."); setBusy(null); }
+    try { const r = await fetch("/api/billing/checkout", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind }) });
+      const j = await r.json().catch(() => ({})); if (j.url) window.location.href = j.url; else { setError(j.message ?? "That did not work. Nothing was charged. Try again."); setBusy(null); }
+    } catch { setError("We couldn't reach checkout. Nothing was charged. Please try again."); setBusy(null); }
   }
   return (
     <div className="flex flex-wrap gap-2">
@@ -52,5 +55,5 @@ export function AddonButtons() {
 export function PortalButton({ label, variant = "secondary" }: { label: string; variant?: "secondary" | "ghost" }) {
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  return <span className="inline-flex flex-col gap-1"><Button variant={variant} size="sm" loading={busy} onClick={async () => { setBusy(true); setError(null); const r = await fetch("/api/billing/portal", { method: "POST" }); const j = await r.json(); if (j.url) window.location.href = j.url; else { setError(j.message ?? (j.error === "NO_SUBSCRIPTION" ? "There is no Stripe subscription to manage for this plan." : "Could not open billing settings. Try again.")); setBusy(false); } }}>{label}</Button>{error && <span role="alert" className="t-metadata text-[var(--danger-text)]">{error}</span>}</span>;
+  return <span className="inline-flex flex-col gap-1"><Button variant={variant} size="sm" loading={busy} onClick={async () => { setBusy(true); setError(null); try { const r = await fetch("/api/billing/portal", { method: "POST" }); const j = await r.json().catch(() => ({})); if (j.url) window.location.href = j.url; else { setError(j.message ?? (j.error === "NO_SUBSCRIPTION" ? "There is no Stripe subscription to manage for this plan." : "Could not open billing settings. Try again.")); setBusy(false); } } catch { setError("Couldn't reach billing settings. Please try again."); setBusy(false); } }}>{label}</Button>{error && <span role="alert" className="t-metadata text-[var(--danger-text)]">{error}</span>}</span>;
 }

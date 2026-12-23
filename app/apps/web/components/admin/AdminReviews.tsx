@@ -31,7 +31,7 @@ export function AdminReviews() {
 
 function Item({ row, onChanged }: { row: ReviewRow; onChanged: () => void }) {
   const sla = slaBadge(row);
-  const body = [row.submission_text, row.submission_notes ? `Member notes: ${row.submission_notes}` : ""].filter(Boolean).join("\n\n");
+  const body = [row.submission_text, (row as any).submission_reference_text, row.submission_notes ? `Member notes: ${row.submission_notes}` : ""].filter(Boolean).join("\n\n");
   return (
     <Card className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">

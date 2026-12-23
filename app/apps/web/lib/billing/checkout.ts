@@ -19,6 +19,7 @@ export class CheckoutError extends Error {
 
 export interface CheckoutDeps {
   hasPaidPlan(userId: string): Promise<boolean>;
+  hasFoundingGrace(userId: string): Promise<boolean>;
   openReservations(userId: string): Promise<string[]>;                      // checkout session ids still unresolved
   sessionStatus(sessionId: string): Promise<"open" | "complete" | "expired" | "unknown">;
   expireSession(sessionId: string): Promise<void>;
@@ -32,6 +33,7 @@ export interface CheckoutDeps {
 
 export async function createPlanCheckoutWith(d: CheckoutDeps, userId: string, email: string, period: Period, origin: string) {
   if (await d.hasPaidPlan(userId)) throw new CheckoutError("ALREADY_MEMBER", "You already have a plan. Change or cancel it under Me, Plan.");
+  const foundingGrace = await d.hasFoundingGrace(userId);
 
   // Close this member's earlier checkouts first, so an old tab can neither be paid twice nor free the new hold when it expires.
   for (const sessionId of await d.openReservations(userId)) {
@@ -42,7 +44,7 @@ export async function createPlanCheckoutWith(d: CheckoutDeps, userId: string, em
   }
 
   let tier: Tier;
-  try { tier = await d.claimSeat(userId); }
+  try { tier = foundingGrace ? "founding" : await d.claimSeat(userId); }
   catch (e) {
     if (String((e as Error)?.message ?? e).includes("FOUNDING_SEATS_HELD"))
       throw new CheckoutError("FOUNDING_SEATS_HELD", "Every remaining founding seat is in someone's checkout right now. Try again in about 30 minutes. You will not be charged the regular price while a founding seat may still open.");
@@ -55,7 +57,7 @@ export async function createPlanCheckoutWith(d: CheckoutDeps, userId: string, em
     const priceId = d.priceIdFor(tier, effectivePeriod);
     session = await d.createSession({ userId, email, priceId, tier, period: effectivePeriod, origin });
   } catch (e) {
-    if (tier === "founding") await d.releaseHold(userId).catch(() => {});
+    if (tier === "founding" && !foundingGrace) await d.releaseHold(userId).catch(() => {});
     throw e;
   }
   await d.recordReservation(session.id, userId, tier);
@@ -68,6 +70,12 @@ export function realCheckoutDeps(): CheckoutDeps {
     async hasPaidPlan(userId) {
       const { data } = await db.from("memberships").select("plan, plan_ends_at").eq("user_id", userId).maybeSingle();
       return !!data && (data.plan === "founding" || data.plan === "regular") && (!data.plan_ends_at || new Date(data.plan_ends_at) > new Date());
+    },
+    async hasFoundingGrace(userId) {
+      const { data } = await db.from("memberships").select("founding_price, plan_ends_at").eq("user_id", userId).maybeSingle();
+      if (!data?.founding_price || !data.plan_ends_at) return false;
+      const elapsed = Date.now() - new Date(data.plan_ends_at).getTime();
+      return elapsed >= 0 && elapsed <= 30 * 86400000;
     },
     async openReservations(userId) {
       const { data } = await db.from("founding_seat_reservations").select("checkout_session_id").eq("user_id", userId).is("resolution", null);

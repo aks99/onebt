@@ -72,7 +72,7 @@ export async function setStructure(talkId: string, template: string): Promise<Ac
 }
 
 // --- Outline Builder (F2.3) ----------------------------------------------------------------------
-export async function generateOutline(talkId: string): Promise<ActionResult<{ versionId: string; version: number }>> {
+export async function generateOutline(talkId: string, attempt: string = randomUUID()): Promise<ActionResult<{ versionId: string; version: number }>> {
   const { user, sb } = await me();
   const [talk, { data: brief }, { data: idea }, { data: profile }, { data: outline }] = await Promise.all([
     currentTalk(user.id, talkId),
@@ -89,7 +89,7 @@ export async function generateOutline(talkId: string): Promise<ActionResult<{ ve
   const { data: expansion } = await sb.from("idea_expansions").select("*").eq("idea_id", idea.id).order("created_at", { ascending: false }).limit(1).maybeSingle();
   const budget = wordBudget(talk.slot_minutes, (talk as any).target_wpm ?? 150);
   const r = await runActionForUser<OutlineDoc>("outline", {
-    talkId, briefId: brief.id, idempotencyKey: `outline:${brief.id}`,
+    talkId, briefId: brief.id, attempt, idempotencyKey: `outline:${brief.id}`,
     vars: { slot_minutes: String(talk.slot_minutes), target_wpm: String((talk as any).target_wpm ?? 150), word_budget: String(budget.target), structure_template: template,
       idea_brief: renderBrief(brief.answers as Record<string, string>), idea_json: JSON.stringify({ title_working: idea.title_working, throughline: idea.throughline, belief_challenged: idea.belief_challenged, antagonist: idea.antagonist, evidence_notes: idea.evidence_notes, audience_action: idea.audience_action, why_this_speaker: idea.why_this_speaker }),
       expansion_json: expansion ? JSON.stringify({ thesis: expansion.thesis, why_it_matters: expansion.why_it_matters, key_points: expansion.key_points, story_candidates: expansion.story_candidates, contrast: expansion.contrast }) : "none", profile: profileText(profile) },
@@ -274,7 +274,8 @@ export async function scoreScript(versionId: string): Promise<ActionResult<Scrip
   const s = (v as any).scripts;
   const r = await runActionForUser<ScriptRubric>("script_rubric", { talkId: s.talk_id, idempotencyKey: `rubric:${versionId}`, vars: { slot_minutes: String(s.slot_minutes), target_wpm: String(s.target_wpm), word_count: String(v.word_count), script_json: JSON.stringify((v.doc as ScriptDoc).sections.map((x) => ({ id: x.id, title: x.title, text: x.text }))) } });
   if (!r.ok) return r;
-  await sb.from("script_versions").update({ rubric: r.result.output }).eq("id", versionId);
+  const { error } = await sb.from("script_versions").update({ rubric: r.result.output }).eq("id", versionId).eq("user_id", user.id);
+  if (error) return { ok: false, code: "SAVE_FAILED", message: "The score was calculated but could not be saved." };
   bump();
   return { ok: true, data: r.result.output };
 }
@@ -310,11 +311,19 @@ export async function runFactcheck(versionId: string): Promise<ActionResult<{ co
   const r = await runActionForUser<{ claims: { text: string; section_id: string; type: string; risk: string; fact_checker_asks: string; r5_flag: boolean; overclaim_flag: boolean }[]; note: string }>("factcheck", { talkId: (v as any).scripts.talk_id, idempotencyKey: `factcheck:${versionId}`, vars: { script_json: JSON.stringify((v.doc as ScriptDoc).sections.map((s) => ({ id: s.id, text: s.text }))) } });
   if (!r.ok) return r;
   // Keep member decisions on claims already reviewed (match by text).
-  const { data: existing } = await sb.from("claims").select("text, status, source_url, note").eq("script_version_id", versionId);
+  const { data: existing } = await sb.from("claims").select("id, text, status, source_url, note").eq("script_version_id", versionId);
   const prev = new Map((existing ?? []).map((c) => [c.text, c]));
-  await sb.from("claims").delete().eq("script_version_id", versionId);
   const rows = r.result.output.claims.map((c) => ({ user_id: user.id, script_version_id: versionId, section_id: c.section_id, text: c.text, claim_type: c.type, risk: c.risk, status: prev.get(c.text)?.status ?? (c.type === "firsthand" ? "firsthand_account" : "needs_source"), source_url: prev.get(c.text)?.source_url ?? null, note: prev.get(c.text)?.note ?? c.fact_checker_asks, r5_flag: c.r5_flag, overclaim_flag: c.overclaim_flag }));
-  if (rows.length) await sb.from("claims").insert(rows);
+  if (!rows.length) return { ok: false, code: "SAVE_FAILED", message: "The fact-check returned no claims. Your existing reviewed claims are unchanged." };
+  if (rows.length) {
+    const { error } = await sb.from("claims").insert(rows);
+    if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save the new fact-check. Your existing reviewed claims are unchanged." };
+  }
+  const oldIds = (existing ?? []).map((claim) => claim.id);
+  if (oldIds.length) {
+    const { error: deleteError } = await sb.from("claims").delete().in("id", oldIds);
+    if (deleteError) return { ok: false, code: "SAVE_FAILED", message: "The new fact-check was saved, but old claims could not be replaced." };
+  }
   bump();
   return { ok: true, data: { count: rows.length } };
 }

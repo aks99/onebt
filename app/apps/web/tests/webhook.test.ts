@@ -15,6 +15,8 @@ function fakeDeps(seed: Partial<{ seatsRemaining: number; reservations: Record<s
     lapses: [] as any[],
     invoices: [] as any[],
     addons: [] as any[],
+    refunds: [] as any[],
+    disputes: [] as any[],
     logs: [] as any[],
   };
   const prices: Record<string, any> = {
@@ -25,8 +27,8 @@ function fakeDeps(seed: Partial<{ seatsRemaining: number; reservations: Record<s
     price_addon_app: { addon: "application_review", amountCents: 49700 },
   };
   const deps: BillingDeps = {
-    hasProcessedEvent: async (id) => state.processed.has(id),
-    markProcessed: async (id) => { state.processed.add(id); },
+    claimEvent: async (id) => { if (state.processed.has(id)) return false; state.processed.add(id); return true; },
+    releaseEvent: async (id) => { state.processed.delete(id); },
     priceToPlan: (id) => prices[id] ?? null,
     findReservation: async (id) => state.reservations[id] ?? null,
     resolveReservation: async (id, r) => { state.reservations[id].resolution = r; },
@@ -38,6 +40,9 @@ function fakeDeps(seed: Partial<{ seatsRemaining: number; reservations: Record<s
     applyPaidPlan: async (u, tier, period, founding, end) => { state.plans[u] = { tier, period, founding, end }; },
     lapsePlan: async (u, keep) => { state.lapses.push({ u, keep }); },
     upsertInvoice: async (inv) => { state.invoices.push(inv); },
+    recordRefund: async (refund) => { state.refunds.push(refund); },
+    recordDispute: async (dispute) => { state.disputes.push(dispute); },
+    getCharge: async () => ({ invoiceId: "in_dispute", paymentIntentId: "pi_dispute", amount: 49700 }),
     recordAddon: async (u, kind, pi, amt, due) => { state.addons.push({ u, kind, pi, amt, due }); },
     businessDaysFrom,
     notify: async (userId, notice) => { state.notices.push({ userId, notice }); },
@@ -143,6 +148,22 @@ describe("Stripe webhook handler", () => {
     expect(state.invoices).toHaveLength(2);
     expect(state.invoices[0]).toMatchObject({ user_id: "u9", amount_paid_cents: 1700, tax_cents: 85 });
     expect(state.invoices[1].paid_at).toBeNull();
+  });
+
+  it("records refunds and disputes", async () => {
+    const { deps, state } = fakeDeps();
+    await handleStripeEvent(ev("evt_refund", "charge.refunded", { invoice: "in_refund", payment_intent: "pi_refund", amount_refunded: 49700 }), deps);
+    await handleStripeEvent(ev("evt_dispute", "charge.dispute.created", { charge: "ch_dispute", amount: 49700, status: "needs_response" }), deps);
+    expect(state.refunds[0]).toMatchObject({ invoiceId: "in_refund", paymentIntentId: "pi_refund", amountRefunded: 49700 });
+    expect(state.disputes[0]).toMatchObject({ invoiceId: "in_dispute", paymentIntentId: "pi_dispute", status: "disputed" });
+  });
+
+  it("releases the event claim when handling fails so Stripe can retry", async () => {
+    const { deps, state } = fakeDeps();
+    const broken = { ...deps, applyPaidPlan: async () => { throw new Error("temporary database failure"); } };
+    const event = ev("evt_retry", "checkout.session.completed", { id: "cs_retry", mode: "subscription", metadata: { user_id: "u_retry", price_id: "price_f_m" } });
+    await expect(handleStripeEvent(event, broken)).rejects.toThrow("temporary database failure");
+    expect(state.processed.has("evt_retry")).toBe(false);
   });
 
   it("never applies a plan for a session without a user", async () => {

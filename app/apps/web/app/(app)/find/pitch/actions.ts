@@ -20,7 +20,7 @@ function bump() { revalidatePath("/find/pitch"); revalidatePath("/today"); }
 
 export interface PackFields { titles?: string[]; one_sentence?: string; idea_statement?: string; why_now?: string; why_you?: string; accomplishment?: string; bio_150?: string; bio_250?: string; youtube_bio?: string; pitch_video_script_90s?: string; links?: string; experience_summary?: string; needs_source?: string[] }
 
-export async function generatePack(steer?: string): Promise<ActionResult<{ version: number; flags: number }>> {
+export async function generatePack(steer?: string, attempt: string = randomUUID()): Promise<ActionResult<{ version: number; flags: number }>> {
   const { user, sb } = await me();
   const talk = await currentTalk(user.id);
   if (!talk) return { ok: false, code: "NO_TALK", message: "Finish onboarding first." };
@@ -36,7 +36,7 @@ export async function generatePack(steer?: string): Promise<ActionResult<{ versi
   const stagesText = (stages ?? []).length ? (stages ?? []).map((r: any) => `${r.month ? `${r.month}/` : ""}${r.year ?? ""}, ${r.city ?? ""}, ${r.organization}, audience ${r.audience_size ?? "unknown"}, topic: ${r.topic}${r.result_line ? `, result: ${r.result_line}` : ""}`).join("\n") : "none";
   const ideaJson = JSON.stringify({ title_working: idea.title_working, throughline: idea.throughline, belief_challenged: idea.belief_challenged, antagonist: idea.antagonist, evidence_notes: idea.evidence_notes, audience_action: idea.audience_action, why_this_speaker: idea.why_this_speaker, talk_type: idea.talk_type });
   const r = await runActionForUser<PackFields>("pitch_pack", {
-    talkId: talk.id, idempotencyKey: `pitch-pack:${talk.id}`,
+    talkId: talk.id, attempt, idempotencyKey: `pitch-pack:${talk.id}`,
     vars: { idea_json: ideaJson, expansion_json: expansion ? JSON.stringify({ thesis: expansion.thesis, why_it_matters: expansion.why_it_matters, key_points: expansion.key_points, story_candidates: expansion.story_candidates, contrast: expansion.contrast }) : "none", profile: profileText(profile) + (steer ? `\nSteer from the speaker: ${steer.slice(0, 300)}` : ""), prior_stages: stagesText, voice_sample: sample?.text?.slice(0, 3000) ?? "none provided" },
   });
   if (!r.ok) return r;

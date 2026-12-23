@@ -95,7 +95,8 @@ export async function personalize(appId: string): Promise<ActionResult<{ variant
   const o = r.result.output;
   const { data: v, error } = await sb.from("pitch_variants").insert({ user_id: user.id, pitch_pack_id: pack.id, event_id: app.event_id, fields: Object.fromEntries(o.fields.map((f) => [f.key, f.text])), what_changed: o.what_changed, cautions: o.cautions, theme_phrases_used: o.theme_phrases_used }).select("id").single();
   if (error || !v) return { ok: false, code: "SAVE_FAILED", message: "Personalized but not saved. Try again." };
-  await sb.from("applications").update({ pitch_variant_id: v.id }).eq("id", appId);
+  const { error: applyError } = await sb.from("applications").update({ pitch_variant_id: v.id }).eq("id", appId).eq("user_id", user.id);
+  if (applyError) return { ok: false, code: "SAVE_FAILED", message: "Personalized, but the application could not be updated." };
   bump(appId);
   return { ok: true, data: { variantId: v.id, fields: o.fields, what_changed: o.what_changed, cautions: o.cautions } };
 }
@@ -135,7 +136,8 @@ export async function checkReadiness(appId: string): Promise<ActionResult<Readin
   if (!r.ok) return r;
   const out = r.result.output;
   const verdict = readinessPassed(out);
-  await sb.from("applications").update({ readiness: out, readiness_passed: verdict.ok, readiness_checked_at: new Date().toISOString() }).eq("id", appId);
+  const { error } = await sb.from("applications").update({ readiness: out, readiness_passed: verdict.ok, readiness_checked_at: new Date().toISOString() }).eq("id", appId);
+  if (error) return { ok: false, code: "SAVE_FAILED", message: "Readiness was checked but could not be saved." };
   bump(appId);
   return { ok: true, data: { ...out, passed: verdict.ok, reason: verdict.reason } };
 }
@@ -144,14 +146,15 @@ export async function moveStatus(appId: string, to: PipelineStatus, extra?: { ap
   const { user, sb } = await me();
   const app = await loadApp(sb, user.id, appId);
   if (!app) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
-  const { count } = await sb.from("applications").select("id", { count: "exact", head: true }).eq("user_id", user.id).in("status", ["drafting", "ready"]).neq("id", appId);
+  const { count, error: countError } = await sb.from("applications").select("id", { count: "exact", head: true }).eq("user_id", user.id).in("status", ["drafting", "ready"]).neq("id", appId);
+  if (countError) return { ok: false, code: "CHECK_FAILED", message: "Could not check your active draft limit." };
   const verdict = canMove(app.status, to, { activeDrafts: count ?? 0, readinessPassed: !!app.readiness_passed, isThisActive: ["drafting", "ready"].includes(app.status) });
   if (!verdict.ok) return { ok: false, code: "MOVE_REFUSED", message: verdict.reason ?? "That move is not allowed." };
   if (verdict.confirm && !extra?.confirmed) return { ok: true, data: { confirm: verdict.confirm } };
   const patch: Record<string, unknown> = { status: to };
   if (to === "applied") { patch.applied_at = extra?.appliedAt ?? new Date().toISOString().slice(0, 10); if (!app.follow_up_at) patch.follow_up_at = addDays(patch.applied_at as string, 14); }
-  const { error } = await sb.from("applications").update(patch).eq("id", appId);
-  if (error) return { ok: false, code: "MOVE_FAILED", message: /DRAFT_LIMIT/.test(error.message) ? "Finish or park one of your 5 drafts first." : /NOT_READY/.test(error.message) ? "Ready needs a passed Readiness Review." : "Could not move it." };
+  const { data: moved, error } = await sb.from("applications").update(patch).eq("id", appId).eq("user_id", user.id).select("id").maybeSingle();
+  if (error || !moved) return { ok: false, code: "MOVE_FAILED", message: error && /DRAFT_LIMIT/.test(error.message) ? "Finish or park one of your 5 drafts first." : error && /NOT_READY/.test(error.message) ? "Ready needs a passed Readiness Review." : "Could not move it." };
   if (to === "ready") trackLater("application_ready", user.id);
   if (to === "applied") trackLater("application_sent", user.id, { counts_toward_100: !!app.readiness_passed });
   bump(appId);
@@ -181,14 +184,18 @@ export async function draftFollowUp(appId: string): Promise<ActionResult<{ subje
   if (!app) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
   if (allowed !== "OK") return { ok: false, code: String(allowed), message: ({ NOT_APPLIED: "Follow-ups start once the application is sent.", ALREADY_SENT: "One follow-up per application. You have sent it.", ORGANIZER_SAYS_NO: "This organizer asked applicants not to enquire.", BEFORE_DECISION_DATE: "The organizer gave a decision date. Wait for it.", NO_PUBLIC_FORM: "Follow-ups are only for applications made through a public form.", TOO_EARLY: "Give them two weeks." } as Record<string, string>)[String(allowed)] ?? "Not now." };
   const draft = followUpDraft({ memberName: profile?.display_name ?? user.email ?? "", eventName: app.events?.name ?? app.event_name_manual ?? "the event", appliedAt: app.applied_at, oneSentence: (app.answers as Record<string, string>)?.one_sentence ?? null });
-  await sb.from("applications").update({ follow_up_draft: `${draft.subject}\n\n${draft.body}` }).eq("id", appId);
+  const { error } = await sb.from("applications").update({ follow_up_draft: `${draft.subject}\n\n${draft.body}` }).eq("id", appId);
+  if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save the follow-up draft." };
   return { ok: true, data: draft };
 }
 
 export async function markFollowUpSent(appId: string): Promise<ActionResult> {
   const { user, sb } = await me();
-  const { error } = await sb.from("applications").update({ follow_up_sent_at: new Date().toISOString(), status: "applied" }).eq("id", appId).eq("user_id", user.id).in("status", ["applied", "follow_up_due"]);
-  if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not record it." };
+  const { data: allowed, error: gateError } = await sb.rpc("follow_up_allowed", { p_app: appId });
+  if (gateError) return { ok: false, code: "CHECK_FAILED", message: "Could not check whether a follow-up is allowed." };
+  if (allowed !== "OK") return { ok: false, code: String(allowed), message: "A follow-up is not allowed for this application right now." };
+  const { data, error } = await sb.from("applications").update({ follow_up_sent_at: new Date().toISOString(), status: "applied" }).eq("id", appId).eq("user_id", user.id).in("status", ["applied", "follow_up_due"]).select("id").maybeSingle();
+  if (error || !data) return { ok: false, code: "SAVE_FAILED", message: "Could not record it." };
   bump(appId);
   return { ok: true };
 }
@@ -198,11 +205,13 @@ export async function logOutcome(appId: string, outcome: "accepted" | "declined"
   const { user, sb } = await me();
   const app = await loadApp(sb, user.id, appId);
   if (!app) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
+  const transition = canMove(app.status, outcome, { activeDrafts: 0, readinessPassed: !!app.readiness_passed, isThisActive: false });
+  if (!transition.ok) return { ok: false, code: "OUTCOME_REFUSED", message: transition.reason ?? "Log an outcome after the application is sent." };
   const patch: Record<string, unknown> = { status: outcome, outcome, outcome_at: date || new Date().toISOString().slice(0, 10), outcome_reason: reason?.slice(0, 1000) || null };
   if (outcome === "accepted" && eventDate) patch.event_date = eventDate;
   if (outcome === "declined") { patch.rejection_reason = reason?.slice(0, 1000) || null; if (reapply) { const d = app.events?.application_deadline ?? app.applied_at; patch.reapply_at = d ? addDays(d, 365 - 30) : null; } }
-  const { error } = await sb.from("applications").update(patch).eq("id", appId);
-  if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not log the outcome." };
+  const { data, error } = await sb.from("applications").update(patch).eq("id", appId).eq("user_id", user.id).select("id").maybeSingle();
+  if (error || !data) return { ok: false, code: "SAVE_FAILED", message: "Could not log the outcome." };
   trackLater("outcome_logged", user.id, { outcome });
   bump(appId);
   if (outcome === "declined") {
@@ -214,7 +223,8 @@ export async function logOutcome(appId: string, outcome: "accepted" | "declined"
 
 export async function markFeedbackRequested(appId: string): Promise<ActionResult> {
   const { user, sb } = await me();
-  await sb.from("applications").update({ feedback_requested_at: new Date().toISOString() }).eq("id", appId).eq("user_id", user.id);
+  const { error } = await sb.from("applications").update({ feedback_requested_at: new Date().toISOString() }).eq("id", appId).eq("user_id", user.id);
+  if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not record that feedback was requested." };
   return { ok: true };
 }
 

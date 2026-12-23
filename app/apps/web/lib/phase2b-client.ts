@@ -52,7 +52,7 @@ export const COHORT_EMPTY_COPY = "Cohort statistics appear once at least 20 memb
 export interface Celebration { key: MilestoneKey; title: string; body: string; href: string; cta: string }
 const CELEBRATIONS: Celebration[] = [
   { key: "idea_locked", title: "Your idea is locked", body: "You chose one idea worth spreading. Everything else now builds on it.", href: "/write/brief", cta: "Write your idea brief" },
-  { key: "first_application", title: "First application sent", body: "Most people never get this far. Whatever the answer, you showed up.", href: "/find/interview-prep", cta: "Practice the interview" },
+  { key: "first_application", title: "First application sent", body: "Most people never get this far. Whatever the answer, you showed up.", href: "/find/applications", cta: "Review your applications" },
   { key: "script_locked", title: "Script locked", body: "The words are settled. Now make them yours out loud.", href: "/deliver/memorize", cta: "Start memorizing" },
   { key: "talk_published", title: "Talk published", body: "Your idea is out in the world. Help the right people find it.", href: "/amplify/launch", cta: "Plan your launch" },
 ];

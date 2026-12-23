@@ -51,7 +51,7 @@ export function InterviewForm({ talkId, initial }: { talkId: string; initial: An
         {i < INTERVIEW_PROMPTS.length - 1
           ? <Button onClick={next} disabled={!ok}>Next prompt</Button>
           : <Button variant="milestone" disabled={!progress.complete || pending} loading={pending} loadingLabel="Writing your five ideas"
-              onClick={() => { if (timer.current) { clearTimeout(timer.current); } start(async () => { await save(p.key, value); const r = await generateIdeas(talkId); if (!r.ok) setGenError(r); else router.push("/find/idea-lab"); }); }}>
+              onClick={() => { if (timer.current) { clearTimeout(timer.current); } start(async () => { await save(p.key, value); const r = await generateIdeas(talkId, undefined, crypto.randomUUID()); if (!r.ok) setGenError(r); else router.push("/find/idea-lab"); }); }}>
               Generate ideas from this interview</Button>}
       </div>
       {!ok && <p className="t-metadata text-[var(--text-muted)]">Next opens at {p.minChars} characters. Specifics make better ideas.</p>}

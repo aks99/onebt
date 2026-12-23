@@ -131,11 +131,11 @@ describe("the billing webhook tells the member what happened", () => {
     const state = { notices: [] as any[], processed: new Set<string>() };
     const prices: Record<string, any> = { price_f_6: { tier: "founding", period: "six_month", amountCents: 7700 }, price_addon_app: { addon: "application_review", amountCents: 49700 } };
     const d: BillingDeps = {
-      hasProcessedEvent: async (id) => state.processed.has(id), markProcessed: async (id) => { state.processed.add(id); },
+      claimEvent: async (id) => { if (state.processed.has(id)) return false; state.processed.add(id); return true; }, releaseEvent: async (id) => { state.processed.delete(id); },
       priceToPlan: (id) => prices[id] ?? null, findReservation: async () => ({ user_id: "u1", claimed_tier: "founding", resolution: null }), resolveReservation: async () => {},
       foundingSeatPaid: async () => {}, releaseFoundingHold: async () => {},
       getSubscription: async (id) => (id === "sub_1" ? { id: "sub_1", user_id: "u1", stripe_customer_id: "cus_1", status: "active", plan: "founding", billing_period: "six_month", founding_price: true, price_id: "price_f_6", amount_cents: 7700, current_period_end: "2026-01-01T00:00:00.000Z", cancel_at: null, canceled_at: null, last_event_created: null } : null),
-      upsertSubscription: async () => {}, getMembership: async () => null, applyPaidPlan: async () => {}, lapsePlan: async () => {}, upsertInvoice: async () => {}, recordAddon: async () => {},
+      upsertSubscription: async () => {}, getMembership: async () => null, applyPaidPlan: async () => {}, lapsePlan: async () => {}, upsertInvoice: async () => {}, recordRefund: async () => {}, recordDispute: async () => {}, getCharge: async () => null, recordAddon: async () => {},
       businessDaysFrom, log: async () => {}, notify: async (userId, notice) => { state.notices.push({ userId, ...notice }); },
     };
     return { d, state };

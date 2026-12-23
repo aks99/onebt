@@ -55,7 +55,7 @@ interface GeneratedIdea { title_working: string; throughline: string; belief_cha
 // F1.1.2 + F1.1.3: one batch of five ideas, each scored. The batch is one idea_batch allowance; each
 // scorecard counts toward the scorecards fair-use cap (Appendix C, 1 Nov 2026). A scorecard that fails
 // leaves the idea unscored and the member can rescore it.
-export async function generateIdeas(talkId: string, steer?: string): Promise<ActionResult<{ batchId: string; count: number; flags: number }>> {
+export async function generateIdeas(talkId: string, steer?: string, attempt: string = randomUUID()): Promise<ActionResult<{ batchId: string; count: number; flags: number }>> {
   const { user, sb } = await me();
   const [{ data: profile }, d] = await Promise.all([
     sb.from("profiles").select("display_name, expertise_line, city, country_code, segment").eq("user_id", user.id).maybeSingle(),
@@ -69,7 +69,7 @@ export async function generateIdeas(talkId: string, steer?: string): Promise<Act
   const { data: batchAllowed } = await sb.rpc("trial_limit_check", { p_user: user.id, p_kind: "idea_batch" });
   if (batchAllowed === false) return { ok: false, code: "TRIAL_LIMIT", message: "Your Spark plan includes one idea batch. Become a member to make more." };
   const gen = await runActionForUser<{ ideas: GeneratedIdea[] }>("idea_generator", {
-    talkId, dossierId: d.id, idempotencyKey: `idea-batch:${batchId}`,
+    talkId, dossierId: d.id, attempt, idempotencyKey: `idea-batch:${batchId}`,
     vars: { profile: profileText(profile), dossier, steer: steerText, segment: profile?.segment ?? "other" },
   });
   if (!gen.ok) return gen;
@@ -109,8 +109,10 @@ async function scoreIdeaInternal(ideaId: string): Promise<ActionResult<Scorecard
   const r = await runActionForUser<Scorecard>("idea_scorecard", { talkId: idea.talk_id, idempotencyKey: `scorecard:${idea.id}`, vars: { idea_json: ideaJson(idea) } });
   if (!r.ok) return r;
   const score = { ...r.result.output, flags: r.result.flags, scored_at: new Date().toISOString() };
-  await sb.from("ideas").update({ score }).eq("id", ideaId);
-  await sb.rpc("log_activity", { p_kind: "idea_scored", p_talk: idea.talk_id });
+  const { error } = await sb.from("ideas").update({ score }).eq("id", ideaId);
+  if (error) return { ok: false, code: "SAVE_FAILED", message: "The score was calculated but could not be saved." };
+  const { error: activityError } = await sb.rpc("log_activity", { p_kind: "idea_scored", p_talk: idea.talk_id });
+  if (activityError) return { ok: false, code: "SAVE_FAILED", message: "The score was saved, but activity could not be recorded." };
   return { ok: true, data: r.result.output };
 }
 
@@ -121,7 +123,7 @@ export async function rescoreIdea(ideaId: string) {
 }
 
 // F1.1.8 Idea Expansion
-export async function expandIdea(ideaId: string): Promise<ActionResult> {
+export async function expandIdea(ideaId: string, attempt: string = randomUUID()): Promise<ActionResult> {
   const { user, sb } = await me();
   const { data: idea } = await sb.from("ideas").select("*").eq("id", ideaId).eq("user_id", user.id).maybeSingle();
   if (!idea) return { ok: false, code: "NOT_FOUND", message: "That idea is not here." };
@@ -130,7 +132,7 @@ export async function expandIdea(ideaId: string): Promise<ActionResult> {
     idea.dossier_id ? sb.from("idea_dossiers").select("answers, pasted_material").eq("id", idea.dossier_id).maybeSingle() : Promise.resolve({ data: null }),
   ]);
   const r = await runActionForUser<{ thesis: string; why_it_matters: string; key_points: string[]; story_candidates: unknown[]; evidence_to_find: string[]; contrast: unknown }>("idea_expansion", {
-    talkId: idea.talk_id, idempotencyKey: `idea-expansion:${idea.id}`,
+    talkId: idea.talk_id, attempt, idempotencyKey: `idea-expansion:${idea.id}`,
     vars: { idea_json: ideaJson(idea), dossier: d ? renderDossier((d.answers as Answers) ?? {}, d.pasted_material) : "none provided", profile: profileText(profile) },
   });
   if (!r.ok) return r;

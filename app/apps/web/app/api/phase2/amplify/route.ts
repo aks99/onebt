@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { isAllowedHttpsUrl, normalizePressKit, validateClipPlan } from "@/lib/amplify/phase2";
+import { phase2Gate } from "@/lib/phase2-gate";
 
 export const runtime = "nodejs";
 const MAX_BODY_BYTES = 256 * 1024;
@@ -8,6 +9,7 @@ const fail = (error: string, status = 400) => NextResponse.json({ error }, { sta
 export async function GET(req: Request) {
   const user = await currentUser(); if (!user) return fail("UNAUTHENTICATED", 401);
   const u = new URL(req.url), resource = u.searchParams.get("resource"), talkId = u.searchParams.get("talkId"), db = await supabaseServer();
+  const gate = await phase2Gate(db, user.id, "phase2_amplify"); if (!gate.ok) return fail(gate.error, gate.status);
   if (resource === "cohort_stats") { const { data, error } = await db.rpc("cohort_stats_summary"); return error ? fail("LOAD_FAILED") : NextResponse.json({ data }); }
   if (!talkId) return fail("TALK_REQUIRED");
   const table: Record<string, string> = { clip_plan: "clip_plans", quote_kit: "quote_kits", press_kit: "press_kits", pitch_article: "pitch_articles", slides_checklist: "slides_checklists" };
@@ -24,6 +26,7 @@ export async function POST(req: Request) {
   const { resource, talkId, payload } = b ?? {};
   if (typeof resource !== "string" || !payload || typeof payload !== "object" || Array.isArray(payload)) return fail("INVALID");
   const db = await supabaseServer();
+  const gate = await phase2Gate(db, user.id, "phase2_amplify"); if (!gate.ok) return fail(gate.error, gate.status);
   if (resource === "ui_mode") { if (!["guided", "expert"].includes(payload.mode)) return fail("INVALID_MODE"); const { error } = await db.from("profiles").update({ ui_mode: payload.mode }).eq("user_id", user.id); return error ? fail("SAVE_FAILED") : NextResponse.json({ ok: true, mode: payload.mode }); }
   if (!talkId) return fail("TALK_REQUIRED");
   const { data: talk } = await db.from("talks").select("id").eq("id", talkId).eq("user_id", user.id).maybeSingle(); if (!talk) return fail("NOT_FOUND", 404);

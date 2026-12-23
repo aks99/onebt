@@ -21,8 +21,8 @@ export interface SubscriptionMirror {
 
 export interface BillingDeps {
   // idempotency
-  hasProcessedEvent(id: string): Promise<boolean>;
-  markProcessed(id: string, type: string, created: Date): Promise<void>;
+  claimEvent(id: string, type: string, created: Date): Promise<boolean>;
+  releaseEvent(id: string): Promise<void>;
   // lookups
   priceToPlan(priceId: string): { tier: Tier; period: Period; amountCents: number } | { addon: "application_review" | "script_review"; amountCents: number } | null;
   findReservation(checkoutSessionId: string): Promise<{ user_id: string; claimed_tier: Tier; resolution: string | null } | null>;
@@ -36,6 +36,9 @@ export interface BillingDeps {
   applyPaidPlan(userId: string, tier: Tier, period: Period, founding: boolean, periodEnd: Date): Promise<void>;
   lapsePlan(userId: string, keepFounding: boolean): Promise<void>;
   upsertInvoice(inv: { id: string; user_id: string; subscription_id: string | null; amount_paid_cents: number; tax_cents: number; status: string; hosted_invoice_url: string | null; paid_at: Date | null }): Promise<void>;
+  recordRefund(charge: { invoiceId: string | null; paymentIntentId: string | null; amountRefunded: number; refundedAt: Date }): Promise<void>;
+  recordDispute(charge: { invoiceId: string | null; paymentIntentId: string | null; status: string }): Promise<void>;
+  getCharge(id: string): Promise<{ invoiceId: string | null; paymentIntentId: string | null; amount: number } | null>;
   recordAddon(userId: string, kind: "application_review" | "script_review", paymentIntentId: string, amountCents: number, dueOn: Date): Promise<void>;
   businessDaysFrom(start: Date, n: number): Date;
   // Tells the member by email what happened (plan bought, payment failed, plan ended, review booked). Never throws.
@@ -60,7 +63,16 @@ export interface StripeEventLike {
 export const periodMonths: Record<Period, number> = { monthly: 1, six_month: 6, twelve_month: 12 };
 
 export async function handleStripeEvent(ev: StripeEventLike, d: BillingDeps): Promise<{ handled: boolean; note: string }> {
-  if (await d.hasProcessedEvent(ev.id)) return { handled: false, note: "duplicate event ignored" };
+  if (!(await d.claimEvent(ev.id, ev.type, new Date(ev.created * 1000)))) return { handled: false, note: "duplicate event ignored" };
+  try {
+    return await processClaimedEvent(ev, d);
+  } catch (error) {
+    await d.releaseEvent(ev.id);
+    throw error;
+  }
+}
+
+async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise<{ handled: boolean; note: string }> {
   const created = new Date(ev.created * 1000);
   const o = ev.data.object;
   let note = "ignored";
@@ -163,10 +175,24 @@ export async function handleStripeEvent(ev: StripeEventLike, d: BillingDeps): Pr
       note = ev.type === "invoice.paid" ? "invoice recorded" : "payment failed recorded";
       break;
     }
+    case "charge.refunded": {
+      await d.recordRefund({ invoiceId: typeof o.invoice === "string" ? o.invoice : o.invoice?.id ?? null, paymentIntentId: typeof o.payment_intent === "string" ? o.payment_intent : o.payment_intent?.id ?? null, amountRefunded: Number(o.amount_refunded ?? 0), refundedAt: created });
+      note = "refund recorded";
+      break;
+    }
+    case "charge.dispute.created":
+    case "charge.dispute.closed":
+    case "charge.dispute.funds_withdrawn": {
+      const charge = typeof o.charge === "object" ? { invoiceId: typeof o.charge.invoice === "string" ? o.charge.invoice : o.charge.invoice?.id ?? null, paymentIntentId: typeof o.charge.payment_intent === "string" ? o.charge.payment_intent : o.charge.payment_intent?.id ?? null, amount: Number(o.charge.amount ?? 0) } : typeof o.charge === "string" ? await d.getCharge(o.charge) : null;
+      const status = ev.type === "charge.dispute.created" ? "disputed" : String(o.status ?? ev.type);
+      await d.recordDispute({ invoiceId: charge?.invoiceId ?? null, paymentIntentId: charge?.paymentIntentId ?? null, status });
+      if (status === "lost" || ev.type === "charge.dispute.funds_withdrawn") await d.recordRefund({ invoiceId: charge?.invoiceId ?? null, paymentIntentId: charge?.paymentIntentId ?? null, amountRefunded: Number(o.amount ?? charge?.amount ?? 0), refundedAt: created });
+      note = `dispute ${status}`;
+      break;
+    }
     default:
       note = `unhandled type ${ev.type}`;
   }
-  await d.markProcessed(ev.id, ev.type, created);
   return { handled: note !== "ignored", note };
 }
 

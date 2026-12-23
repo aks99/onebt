@@ -46,6 +46,21 @@ begin
   return n;
 end $$;
 
+-- The admin form treats an empty end date as open-ended access and Spark as no paid access.
+create or replace function public.admin_set_plan(p_user uuid, p_plan public.plan_kind, p_period public.billing_period default null, p_founding boolean default null, p_ends_at timestamptz default null, p_note text default null) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform public.assert_admin();
+  if p_plan in ('founding','regular') and p_period is null then raise exception 'PAID_PLAN_REQUIRES_PERIOD' using errcode = 'check_violation'; end if;
+  if p_user = auth.uid() and p_plan <> 'spark' then raise exception 'CANNOT_CHANGE_SELF_PLAN' using errcode = 'check_violation'; end if;
+  insert into public.memberships (user_id, plan, billing_period, founding_price, plan_started_at, plan_ends_at)
+    values (p_user, p_plan, case when p_plan = 'spark' then null else p_period end, coalesce(p_founding, false), now(), case when p_plan = 'spark' then null else p_ends_at end)
+  on conflict (user_id) do update set plan = excluded.plan, billing_period = excluded.billing_period,
+    founding_price = coalesce(p_founding, public.memberships.founding_price), plan_started_at = now(), plan_ends_at = excluded.plan_ends_at;
+  insert into public.audit_log (actor_id, actor_role, action, resource_type, resource_id, details)
+    values (auth.uid(), 'admin', 'set_plan', 'membership', p_user::text, jsonb_build_object('plan', p_plan, 'period', p_period, 'founding', p_founding, 'ends_at', p_ends_at, 'note', left(coalesce(p_note, ''), 200)));
+end $$;
+
 create or replace function public.prevent_member_gate_edits() returns trigger
 language plpgsql set search_path = public as $$
 begin
@@ -104,7 +119,8 @@ create or replace function public.enforce_trial_event_limit() returns trigger
 language plpgsql security definer set search_path = public as $$
 declare n integer;
 begin
-  if public.is_spark_free(new.user_id) then
+  if public.is_trial_active(new.user_id) or public.is_spark_free(new.user_id) then
+    perform pg_advisory_xact_lock(hashtextextended(new.user_id::text, 0));
     select count(distinct event_id) into n from (
       select event_id from public.target_list where user_id = new.user_id
       union select event_id from public.applications where user_id = new.user_id and event_id is not null
@@ -117,6 +133,20 @@ begin
   return new;
 end $$;
 create trigger trial_event_limit before insert on public.target_list for each row execute function public.enforce_trial_event_limit();
+create trigger trial_application_event_limit before insert on public.applications for each row execute function public.enforce_trial_event_limit();
+
+-- Any changed application answer invalidates a prior readiness pass, including server-side AI accepts/prefills.
+create or replace function public.reset_readiness_when_answers_change() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if new.answers is distinct from old.answers then
+    new.readiness_passed := false;
+    new.readiness_checked_at := null;
+  end if;
+  return new;
+end $$;
+create trigger reset_readiness_after_answer_change before update of answers on public.applications
+for each row execute function public.reset_readiness_when_answers_change();
 
 create or replace function public.check_child_talk_owner() returns trigger
 language plpgsql security definer set search_path = public as $$
@@ -134,3 +164,46 @@ do $$ declare t text; begin
     execute format('create trigger %I before insert or update of talk_id on public.%I for each row execute function public.check_child_talk_owner()', t || '_talk_owner', t);
   end loop;
 end $$;
+
+insert into public.feature_flags (key, enabled, note) values ('phase2_amplify', true, 'Server gate for Phase 2 Amplify routes'), ('phase2b', true, 'Server gate for Phase 2B find and write routes') on conflict (key) do nothing;
+
+-- A grace-period founder has no active seat hold, so their return must not consume another seat.
+create or replace function public.founding_seat_paid(p_user uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare s public.founding_seats%rowtype; held integer; removed integer;
+begin
+  select * into s from public.founding_seats where id = true for update;
+  delete from public.founding_seat_holds where user_id = p_user;
+  get diagnostics removed = row_count;
+  if removed = 0 then return; end if;
+  select count(*)::int into held from public.founding_seat_holds;
+  update public.founding_seats set sold = s.sold + removed, taken = least(total, s.sold + removed + held), updated_at = now() where id = true;
+end $$;
+
+create or replace function public.decide_organizer_claim(p_claim uuid, p_actor uuid, p_decision text, p_review_note text)
+returns public.organizer_claims language plpgsql security definer set search_path = public as $$
+declare c public.organizer_claims; result public.organizer_claims;
+begin
+  if not public.caller_is_server() then raise exception 'server only' using errcode = 'insufficient_privilege'; end if;
+  if p_decision not in ('approved','rejected') then raise exception 'invalid decision' using errcode = 'check_violation'; end if;
+  select * into c from public.organizer_claims where id = p_claim for update;
+  if not found then raise exception 'CLAIM_NOT_FOUND' using errcode = 'no_data_found'; end if;
+  if c.status <> 'pending' then raise exception 'CLAIM_ALREADY_DECIDED' using errcode = 'check_violation'; end if;
+  if p_decision = 'approved' and c.event_id is null then raise exception 'CLAIM_EVENT_REQUIRED' using errcode = 'check_violation'; end if;
+  if p_decision = 'approved' then
+    update public.events set
+      application_status = coalesce(c.proposed_updates->>'application_status', application_status),
+      application_deadline = coalesce((c.proposed_updates->>'application_deadline')::date, application_deadline),
+      form_url = coalesce(c.proposed_updates->>'form_url', form_url),
+      public_contact_email = coalesce(c.proposed_updates->>'public_contact_email', public_contact_email)
+    where id = c.event_id;
+    if not found then raise exception 'CLAIM_EVENT_NOT_FOUND' using errcode = 'no_data_found'; end if;
+  end if;
+  update public.organizer_claims set status = p_decision, reviewed_by = p_actor, reviewed_at = now(), review_note = p_review_note
+    where id = p_claim returning * into result;
+  insert into public.audit_log(actor_id, actor_role, action, resource_type, resource_id, details)
+    values (p_actor, case when exists(select 1 from public.user_roles where user_id=p_actor and role='admin') then 'admin' else 'curator' end, 'organizer_claim_'||p_decision, 'organizer_claim', p_claim::text, jsonb_build_object('event_id',c.event_id,'fields',case when p_decision='approved' then (select coalesce(jsonb_agg(k), '[]'::jsonb) from jsonb_object_keys(c.proposed_updates) k) else '[]'::jsonb end));
+  return result;
+end $$;
+revoke all on function public.decide_organizer_claim(uuid, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.decide_organizer_claim(uuid, uuid, text, text) to service_role;

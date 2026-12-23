@@ -21,7 +21,7 @@ export async function runActionForUser<T = unknown>(action: string, req: ActionR
   const ctx = await loadGateContext(db, user.id, req);
   try {
     // Stable for a given action/input/scope: retries and double clicks share one saved result.
-    const stableKey = createHash("sha256").update(JSON.stringify([action, req.talkId ?? "", req.scriptId ?? "", req.applicationId ?? "", req.briefId ?? "", req.outlineVersionId ?? "", req.dossierId ?? "", req.allowanceScopeId ?? "", req.vars ?? {}])).digest("hex");
+    const stableKey = createHash("sha256").update(JSON.stringify([action, req.talkId ?? "", req.scriptId ?? "", req.applicationId ?? "", req.briefId ?? "", req.outlineVersionId ?? "", req.dossierId ?? "", req.allowanceScopeId ?? "", req.vars ?? {}, req.attempt ?? ""])).digest("hex");
     const deps = realAiDeps();
     const result = await runAiAction<T>(action, req.vars ?? {}, member, { ...ctx, cacheResult: true }, stableKey, deps);
     trackLater("ai_action", user.id, { action, ok: true, model: result.model, credits: result.creditsCharged, linter_ran: result.linterRan, blocked: result.blocking });

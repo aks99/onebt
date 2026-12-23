@@ -118,8 +118,8 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
             {!sent && (
               <div className="flex flex-col gap-2">
                 {!verdict.ok && <p className="t-compact text-[var(--warning-text)]">{verdict.reason} You can still mark it applied; it will not count toward your 100.</p>}
-                {confirm ? <div className="flex flex-wrap items-center gap-2 t-compact"><span>{confirm}</span><Button size="sm" onClick={() => run("Applied", () => moveStatus(app.id, "applied", { confirmed: true }), () => setConfirm(null))}>Yes, I submitted it</Button><Button size="sm" variant="ghost" onClick={() => setConfirm(null)}>Not yet</Button></div>
-                  : <div><Button variant="milestone" loading={pending} onClick={() => run("Applied", () => moveStatus(app.id, "applied"), (d) => { if (d?.confirm) setConfirm(d.confirm); })}>Mark as applied</Button></div>}
+                {confirm ? <div className="flex flex-wrap items-center gap-2 t-compact"><span>{confirm}</span><Button size="sm" onClick={() => { const d = new Date(); const appliedAt = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; run("Applied", () => moveStatus(app.id, "applied", { confirmed: true, appliedAt }), () => setConfirm(null)); }}>Yes, I submitted it</Button><Button size="sm" variant="ghost" onClick={() => setConfirm(null)}>Not yet</Button></div>
+                  : <div><Button variant="milestone" loading={pending} onClick={() => { const d = new Date(); const appliedAt = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; run("Applied", () => moveStatus(app.id, "applied", { appliedAt }), (d) => { if (d?.confirm) setConfirm(d.confirm); }); }}>Mark as applied</Button></div>}
               </div>
             )}
           </Card>

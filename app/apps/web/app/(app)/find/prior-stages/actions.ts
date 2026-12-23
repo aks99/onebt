@@ -58,7 +58,7 @@ function ideaJson(i: Record<string, unknown>) {
 
 // F1.5.2 Strong-candidate framing. Output is checked sentence by sentence for the fresh-idea rule; a violation
 // is reported and the text is not shown as approved.
-export async function generateFraming(talkId: string): Promise<ActionResult<{ experience: string; firstTime: string; overlap: { entry_id: string; why: string }[]; violations: string[]; flags: number }>> {
+export async function generateFraming(talkId: string, attempt: string = randomUUID()): Promise<ActionResult<{ experience: string; firstTime: string; overlap: { entry_id: string; why: string }[]; violations: string[]; flags: number }>> {
   const { user, sb } = await me();
   const [{ data: stages }, { data: idea }] = await Promise.all([
     sb.from("prior_stages").select("*").eq("user_id", user.id).order("year", { ascending: false }),
@@ -67,7 +67,7 @@ export async function generateFraming(talkId: string): Promise<ActionResult<{ ex
   if (!idea) return { ok: false, code: "IDEA_NOT_LOCKED", message: "Lock your idea first; the framing keeps it fresh against your other talks." };
   if (!stages?.length) return { ok: false, code: "NO_STAGES", message: "Add at least one stage first. If you have none, your idea carries the application." };
   const r = await runActionForUser<{ experience_sentences: string; first_time_sentence: string; overlap_warning: { entry_id: string; why: string }[] }>("prior_stages_framing", {
-    talkId, idempotencyKey: `prior-framing:${talkId}`, vars: { prior_stages: stagesText(stages), idea_json: ideaJson(idea) },
+    talkId, attempt, idempotencyKey: `prior-framing:${talkId}`, vars: { prior_stages: stagesText(stages), idea_json: ideaJson(idea) },
   });
   if (!r.ok) return r;
   const o = r.result.output;
@@ -76,7 +76,7 @@ export async function generateFraming(talkId: string): Promise<ActionResult<{ ex
 }
 
 // F1.5.5 Experience summary for forms (about 60 words).
-export async function generateExperienceSummary(talkId: string): Promise<ActionResult<{ paragraph: string; wordCount: number; violations: string[] }>> {
+export async function generateExperienceSummary(talkId: string, attempt: string = randomUUID()): Promise<ActionResult<{ paragraph: string; wordCount: number; violations: string[] }>> {
   const { user, sb } = await me();
   const [{ data: stages }, { data: idea }, { data: profile }] = await Promise.all([
     sb.from("prior_stages").select("*").eq("user_id", user.id).order("year", { ascending: false }),
@@ -85,7 +85,7 @@ export async function generateExperienceSummary(talkId: string): Promise<ActionR
   ]);
   if (!idea) return { ok: false, code: "IDEA_NOT_LOCKED", message: "Lock your idea first." };
   const r = await runActionForUser<{ paragraph: string; word_count: number; used_entries: string[] }>("experience_summary", {
-    talkId, idempotencyKey: `prior-framing:${talkId}`, vars: { prior_stages: stages?.length ? stagesText(stages) : "none", profile: profileText(profile), idea_json: ideaJson(idea) },
+    talkId, attempt, idempotencyKey: `prior-framing:${talkId}`, vars: { prior_stages: stages?.length ? stagesText(stages) : "none", profile: profileText(profile), idea_json: ideaJson(idea) },
   });
   if (!r.ok) return r;
   return { ok: true, data: { paragraph: r.result.output.paragraph, wordCount: r.result.output.word_count, violations: framingViolations(r.result.output.paragraph) } };

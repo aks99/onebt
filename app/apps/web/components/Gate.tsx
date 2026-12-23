@@ -6,14 +6,20 @@ import { GateNotice } from "@onebigtalk/ui";
 // The trial starts at sign-up (3 days, no card), so there is never a "start trial" button here.
 export function Gate({ what, reason, onNotNow, exhausted }: { what: string; reason: string; onNotNow?: () => void; exhausted?: { used: number; allowed: number; resetsOn: string } }) {
   const [seats, setSeats] = React.useState<number>(0);
+  const [error, setError] = React.useState<string | null>(null);
   React.useEffect(() => {
     fetch("/api/public-counts").then((r) => r.json()).then((j) => setSeats(Number(j.founding_seats_remaining ?? 0))).catch(() => setSeats(0));
   }, []);
   async function choose(period: "monthly" | "six_month" | "twelve_month" | "regular_monthly") {
-    const r = await fetch("/api/billing/checkout", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ period: period === "regular_monthly" ? "monthly" : period }) });
-    const j = await r.json(); if (j.url) window.location.href = j.url;
+    setError(null);
+    try {
+      const r = await fetch("/api/billing/checkout", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ period: period === "regular_monthly" ? "monthly" : period }) });
+      const j = await r.json().catch(() => ({}));
+      if (j.url) window.location.href = j.url;
+      else setError(j.message ?? "Checkout did not start. Nothing was charged. Please try again.");
+    } catch { setError("We couldn't reach checkout. Nothing was charged. Please try again."); }
   }
-  return <GateNotice what={what} reason={reason} seatsRemaining={seats} trialAvailable={false} onChoosePlan={choose} onNotNow={onNotNow} exhausted={exhausted} />;
+  return <div><GateNotice what={what} reason={reason} seatsRemaining={seats} trialAvailable={false} onChoosePlan={choose} onNotNow={onNotNow} exhausted={exhausted} />{error && <p role="alert" className="mt-2 t-compact text-[var(--danger-text)]">{error}</p>}</div>;
 }
 
 // Maps an AI action error to the gate copy the screen shows (10.3 plain-language allowances).

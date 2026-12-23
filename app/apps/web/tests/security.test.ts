@@ -7,10 +7,11 @@ import { pipelineCsv } from "@/lib/pipeline/rules";
 
 // Build step 14: the security rules, each one tested without Stripe, a database or a network.
 
-function checkoutFake(opts: Partial<{ paid: boolean; open: Record<string, "open" | "complete" | "expired" | "unknown">; seats: number; sold: number; stripeFails: boolean; held: string[] }> = {}) {
+function checkoutFake(opts: Partial<{ paid: boolean; foundingGrace: boolean; open: Record<string, "open" | "complete" | "expired" | "unknown">; seats: number; sold: number; stripeFails: boolean; held: string[] }> = {}) {
   const state = { holds: new Set<string>(opts.held ?? []), sold: opts.sold ?? 0, total: opts.seats ?? 30, expired: [] as string[], released: [] as string[], reservations: [] as { id: string; userId: string; tier: string }[], sessions: 0 };
   const deps: CheckoutDeps = {
     hasPaidPlan: async () => !!opts.paid,
+    hasFoundingGrace: async () => !!opts.foundingGrace,
     openReservations: async () => Object.keys(opts.open ?? {}),
     sessionStatus: async (id) => opts.open?.[id] ?? "unknown",
     expireSession: async (id) => { state.expired.push(id); },
@@ -62,6 +63,13 @@ describe("founding seats at checkout", () => {
     const { deps } = checkoutFake({ seats: 30, sold: 30 });
     const r = await createPlanCheckoutWith(deps, "u31", "b@example.com", "twelve_month", "https://onebigtalk.com");
     expect(r).toMatchObject({ tier: "regular", period: "monthly" }); expect(r.url).toContain("price_regular_monthly");
+  });
+  it("honours the founding price during the grace period without claiming another seat", async () => {
+    const { deps, state } = checkoutFake({ foundingGrace: true, seats: 30, sold: 30 });
+    const r = await createPlanCheckoutWith(deps, "returning-founder", "founder@example.com", "six_month", "https://onebigtalk.com");
+    expect(r).toMatchObject({ tier: "founding", period: "six_month" });
+    expect(state.holds.size).toBe(0);
+    expect(state.reservations).toEqual([{ id: "cs_1", userId: "returning-founder", tier: "founding" }]);
   });
 });
 
