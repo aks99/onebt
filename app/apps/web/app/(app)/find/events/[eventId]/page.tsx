@@ -48,6 +48,8 @@ export default async function EventDetailPage({ params }: { params: Promise<{ ev
       {verified !== null && verified > 60 && <div role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">Last verified {verified} days ago. Check the organizer's site before relying on the status or the deadline.</div>}
       <EventCard ev={ev as EventCardData} match={match} state={{ targeted: !!target, tracked: !!app, watched: !!watch }} showDeadline={member} />
 
+      <p className="t-metadata text-[var(--text-muted)]"><Link href={`/events/${eventId}`} className="underline">Organizer? Suggest an update</Link></p>
+
       <div className="grid gap-4 md:grid-cols-2">
         <Card className="flex flex-col gap-2 t-compact">
           <h2 className="t-section">The call</h2>

@@ -48,7 +48,10 @@ export function AppShell({ children, talkTitle, rings, staff, admin }: { childre
           <Link href="/today" className="t-title md:hidden">{PRODUCT_NAME}</Link>
           {talkTitle && <span className="t-compact truncate text-[var(--text-secondary)]">Talk: {talkTitle}</span>}
         </div>
-        <Link href="/me/plan" className="flex h-11 min-w-11 items-center justify-center rounded-[var(--radius)] px-3 t-compact hover:bg-[var(--surface-2)]" aria-label="Me: profile, plan and settings">Me</Link>
+        <div className="flex items-center">
+          <Link href="/reviews" aria-current={path.startsWith("/reviews") ? "page" : undefined} className="flex h-11 min-w-11 items-center justify-center rounded-[var(--radius)] px-3 t-compact hover:bg-[var(--surface-2)] md:hidden">Reviews</Link>
+          <Link href="/me/plan" className="flex h-11 min-w-11 items-center justify-center rounded-[var(--radius)] px-3 t-compact hover:bg-[var(--surface-2)]" aria-label="Me: profile, plan and settings">Me</Link>
+        </div>
       </header>
 
       {/* Desktop rail */}
@@ -69,6 +72,7 @@ export function AppShell({ children, talkTitle, rings, staff, admin }: { childre
         <div className="mt-auto flex flex-col gap-1">
           {(staff || path.startsWith("/curate") || path.startsWith("/admin")) && <Link href="/curate" aria-current={path.startsWith("/curate") ? "page" : undefined} className={cx("flex h-11 items-center rounded-[var(--radius)] px-3 t-body", path.startsWith("/curate") ? "bg-[var(--surface-2)] font-medium" : "hover:bg-[var(--surface-2)]")}>Curator Console</Link>}
           {(admin || path.startsWith("/admin")) && <Link href="/admin" aria-current={path.startsWith("/admin") ? "page" : undefined} className={cx("flex h-11 items-center rounded-[var(--radius)] px-3 t-body", path.startsWith("/admin") ? "bg-[var(--surface-2)] font-medium" : "hover:bg-[var(--surface-2)]")}>Admin</Link>}
+          <Link href="/reviews" aria-current={path.startsWith("/reviews") ? "page" : undefined} className={cx("flex h-11 items-center rounded-[var(--radius)] px-3 t-body", path.startsWith("/reviews") ? "bg-[var(--surface-2)] font-medium" : "hover:bg-[var(--surface-2)]")}>Reviews</Link>
           <Link href="/me/plan" className="flex h-11 items-center rounded-[var(--radius)] px-3 t-body hover:bg-[var(--surface-2)]">Me</Link>
         </div>
       </nav>

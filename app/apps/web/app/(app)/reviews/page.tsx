@@ -1,0 +1,29 @@
+import { redirect } from "next/navigation";
+import { currentUser, supabaseServer } from "@/lib/supabase/server";
+import { currentTalk } from "@/lib/talks";
+import { MemberReviews, type ReviewChoice } from "@/components/reviews/MemberReviews";
+import { PRICING } from "@/lib/product";
+
+export const dynamic = "force-dynamic";
+
+// Decision 5A: paid human reviews. The member picks one of their own applications or scripts, or pastes text.
+export default async function ReviewsPage() {
+  const user = await currentUser();
+  if (!user) redirect("/login?next=/reviews");
+  const talk = await currentTalk(user.id);
+  const sb = await supabaseServer();
+  const [apps, scripts] = talk
+    ? await Promise.all([
+        sb.from("applications").select("id, event_name_manual, events(name)").eq("talk_id", talk.id).order("updated_at", { ascending: false }).limit(30),
+        sb.from("scripts").select("id").eq("talk_id", talk.id).eq("user_id", user.id).limit(5),
+      ])
+    : [{ data: [] }, { data: [] }];
+  const applications: ReviewChoice[] = ((apps.data ?? []) as any[]).map((a) => ({ id: a.id, label: a.events?.name ?? a.event_name_manual ?? "Application" }));
+  const scriptChoices: ReviewChoice[] = ((scripts.data ?? []) as any[]).map((s, i) => ({ id: s.id, label: `Script ${i + 1}${talk?.title ? `: ${talk.title}` : ""}` }));
+  return (
+    <div className="flex flex-col gap-4">
+      <div><h1 className="t-page-title">Human reviews</h1><p className="t-compact text-[var(--text-secondary)]">${PRICING.addons.applicationReview} each. Written by a person on our team, returned in writing within {PRICING.addons.slaBusinessDays} business days.</p></div>
+      <MemberReviews applications={applications} scripts={scriptChoices} />
+    </div>
+  );
+}
