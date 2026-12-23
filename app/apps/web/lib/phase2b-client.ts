@@ -76,6 +76,8 @@ const CODE_TEXT: Record<string, string> = {
   LOAD_FAILED: "Could not load this. Reload the page and try again.",
   NOT_FOUND: "That item is no longer here. Reload the page.",
   FEATURE_OFF: "This tool is not switched on yet.",
+  MEMBERSHIP_REQUIRED: "This is a member tool. Choose a plan on the Me page to save and draft here.",
+  GATE_CHECK_FAILED: "We could not check your plan just now. Nothing was lost; try again in a moment.",
   ROW_TOO_LARGE: "That is too much text to save in one go. Shorten it and try again.",
   ROW_LIMIT_REACHED: "You have reached the limit for this list. Delete one you no longer need, then try again.",
   UNAUTHENTICATED: "Your session ended. Log in again to continue.",

@@ -35,7 +35,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const path = (await headers()).get("x-pathname") ?? "";
   const requiredFlags = flagByPath[path];
   if (requiredFlags && !requiredFlags.some((requiredFlag) => enabledFlags?.some((f) => f.key === requiredFlag))) redirect("/today");
+  const { data: memberAccess } = await sb.rpc("has_member_access", { p_user: user.id });
   const prof = await safeSelect<any>(sb.from("profiles").select("ui_mode").eq("user_id", user.id).maybeSingle());
   const uiMode = prof?.ui_mode === "expert" ? "expert" : "guided";
-  return <UiModeProvider mode={uiMode}><AppShell talkTitle={talk?.title ?? null} staff={staff || undefined} admin={r?.role === "admin" || undefined} featureFlags={(enabledFlags ?? []).map((f) => f.key)}>{children}</AppShell></UiModeProvider>;
+  return <UiModeProvider mode={uiMode}><AppShell talkTitle={talk?.title ?? null} staff={staff || undefined} admin={r?.role === "admin" || undefined} featureFlags={(enabledFlags ?? []).map((f) => f.key)} memberAccess={!!memberAccess}>{children}</AppShell></UiModeProvider>;
 }

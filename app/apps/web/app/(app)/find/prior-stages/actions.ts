@@ -88,5 +88,5 @@ export async function generateExperienceSummary(talkId: string, attempt?: string
     talkId, attempt, idempotencyKey: `prior-framing:${talkId}`, vars: { prior_stages: stages?.length ? stagesText(stages) : "none", profile: profileText(profile), idea_json: ideaJson(idea) },
   });
   if (!r.ok) return r;
-  return { ok: true, data: { paragraph: r.result.output.paragraph, wordCount: r.result.output.word_count, violations: framingViolations(r.result.output.paragraph) } };
+  return { ok: true, data: { paragraph: r.result.output.paragraph, wordCount: r.result.output.paragraph.trim().split(/\s+/).filter(Boolean).length, violations: framingViolations(r.result.output.paragraph) } };
 }

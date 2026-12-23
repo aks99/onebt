@@ -13,5 +13,5 @@ export default async function TimerPage({ searchParams }: { searchParams: Promis
   if (!ctx) redirect("/onboarding");
   const sb = await supabaseServer();
   const { data: runs } = ctx.sample ? { data: [] as RunRow[] } : await sb.rpc("recent_runs", { p_talk: ctx.talk.id, p_limit: 10 });
-  return <TimerScreen talkId={ctx.talk.id} beats={ctx.beats} doc={ctx.doc} slotMinutes={ctx.slotMinutes} targetWpm={ctx.talk.target_wpm ?? 150} measuredWpm={ctx.sample ? null : ctx.talk.measured_wpm} wordCount={ctx.wordCount} runs={(runs ?? []) as RunRow[]} sample={ctx.sample} />;
+  return <TimerScreen talkId={ctx.talk.id} beats={ctx.beats} doc={ctx.doc} slotMinutes={ctx.slotMinutes} targetWpm={ctx.talk.target_wpm ?? 150} measuredWpm={ctx.sample ? null : ctx.talk.measured_wpm} wordCount={ctx.wordCount} runs={(runs ?? []) as RunRow[]} sample={ctx.sample} hasMemberAccess={ctx.hasMemberAccess} />;
 }
