@@ -24,6 +24,11 @@ begin
   end if;
 end $$;
 
+-- Run the cohort assertion with an admin identity; the >=100 non-admin gate is tested separately.
+insert into auth.users(id,email) values ('e2a00000-0000-0000-0000-000000000003','phase2-admin@test.local') on conflict (id) do nothing;
+update public.user_roles set role='admin',access='active' where user_id='e2a00000-0000-0000-0000-000000000003';
+select set_config('request.jwt.claims','{"sub":"e2a00000-0000-0000-0000-000000000003","role":"authenticated"}',true);
+
 -- 2. Behavioral test: cohort_stats_summary() strictly excludes cohorts < 20 and includes cohorts >= 20,
 --    and profiles.ui_mode enforces ('guided','expert').
 do $$
