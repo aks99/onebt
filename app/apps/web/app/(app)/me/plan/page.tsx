@@ -4,6 +4,7 @@ import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { readAllowances } from "@/lib/allowances";
 import { AddonButtons, PlanButtons, PortalButton } from "@/components/PlanButtons";
 import { redirect } from "next/navigation";
+import Link from "next/link";
 import { UiModeToggle } from "@/components/me/UiModeToggle";
 import { currentTalk } from "@/lib/talks";
 import { safeSelect } from "@/lib/phase2-server";
@@ -84,6 +85,7 @@ export default async function PlanPage() {
           <h2 className="t-section">Human review</h2>
           <p className="t-compact text-[var(--text-secondary)] mb-3">Written notes against the rubric within {PRICING.addons.slaBusinessDays} business days.</p>
           <AddonButtons />
+          <p className="t-compact mt-3"><Link href="/reviews" className="underline">Your human reviews: buy, submit and read them</Link></p>
         </Card>
       )}
     </main>

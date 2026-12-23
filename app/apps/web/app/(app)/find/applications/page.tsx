@@ -53,7 +53,8 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
         <LogExisting talkId={talk.id} open={sp.log === "1"} />
       </Card>
       {cards.length === 0 ? <Card><p className="t-body text-[var(--text-secondary)]">Track an event to start your first application. <Link href="/find/events" className="underline">Open the Event Finder</Link>.</p></Card> : <Board cards={cards} />}
-      {showCohort && <CohortStatsPanel rows={cohort} />}
+      {/* 3D: the server RPC returns no rows to non-admins below 100 active members, so an empty result renders nothing. */}
+      {cohort.length > 0 && <CohortStatsPanel rows={cohort} />}
       <p className="t-metadata text-[var(--text-muted)]">Statuses: <StatusBadge status="planned" /> <StatusBadge status="researching" /> <StatusBadge status="drafting" /> <StatusBadge status="ready" /> <StatusBadge status="applied" /> <StatusBadge status="follow_up_due" /> <StatusBadge status="interview" /> <StatusBadge status="accepted" /> <StatusBadge status="declined" /></p>
     </div>
   );

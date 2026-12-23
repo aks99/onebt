@@ -5,9 +5,11 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 import { loadServiceAccount } from "@/lib/catalogue/sheets";
 import { DedupPanel, DiffPanel, OrganizersPanel, SourcesPanel, TagsPanel, TicketsPanel, VerifyPanel, type DedupRow, type DiffRow, type OrganizerRow, type TagRow, type TicketRow, type VerifyRow } from "@/components/curate/CuratorControls";
 
+import { ClaimsQueue } from "@/components/curate/ClaimsQueue";
+
 export const dynamic = "force-dynamic";
 
-const TABS = [["sources", "Sources"], ["runs", "Import runs"], ["diff", "Diff"], ["verify", "Verify"], ["dedup", "Dedup"], ["organizers", "Organizers"], ["tickets", "Tickets"], ["tags", "Tags"]] as const;
+const TABS = [["sources", "Sources"], ["runs", "Import runs"], ["diff", "Diff"], ["verify", "Verify"], ["dedup", "Dedup"], ["organizers", "Organizers"], ["tickets", "Tickets"], ["claims", "Claims"], ["tags", "Tags"]] as const;
 type Tab = typeof TABS[number][0];
 
 // S8.3 Curator Console: turn the owner's sheet and crawler files into a verified catalogue. Role-gated
@@ -64,6 +66,7 @@ export default async function CuratePage({ searchParams }: { searchParams: Promi
       {tab === "dedup" && <DedupTab db={db} />}
       {tab === "organizers" && <OrganizersTab db={db} />}
       {tab === "tickets" && <TicketsTab db={db} />}
+      {tab === "claims" && <ClaimsQueue />}
       {tab === "tags" && <TagsTab db={db} />}
     </div>
   );

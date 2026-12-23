@@ -78,18 +78,45 @@ export function wrapLines(text: string, maxChars: number, maxLines: number): str
   if (lines.length > maxLines) { const k = lines.slice(0, maxLines); k[maxLines - 1] = k[maxLines - 1].replace(/[\s.,;:!?-]*$/, "") + "…"; return k; }
   return lines;
 }
-export function buildQuoteCardSvg(quote: { text: string; attribution?: string }): string {
+// Decision 4B: three selectable quote-card themes.
+export type QuoteThemeKey = "ink-ivory" | "ink-dark" | "warm-paper";
+export interface QuoteTheme { key: QuoteThemeKey; label: string; bg: string; text: string; accent: string; muted: string }
+export const QUOTE_THEMES: QuoteTheme[] = [
+  { key: "ink-ivory", label: "Ink & Ivory Light", bg: "#FAF8F4", text: "#141413", accent: "#C92A2A", muted: "#5F5B53" },
+  { key: "ink-dark", label: "Ink Dark", bg: "#141413", text: "#FAF8F4", accent: "#E8594A", muted: "#B9B2A3" },
+  { key: "warm-paper", label: "Warm Paper", bg: "#F2ECE1", text: "#1E1B18", accent: "#9C4221", muted: "#5F5448" },
+];
+export const DEFAULT_QUOTE_THEME: QuoteThemeKey = "ink-ivory";
+export const QUOTE_CARD_SIZE = { width: 1200, height: 630 } as const;
+export function buildQuoteCardSvg(quote: { text: string; attribution?: string }, themeKey: QuoteThemeKey = DEFAULT_QUOTE_THEME): string {
+  const th = QUOTE_THEMES.find((t) => t.key === themeKey) ?? QUOTE_THEMES[0];
   const lines = wrapLines(quote.text || "Your quote appears here", 34, 6);
   const size = lines.length > 4 ? 52 : 60; const lh = size * 1.3;
   const startY = 280 - ((lines.length - 1) * lh) / 2;
-  const body = lines.map((l, i) => `<text x="100" y="${Math.round(startY + i * lh)}" font-family="Georgia, 'Times New Roman', serif" font-size="${size}" fill="#F7F3EA">${xmlEscape(l)}</text>`).join("");
-  const who = quote.attribution ? `<text x="100" y="500" font-family="Helvetica, Arial, sans-serif" font-size="30" fill="#C9A24B">${xmlEscape("— " + quote.attribution)}</text>` : "";
+  const body = lines.map((l, i) => `<text x="100" y="${Math.round(startY + i * lh)}" font-family="Georgia, 'Times New Roman', serif" font-size="${size}" fill="${th.text}">${xmlEscape(l)}</text>`).join("");
+  const who = quote.attribution ? `<text x="100" y="500" font-family="Helvetica, Arial, sans-serif" font-size="30" fill="${th.accent}">${xmlEscape("— " + quote.attribution)}</text>` : "";
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630" role="img" aria-label="${xmlEscape(quote.text.slice(0, 120))}">`
-    + `<rect width="1200" height="630" fill="#14110F"/><rect x="40" y="40" width="1120" height="550" fill="none" stroke="#C9A24B" stroke-opacity="0.5" stroke-width="2"/>`
-    + `<text x="100" y="170" font-family="Georgia, serif" font-size="140" fill="#C9A24B">“</text>${body}${who}`
-    + `<text x="100" y="570" font-family="Helvetica, Arial, sans-serif" font-size="20" fill="#B9B2A3">Shared from an independently organized TEDx event</text></svg>`;
+    + `<rect width="1200" height="630" fill="${th.bg}"/><rect x="40" y="40" width="1120" height="550" fill="none" stroke="${th.accent}" stroke-opacity="0.5" stroke-width="2"/>`
+    + `<text x="100" y="170" font-family="Georgia, serif" font-size="140" fill="${th.accent}">“</text>${body}${who}`
+    + `<text x="100" y="570" font-family="Helvetica, Arial, sans-serif" font-size="20" fill="${th.muted}">Shared from an independently organized TEDx event</text></svg>`;
 }
 export const svgDataUrl = (svg: string) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+// Client only: draws the 1200x630 SVG onto a canvas and resolves with a PNG blob.
+export function svgToPngBlob(svg: string): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = QUOTE_CARD_SIZE.width; canvas.height = QUOTE_CARD_SIZE.height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return reject(new Error("Canvas is not available in this browser."));
+      ctx.drawImage(img, 0, 0, QUOTE_CARD_SIZE.width, QUOTE_CARD_SIZE.height);
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Could not create the PNG."))), "image/png");
+    };
+    img.onerror = () => reject(new Error("Could not render the card."));
+    img.src = svgDataUrl(svg);
+  });
+}
 
 // ---------------- Talk stats (F4.8) ----------------
 export const STATS_FRAMING = "Typical first-year range for non-celebrity speakers: low thousands to low hundreds of thousands. A modest number is normal. The talk is a credibility asset, not a view-count game.";
