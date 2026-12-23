@@ -145,7 +145,7 @@ export function ScriptStudio(p: StudioProps) {
             </Card>
 
             <Card className="flex flex-col gap-2">
-              <div className="flex items-center justify-between"><h2 className="t-section">Script rubric</h2>{p.rubric && <span className={`t-compact ${lock.ok ? "text-[var(--success-text)]" : "text-[var(--warning-text)]"}`}>{p.rubric.lock_gate_passed ? "lock gate passes" : "not ready to lock"}</span>}</div>
+              <div className="flex items-center justify-between"><h2 className="t-section">Script rubric</h2>{p.rubric && <span className={`t-compact ${lock.failing.length === 0 ? "text-[var(--success-text)]" : "text-[var(--warning-text)]"}`}>{lock.failing.length === 0 ? "lock gate passes" : "not ready to lock"}</span>}</div>
               {p.rubric ? (
                 <>
                   <ul className="flex flex-wrap gap-1.5">{SCRIPT_RUBRIC.map((c) => { const s = p.rubric!.scores.find((x) => x.criterion === c.n); return s ? <li key={c.n}><RubricChip criterion={c.name} level={s.level} standard={c.standard} gated={LOCK_CRITERIA.includes(c.n)} /></li> : null; })}</ul>

@@ -34,7 +34,10 @@ async function talkSourceVars(db: Sb, action: string, talkId: string, vars: Reco
   const script = await lockedScript(db, talkId);
   if (action === "article_pitches") {
     const { data: idea } = await db.from("ideas").select("title_working, throughline, belief_challenged, evidence_notes, audience_action, why_this_speaker").eq("talk_id", talkId).eq("status", "locked").maybeSingle();
-    if (!idea) return { ok: false, code: "IDEA_NOT_LOCKED", message: "Lock your idea in the Idea Lab first. The article and the pitches are written from it." };
+    // A member who came in with a talk already written or given (the invited and published paths) may have a
+    // script and no locked idea: the script alone is enough to write from.
+    if (!idea && !script.text.trim()) return { ok: false, code: "IDEA_NOT_LOCKED", message: "Lock your idea in the Idea Lab first, or write your script in Script Studio. The article and the pitches are written from them." };
+    if (!idea) return { ok: true, vars: { text: `Script of the talk:\n${script.text.trim()}` } };
     const lines = [`Working title: ${idea.title_working ?? ""}`, `Idea: ${idea.throughline ?? ""}`, `Belief it challenges: ${idea.belief_challenged ?? ""}`, `Evidence: ${idea.evidence_notes ?? ""}`, `What the audience would do: ${idea.audience_action ?? ""}`, `Why this speaker: ${idea.why_this_speaker ?? ""}`];
     const text = `${lines.join("\n")}${script.locked && script.text.trim() ? `\n\nLocked script:\n${script.text.trim()}` : ""}`;
     return { ok: true, vars: { text } };
@@ -44,7 +47,9 @@ async function talkSourceVars(db: Sb, action: string, talkId: string, vars: Reco
     if (pasted.length < 200) return { ok: false, code: "TEXT_TOO_SHORT", message: "Paste the transcript of your talk first (200 characters at least)." };
     return { ok: true, vars: { text: pasted, target_wpm: wpm } };
   }
-  if (!script.locked || !script.text.trim()) return { ok: false, code: "SCRIPT_NOT_LOCKED", message: "Lock your script in Script Studio first, or paste the transcript of your talk." };
+  // The screen offers the locked script, or the latest draft while nothing is locked yet ("Latest script"), so
+  // both are accepted here. Only a talk with no script text at all is sent back.
+  if (!script.text.trim()) return { ok: false, code: "NO_SCRIPT", message: "Write your script in Script Studio first, or paste the transcript of your talk." };
   return { ok: true, vars: { text: script.text.trim(), target_wpm: wpm } };
 }
 

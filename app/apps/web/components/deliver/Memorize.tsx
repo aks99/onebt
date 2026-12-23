@@ -12,7 +12,7 @@ import { loadSampleProgress, SAMPLE_BEATS } from "@/components/deliver/sample-pr
 // S5.1 Memorize: the locked script as beats with mastery states, due beats today, the drill picker, printables.
 // Free plan: the drills run on the sample script; progress stays in this browser only.
 
-export function Memorize({ talkId, rows: initialRows, scriptLocked, lockedVersion, sample, slotMinutes, title }: { talkId: string; rows: BeatRowData[]; scriptLocked: boolean; lockedVersion: number | null; sample: boolean; slotMinutes: number; title: string }) {
+export function Memorize({ talkId, rows: initialRows, scriptLocked, lockedVersion, sample, slotMinutes, title, hasMemberAccess = true }: { talkId: string; rows: BeatRowData[]; scriptLocked: boolean; lockedVersion: number | null; sample: boolean; slotMinutes: number; title: string; hasMemberAccess?: boolean }) {
   const [rows, setRows] = useState<BeatRowData[]>(initialRows);
   const [msg, setMsg] = useState<{ code: string; message: string } | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -32,7 +32,7 @@ export function Memorize({ talkId, rows: initialRows, scriptLocked, lockedVersio
         <div>
           <h1 className="t-page-title">Memorize</h1>
           <p className="t-compact text-[var(--text-secondary)]">
-            {sample ? `Sample script "${title}" (${slotMinutes} minutes). Your own beat map opens when your script is locked.` : lockedVersion ? `${title}, v${lockedVersion} locked` : "Your beat map is built from the locked script."}
+            {sample ? `Sample script "${title}" (${slotMinutes} minutes). ${!hasMemberAccess ? (scriptLocked ? "Your script is locked; your own beat map and drills are part of membership (see Me for the plans)." : "On the free plan the drills run on this sample; your own beat map is part of membership.") : "Your own beat map opens when your script is locked."}` : lockedVersion ? `${title}, v${lockedVersion} locked` : "Your beat map is built from the locked script."}
             {rows.length > 0 && <> · {rows.length} beats · {cov.mastered} mastered · <span className={cx(due > 0 && "text-[var(--accent-text)] font-medium")}>{due} due today</span></>}
           </p>
         </div>

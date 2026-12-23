@@ -42,7 +42,10 @@ const LINK_FLAGS: Record<string, string[]> = {
   "/amplify/clips": ["clip_plan", "quote_cards"], "/amplify/press-kit": ["press_kit"],
   "/amplify/pitches": ["article_pitches"], "/amplify/stats": ["talk_stats", "outcome_capture"],
 };
-export function AppShell({ children, talkTitle, rings, staff, admin, featureFlags = [] }: { children: React.ReactNode; talkTitle?: string | null; rings?: Partial<Record<"find" | "write" | "deliver" | "amplify", number>>; staff?: boolean; admin?: boolean; featureFlags?: string[] }) {
+// These tools save and draft for members only (the server refuses a free-plan save). A free member can still open
+// them, so the screen says so up front instead of answering every button with an error.
+const MEMBER_TOOL_PATHS = [...Object.keys(LINK_FLAGS), "/find/one-sheet"];
+export function AppShell({ children, talkTitle, rings, staff, admin, featureFlags = [], memberAccess = true }: { children: React.ReactNode; talkTitle?: string | null; rings?: Partial<Record<"find" | "write" | "deliver" | "amplify", number>>; staff?: boolean; admin?: boolean; featureFlags?: string[]; memberAccess?: boolean }) {
   const path = usePathname() ?? "";
   const section = "/" + path.split("/")[1];
   const enabled = new Set(featureFlags);
@@ -99,7 +102,12 @@ export function AppShell({ children, talkTitle, rings, staff, admin, featureFlag
         </nav>
       )}
 
-      <main id="main" className="mx-auto w-full max-w-[var(--content-max)] px-4 pb-24 pt-6 md:pb-10 md:pl-[calc(var(--rail)+24px)] md:pr-6">{children}</main>
+      <main id="main" className="mx-auto w-full max-w-[var(--content-max)] px-4 pb-24 pt-6 md:pb-10 md:pl-[calc(var(--rail)+24px)] md:pr-6">
+        {!memberAccess && MEMBER_TOOL_PATHS.includes(path) && (
+          <p role="note" className="mb-4 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-2)] p-3 t-compact">This is a member tool. On the free plan you can look around, but saving and AI drafts here need a membership. <Link href="/me/plan" className="underline">See the plans</Link></p>
+        )}
+        {children}
+      </main>
 
       {/* Phone tab bar */}
       <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-6 border-t border-[var(--border-subtle)] bg-[var(--surface)] pb-[env(safe-area-inset-bottom)] md:hidden">

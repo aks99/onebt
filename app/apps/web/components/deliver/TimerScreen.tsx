@@ -13,7 +13,7 @@ import { formatClock, paceLine, type ScriptDoc } from "@/lib/write/rules";
 
 export interface RunRow { id: string; started_at: string; duration_s: number; beat_reached: number | null; word_count: number | null; wpm: number | null; under_slot: boolean }
 
-export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measuredWpm, wordCount, runs, sample }: { talkId: string; beats: Beat[]; doc: ScriptDoc | null; slotMinutes: number; targetWpm: number; measuredWpm: number | null; wordCount: number; runs: RunRow[]; sample: boolean }) {
+export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measuredWpm, wordCount, runs, sample, hasMemberAccess = true }: { talkId: string; beats: Beat[]; doc: ScriptDoc | null; slotMinutes: number; targetWpm: number; measuredWpm: number | null; wordCount: number; runs: RunRow[]; sample: boolean; hasMemberAccess?: boolean }) {
   const [mode, setMode] = useState<"count_up" | "count_down">(runs.length === 0 ? "count_up" : "count_down");
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState<{ text: string; under: boolean; wpm: number | null } | null>(null);
@@ -38,7 +38,7 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
   const finish = (r: { durationSeconds: number; beatReached: number | null }) => {
     setOpen(false); setErr(null);
     const v = runVerdict(r.durationSeconds, slotMinutes);
-    if (sample) { setSaved({ text: `${v.text}. Sample runs are not saved; your own runs will be.`, under: v.under, wpm: null }); return; }
+    if (sample) { setSaved({ text: `${v.text}. Sample runs are not saved${hasMemberAccess ? "; your own runs will be" : ""}.`, under: v.under, wpm: null }); return; }
     start(async () => {
       const res = await saveRun(talkId, r.durationSeconds, r.beatReached);
       if (!res.ok) { setErr(res.message); return; }
@@ -63,7 +63,7 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
     <div className="flex flex-col gap-4" aria-busy={pending || undefined}>
       <div>
         <h1 className="t-page-title">Practice timer</h1>
-        <p className="t-compact text-[var(--text-secondary)]">{sample ? "Timing the sample script. " : ""}Count-up first to learn the real length, then count-down to the slot. The timer keeps the time; you keep the words. Nothing is recorded.</p>
+        <p className="t-compact text-[var(--text-secondary)]">{sample ? (hasMemberAccess ? "Timing the sample script. " : "Timing the sample script: timing your own script and saving runs are part of membership (see Me for the plans). ") : ""}Count-up first to learn the real length, then count-down to the slot. The timer keeps the time; you keep the words. Nothing is recorded.</p>
       </div>
       <Card className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2" role="radiogroup" aria-label="Mode">

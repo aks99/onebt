@@ -137,7 +137,9 @@ export async function suggestTags(limit = 20): Promise<ActionResult<{ tagged: nu
     const themeText = [e.theme, ...((e.theme_history as { theme?: string }[] | null) ?? []).map((t) => t.theme)].filter(Boolean).join("; ");
     const r = await runActionForUser<{ tags: string[] }>("event_tagging", { idempotencyKey: `event-tagging:${e.id}`, vars: { taxonomy: TAXONOMY.join(", "), theme_text: themeText || e.name, past_titles: "none provided" } });
     if (!r.ok) { failed++; continue; }
-    const rows = (r.result.output.tags ?? []).slice(0, 8).map((t) => ({ event_id: e.id, tag: t.toLowerCase().slice(0, 40), suggested_by: "haiku", accepted: false }));
+    // "A controlled vocabulary" is kept here, not left to the model: anything outside the list is dropped.
+    const allowed = Array.from(new Set((r.result.output.tags ?? []).map((t) => String(t).trim().toLowerCase()).filter((t) => TAXONOMY.includes(t))));
+    const rows = allowed.slice(0, 8).map((t) => ({ event_id: e.id, tag: t, suggested_by: "haiku", accepted: false }));
     if (!rows.length) continue;
     const { error } = await db.from("event_topics").upsert(rows, { onConflict: "event_id,tag", ignoreDuplicates: true });
     if (error) failed++; else n++;

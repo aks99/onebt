@@ -117,6 +117,30 @@ export async function acceptVariantField(appId: string, key: string, text: strin
   return { ok: true };
 }
 
+const DISMISSED_KEY = "__dismissed";
+
+// "Keep mine" on one personalized suggestion: remember the dismissal on the saved personalization, so the
+// suggestion stays hidden on the next visit instead of coming back until the application is sent.
+// The dismissed keys live in the variant's own fields object under a reserved key whose value is a list,
+// which every reader of the suggestions skips because it only takes text values.
+export async function dismissVariantField(appId: string, key: string): Promise<ActionResult> {
+  const { user, sb } = await me();
+  if (typeof key !== "string" || !key || key.length > 80 || key === DISMISSED_KEY) return { ok: false, code: "INVALID", message: "That suggestion is not here." };
+  const app = await loadApp(sb, user.id, appId);
+  if (!app) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
+  if (!app.pitch_variant_id) return { ok: true };
+  const { data: pv } = await sb.from("pitch_variants").select("fields").eq("id", app.pitch_variant_id).eq("user_id", user.id).maybeSingle();
+  if (!pv) return { ok: true };
+  const fields = { ...((pv.fields ?? {}) as Record<string, unknown>) };
+  const prev = Array.isArray(fields[DISMISSED_KEY]) ? (fields[DISMISSED_KEY] as unknown[]).filter((k): k is string => typeof k === "string") : [];
+  if (prev.includes(key)) return { ok: true };
+  fields[DISMISSED_KEY] = [...prev, key];
+  const { error } = await sb.from("pitch_variants").update({ fields }).eq("id", app.pitch_variant_id).eq("user_id", user.id);
+  if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save that choice." };
+  bump(appId);
+  return { ok: true };
+}
+
 // F1.3.4 Readiness Review (Haiku scores; rewrites are offered, never applied silently).
 export async function checkReadiness(appId: string): Promise<ActionResult<Readiness & { passed: boolean; reason: string }>> {
   const { user, sb } = await me();

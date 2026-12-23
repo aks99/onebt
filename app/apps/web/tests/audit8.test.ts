@@ -91,7 +91,7 @@ describe("clips, quotes and article get their text on the server (audit 8)", () 
   it("the route builds {{text}} from the member's saved rows", () => {
     const r = src("app/api/ai/[action]/route.ts");
     expect(r).toContain("talkSourceVars(db, action, body.talkId, body.vars)");
-    expect(r).toContain("SCRIPT_NOT_LOCKED");
+    expect(r).toContain("NO_SCRIPT");
   });
 });
 

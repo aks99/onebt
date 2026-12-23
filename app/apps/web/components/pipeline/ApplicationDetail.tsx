@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AIDraftBlock, Button, Card, LinterFlag, RubricChip, StatusBadge, type PipelineStatus } from "@onebigtalk/ui";
-import { acceptVariantField, authorshipNoteFor, checkReadiness, draftFollowUp, logOutcome, markFeedbackRequested, markFollowUpSent, moveStatus, personalize, prefillFromPack, saveAnswer, saveResearch, updateDates } from "@/app/(app)/find/applications/actions";
+import { acceptVariantField, dismissVariantField, authorshipNoteFor, checkReadiness, draftFollowUp, logOutcome, markFeedbackRequested, markFollowUpSent, moveStatus, personalize, prefillFromPack, saveAnswer, saveResearch, updateDates } from "@/app/(app)/find/applications/actions";
 import { APPLICATION_RUBRIC, FOLLOW_UP_REASONS, RESEARCH_MIN, RESEARCH_QUESTIONS, followUpAllowed, readinessPassed, researchComplete, type FollowUpVerdict, type Readiness } from "@/lib/pipeline/rules";
 import { countFor, overLimit, type FormField } from "@/lib/pipeline/formMapper";
 import { Gate, gateFor } from "@/components/Gate";
@@ -86,9 +86,10 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
               <h2 className="t-section">Step 2. The organizer's fields</h2>
               <div className="flex flex-wrap gap-2">
                 {hasPack ? <Button size="sm" variant="secondary" loading={pending} onClick={() => run("Pitch Pack", () => prefillFromPack(app.id))}>Fill empty fields from my Pitch Pack</Button> : <Link href="/find/pitch" className="inline-flex h-9 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact">Build your Pitch Pack first (8 min)</Link>}
-                {!aiOff && <Button size="sm" variant="milestone" disabled={!researchDone || !hasPack || pending} loading={pending} onClick={() => run("Personalize for this event", () => personalize(app.id, crypto.randomUUID()), (d) => setVariant(d))}>Personalize for this event{tailoredLeft !== null ? ` (${tailoredLeft} left)` : ""}</Button>}
+                {!aiOff && <Button size="sm" variant="milestone" disabled={!researchDone || !hasPack || pending || sent} loading={pending} onClick={() => run("Personalize for this event", () => personalize(app.id, crypto.randomUUID()), (d) => setVariant(d))}>Personalize for this event{tailoredLeft !== null ? ` (${tailoredLeft} left)` : ""}</Button>}
               </div>
             </div>
+            {!aiOff && sent && researchDone && hasPack && <p className="t-metadata text-[var(--text-muted)]">This application has been sent, so personalizing is closed: it would use one of your tailored applications on answers the organizer already has.</p>}
             {!aiOff && (!researchDone || !hasPack) && <p className="t-metadata text-[var(--text-muted)]">{!researchDone ? "Personalize opens once Step 1 is complete." : "Personalize opens once you have a Pitch Pack. You can still write every field yourself below."}</p>}
             {variant && (
               <div className="flex flex-col gap-2 rounded-[var(--radius)] bg-[var(--ai-bg)] p-3 t-compact">
@@ -109,7 +110,7 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
                     <div className="mt-2 rounded-[var(--radius)] border border-[var(--accent-outline)] bg-[var(--surface)] p-2">
                       <p className="t-metadata text-[var(--ai-text)]">Personalized for {ev.name}</p>
                       <p className="t-compact whitespace-pre-wrap">{pv.text}</p>
-                      <div className="mt-1 flex gap-2"><Button size="sm" onClick={() => run("Accept", () => acceptVariantField(app.id, f.key, pv.text), () => setDrafts((d) => ({ ...d, [f.key]: pv.text })))}>Accept</Button><Button size="sm" variant="ghost" onClick={() => setVariant((x) => x ? { ...x, fields: x.fields.filter((y) => y.key !== f.key) } : x)}>Keep mine</Button></div>
+                      <div className="mt-1 flex gap-2"><Button size="sm" onClick={() => run("Accept", () => acceptVariantField(app.id, f.key, pv.text), () => setDrafts((d) => ({ ...d, [f.key]: pv.text })))}>Accept</Button><Button size="sm" variant="ghost" onClick={() => { setVariant((x) => x ? { ...x, fields: x.fields.filter((y) => y.key !== f.key) } : x); run("Keep mine", () => dismissVariantField(app.id, f.key)); }}>Keep mine</Button></div>
                     </div>
                   )}
                 </AIDraftBlock>

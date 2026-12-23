@@ -169,11 +169,18 @@ export function shortDate(iso: string): string {
 }
 
 // ---------------- Shared fetch helper ----------------
+// Server codes that have a plain sentence of their own. Anything else falls back to the general line.
+const AMPLIFY_CODE_TEXT: Record<string, string> = {
+  MEMBERSHIP_REQUIRED: "This is a member tool. Choose a plan on the Me page to save and draft here.",
+  FEATURE_OFF: "This tool is not switched on yet.",
+  GATE_CHECK_FAILED: "We could not check your plan just now. Nothing was lost; try again in a moment.",
+};
+const failText = (j: any) => j.message ?? AMPLIFY_CODE_TEXT[String(j.error ?? j.code ?? "")] ?? "That didn't work. Try again.";
 export async function postAmplify(resource: string, talkId: string, payload: unknown): Promise<{ ok: boolean; code?: string; message?: string; data?: any }> {
   try {
     const r = await fetch("/api/phase2/amplify", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ resource, talkId, payload }) });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) return { ok: false, code: j.error ?? j.code ?? "ERROR", message: j.message ?? "That didn't work. Try again." };
+    if (!r.ok) return { ok: false, code: j.error ?? j.code ?? "ERROR", message: failText(j) };
     return { ok: true, data: j };
   } catch { return { ok: false, code: "NETWORK", message: "Network problem. Try again." }; }
 }
@@ -181,7 +188,7 @@ export async function postAi(action: string, talkId: string, vars: Record<string
   try {
     const r = await fetch(`/api/ai/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ talkId, vars }) });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) return { ok: false, code: j.error ?? j.code ?? "ERROR", message: j.message ?? "That didn't work. Try again." };
+    if (!r.ok) return { ok: false, code: j.error ?? j.code ?? "ERROR", message: failText(j) };
     return { ok: true, output: j.output ?? j };
   } catch { return { ok: false, code: "NETWORK", message: "Network problem. Try again." }; }
 }

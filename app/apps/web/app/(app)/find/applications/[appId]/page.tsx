@@ -24,7 +24,7 @@ export default async function ApplicationPage({ params }: { params: Promise<{ ap
   let savedVariant: { fields: { key: string; text: string }[]; what_changed: string[]; cautions: string[] } | null = null;
   if ((app as any).pitch_variant_id && ["planned", "researching", "drafting", "ready"].includes(String((app as any).status))) {
     const { data: pv } = await sb.from("pitch_variants").select("fields, what_changed, cautions").eq("id", (app as any).pitch_variant_id).maybeSingle();
-    const vf = pv?.fields && typeof pv.fields === "object" ? Object.entries(pv.fields as Record<string, unknown>).filter(([, t]) => typeof t === "string" && t.trim() !== "").map(([key, text]) => ({ key, text: text as string })) : [];
+    const vf = pv?.fields && typeof pv.fields === "object" ? Object.entries(pv.fields as Record<string, unknown>).filter(([k, t]) => typeof t === "string" && t.trim() !== "" && !(Array.isArray((pv!.fields as Record<string, unknown>).__dismissed) && ((pv!.fields as Record<string, unknown>).__dismissed as unknown[]).includes(k))).map(([key, text]) => ({ key, text: text as string })) : [];
     if (vf.length) savedVariant = { fields: vf, what_changed: Array.isArray(pv?.what_changed) ? (pv!.what_changed as string[]) : [], cautions: Array.isArray(pv?.cautions) ? (pv!.cautions as string[]) : [] };
   }
   const e = (app as any).events ?? {};
