@@ -30,12 +30,12 @@ export function AdminReviews() {
 }
 
 function Item({ row, onChanged }: { row: ReviewRow; onChanged: () => void }) {
-  const sla = slaBadge(row);
+  const sla = slaBadge(row, new Date(), "admin");
   const body = [row.submission_text, (row as any).submission_reference_text, row.submission_notes ? `Member notes: ${row.submission_notes}` : ""].filter(Boolean).join("\n\n");
   return (
     <Card className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div><h2 className="t-title">{kindLabel(row.kind)}</h2><p className="t-metadata text-[var(--text-muted)]">{row.member_email ?? "Member"} · status {row.status}{row.due_at ? ` · due ${whenTime(row.due_at)}` : ""}</p></div>
+        <div><h2 className="t-title">{kindLabel(row.kind)}</h2><p className="t-metadata text-[var(--text-muted)]">{row.member_email ?? "Member"} · status {row.status}{row.due_at && row.status !== "purchased" ? ` · due ${whenTime(row.due_at)}` : ""}</p></div>
         <span className={cx("t-metadata rounded-full bg-[var(--surface-2)] px-2 py-1", tone[sla.tone])}>{sla.label}</span>
       </div>
       {body ? <details open={row.status === "submitted"}><summary className="cursor-pointer t-compact">Submission</summary><pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap rounded-[var(--radius)] bg-[var(--surface-2)] p-3 t-compact">{body}</pre></details> : <p className="t-compact text-[var(--text-secondary)]">{row.status === "purchased" ? "Paid. The member has not submitted anything yet." : "No submission text."}</p>}

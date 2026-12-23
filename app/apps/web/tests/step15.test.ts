@@ -136,7 +136,7 @@ describe("the billing webhook tells the member what happened", () => {
       settlePlanCheckout: async () => "paid", refundDuplicateCheckout: async () => {}, isDuplicateSubscription: async () => false, retireDuplicateSubscription: async () => false, getPlanSubscription: async () => null,
       foundingSeatPaid: async () => {}, releaseFoundingHold: async () => {},
       getSubscription: async (id) => (id === "sub_1" ? { id: "sub_1", user_id: "u1", stripe_customer_id: "cus_1", status: "active", plan: "founding", billing_period: "six_month", founding_price: true, price_id: "price_f_6", amount_cents: 7700, current_period_end: "2026-01-01T00:00:00.000Z", cancel_at: null, canceled_at: null, last_event_created: null } : null),
-      upsertSubscription: async () => {}, getMembership: async () => null, applyPaidPlan: async () => {}, lapsePlan: async () => {}, endPlanAsOf: async () => {}, upsertInvoice: async () => {}, recordRefund: async () => {}, recordDispute: async () => {}, getCharge: async () => null, recordAddon: async () => {},
+      upsertSubscription: async () => true, getMembership: async () => null, applyPaidPlan: async () => {}, lapsePlan: async () => true, endPlanAsOf: async () => {}, upsertInvoice: async () => {}, recordRefund: async () => {}, recordDispute: async () => {}, getCharge: async () => null, recordAddon: async () => {},
       businessDaysFrom, log: async () => {}, notify: async (userId, notice) => { state.notices.push({ userId, ...notice }); },
     };
     return { d, state };

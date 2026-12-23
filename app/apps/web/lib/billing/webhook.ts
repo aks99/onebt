@@ -12,6 +12,7 @@
 //    Its subscription events can arrive before the checkout is known to be a duplicate; whatever they
 //    wrote is then undone and the plan is put back to what the member's paid subscription says;
 //  * a lapse of more than 30 days loses the founding price (10.10);
+//  * a subscription that ends lapses the plan and emails the member once, however many events repeat it;
 //  * an add-on purchase creates a review with a due date 5 business days out.
 
 export type Period = "monthly" | "six_month" | "twelve_month";
@@ -51,10 +52,14 @@ export interface BillingDeps {
   getSubscription(id: string): Promise<SubscriptionMirror | null>;
   // True when the member has another subscription that still holds their plan (HELD_SUBSCRIPTION_STATUSES).
   hasOtherActiveSubscription?(userId: string, exceptId: string): Promise<boolean>;
-  upsertSubscription(s: SubscriptionMirror): Promise<void>;
+  // Writes the stored copy unless a newer state is already stored: an older event, or an incomplete event
+  // that is not strictly newer than a held copy. Checked together with the write. True when written.
+  upsertSubscription(s: SubscriptionMirror): Promise<boolean>;
   getMembership(userId: string): Promise<{ plan: string; founding_price: boolean; plan_ends_at: string | null } | null>;
   applyPaidPlan(userId: string, tier: Tier, period: Period, founding: boolean, periodEnd: Date): Promise<void>;
-  lapsePlan(userId: string, keepFounding: boolean): Promise<void>;
+  // Ends the plan because this subscription ended, once per end of the subscription. False when that end was
+  // already applied (repeated events on a subscription that stays unpaid or canceled) or no paid plan is left to end.
+  lapsePlan(userId: string, keepFounding: boolean, subscriptionId: string): Promise<boolean>;
   // Ends the plan as of a known moment and sets the founding price flag outright (not relative to what is stored).
   endPlanAsOf(userId: string, founding: boolean, endedAt: Date): Promise<void>;
   upsertInvoice(inv: { id: string; user_id: string; subscription_id: string | null; payment_intent_id: string | null; amount_paid_cents: number; tax_cents: number; status: string; hosted_invoice_url: string | null; paid_at: Date | null }): Promise<void>;
@@ -170,6 +175,11 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
       if (o.metadata?.duplicate_checkout === "1" || await d.isDuplicateSubscription(o.id)) { note = "duplicate checkout subscription ignored"; break; }
       const existing = await d.getSubscription(o.id);
       if (existing?.last_event_created && new Date(existing.last_event_created) > created) { note = "older event ignored"; break; }
+      // A late created event (incomplete) carrying the same second as the stored held copy must not replace it.
+      // The write below repeats both ordering checks under the row lock, for events handled at the same time.
+      const incomingStatus = String(o.status);
+      const isIncomplete = incomingStatus === "incomplete" || incomingStatus === "incomplete_expired";
+      if (isIncomplete && isHeldSubscriptionStatus(existing?.status) && existing?.last_event_created && new Date(existing.last_event_created) >= created) { note = "incomplete event cannot replace a held subscription"; break; }
       const item = o.items?.data?.[0];
       const priceId: string = item?.price?.id ?? existing?.price_id ?? "";
       const info = d.priceToPlan(priceId);
@@ -178,22 +188,24 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
       if (!userId) { note = "subscription without user"; break; }
       const founding = existing?.founding_price ?? info.tier === "founding";
       const mirror: SubscriptionMirror = {
-        id: o.id, user_id: userId, stripe_customer_id: String(o.customer), status: String(o.status), plan: founding ? "founding" : "regular",
+        id: o.id, user_id: userId, stripe_customer_id: String(o.customer), status: incomingStatus, plan: founding ? "founding" : "regular",
         billing_period: info.period, founding_price: founding, price_id: priceId, amount_cents: info.amountCents,
         current_period_end: item?.current_period_end ? new Date(item.current_period_end * 1000).toISOString() : o.current_period_end ? new Date(o.current_period_end * 1000).toISOString() : existing?.current_period_end ?? null,
         cancel_at: o.cancel_at ? new Date(o.cancel_at * 1000).toISOString() : null,
         canceled_at: o.canceled_at ? new Date(o.canceled_at * 1000).toISOString() : null,
         last_event_created: created.toISOString(),
       };
-      await d.upsertSubscription(mirror);
+      if (!(await d.upsertSubscription(mirror))) { note = "subscription event ignored; a newer state is already stored"; break; }
       if (ev.type === "customer.subscription.deleted" || o.status === "canceled" || o.status === "unpaid") {
         // Founding price survives a lapse of 30 days or less (10.10). The grace is judged from the period end.
         const end = mirror.current_period_end ? new Date(mirror.current_period_end) : created;
         const daysLapsed = Math.max(0, (created.getTime() - end.getTime()) / 86400000);
         const anotherActive = await d.hasOtherActiveSubscription?.(userId, o.id) ?? false;
-        if (!anotherActive) await d.lapsePlan(userId, daysLapsed <= 30);
-        if (!anotherActive) await d.notify(userId, { kind: "plan_ended", wasFounding: founding, keepsFoundingPrice: founding && daysLapsed <= 30 });
-        note = anotherActive ? "ended subscription ignored; another subscription still holds the plan" : `lapsed; founding ${daysLapsed <= 30 ? "kept for 30 days" : "lost"}`;
+        // One lapse and one email per end of a subscription: later events on a subscription that stays
+        // unpaid, and its final deletion, must not end the plan again or restart the 30-day grace.
+        const lapsed = !anotherActive && await d.lapsePlan(userId, daysLapsed <= 30, o.id);
+        if (lapsed) await d.notify(userId, { kind: "plan_ended", wasFounding: founding, keepsFoundingPrice: founding && daysLapsed <= 30 });
+        note = anotherActive ? "ended subscription ignored; another subscription still holds the plan" : !lapsed ? "subscription end already applied" : `lapsed; founding ${daysLapsed <= 30 ? "kept for 30 days" : "lost"}`;
       } else if (o.status === "active" || o.status === "trialing") {
         // Active subscriptions must never be granted only until the webhook event timestamp.
         if (!mirror.current_period_end) throw new Error(`Active subscription ${o.id} has no current period end`);

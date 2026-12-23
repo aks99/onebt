@@ -8,7 +8,7 @@ import { actionSpec } from "@onebigtalk/prompts";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { runActionForUser } from "@/lib/ai/server";
 import { validateClipPlan } from "@/lib/amplify/phase2";
-import { phase2Gate } from "@/lib/phase2-gate";
+import { phase2Gate, phase2MasterFlag } from "@/lib/phase2-gate";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -28,8 +28,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ action:
   if (spec.plan !== "public") {
     if (!["clip_plan", "quote_carousel", "article_pitches", "story_extract", "title_workshop", "interview_feedback", "stage_ladder"].includes(action)) return NextResponse.json({ error: "UNKNOWN_ACTION" }, { status: 404 });
     const user = await currentUser(); if (!user) return NextResponse.json({ error: "UNAUTHENTICATED" }, { status: 401 });
-    if (action === "quote_carousel" || action === "article_pitches") {
-      const gate = await phase2Gate(await supabaseServer(), user.id, "phase2_amplify");
+    const masterFlag = phase2MasterFlag(action);
+    if (masterFlag) {
+      const gate = await phase2Gate(await supabaseServer(), user.id, masterFlag);
       if (!gate.ok) return NextResponse.json({ error: gate.error }, { status: gate.status });
     }
     const raw = await req.text().catch(() => "");

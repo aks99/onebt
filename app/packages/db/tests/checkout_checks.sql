@@ -1,4 +1,4 @@
--- Run after migrations 0001-0024. One payable plan checkout per member (Codex audit C1).
+-- Run after migrations 0001-0026 and rls_and_gates.sql (its admin fixture is used below). One payable plan checkout per member (Codex audit C1).
 \set ON_ERROR_STOP on
 begin;
 insert into auth.users(id,email) values
@@ -84,6 +84,63 @@ begin
       raise exception '% is open to members or visitors', fn; end if;
     if not has_function_privilege('service_role', ('public.' || fn)::regprocedure, 'execute') then raise exception '% is closed to the server', fn; end if;
   end loop;
+end $$;
+-- Fable recheck: the subscription mirror keeps a held state against a same-second or older event (G2),
+-- and a subscription that stays ended lapses the plan once, so the 30-day founding grace is not restarted (G1).
+do $$
+declare u uuid := 'c1000000-0000-0000-0000-000000000001'; payload jsonb; ends timestamptz; was record;
+begin
+  select plan, billing_period, founding_price, plan_ends_at into was from public.memberships where user_id = u;
+  payload := jsonb_build_object('id','sub_guard','user_id',u,'stripe_customer_id','cus_guard','status','active','plan','regular','billing_period','monthly','price_id','price_regular','amount_cents',9700,'current_period_end',now()+interval '1 month','last_event_created','2026-12-20T00:00:00Z');
+  if not public.upsert_subscription_event(payload) then raise exception 'initial active mirror was refused'; end if;
+  if public.upsert_subscription_event(jsonb_set(payload, '{status}', '"incomplete"')) or (select status <> 'active' from public.subscriptions where id='sub_guard') then raise exception 'same-second incomplete event replaced active mirror'; end if;
+  if public.upsert_subscription_event(jsonb_set(jsonb_set(payload, '{status}', '"canceled"'), '{last_event_created}', '"2026-12-19T00:00:00Z"')) or (select status <> 'active' from public.subscriptions where id='sub_guard') then raise exception 'older event replaced the mirror'; end if;
+  if not public.upsert_subscription_event(jsonb_set(jsonb_set(payload, '{status}', '"incomplete_expired"'), '{last_event_created}', '"2026-12-20T00:00:01Z"')) then raise exception 'strictly newer event was refused'; end if;
+  perform public.upsert_subscription_event(jsonb_set(payload, '{last_event_created}', '"2026-12-20T00:00:02Z"'));
+
+  perform public.apply_paid_plan(u, 'founding', 'monthly', true, now() + interval '1 month');
+  payload := jsonb_set(jsonb_set(payload, '{status}', '"unpaid"'), '{last_event_created}', '"2026-12-21T00:00:00Z"');
+  if not public.upsert_subscription_event(payload) then raise exception 'first ended event was refused'; end if;
+  if not public.lapse_plan_once('sub_guard', u, true) then raise exception 'first end did not lapse the plan'; end if;
+  if (select plan <> 'spark' or not founding_price from public.memberships where user_id = u) then raise exception 'lapse did not return to spark with the founding price kept'; end if;
+  update public.memberships set plan_ends_at = now() - interval '20 days' where user_id = u returning plan_ends_at into ends;
+  -- Later events on the still-unpaid subscription, then its deletion, 45 days past the period end.
+  if not public.upsert_subscription_event(jsonb_set(payload, '{last_event_created}', '"2026-12-22T00:00:00Z"')) then raise exception 'repeated ended event was not mirrored'; end if;
+  if public.lapse_plan_once('sub_guard', u, true) then raise exception 'repeated ended event lapsed the plan again'; end if;
+  perform public.upsert_subscription_event(jsonb_set(jsonb_set(payload, '{status}', '"canceled"'), '{last_event_created}', '"2026-12-23T00:00:00Z"'));
+  if public.lapse_plan_once('sub_guard', u, false) then raise exception 'deletion lapsed the plan again'; end if;
+  if (select plan_ends_at is distinct from ends or not founding_price from public.memberships where user_id = u) then raise exception 'repeated end restarted the grace or dropped the founding price'; end if;
+  -- A second ended subscription of a member already back on the free plan changes nothing either.
+  perform public.upsert_subscription_event(jsonb_set(jsonb_set(payload, '{id}', '"sub_guard_2"'), '{status}', '"canceled"'));
+  if public.lapse_plan_once('sub_guard_2', u, false) then raise exception 'a member with no paid plan was lapsed'; end if;
+  if (select plan_ends_at is distinct from ends or not founding_price from public.memberships where user_id = u) then raise exception 'second subscription restarted the grace'; end if;
+  -- Paying again reopens the claim: the next end is a new lapse.
+  perform public.upsert_subscription_event(jsonb_set(jsonb_set(payload, '{status}', '"active"'), '{last_event_created}', '"2026-12-24T00:00:00Z"'));
+  perform public.apply_paid_plan(u, 'founding', 'monthly', true, now() + interval '1 month');
+  perform public.upsert_subscription_event(jsonb_set(payload, '{last_event_created}', '"2026-12-25T00:00:00Z"'));
+  if not public.lapse_plan_once('sub_guard', u, false) then raise exception 'end after recovery did not lapse'; end if;
+  if (select plan <> 'spark' or founding_price from public.memberships where user_id = u) then raise exception 'late lapse kept the founding price'; end if;
+  if has_function_privilege('authenticated', 'public.lapse_plan_once(text, uuid, boolean)', 'execute') or has_function_privilege('authenticated', 'public.upsert_subscription_event(jsonb)', 'execute') then raise exception 'billing writes are open to members'; end if;
+
+  delete from public.subscriptions where id in ('sub_guard', 'sub_guard_2');
+  update public.memberships set plan = was.plan, billing_period = was.billing_period, founding_price = was.founding_price, plan_ends_at = was.plan_ends_at where user_id = u;
+end $$;
+-- Fable recheck: a paid review the member has not submitted has no SLA yet and is not counted overdue (F4).
+do $$
+declare u uuid := 'c1000000-0000-0000-0000-000000000001'; adm uuid := 'dddddddd-0000-0000-0000-000000000004';
+  claims text := current_setting('request.jwt.claims', true); p uuid; r uuid; base_open int; base_late int; v jsonb;
+begin
+  perform set_config('request.jwt.claims', json_build_object('sub', adm, 'role', 'authenticated')::text, true);
+  v := public.admin_overview(); base_open := (v->>'reviews_open')::int; base_late := (v->>'reviews_overdue')::int;
+  insert into public.addon_purchases(user_id, kind, stripe_payment_intent_id) values (u, 'script_review', 'pi_fable_sla') returning id into p;
+  insert into public.reviews(user_id, purchase_id, kind, status, due_at) values (u, p, 'script_review', 'purchased', current_date - 30) returning id into r;
+  v := public.admin_overview();
+  if (v->>'reviews_open')::int <> base_open + 1 then raise exception 'an unsubmitted review must still count as open'; end if;
+  if (v->>'reviews_overdue')::int <> base_late then raise exception 'an unsubmitted review was counted past the SLA'; end if;
+  update public.reviews set status = 'assigned' where id = r;
+  if ((public.admin_overview())->>'reviews_overdue')::int <> base_late + 1 then raise exception 'a late review in work must count past the SLA'; end if;
+  delete from public.reviews where id = r; delete from public.addon_purchases where id = p;
+  perform set_config('request.jwt.claims', coalesce(claims, ''), true);
 end $$;
 -- Fable audit: Stripe statuses and invoice subscription references must tolerate arrival order.
 do $$

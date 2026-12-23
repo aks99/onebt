@@ -129,12 +129,14 @@ export function realDeps(): BillingDeps {
       const rows = await checked(db.from("subscriptions").select("id").eq("user_id", userId).neq("id", exceptId).in("status", [...HELD_SUBSCRIPTION_STATUSES]).limit(1));
       return !!rows?.length;
     },
-    async upsertSubscription(s) { await checked(db.from("subscriptions").upsert(s, { onConflict: "id" })); },
+    async upsertSubscription(s) {
+      return !!await checked(db.rpc("upsert_subscription_event", { p_subscription: s }));
+    },
     async getMembership(userId) { return await checked(db.from("memberships").select("plan, founding_price, plan_ends_at").eq("user_id", userId).maybeSingle()) as any; },
     async applyPaidPlan(userId, tier, period, founding, periodEnd) {
       await checked(db.rpc("apply_paid_plan", { p_user: userId, p_plan: tier, p_period: period, p_founding: founding, p_period_end: periodEnd.toISOString() }));
     },
-    async lapsePlan(userId, keepFounding) { await checked(db.rpc("lapse_plan", { p_user: userId, p_keep_founding: keepFounding })); },
+    async lapsePlan(userId, keepFounding, subscriptionId) { return !!await checked(db.rpc("lapse_plan_once", { p_subscription: subscriptionId, p_user: userId, p_keep_founding: keepFounding })); },
     async endPlanAsOf(userId, founding, endedAt) { await checked(db.rpc("end_plan_as_of", { p_user: userId, p_founding: founding, p_ended_at: endedAt.toISOString() })); },
     async upsertInvoice(inv) { const { payment_intent_id, ...row } = inv; await checked(db.from("invoices").upsert({ ...row, stripe_payment_intent_id: payment_intent_id, paid_at: inv.paid_at?.toISOString() ?? null }, { onConflict: "id" })); },
     async recordRefund(charge) {
