@@ -34,20 +34,23 @@ export function PlanButtons({ seatsRemaining, signedIn }: { seatsRemaining: numb
 
 export function AddonButtons() {
   const [busy, setBusy] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
   async function go(kind: string) {
-    setBusy(kind);
+    setBusy(kind); setError(null);
     const r = await fetch("/api/billing/checkout", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind }) });
-    const j = await r.json(); if (j.url) window.location.href = j.url; else setBusy(null);
+    const j = await r.json(); if (j.url) window.location.href = j.url; else { setError(j.message ?? "That did not work. Nothing was charged. Try again."); setBusy(null); }
   }
   return (
     <div className="flex flex-wrap gap-2">
       <Button variant="secondary" size="sm" loading={busy === "application_review"} onClick={() => go("application_review")}>Application review, $497</Button>
       <Button variant="secondary" size="sm" loading={busy === "script_review"} onClick={() => go("script_review")}>Script review, $497</Button>
+      {error && <p role="alert" className="basis-full t-compact text-[var(--danger-text)]">{error}</p>}
     </div>
   );
 }
 
 export function PortalButton({ label, variant = "secondary" }: { label: string; variant?: "secondary" | "ghost" }) {
   const [busy, setBusy] = React.useState(false);
-  return <Button variant={variant} size="sm" loading={busy} onClick={async () => { setBusy(true); const r = await fetch("/api/billing/portal", { method: "POST" }); const j = await r.json(); if (j.url) window.location.href = j.url; else setBusy(false); }}>{label}</Button>;
+  const [error, setError] = React.useState<string | null>(null);
+  return <span className="inline-flex flex-col gap-1"><Button variant={variant} size="sm" loading={busy} onClick={async () => { setBusy(true); setError(null); const r = await fetch("/api/billing/portal", { method: "POST" }); const j = await r.json(); if (j.url) window.location.href = j.url; else { setError(j.message ?? (j.error === "NO_SUBSCRIPTION" ? "There is no Stripe subscription to manage for this plan." : "Could not open billing settings. Try again.")); setBusy(false); } }}>{label}</Button>{error && <span role="alert" className="t-metadata text-[var(--danger-text)]">{error}</span>}</span>;
 }

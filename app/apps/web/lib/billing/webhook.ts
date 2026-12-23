@@ -30,6 +30,7 @@ export interface BillingDeps {
   foundingSeatPaid(userId: string): Promise<void>;
   releaseFoundingHold(userId: string, checkoutSessionId: string): Promise<void>;
   getSubscription(id: string): Promise<SubscriptionMirror | null>;
+  hasOtherActiveSubscription?(userId: string, exceptId: string): Promise<boolean>;
   upsertSubscription(s: SubscriptionMirror): Promise<void>;
   getMembership(userId: string): Promise<{ plan: string; founding_price: boolean; plan_ends_at: string | null } | null>;
   applyPaidPlan(userId: string, tier: Tier, period: Period, founding: boolean, periodEnd: Date): Promise<void>;
@@ -133,12 +134,14 @@ export async function handleStripeEvent(ev: StripeEventLike, d: BillingDeps): Pr
         // Founding price survives a lapse of 30 days or less (10.10). The grace is judged from the period end.
         const end = mirror.current_period_end ? new Date(mirror.current_period_end) : created;
         const daysLapsed = Math.max(0, (created.getTime() - end.getTime()) / 86400000);
-        await d.lapsePlan(userId, daysLapsed <= 30);
-        await d.notify(userId, { kind: "plan_ended", wasFounding: founding, keepsFoundingPrice: founding && daysLapsed <= 30 });
-        note = `lapsed; founding ${daysLapsed <= 30 ? "kept for 30 days" : "lost"}`;
+        const anotherActive = await d.hasOtherActiveSubscription?.(userId, o.id) ?? false;
+        if (!anotherActive) await d.lapsePlan(userId, daysLapsed <= 30);
+        if (!anotherActive) await d.notify(userId, { kind: "plan_ended", wasFounding: founding, keepsFoundingPrice: founding && daysLapsed <= 30 });
+        note = anotherActive ? "ended subscription ignored; another subscription remains active" : `lapsed; founding ${daysLapsed <= 30 ? "kept for 30 days" : "lost"}`;
       } else if (o.status === "active" || o.status === "trialing") {
         // Active subscriptions must never be granted only until the webhook event timestamp.
-        if (mirror.current_period_end) await d.applyPaidPlan(userId, mirror.plan, info.period, founding, new Date(mirror.current_period_end));
+        if (!mirror.current_period_end) throw new Error(`Active subscription ${o.id} has no current period end`);
+        await d.applyPaidPlan(userId, mirror.plan, info.period, founding, new Date(mirror.current_period_end));
         note = `subscription ${o.status} mirrored`;
       } else {
         note = `subscription ${o.status} mirrored (dunning banner shows while past_due)`;

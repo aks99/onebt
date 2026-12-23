@@ -29,7 +29,7 @@ export default async function PlanPage() {
   const prof = await safeSelect<any>(sb.from("profiles").select("ui_mode").eq("user_id", user.id).maybeSingle());
   const uiMode = prof?.ui_mode === "expert" ? "expert" : "guided";
   const talk = await currentTalk(user.id);
-  const seats = Number(counts?.founding_seats_remaining ?? 0);
+  const seats = counts?.founding_seats_remaining == null ? null : Number(counts.founding_seats_remaining);
   const paid = (m?.plan === "founding" || m?.plan === "regular") && (!m.plan_ends_at || new Date(m.plan_ends_at) > new Date());
   const trialActive = m?.plan === "spark" && m?.trial_ends_at && new Date(m.trial_ends_at) > new Date();
   const periodLabel = { monthly: "a month", six_month: "for six months", twelve_month: "for twelve months" } as const;
@@ -59,7 +59,7 @@ export default async function PlanPage() {
           <>
             <h2 className="t-title">Free{trialActive ? ", trial active" : ""}</h2>
             {trialActive && <p className="t-compact text-[var(--text-secondary)]">Member tools are open for one idea and three events until {new Date(m.trial_ends_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}.</p>}
-            <div className="mt-4"><PlanButtons seatsRemaining={seats} signedIn /></div>
+            <div className="mt-4">{seats == null ? <p className="t-compact text-[var(--text-secondary)]">Plan availability is temporarily unavailable. Please try again shortly.</p> : <PlanButtons seatsRemaining={seats} signedIn />}</div>
           </>
         )}
       </Card>

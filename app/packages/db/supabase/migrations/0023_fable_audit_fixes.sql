@@ -82,7 +82,41 @@ end $$;
 create trigger applications_gate_insert before insert on public.applications for each row execute function public.prevent_member_gate_inserts();
 create trigger ideas_gate_insert before insert on public.ideas for each row execute function public.prevent_member_gate_inserts();
 
-create unique index if not exists reviews_purchase_id_unique on public.reviews(purchase_id) where purchase_id is not null;
+drop index if exists public.reviews_purchase_id_unique;
+create unique index reviews_purchase_id_unique on public.reviews(purchase_id);
+
+create or replace function public.admin_set_plan(p_user uuid, p_plan public.plan_kind, p_period public.billing_period default null, p_founding boolean default null, p_ends_at timestamptz default null, p_note text default null) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform public.assert_admin();
+  if p_plan in ('founding','regular') and p_period is null then raise exception 'PAID_PLAN_REQUIRES_PERIOD' using errcode = 'check_violation'; end if;
+  if p_user = auth.uid() and p_plan <> 'spark' then raise exception 'CANNOT_CHANGE_SELF_PLAN' using errcode = 'check_violation'; end if;
+  insert into public.memberships (user_id, plan, billing_period, founding_price, plan_started_at, plan_ends_at)
+    values (p_user, p_plan, case when p_plan = 'spark' then null else p_period end, coalesce(p_founding, false), now(), p_ends_at)
+  on conflict (user_id) do update set plan = excluded.plan, billing_period = excluded.billing_period,
+    founding_price = coalesce(p_founding, public.memberships.founding_price), plan_started_at = now(), plan_ends_at = p_ends_at;
+  insert into public.audit_log (actor_id, actor_role, action, resource_type, resource_id, details)
+    values (auth.uid(), 'admin', 'set_plan', 'membership', p_user::text, jsonb_build_object('plan', p_plan, 'period', p_period, 'founding', p_founding, 'ends_at', p_ends_at, 'note', left(coalesce(p_note, ''), 200)));
+end $$;
+
+-- Active trials may target at most three distinct events, the same boundary as trial checks.
+create or replace function public.enforce_trial_event_limit() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare n integer;
+begin
+  if public.is_spark_free(new.user_id) then
+    select count(distinct event_id) into n from (
+      select event_id from public.target_list where user_id = new.user_id
+      union select event_id from public.applications where user_id = new.user_id and event_id is not null
+    ) events;
+    if n >= 3 and not exists (select 1 from public.target_list where user_id = new.user_id and event_id = new.event_id)
+      and not exists (select 1 from public.applications where user_id = new.user_id and event_id = new.event_id) then
+      raise exception 'TRIAL_EVENT_LIMIT' using errcode = 'check_violation';
+    end if;
+  end if;
+  return new;
+end $$;
+create trigger trial_event_limit before insert on public.target_list for each row execute function public.enforce_trial_event_limit();
 
 create or replace function public.check_child_talk_owner() returns trigger
 language plpgsql security definer set search_path = public as $$

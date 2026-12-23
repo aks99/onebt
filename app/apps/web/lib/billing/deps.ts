@@ -52,6 +52,10 @@ export function realDeps(): BillingDeps {
     async foundingSeatPaid(userId) { await checked(db.rpc("founding_seat_paid", { p_user: userId })); },
     async releaseFoundingHold(userId, checkoutSessionId) { await checked(db.rpc("release_founding_hold", { p_user: userId, p_session: checkoutSessionId })); },
     async getSubscription(id) { return await checked(db.from("subscriptions").select("*").eq("id", id).maybeSingle()) as any; },
+    async hasOtherActiveSubscription(userId, exceptId) {
+      const rows = await checked(db.from("subscriptions").select("id").eq("user_id", userId).neq("id", exceptId).in("status", ["active", "trialing"]).limit(1));
+      return !!rows?.length;
+    },
     async upsertSubscription(s) { await checked(db.from("subscriptions").upsert(s, { onConflict: "id" })); },
     async getMembership(userId) { return await checked(db.from("memberships").select("plan, founding_price, plan_ends_at").eq("user_id", userId).maybeSingle()) as any; },
     async applyPaidPlan(userId, tier, period, founding, periodEnd) {
