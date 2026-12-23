@@ -1,4 +1,6 @@
 "use client";
+import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
+import { fingerprint } from "@/lib/ui/serverState";
 import { useMemo, useState, useTransition } from "react";
 import { Button, Card, cx } from "@onebigtalk/ui";
 import { DEFAULT_QUOTE_THEME, MAX_CLIP_SECONDS, QUOTE_THEMES, buildQuoteCardSvg, clipProblems, clipsValid, emptyClip, postAi, postAmplify, svgDataUrl, svgToPngBlob, type CarouselSlide, type Clip, type Quote, type QuoteThemeKey } from "@/lib/phase2-client";
@@ -26,8 +28,12 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
     if (!r.ok) return fail(r);
     const out = (r.output?.clips ?? []) as Clip[]; setClips(out); setOk(`${out.length} clips drafted. Check each one against the ${MAX_CLIP_SECONDS}-second cap, then save.`);
   });
+  const [savedClips, setSavedClips] = useState(() => fingerprint(p.initialClips));
+  const [savedKit, setSavedKit] = useState(() => fingerprint({ quotes: p.initialQuotes, carousel: p.initialCarousel }));
+  const clipsDirty = fingerprint(clips) !== savedClips, kitDirty = fingerprint({ quotes, carousel }) !== savedKit;
+  useUnsavedWarning(clipsDirty || kitDirty);
   const saveClips = () => run(async () => {
-    const r = await postAmplify("clip_plan", p.talkId, { clips }); if (!r.ok) return fail(r); setOk("Clip plan saved.");
+    const r = await postAmplify("clip_plan", p.talkId, { clips }); if (!r.ok) return fail(r); setSavedClips(fingerprint(clips)); setOk("Clip plan saved.");
   });
   const genQuotes = () => run(async () => {
     const r = await postAi("quote_carousel", p.talkId, { source: source === "script" ? "locked_script" : "transcript", transcript: source === "paste" ? pasted : "" });
@@ -35,7 +41,7 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
     setQuotes((r.output?.quotes ?? []) as Quote[]); setCarousel((r.output?.carousel ?? []) as CarouselSlide[]); setSel(0); setOk("Quotes and carousel drafted. Edit, then save.");
   });
   const saveKit = () => run(async () => {
-    const r = await postAmplify("quote_kit", p.talkId, { quotes, carousel }); if (!r.ok) return fail(r); setOk("Quote kit saved.");
+    const r = await postAmplify("quote_kit", p.talkId, { quotes, carousel }); if (!r.ok) return fail(r); setSavedKit(fingerprint({ quotes, carousel })); setOk("Quote kit saved.");
   });
 
   const upd = (i: number, patch: Partial<Clip>) => setClips((c) => c.map((x, j) => (j === i ? { ...x, ...patch } : x)));
@@ -106,7 +112,7 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
             );
           })}
         </ul>
-        <div><Button loading={pending} disabled={clips.length === 0 || !valid} onClick={saveClips}>Save clip plan</Button>{!valid && <span className="t-metadata ml-2 text-[var(--danger-text)]">Fix the clips marked above first.</span>}</div>
+        <div><Button loading={pending} disabled={clips.length === 0 || !valid} onClick={saveClips}>Save clip plan</Button>{clipsDirty && valid && <span role="status" className="t-metadata ml-2 text-[var(--warning-text)]">Unsaved changes.</span>}{!valid && <span className="t-metadata ml-2 text-[var(--danger-text)]">Fix the clips marked above first.</span>}</div>
       </Card>
 
       {/* F4.6 */}
@@ -162,7 +168,7 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
           ))}
         </ol>
         <div className="flex flex-wrap gap-2">
-          <Button loading={pending} disabled={quotes.length === 0 && carousel.length === 0} onClick={saveKit}>Save quote kit</Button>
+          <Button loading={pending} disabled={quotes.length === 0 && carousel.length === 0} onClick={saveKit}>Save quote kit</Button>{kitDirty && <span role="status" className="t-metadata ml-2 text-[var(--warning-text)]">Unsaved changes.</span>}
           {carousel.length > 0 && <CopyButton text={carouselText} label="Copy carousel text" />}
         </div>
       </Card>

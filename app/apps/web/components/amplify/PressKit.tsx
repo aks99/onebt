@@ -1,6 +1,7 @@
 "use client";
 import { useState, useTransition } from "react";
 import { Button, Card } from "@onebigtalk/ui";
+import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
 import { postAmplify, type PressKitContent } from "@/lib/phase2-client";
 import { ComplianceNote, MsgBanner, Notice, PageHead, inputClass, taClass, type Msg } from "./shared";
 
@@ -11,6 +12,7 @@ export function PressKit({ talkId, initial }: { talkId: string; initial: PressKi
   const [c, setC] = useState<PressKitContent>(initial);
   const [msg, setMsg] = useState<Msg>(null); const [ok, setOk] = useState<string | null>(null);
   const [pending, start] = useTransition(); const [dirty, setDirty] = useState(false);
+  useUnsavedWarning(dirty);
   const set = (patch: Partial<PressKitContent>) => { setC((x) => ({ ...x, ...patch })); setDirty(true); setOk(null); };
   const save = () => { setMsg(null); setOk(null); start(async () => {
     const r = await postAmplify("press_kit", talkId, { content: c });

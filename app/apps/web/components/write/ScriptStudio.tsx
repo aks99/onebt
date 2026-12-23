@@ -82,9 +82,9 @@ export function ScriptStudio(p: StudioProps) {
           {!doc && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Starting"} onClick={() => writeAll()}>Write the script from my finalized outline{p.draftsLeft !== null ? ` (${p.draftsLeft} left)` : ""}</Button>}
           {unfinished && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Continuing"} onClick={() => writeAll()}>Continue writing ({progress.written} of {progress.total} sections written)</Button>}
           {doc && !locked && !unfinished && <Button disabled={!dirty} loading={pending} onClick={() => run("Save", () => saveScriptEdit(p.scriptId!, doc), () => setDirty(false))}>Save edits</Button>}
-          {doc && p.versionId && <a href={`/api/export/script/${p.versionId}.pdf`} className="inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact">PDF</a>}
-          {doc && p.versionId && <a href={`/api/export/script/${p.versionId}.docx`} className="inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact">DOCX</a>}
-          {doc && p.versionId && <a href={`/api/export/script/${p.versionId}.txt`} className="inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact">Prompter text</a>}
+          {doc && p.versionId && <a href={dirty ? undefined : `/api/export/script/${p.versionId}.pdf`} aria-disabled={dirty || undefined} title={dirty ? "Save your edits first. The file is made from the saved version." : undefined} className={`inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact${dirty ? " cursor-not-allowed opacity-50" : ""}`}>PDF</a>}
+          {doc && p.versionId && <a href={dirty ? undefined : `/api/export/script/${p.versionId}.docx`} aria-disabled={dirty || undefined} title={dirty ? "Save your edits first. The file is made from the saved version." : undefined} className={`inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact${dirty ? " cursor-not-allowed opacity-50" : ""}`}>DOCX</a>}
+          {doc && p.versionId && <a href={dirty ? undefined : `/api/export/script/${p.versionId}.txt`} aria-disabled={dirty || undefined} title={dirty ? "Save your edits first. The file is made from the saved version." : undefined} className={`inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact${dirty ? " cursor-not-allowed opacity-50" : ""}`}>Prompter text</a>}
         </div>
       </div>
       {!p.outlineFinal && <Card><p className="t-body text-[var(--text-secondary)]">"Write the script" opens once an outline is final. <Link href="/write/outline" className="underline">Open the Outline Builder</Link>.</p></Card>}
@@ -92,7 +92,7 @@ export function ScriptStudio(p: StudioProps) {
       {p.outlineChangedAfterScript && <div role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">The outline was finalized again after this script was written. Re-read the sections or write a fresh draft.</div>}
       {locked && <div role="status" className="rounded-[var(--radius)] border border-[var(--accent-outline)] bg-[var(--surface-2)] p-3 t-compact">Script locked{isLockedVersion ? "" : ` (version ${p.versions.find((v) => v.id === p.lockedVersionId)?.version ?? ""} is the locked one; you are viewing another)`}. This is the rehearsal baseline. Edits need an unlock and are marked post-lock. <Link href="/deliver/memorize" className="underline">Next: build your beat map in Memorize</Link></div>}
       {msg && (gateFor(msg.code, msg.message, msg.what) ? <Gate {...gateFor(msg.code, msg.message, msg.what)!} onNotNow={() => setMsg(null)} /> : <p role="alert" className="rounded-[var(--radius)] border border-[var(--danger-text)] p-3 t-compact">{msg.message}</p>)}
-      {dirty && <p role="status" className="t-compact text-[var(--warning-text)]">Unsaved edits. Save before running a pass, scoring, locking or leaving this page.</p>}
+      {dirty && <p role="status" className="t-compact text-[var(--warning-text)]">Unsaved edits. Save before running a pass, scoring, locking, downloading or leaving this page.</p>}
       {unfinished && !pending && <div role="status" className="rounded-[var(--radius)] border border-[var(--border-strong)] bg-[var(--surface-2)] p-3 t-compact">This draft is saved as it is written: {progress.written} of {progress.total} sections so far. Continue writing picks up at the next section and uses nothing more from your allowance. You can edit every section once the draft is complete.</div>}
       {writingName && <p role="status" className="t-compact text-[var(--ai-text)]">Writing {writingName}. Each section cites the talking points it covers.</p>}
 
@@ -115,7 +115,7 @@ export function ScriptStudio(p: StudioProps) {
                   </div>
                   <textarea value={s.text} disabled={locked || unfinished} rows={Math.max(6, Math.ceil(secWords / 14))} onChange={(e) => { setDoc({ sections: doc.sections.map((x) => x.id === s.id ? { ...x, text: e.target.value } : x) }); setDirty(true); }} className="w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-3 t-editor-body disabled:opacity-80" aria-label={`Section ${i + 1} text`} placeholder={writing ? "Writing..." : "Not written yet."} />
                   {os && (
-                    <details className="t-metadata text-[var(--text-muted)]"><summary className="cursor-pointer">Covers {s.covered_point_ids.length} of {os.talking_points.length} talking points{s.uncovered.length ? `, ${s.uncovered.length} uncovered` : ""}</summary>
+                    <details className="t-metadata text-[var(--text-muted)]"><summary className="cursor-pointer py-3">Covers {s.covered_point_ids.length} of {os.talking_points.length} talking points{s.uncovered.length ? `, ${s.uncovered.length} uncovered` : ""}</summary>
                       <ul className="mt-1 list-disc pl-5">{os.talking_points.map((tp) => <li key={tp.id} className={s.covered_point_ids.includes(tp.id) ? "" : "text-[var(--warning-text)]"}>{tp.text}{s.uncovered.find((u) => u.id === tp.id) ? ` (uncovered: ${s.uncovered.find((u) => u.id === tp.id)!.why})` : ""}</li>)}</ul></details>
                   )}
                 </Card>
@@ -147,7 +147,7 @@ export function ScriptStudio(p: StudioProps) {
                   <p className="t-compact"><strong>Strongest line:</strong> {p.rubric.strongest_line}</p>
                   <p className="t-compact"><strong>Weakest line:</strong> {p.rubric.weakest_line}</p>
                   <p className="t-compact text-[var(--text-secondary)]">{p.rubric.next_step}</p>
-                  <details className="t-compact"><summary className="cursor-pointer">Why these scores</summary><ul className="mt-1 flex flex-col gap-1">{p.rubric.scores.map((s) => <li key={s.criterion}><strong>{SCRIPT_RUBRIC[s.criterion - 1]?.name}</strong> L{s.level}: {s.reason}</li>)}</ul></details>
+                  <details className="t-compact"><summary className="cursor-pointer py-3">Why these scores</summary><ul className="mt-1 flex flex-col gap-1">{p.rubric.scores.map((s) => <li key={s.criterion}><strong>{SCRIPT_RUBRIC[s.criterion - 1]?.name}</strong> L{s.level}: {s.reason}</li>)}</ul></details>
                 </>
               ) : <p className="t-compact text-[var(--text-secondary)]">Eleven criteria. Locking needs Level 3 on structure, one idea, ending and compliance.</p>}
               <Button size="sm" variant="secondary" disabled={!p.versionId || dirty} loading={pending} onClick={() => run("Script rubric", () => scoreScript(p.versionId!))}>Score this version</Button>
@@ -181,8 +181,8 @@ export function ScriptStudio(p: StudioProps) {
             </Card>
 
             {p.versions.length > 0 && (
-              <Card className="t-compact"><details><summary className="cursor-pointer">Versions ({p.versions.length})</summary>
-                <ul className="mt-1 flex flex-col gap-1">{p.versions.map((v) => <li key={v.id} className="flex flex-wrap items-center gap-2"><span>v{v.version} · {v.source === "llm" ? (v.pass_key ? v.pass_key.replace(/_/g, " ") : "AI draft") : v.pass_key === "restore" ? "restored" : "your edit"} · {v.word_count} words{v.post_lock ? " · post-lock" : ""}{v.id === p.lockedVersionId ? " · locked" : ""}</span>{v.id !== p.versionId && <Link className="underline" href={`/write/script?v=${v.id}`}>open</Link>}{v.id !== p.versionId && !locked && <Button size="sm" variant="ghost" onClick={() => run("Restore", () => restoreVersion(p.scriptId!, v.id))}>Restore</Button>}</li>)}</ul></details></Card>
+              <Card className="t-compact"><details><summary className="cursor-pointer py-3">Versions ({p.versions.length})</summary>
+                <ul className="mt-1 flex flex-col gap-1">{p.versions.map((v) => <li key={v.id} className="flex flex-wrap items-center gap-2"><span>v{v.version} · {v.source === "llm" ? (v.pass_key ? v.pass_key.replace(/_/g, " ") : "AI draft") : v.pass_key === "restore" ? "restored" : "your edit"} · {v.word_count} words{v.post_lock ? " · post-lock" : ""}{v.id === p.lockedVersionId ? " · locked" : ""}</span>{v.id !== p.versionId && <Link className="underline" href={`/write/script?v=${v.id}`}>open</Link>}{v.id !== p.versionId && !locked && <Button size="sm" variant="ghost" disabled={dirty} title={dirty ? "Save your edits first" : undefined} onClick={() => run("Restore", () => restoreVersion(p.scriptId!, v.id))}>Restore</Button>}</li>)}</ul></details></Card>
             )}
           </aside>
         </div>

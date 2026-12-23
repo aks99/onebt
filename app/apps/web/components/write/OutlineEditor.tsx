@@ -46,7 +46,7 @@ export function OutlineEditor({ talkId, versionId, doc: initial, status, version
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div><h1 className="t-page-title">Outline Builder</h1><p className="t-compact text-[var(--text-secondary)]">Talking points, not prose. Edit every line, then finalize. The script is written only from the finalized outline.</p></div>
         <div className="flex flex-wrap gap-2">
-          {!final && <Button variant={doc ? "secondary" : "milestone"} disabled={!hasBrief} loading={pending} loadingLabel="Building the outline" onClick={() => run(() => generateOutline(talkId, doc ? crypto.randomUUID() : undefined))}>{doc ? "Regenerate from the brief" : "Build the outline from my brief"}{outlinesLeft !== null ? ` (${outlinesLeft} left)` : ""}</Button>}
+          {!final && <Button variant={doc ? "secondary" : "milestone"} disabled={!hasBrief || dirty} title={dirty ? "Save your edits first" : undefined} loading={pending} loadingLabel="Building the outline" onClick={() => run(() => generateOutline(talkId, doc ? crypto.randomUUID() : undefined))}>{doc ? "Regenerate from the brief" : "Build the outline from my brief"}{outlinesLeft !== null ? ` (${outlinesLeft} left)` : ""}</Button>}
           {doc && !final && <Button disabled={!dirty} loading={pending} onClick={() => run(() => saveOutline(versionId!, doc))}>Save edits</Button>}
           {doc && !final && versionId && <Button variant="milestone" disabled={dirty || consentIssues.length > 0} loading={pending} onClick={() => run(() => finalizeOutline(versionId))}>Finalize outline</Button>}
           {final && versionId && <Button variant="ghost" loading={pending} onClick={() => run(() => reopenOutline(versionId))}>Reopen to edit</Button>}
@@ -55,7 +55,7 @@ export function OutlineEditor({ talkId, versionId, doc: initial, status, version
       </div>
       {!hasBrief && <Card><p className="t-body text-[var(--text-secondary)]">Save your <Link href="/write/brief" className="underline">Idea Brief</Link> first (500 characters at least). The outline is written only from it.</p></Card>}
       {final && <div role="status" className="rounded-[var(--radius)] border border-[var(--accent-outline)] bg-[var(--surface-2)] p-3 t-compact">Finalized. {hasScript ? "A script exists for this outline; reopening and changing it marks the script as written from an earlier outline." : "Write the script whenever you are ready."}</div>}
-      {dirty && <p role="status" className="t-compact text-[var(--warning-text)]">Unsaved edits. Save before finalizing or leaving this page.</p>}
+      {dirty && <p role="status" className="t-compact text-[var(--warning-text)]">Unsaved edits. Save before finalizing, regenerating or leaving this page.</p>}
       {consentIssues.length > 0 && <div role="alert" className="rounded-[var(--radius)] border border-[var(--warning-text)] p-3 t-compact">Each story needs a consent chip before finalizing: named with permission, pseudonymized, or composite (said so on stage). {consentIssues.length} to set.</div>}
       {msg && (gateFor(msg.code, msg.message, "Outlines") ? <Gate {...gateFor(msg.code, msg.message, "Outlines")!} onNotNow={() => setMsg(null)} /> : <p role="alert" className="t-compact text-[var(--danger-text)]">{msg.message}</p>)}
 
@@ -95,7 +95,7 @@ export function OutlineEditor({ talkId, versionId, doc: initial, status, version
         </>
       )}
       {versions.length > 1 && (
-        <details className="t-compact"><summary className="cursor-pointer">Versions ({versions.length})</summary>
+        <details className="t-compact"><summary className="cursor-pointer py-3">Versions ({versions.length})</summary>
           <ul className="mt-1 flex flex-col gap-1">{versions.map((v) => <li key={v.id}>v{v.version} · {v.source === "llm" ? "AI draft" : "your edit"} · {new Date(v.created_at).toLocaleString("en-GB")}{v.status === "final" ? " · final" : ""}{v.id !== versionId && !final ? <> · <Link className="underline" href={`/write/outline?v=${v.id}`}>open</Link></> : null}</li>)}</ul></details>
       )}
     </div>

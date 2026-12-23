@@ -22,7 +22,7 @@ export function OrganizerResearch({ talkId, initial, applications }: { talkId: s
     const saved = { ...editing, ...(r.data ?? {}) };
     setRows((l) => editing.id ? l.map((x) => x.id === editing.id ? saved : x) : [saved, ...l]); setEditing(null); setOk("Research card saved."); setMsg(null);
   });
-  const del = (row: OrganizerResearchRow) => start(async () => {
+  const del = (row: OrganizerResearchRow) => window.confirm(`Delete the research card for ${row.event_name || "this event"}? This cannot be undone.`) && start(async () => {
     if (row.id) { const r = await postPhase2b({ kind: "research_delete", talkId, id: row.id }); if (!r.ok) return setMsg({ code: r.code ?? "ERROR", message: r.message }); }
     setRows((l) => l.filter((x) => x !== row));
   });

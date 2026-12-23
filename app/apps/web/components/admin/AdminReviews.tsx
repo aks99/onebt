@@ -4,6 +4,7 @@ import { Button, Card, cx } from "@onebigtalk/ui";
 import { EMPTY_EDIT, MAX_EDITS, cleanEdits, fulfillmentProblem, kindLabel, reviewResult, rowsFrom, slaBadge, type ReviewRow, type TrackedEdit } from "@/lib/reviews-ui";
 import { inputClass, taClass } from "@/components/amplify/shared";
 import { whenTime } from "@/components/admin/ui";
+import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
 
 // Decision 5A (admin side): the coach sees every member review with its SLA and submission, then uploads the written return.
 const tone = { ok: "text-[var(--accent-text)]", warn: "text-[var(--warning-text)]", late: "text-[var(--danger-text)]", done: "text-[var(--success-text)]", idle: "text-[var(--text-secondary)]" } as const;
@@ -24,7 +25,7 @@ export function AdminReviews() {
       {rows === null && !err && <p className="t-compact text-[var(--text-secondary)]">Loading…</p>}
       {rows && <p className="t-compact text-[var(--text-secondary)]">{open.length} open, {done.length} returned.</p>}
       <div className="flex flex-col gap-3">{open.map((r) => <Item key={r.id} row={r} onChanged={load} />)}</div>
-      {done.length > 0 && <details><summary className="cursor-pointer t-section">Returned ({done.length})</summary><div className="mt-3 flex flex-col gap-3">{done.map((r) => <Item key={r.id} row={r} onChanged={load} />)}</div></details>}
+      {done.length > 0 && <details><summary className="cursor-pointer py-3 t-section">Returned ({done.length})</summary><div className="mt-3 flex flex-col gap-3">{done.map((r) => <Item key={r.id} row={r} onChanged={load} />)}</div></details>}
     </div>
   );
 }
@@ -35,10 +36,10 @@ function Item({ row, onChanged }: { row: ReviewRow; onChanged: () => void }) {
   return (
     <Card className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div><h2 className="t-title">{kindLabel(row.kind)}</h2><p className="t-metadata text-[var(--text-muted)]">{row.member_email ?? "Member"} · status {row.status}{row.due_at && row.status !== "purchased" ? ` · due ${whenTime(row.due_at)}` : ""}</p></div>
+        <div><h2 className="t-title">{kindLabel(row.kind)}</h2><p className="t-metadata text-[var(--text-muted)]">{row.member_email ?? "Member"} · status {String(row.status).replace(/_/g, " ")}{row.due_at && row.status !== "purchased" ? ` · due ${whenTime(row.due_at)}` : ""}</p></div>
         <span className={cx("t-metadata rounded-full bg-[var(--surface-2)] px-2 py-1", tone[sla.tone])}>{sla.label}</span>
       </div>
-      {body ? <details open={row.status === "submitted"}><summary className="cursor-pointer t-compact">Submission</summary><pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap rounded-[var(--radius)] bg-[var(--surface-2)] p-3 t-compact">{body}</pre></details> : <p className="t-compact text-[var(--text-secondary)]">{row.status === "purchased" ? "Paid. The member has not submitted anything yet." : "No submission text."}</p>}
+      {body ? <details open={row.status === "submitted"}><summary className="cursor-pointer py-3 t-compact">Submission</summary><pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap rounded-[var(--radius)] bg-[var(--surface-2)] p-3 t-compact">{body}</pre></details> : <p className="t-compact text-[var(--text-secondary)]">{row.status === "purchased" ? "Paid. The member has not submitted anything yet." : "No submission text."}</p>}
       {row.status === "in_progress" && <FulfillForm reviewId={row.id} onDone={onChanged} />}
       {row.status === "returned" && <ReturnedView row={row} />}
     </Card>
@@ -59,6 +60,8 @@ function ReturnedView({ row }: { row: ReviewRow }) {
 function FulfillForm({ reviewId, onDone }: { reviewId: string; onDone: () => void }) {
   const [eyes, setEyes] = useState(""); const [next, setNext] = useState(""); const [edits, setEdits] = useState<TrackedEdit[]>([]);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
+  // A half-written review is not saved anywhere until it is sent: ask before leaving the page.
+  useUnsavedWarning(!!(eyes.trim() || next.trim() || edits.length));
   const setEdit = (i: number, patch: Partial<TrackedEdit>) => setEdits((es) => es.map((e, j) => (j === i ? { ...e, ...patch } : e)));
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();

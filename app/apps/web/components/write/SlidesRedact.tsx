@@ -1,4 +1,6 @@
 "use client";
+import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
+import { fingerprint } from "@/lib/ui/serverState";
 import { useMemo, useState, useTransition } from "react";
 import { Button, Card, cx } from "@onebigtalk/ui";
 import { mergeChecklist, postAmplify, redactText, slidesReadiness, type ChecklistItem } from "@/lib/phase2-client";
@@ -8,12 +10,15 @@ import { CopyButton, MsgBanner, Notice, PageHead, inputClass, taClass, type Msg 
 export function SlidesRedact({ talkId, initialItems, initialNotes, scriptText }: { talkId: string; initialItems: ChecklistItem[] | null; initialNotes: string; scriptText: string }) {
   const [items, setItems] = useState<ChecklistItem[]>(() => mergeChecklist(initialItems)); const [notes, setNotes] = useState(initialNotes);
   const [msg, setMsg] = useState<Msg>(null); const [ok, setOk] = useState<string | null>(null); const [pending, start] = useTransition();
+  const [saved, setSaved] = useState(() => fingerprint({ items, notes }));
+  const dirty = fingerprint({ items, notes }) !== saved;
+  useUnsavedWarning(dirty);
   const ready = slidesReadiness(items);
   const sections = useMemo(() => Array.from(new Set(items.map((i) => i.section))), [items]);
   const patch = (id: string, p: Partial<ChecklistItem>) => { setItems((xs) => xs.map((x) => (x.id === id ? { ...x, ...p } : x))); setOk(null); };
   const save = () => { setMsg(null); setOk(null); start(async () => {
     const r = await postAmplify("slides_checklist", talkId, { items, notes });
-    if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work." }); else setOk("Checklist saved.");
+    if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work." }); else { setSaved(fingerprint({ items, notes })); setOk("Checklist saved."); }
   }); };
 
   const [source, setSource] = useState<"script" | "paste">(scriptText ? "script" : "paste"); const [pasted, setPasted] = useState("");
@@ -43,7 +48,7 @@ export function SlidesRedact({ talkId, initialItems, initialNotes, scriptText }:
         ))}
         <label className="flex flex-col t-metadata">Overall notes<textarea value={notes} rows={3} onChange={(e) => setNotes(e.target.value)} className={taClass} /></label>
         <p className="t-metadata text-[var(--text-secondary)]">Never use TED or TEDx logos on slides. The organizer supplies approved branding if any is needed.</p>
-        <div><Button loading={pending} onClick={save}>Save checklist</Button></div>
+        <div><Button loading={pending} onClick={save}>Save checklist</Button>{dirty && <span role="status" className="t-metadata ml-2 text-[var(--warning-text)]">Unsaved changes.</span>}</div>
       </Card>
 
       <Card className="flex flex-col gap-3">

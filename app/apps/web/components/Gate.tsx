@@ -5,10 +5,12 @@ import { GateNotice } from "@onebigtalk/ui";
 // The one upgrade sheet (S7.4), inline and never a wall. Seats are read once from /api/public-counts.
 // The trial starts at sign-up (3 days, no card), so there is never a "start trial" button here.
 export function Gate({ what, reason, onNotNow, exhausted }: { what: string; reason: string; onNotNow?: () => void; exhausted?: { used: number; allowed: number; resetsOn: string } }) {
-  const [seats, setSeats] = React.useState<number>(0);
+  // null until the count is read, and when it cannot be read: the notice then links to the plans
+  // instead of showing a price that might not be the one charged.
+  const [seats, setSeats] = React.useState<number | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   React.useEffect(() => {
-    fetch("/api/public-counts").then((r) => r.json()).then((j) => setSeats(Number(j.founding_seats_remaining ?? 0))).catch(() => setSeats(0));
+    fetch("/api/public-counts").then((r) => r.json()).then((j) => setSeats(j.founding_seats_remaining == null || !Number.isFinite(Number(j.founding_seats_remaining)) ? null : Number(j.founding_seats_remaining))).catch(() => setSeats(null));
   }, []);
   async function choose(period: "monthly" | "six_month" | "twelve_month" | "regular_monthly") {
     setError(null);

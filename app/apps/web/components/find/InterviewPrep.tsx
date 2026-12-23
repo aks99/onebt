@@ -23,7 +23,7 @@ export function InterviewPrep({ talkId, lockedIdea, initial }: { talkId: string;
     if (!r.ok) return fail(r.message, r.code);
     setLog((l) => [{ ...(r.data ?? {}), question: q, answer, feedback: fb } as InterviewPrepRow, ...l]); setOk("Saved to your practice log."); setAnswer(""); setFb(null);
   });
-  const del = (row: InterviewPrepRow) => start(async () => {
+  const del = (row: InterviewPrepRow) => window.confirm("Delete this practice answer and its feedback? This cannot be undone.") && start(async () => {
     if (row.id) { const r = await postPhase2b({ kind: "interview_delete", talkId, id: row.id }); if (!r.ok) return fail(r.message, r.code); }
     setLog((l) => l.filter((x) => x !== row));
   });

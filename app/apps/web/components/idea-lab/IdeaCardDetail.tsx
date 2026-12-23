@@ -114,7 +114,7 @@ export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft }: { i
           <div className="flex items-center justify-between"><h2 className="t-section">Scorecard</h2>{total && <span className="t-title tabular">{total.total}/{total.max}</span>}</div>
           <RubricRow score={idea.score} />
           {idea.score?.fixes?.length ? <div><h3 className="t-label text-[var(--text-muted)]">Highest-leverage fixes</h3><ul className="list-disc pl-5 t-compact">{idea.score.fixes.map((f, i) => <li key={i}>{f}</li>)}</ul></div> : null}
-          <details><summary className="t-compact cursor-pointer">Why these scores</summary>
+          <details><summary className="t-compact cursor-pointer py-3">Why these scores</summary>
             <ul className="mt-2 flex flex-col gap-2 t-compact">{(idea.score?.scores ?? []).map((s) => <li key={s.criterion}><strong>{RUBRIC[s.criterion - 1]?.name}</strong> L{s.level}: {s.reason}</li>)}</ul></details>
           <Button size="sm" variant="secondary" loading={pending} onClick={() => run("Scorecard", () => rescoreIdea(idea.id))}>Rescore{scorecardsLeft !== null ? ` (${scorecardsLeft} left)` : ""}</Button>
         </Card>

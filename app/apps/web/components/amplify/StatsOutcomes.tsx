@@ -36,7 +36,7 @@ export function StatsOutcomes({ talkId, publishedUrl, todayIso, initialStats, in
     const id = (r.data?.id ?? r.data?.row?.id ?? `tmp-${Date.now()}`) as string;
     setOutcomes((o) => [{ id, ...payload }, ...o]); setOf((x) => ({ ...x, note: "", amount: "", consent: false })); setOk("Outcome saved.");
   });
-  const delOutcome = (id: string) => run(async () => { const r = await postAmplify("outcome_delete", talkId, { id }); if (!r.ok) return fail(r); setOutcomes((o) => o.filter((x) => x.id !== id)); });
+  const delOutcome = (id: string) => window.confirm("Delete this outcome? This cannot be undone.") && run(async () => { const r = await postAmplify("outcome_delete", talkId, { id }); if (!r.ok) return fail(r); setOutcomes((o) => o.filter((x) => x.id !== id)); });
 
   const th = "px-2 py-2 text-right t-metadata font-medium text-[var(--text-muted)]";
   const td = "px-2 py-2 text-right tabular t-compact";

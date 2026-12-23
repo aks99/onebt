@@ -12,16 +12,24 @@ const navLink = "inline-flex min-h-11 items-center px-2 t-compact text-[var(--te
 // S0.2 Pricing: three plans, one decision, the promise in full. The seats count is the real number.
 export default async function PricingPage({ searchParams }: { searchParams: Promise<{ canceled?: string }> }) {
   const sp = await searchParams;
-  const sb = await supabaseServer();
-  const { data: counts } = await sb.from("public_counts").select("*").maybeSingle();
-  const seats = Number(counts?.founding_seats_remaining ?? 0);
-  const user = await currentUser();
+  // The seat count is null when it cannot be read. It is never treated as zero: this page then says
+  // what the landing page says (founding prices, limited seats) and holds the buy buttons, so nobody
+  // is shown one price here and another one there or at checkout.
+  let seats: number | null = null;
+  let user: Awaited<ReturnType<typeof currentUser>> = null;
   let foundingGrace = false;
-  if (user) {
-    const { data: membership } = await sb.from("memberships").select("founding_price,plan_ends_at").eq("user_id", user.id).maybeSingle();
-    foundingGrace = isFoundingGrace(!!membership?.founding_price, membership?.plan_ends_at ?? null);
-  }
-  const foundingAvailable = seats > 0 || foundingGrace;
+  try {
+    const sb = await supabaseServer();
+    const { data: counts, error } = await sb.from("public_counts").select("*").maybeSingle();
+    if (!error && counts?.founding_seats_remaining != null && Number.isFinite(Number(counts.founding_seats_remaining))) seats = Number(counts.founding_seats_remaining);
+    user = await currentUser();
+    if (user) {
+      const { data: membership } = await sb.from("memberships").select("founding_price,plan_ends_at").eq("user_id", user.id).maybeSingle();
+      foundingGrace = isFoundingGrace(!!membership?.founding_price, membership?.plan_ends_at ?? null);
+    }
+  } catch { /* counts stay unknown */ }
+  const seatsUnknown = seats === null && !foundingGrace;
+  const foundingAvailable = seats === null || seats > 0 || foundingGrace;
   return (
     <div className="mx-auto w-full max-w-5xl px-4">
       <header className="flex flex-wrap items-center justify-between gap-2 py-4">
@@ -54,7 +62,8 @@ export default async function PricingPage({ searchParams }: { searchParams: Prom
             <>
               <p className="t-display mt-2">${PRICING.founding.monthly}<span className="t-body text-[var(--text-secondary)]"> a month</span></p>
               <p className="t-compact text-[var(--text-secondary)]">${PRICING.founding.sixMonth} for six months (save 25%). ${PRICING.founding.twelveMonth} for twelve months (save 28%). Price kept for life while active.</p>
-              {seats > 0 && <p className="t-label mt-2 tabular">{seats} of {PRICING.founding.seats} founding seats left. After that, membership is ${PRICING.regular.monthly} a month.</p>}
+              {seats !== null && seats > 0 && <p className="t-label mt-2 tabular">{seats} of {PRICING.founding.seats} founding seats left. After that, membership is ${PRICING.regular.monthly} a month.</p>}
+              {seatsUnknown && <p className="t-label mt-2 tabular">Limited to the first {PRICING.founding.seats} members. After that, membership is ${PRICING.regular.monthly} a month.</p>}
             </>
           ) : (
             <p className="t-display mt-2">${PRICING.regular.monthly}<span className="t-body text-[var(--text-secondary)]"> a month</span></p>
@@ -63,8 +72,12 @@ export default async function PricingPage({ searchParams }: { searchParams: Prom
             <li>10 idea batches a month</li><li>Full catalogue, alerts, 50 targets, watch alerts</li><li>15 tailored applications a month</li>
             <li>5 outlines, 3 script drafts, 30 editing passes</li><li>Memorization system and practice timer</li><li>Launch kit</li>
           </ul>
-          <div className="mt-6"><PlanButtons seatsRemaining={seats} foundingGrace={foundingGrace} signedIn={!!user} /></div>
-          {!user && <p className="mt-2 t-compact text-[var(--text-secondary)]">You log in with your email first, then come back here to pay.</p>}
+          <div className="mt-6">
+            {seatsUnknown
+              ? <p role="status" className="t-compact text-[var(--text-secondary)]">We cannot check how many founding seats are left right now, so the plan buttons are paused. <Link href="/pricing" className="underline">Try again</Link> in a minute.</p>
+              : <PlanButtons seatsRemaining={seats ?? 0} foundingGrace={foundingGrace} signedIn={!!user} />}
+          </div>
+          {!user && !seatsUnknown && <p className="mt-2 t-compact text-[var(--text-secondary)]">You log in with your email first, then come back here to pay.</p>}
         </Card>
       </div>
       <Card className="mt-8">

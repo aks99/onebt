@@ -37,7 +37,7 @@ export function StoryBank({ talkId, initial, lockedIdea }: { talkId: string; ini
     const saved = { ...editing, ...(r.data ?? {}) } as StoryCard;
     setCards((c) => editing.id ? c.map((x) => x.id === editing.id ? saved : x) : [saved, ...c]); setEditing(null); setOk("Story saved.");
   }); };
-  const del = (c: StoryCard) => { if (!c.id) return setCards((x) => x.filter((y) => y !== c)); start(async () => {
+  const del = (c: StoryCard) => { if (!window.confirm(`Delete the story "${c.title || "Untitled"}"? This cannot be undone.`)) return; if (!c.id) return setCards((x) => x.filter((y) => y !== c)); start(async () => {
     const r = await postPhase2b({ kind: "story_delete", talkId, id: c.id }); if (!r.ok) return fail(r.message, r.code);
     setCards((x) => x.filter((y) => y.id !== c.id));
   }); };

@@ -13,7 +13,7 @@ export interface JourneyInput {
   ideaLocked: boolean;
   dossierChars: number;              // interview answers plus pasted material
   trackedEvents: number;             // target list + applications with an event
-  applications: { status: string; appliedAt?: string | null; followUpAt?: string | null; eventName: string; deadline?: string | null }[];
+  applications: { id?: string; status: string; appliedAt?: string | null; followUpAt?: string | null; eventName: string; deadline?: string | null }[];
   priorStages: number;
   briefChars: number;                // 0 if none; 500 is the minimum
   outlineFinal: boolean;
@@ -53,6 +53,8 @@ function daysBetween(a: Date, isoDate: string) {
 export function nextBestAction(s: JourneyInput): NextAction {
   const now = s.now ?? new Date();
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  // An action that names one application opens that application, not the list.
+  const appHref = (a: { id?: string }) => (a.id ? `/find/applications/${a.id}` : "/find/applications");
 
   // Published path: everything is about the launch.
   if (s.path === "published" || s.published) {
@@ -68,12 +70,12 @@ export function nextBestAction(s: JourneyInput): NextAction {
     .sort((x, y) => x.days - y.days)[0];
   if (openDeadline && s.ideaLocked) {
     const { a, days } = openDeadline;
-    return { title: `Finish your application for ${a.eventName}`, minutes: 25, reason: `because the deadline is in ${plural(days, "day")}`, href: "/find/applications", alt: s.priorStages === 0 ? { title: "Add a prior stage (optional)", minutes: 3, href: "/find/prior-stages" } : undefined };
+    return { title: `Finish your application for ${a.eventName}`, minutes: 25, reason: `because the deadline is in ${plural(days, "day")}`, href: appHref(a), alt: s.priorStages === 0 ? { title: "Add a prior stage (optional)", minutes: 3, href: "/find/prior-stages" } : undefined };
   }
 
   // Follow-ups that are due.
   const dueFollowUp = s.applications.find((a) => a.status === "applied" && a.followUpAt && daysBetween(now, a.followUpAt) <= 0);
-  if (dueFollowUp) return { title: `Send your follow-up to ${dueFollowUp.eventName}`, minutes: 8, reason: "because the follow-up date you set has arrived", href: "/find/applications" };
+  if (dueFollowUp) return { title: `Send your follow-up to ${dueFollowUp.eventName}`, minutes: 8, reason: "because the follow-up date you set has arrived", href: appHref(dueFollowUp) };
 
   // Stage 1: Position.
   if (!s.ideaLocked) {

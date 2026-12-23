@@ -45,7 +45,8 @@ async function counts(): Promise<{ seats: number | null; openCalls: number | nul
     const sb = await supabaseServer();
     const { data, error } = await sb.from("public_counts").select("*").maybeSingle();
     if (error || !data) return { seats: null, openCalls: null };
-    return { seats: Number(data.founding_seats_remaining), openCalls: Number(data.open_calls) };
+    const num = (v: unknown) => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
+    return { seats: num(data.founding_seats_remaining), openCalls: num(data.open_calls) };
   } catch { return { seats: null, openCalls: null }; }
 }
 

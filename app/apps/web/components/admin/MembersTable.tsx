@@ -29,7 +29,7 @@ export function MembersTable({ rows, query, selected, timeline, allowances }: { 
           <tr key={r.user_id} className={r.user_id === selected ? "bg-[var(--surface-2)]" : undefined}>
             <td className={td}><div>{r.display_name ?? "(no name)"}</div><div className="t-metadata text-[var(--text-muted)]">{r.email}{r.region ? ` · ${r.region}` : ""}</div></td>
             <td className={td}>{r.role ?? "member"}{r.access && r.access !== "active" ? ` (${r.access})` : ""}</td>
-            <td className={td}>{r.plan ?? "spark"}{r.billing_period ? ` · ${r.billing_period.replace("_", " ")}` : ""}{r.founding_price ? " · founding" : ""}{r.extension_active ? " · extension" : ""}{r.plan === "spark" && r.trial_ends_at && new Date(r.trial_ends_at) > new Date() ? ` · trial to ${when(r.trial_ends_at)}` : ""}</td>
+            <td className={td}>{r.plan ?? "spark"}{r.billing_period ? ` · ${r.billing_period.replace(/_/g, " ")}` : ""}{r.founding_price ? " · founding" : ""}{r.extension_active ? " · extension" : ""}{r.plan === "spark" && r.trial_ends_at && new Date(r.trial_ends_at) > new Date() ? ` · trial to ${when(r.trial_ends_at)}` : ""}</td>
             <td className={td}>{r.stage ?? ""}{r.path && r.path !== "apply" ? ` (${r.path})` : ""}</td>
             <td className={`${td} tabular`}>{r.ideas_locked}</td>
             <td className={`${td} tabular`}>{r.prior_stages}</td>
@@ -56,7 +56,7 @@ export function MembersTable({ rows, query, selected, timeline, allowances }: { 
             <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); run(() => setPlan(member.user_id, String(f.get("plan")) as any, (String(f.get("period")) || null) as any, f.get("founding") === "on", String(f.get("ends") || "") || null, String(f.get("note") ?? ""))); }}>
               <h3 className="t-label text-[var(--text-muted)]">Plan assignment (A2)</h3>
               <select name="plan" defaultValue={member.plan ?? "spark"} className={sel} aria-label="Plan">{["spark", "founding", "regular"].map((x) => <option key={x}>{x}</option>)}</select>
-              <select name="period" defaultValue={member.billing_period ?? ""} className={sel} aria-label="Billing period"><option value="">no period</option>{["monthly", "six_month", "twelve_month"].map((x) => <option key={x} value={x}>{x.replace("_", " ")}</option>)}</select>
+              <select name="period" defaultValue={member.billing_period ?? ""} className={sel} aria-label="Billing period"><option value="">no period</option>{["monthly", "six_month", "twelve_month"].map((x) => <option key={x} value={x}>{x.replace(/_/g, " ")}</option>)}</select>
               <label className="flex items-center gap-2 t-compact"><input type="checkbox" name="founding" defaultChecked={!!member.founding_price} /> founding price kept for life</label>
               <label className="flex flex-col t-metadata">Ends (optional, UTC)<input type="datetime-local" name="ends" defaultValue={member.plan_ends_at?.slice(0, 16) ?? ""} className={sel} /></label>
               <input name="note" placeholder="Why (goes to the audit log)" className={sel} aria-label="Note" />

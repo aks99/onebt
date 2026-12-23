@@ -31,12 +31,18 @@ describe("next best action (5.3)", () => {
     expect(nextBestAction({ ...base, ideaLocked: true, stage: "discover" }).href).toBe("/find/events");
   });
   it("a deadline within 10 days wins over everything", () => {
-    const a = nextBestAction({ ...base, ideaLocked: true, trackedEvents: 3, applications: [{ status: "drafting", eventName: "TEDxWilson Park", deadline: "2026-11-09" }] });
+    const a = nextBestAction({ ...base, ideaLocked: true, trackedEvents: 3, applications: [{ id: "app-1", status: "drafting", eventName: "TEDxWilson Park", deadline: "2026-11-09" }] });
     expect(a.title).toContain("TEDxWilson Park"); expect(a.reason).toBe("because the deadline is in 8 days");
+    expect(a.href).toBe("/find/applications/app-1");
   });
   it("a due follow-up is surfaced", () => {
-    const a = nextBestAction({ ...base, ideaLocked: true, trackedEvents: 1, applications: [{ status: "applied", eventName: "TEDxPune", appliedAt: "2026-10-10", followUpAt: "2026-10-24" }] });
+    const a = nextBestAction({ ...base, ideaLocked: true, trackedEvents: 1, applications: [{ id: "app-2", status: "applied", eventName: "TEDxPune", appliedAt: "2026-10-10", followUpAt: "2026-10-24" }] });
     expect(a.title).toMatch(/follow-up to TEDxPune/);
+    expect(a.href).toBe("/find/applications/app-2");
+  });
+  it("an application without an id falls back to the applications list", () => {
+    const a = nextBestAction({ ...base, ideaLocked: true, trackedEvents: 3, applications: [{ status: "drafting", eventName: "TEDxWilson Park", deadline: "2026-11-09" }] });
+    expect(a.href).toBe("/find/applications");
   });
   it("invited path skips Discover and Apply and goes to the brief", () => {
     const a = nextBestAction({ ...base, path: "invited", ideaLocked: true });

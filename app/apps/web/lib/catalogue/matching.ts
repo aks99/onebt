@@ -82,7 +82,7 @@ export function scoreEvent(idea: MatchIdea, profile: MatchProfile, ev: MatchEven
   } else if (ev.application_status === "rolling") { deadline = 1.5; why.push("rolling call, no fixed deadline"); }
   else if (ev.application_status === "announced") { deadline = 1; why.push("call announced, opens soon"); }
   else if (ev.application_status === "open") { deadline = 1; why.push("call open, deadline not stated"); }
-  else why.push(`call ${ev.application_status.replace("_", " ")}`);
+  else why.push(`call ${ev.application_status.replace(/_/g, " ")}`);
 
   // Open-call likelihood (standard and university events with an open label rank above others)
   let openCall = 0;

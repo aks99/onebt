@@ -32,7 +32,7 @@ export async function loadJourneyInput(userId: string, talk: Talk): Promise<Jour
     sb.from("ideas").select("id, status").eq("talk_id", talk.id).neq("status", "archived"),
     sb.from("idea_dossiers").select("answers, pasted_material").eq("talk_id", talk.id).order("updated_at", { ascending: false }).limit(1).maybeSingle(),
     sb.from("target_list").select("event_id").eq("talk_id", talk.id),
-    sb.from("applications").select("status, applied_at, follow_up_at, event_id, event_name_manual, events(name, application_deadline)").eq("talk_id", talk.id),
+    sb.from("applications").select("id, status, applied_at, follow_up_at, event_id, event_name_manual, events(name, application_deadline)").eq("talk_id", talk.id),
     sb.from("prior_stages").select("id", { count: "exact", head: true }).eq("user_id", userId),
     sb.from("idea_briefs").select("char_count, is_draft").eq("talk_id", talk.id).order("updated_at", { ascending: false }).limit(1).maybeSingle(),
     sb.from("outline_versions").select("id").eq("talk_id", talk.id).eq("status", "final").limit(1).maybeSingle(),
@@ -45,7 +45,7 @@ export async function loadJourneyInput(userId: string, talk: Talk): Promise<Jour
   ]);
   const ideaRows = (ideas.data ?? []) as { id: string; status: string }[];
   const appRows = ((apps.data ?? []) as any[]).map((a) => ({
-    status: a.status as string, appliedAt: a.applied_at as string | null, followUpAt: a.follow_up_at as string | null,
+    id: a.id as string, status: a.status as string, appliedAt: a.applied_at as string | null, followUpAt: a.follow_up_at as string | null,
     eventName: (a.events?.name as string | undefined) ?? (a.event_name_manual as string) ?? "an event", deadline: (a.events?.application_deadline as string | null) ?? null,
   }));
   const trackedIds = new Set<string>([...((targets.data ?? []) as any[]).map((t) => t.event_id), ...((apps.data ?? []) as any[]).map((a) => a.event_id).filter(Boolean)]);

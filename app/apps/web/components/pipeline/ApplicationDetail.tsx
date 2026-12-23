@@ -139,10 +139,10 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
                 {app.readiness.organizer_eyes && <p className="t-compact text-[var(--text-secondary)]"><strong>Through an organizer's eyes:</strong> {app.readiness.organizer_eyes}</p>}
                 {app.readiness.linter?.flags?.map((fl, i) => <LinterFlag key={i} flag={fl} onApplyFix={(fix) => { const key = fields.find((f) => (drafts[f.key] ?? "").includes(fl.quote))?.key; if (key) { const nv = drafts[key].replace(fl.quote, fix); setDrafts({ ...drafts, [key]: nv }); run("Edit", () => saveAnswer(app.id, key, nv)); } }} />)}
                 {app.readiness.rewrites?.length > 0 && !aiOff && (
-                  <details className="t-compact"><summary className="cursor-pointer">Suggested rewrites ({app.readiness.rewrites.length})</summary>
+                  <details className="t-compact"><summary className="cursor-pointer py-3">Suggested rewrites ({app.readiness.rewrites.length})</summary>
                     <ul className="mt-2 flex flex-col gap-2">{app.readiness.rewrites.map((rw, i) => <li key={i} className="rounded-[var(--radius)] bg-[var(--ai-bg)] p-2"><span className="t-metadata text-[var(--ai-text)]">{rw.field}</span><p className="whitespace-pre-wrap">{rw.text}</p><Button size="sm" variant="ghost" onClick={() => run("Accept", () => acceptVariantField(app.id, rw.field, rw.text), () => setDrafts((d) => ({ ...d, [rw.field]: rw.text })))}>Use this</Button></li>)}</ul></details>
                 )}
-                <details className="t-compact"><summary className="cursor-pointer">Why these scores</summary><ul className="mt-1 flex flex-col gap-1">{app.readiness.scores.map((s) => <li key={s.criterion}><strong>{APPLICATION_RUBRIC[s.criterion - 1]?.name}</strong> L{s.level}: {s.reason}</li>)}</ul></details>
+                <details className="t-compact"><summary className="cursor-pointer py-3">Why these scores</summary><ul className="mt-1 flex flex-col gap-1">{app.readiness.scores.map((s) => <li key={s.criterion}><strong>{APPLICATION_RUBRIC[s.criterion - 1]?.name}</strong> L{s.level}: {s.reason}</li>)}</ul></details>
               </>
             ) : <p className="t-compact text-[var(--text-secondary)]">Eight criteria from the application rubric. Ready needs Level 3 on idea statement, why you and compliance.</p>}
             <Button size="sm" variant="secondary" loading={pending} disabled={!hasMemberAccess} onClick={() => run("Readiness Review", () => checkReadiness(app.id))}>Check readiness</Button>

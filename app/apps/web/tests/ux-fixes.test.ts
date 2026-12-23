@@ -94,3 +94,64 @@ describe("feedback after actions", () => {
     expect(read("components/pipeline/ApplicationDetail.tsx")).toContain("/\\(optional\\)\\s*$/i.test(f.label)");
   });
 });
+
+// UX pass 2 (U31 to U34).
+import { leavesPage } from "@/lib/ui/leavesPage";
+
+describe("U31: an unreadable seat count is never shown as the regular price", () => {
+  it("pricing keeps the count as null and holds the buttons instead of showing $97", () => {
+    const page = read("app/pricing/page.tsx");
+    expect(page).not.toContain("founding_seats_remaining ?? 0");
+    expect(page).toContain("const foundingAvailable = seats === null || seats > 0 || foundingGrace;");
+    expect(page).toContain("seatsUnknown");
+  });
+  it("the public counts API and the upgrade notice pass 'not known' through as null", () => {
+    expect(read("app/api/public-counts/route.ts")).not.toContain("?? 0");
+    expect(read("components/Gate.tsx")).toContain("useState<number | null>(null)");
+  });
+});
+
+describe("U33: admin and curator tables replace every underscore", () => {
+  it("no single-underscore replacement is left in the screens", () => {
+    for (const f of ["app/(app)/admin/reports/page.tsx", "app/(app)/admin/billing/page.tsx", "components/admin/MembersTable.tsx", "components/curate/CuratorControls.tsx", "lib/catalogue/matching.ts"])
+      expect(read(f), f).not.toContain('.replace("_", " ")');
+  });
+});
+
+describe("U34: in-app links ask before leaving unsaved edits (lib/ui/leavesPage)", () => {
+  const here = "https://app.example/write/script?v=1";
+  it("asks for another page, another version of the same page, and another site", () => {
+    expect(leavesPage({ href: "/today" }, here)).toBe(true);
+    expect(leavesPage({ href: "https://app.example/write/script?v=2" }, here)).toBe(true);
+    expect(leavesPage({ href: "https://elsewhere.example/" }, here)).toBe(true);
+  });
+  it("does not ask for a jump within the page, a new tab, a download or a mail link", () => {
+    expect(leavesPage({ href: "https://app.example/write/script?v=1#beats" }, here)).toBe(false);
+    expect(leavesPage({ href: "/today", target: "_blank" }, here)).toBe(false);
+    expect(leavesPage({ href: "/api/export/script", download: true }, here)).toBe(false);
+    expect(leavesPage({ href: "mailto:someone@example.com" }, here)).toBe(false);
+    expect(leavesPage({ href: "/api/export/script/abc.pdf" }, here)).toBe(false);
+  });
+  it("both editors with a Save button use the guard", () => {
+    expect(read("components/write/OutlineEditor.tsx")).toContain("useUnsavedWarning(dirty)");
+    expect(read("components/write/ScriptStudio.tsx")).toContain("useUnsavedWarning(dirty)");
+    expect(read("components/ui/useUnsavedWarning.ts")).toContain('document.addEventListener("click", onClick, true)');
+  });
+});
+
+describe("U35 to U37: unsaved work and deletes on the other editors", () => {
+  it("every editor with its own Save button asks before an in-app link drops unsaved work", () => {
+    for (const f of ["components/find/OneSheetBuilder.tsx", "components/amplify/PressKit.tsx", "components/amplify/ArticlePitches.tsx", "components/amplify/ClipsQuotes.tsx", "components/write/TitleWorkshop.tsx", "components/write/SlidesRedact.tsx", "components/admin/AdminReviews.tsx"])
+      expect(read(f), f).toContain("useUnsavedWarning(");
+  });
+  it("saved stories, practice answers, research cards and outcomes are deleted only after a confirmation", () => {
+    for (const f of ["components/write/StoryBank.tsx", "components/find/InterviewPrep.tsx", "components/find/OrganizerResearch.tsx", "components/amplify/StatsOutcomes.tsx"])
+      expect(read(f), f).toContain("window.confirm(");
+  });
+  it("Script Studio holds downloads and Restore, and the Outline holds Regenerate, while edits are unsaved", () => {
+    const studio = read("components/write/ScriptStudio.tsx");
+    expect(studio).toContain("href={dirty ? undefined : `/api/export/script/${p.versionId}.pdf`}");
+    expect(studio).toContain('variant="ghost" disabled={dirty} title={dirty ? "Save your edits first" : undefined}');
+    expect(read("components/write/OutlineEditor.tsx")).toContain("disabled={!hasBrief || dirty}");
+  });
+});

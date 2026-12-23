@@ -88,6 +88,7 @@ export default function ComponentsPreview() {
       <Section title="Gate notice (inline, never a wall)">
         <GateNotice what="Write the script from your finalized outline" reason="Members get 3 full drafts a month, 5 outlines and 30 editing passes." seatsRemaining={17} trialAvailable onStartTrial={() => {}} onChoosePlan={() => {}} onNotNow={() => {}} />
         <GateNotice what="Write the script from your finalized outline" reason="Members get 3 full drafts a month." seatsRemaining={0} trialAvailable={false} onChoosePlan={() => {}} onNotNow={() => {}} />
+        <GateNotice what="Write the script from your finalized outline" reason="Members get 3 full drafts a month." seatsRemaining={null} trialAvailable={false} onChoosePlan={() => {}} onNotNow={() => {}} />
         <GateNotice what="script drafts" reason="" seatsRemaining={17} trialAvailable={false} exhausted={{ used: 3, allowed: 3, resetsOn: "1 Dec" }} />
       </Section>
 

@@ -22,14 +22,14 @@ export default async function BillingPage() {
       <section className="flex flex-col gap-2">
         <h2 className="t-section">Subscriptions</h2>
         <Table head={["Member", "Status", "Plan", "Period", "Founding", "Amount", "Monthly value", "Period ends", "Cancels"]} label="Subscriptions">
-          {subs.map((s) => <tr key={s.id} className={s.status === "past_due" ? "bg-[var(--surface-2)]" : undefined}><td className={td}>{s.email}</td><td className={td}>{s.status}{s.status === "past_due" ? " (dunning)" : ""}</td><td className={td}>{s.plan}</td><td className={td}>{String(s.period).replace("_", " ")}</td><td className={td}>{s.founding ? "founding" : ""}</td><td className={`${td} tabular`}>{money(s.amount_cents)}</td><td className={`${td} tabular`}>{money(s.monthly_cents)}</td><td className={td}>{when(s.period_end)}</td><td className={td}>{when(s.cancel_at) || when(s.canceled_at)}</td></tr>)}
+          {subs.map((s) => <tr key={s.id} className={s.status === "past_due" ? "bg-[var(--surface-2)]" : undefined}><td className={td}>{s.email}</td><td className={td}>{String(s.status ?? "").replace(/_/g, " ")}{s.status === "past_due" ? " (dunning)" : ""}</td><td className={td}>{s.plan}</td><td className={td}>{String(s.period).replace(/_/g, " ")}</td><td className={td}>{s.founding ? "founding" : ""}</td><td className={`${td} tabular`}>{money(s.amount_cents)}</td><td className={`${td} tabular`}>{money(s.monthly_cents)}</td><td className={td}>{when(s.period_end)}</td><td className={td}>{when(s.cancel_at) || when(s.canceled_at)}</td></tr>)}
           {subs.length === 0 && <tr><td className={td} colSpan={9}>No subscriptions yet. Stripe test-mode purchases appear here through the webhook.</td></tr>}
         </Table>
       </section>
       <section className="flex flex-col gap-2">
         <h2 className="t-section">Add-ons ($497 reviews) and their SLA</h2>
         <Table head={["Member", "Kind", "Amount", "Purchased", "Review status", "Due", "Refunded"]} label="Add-ons">
-          {addons.map((a) => <tr key={a.id}><td className={td}>{a.email}</td><td className={td}>{String(a.kind).replace("_", " ")}</td><td className={`${td} tabular`}>{money(a.amount_cents)}</td><td className={td}>{when(a.purchased_at)}</td><td className={td}>{a.review_status ?? ""}</td><td className={td}>{when(a.due_at)}</td><td className={td}>{when(a.refunded_at)}</td></tr>)}
+          {addons.map((a) => <tr key={a.id}><td className={td}>{a.email}</td><td className={td}>{String(a.kind).replace(/_/g, " ")}</td><td className={`${td} tabular`}>{money(a.amount_cents)}</td><td className={td}>{when(a.purchased_at)}</td><td className={td}>{String(a.review_status ?? "").replace(/_/g, " ")}</td><td className={td}>{when(a.due_at)}</td><td className={td}>{when(a.refunded_at)}</td></tr>)}
           {addons.length === 0 && <tr><td className={td} colSpan={7}>No add-on purchases yet.</td></tr>}
         </Table>
       </section>

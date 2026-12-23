@@ -1,4 +1,6 @@
 "use client";
+import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
+import { fingerprint } from "@/lib/ui/serverState";
 import { useState, useTransition } from "react";
 import { Button, Card } from "@onebigtalk/ui";
 import { postAi, postAmplify, type PodcastPitch } from "@/lib/phase2-client";
@@ -8,14 +10,18 @@ import { ComplianceNote, CopyButton, MsgBanner, Notice, PageHead, inputClass, ta
 export function ArticlePitches({ talkId, initialTitle, initialBody, initialPitches }: { talkId: string; initialTitle: string; initialBody: string; initialPitches: PodcastPitch[] }) {
   const [title, setTitle] = useState(initialTitle); const [body, setBody] = useState(initialBody); const [pitches, setPitches] = useState<PodcastPitch[]>(initialPitches);
   const [msg, setMsg] = useState<Msg>(null); const [ok, setOk] = useState<string | null>(null); const [pending, start] = useTransition();
+  // Unsaved work (a fresh draft or an edit) is whatever differs from the last saved copy.
+  const [saved, setSaved] = useState(() => fingerprint({ title: initialTitle, body: initialBody, pitches: initialPitches }));
+  const dirty = fingerprint({ title, body, pitches }) !== saved;
+  useUnsavedWarning(dirty);
   const run = (fn: () => Promise<void>) => { setMsg(null); setOk(null); start(fn); };
   const fail = (r: { code?: string; message?: string }) => setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work." });
-  const generate = () => run(async () => {
+  const generate = () => (dirty && (body || pitches.length) && !window.confirm("Regenerate and replace the unsaved draft on this page?")) ? undefined : run(async () => {
     const r = await postAi("article_pitches", talkId); if (!r.ok) return fail(r);
     setTitle(r.output?.article_title ?? ""); setBody(r.output?.article_body ?? ""); setPitches((r.output?.podcast_pitches ?? []) as PodcastPitch[]); setOk("Drafted. Edit anything, then save.");
   });
   const save = () => run(async () => {
-    const r = await postAmplify("pitch_article", talkId, { article_title: title, article_body: body, podcast_pitches: pitches }); if (!r.ok) return fail(r); setOk("Saved.");
+    const r = await postAmplify("pitch_article", talkId, { article_title: title, article_body: body, podcast_pitches: pitches }); if (!r.ok) return fail(r); setSaved(fingerprint({ title, body, pitches })); setOk("Saved.");
   });
   const upd = (i: number, patch: Partial<PodcastPitch>) => setPitches((p) => p.map((x, j) => (j === i ? { ...x, ...patch } : x)));
   const words = body.trim() ? body.trim().split(/\s+/).length : 0;
@@ -29,6 +35,7 @@ export function ArticlePitches({ talkId, initialTitle, initialBody, initialPitch
         <Button variant="secondary" loading={pending} onClick={generate}>{body || pitches.length ? "Regenerate from my talk" : "Draft article and pitches"}</Button>
         <Button loading={pending} disabled={!title && !body && pitches.length === 0} onClick={save}>Save</Button>
       </div>
+      {dirty && <p role="status" className="t-compact text-[var(--warning-text)]">Unsaved changes. Save before leaving this page.</p>}
       <Card className="flex flex-col gap-3">
         <h2 className="t-section">Article draft <span className="t-metadata text-[var(--text-muted)]">{words.toLocaleString("en-US")} words</span></h2>
         <label className="flex flex-col t-metadata">Title<input value={title} onChange={(e) => setTitle(e.target.value)} className={inputClass} /></label>

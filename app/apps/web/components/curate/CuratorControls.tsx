@@ -110,7 +110,7 @@ export function VerifyPanel({ rows }: { rows: VerifyRow[] }) {
               {r.status_source_url && <a className="underline" href={r.status_source_url} target="_blank" rel="noreferrer">status source</a>}
             </div>
             <div className="grid gap-2 sm:grid-cols-[160px_160px_1fr_auto]">
-              <select className={input} value={e.status} onChange={(ev) => setEdit({ ...edit, [r.id]: { ...e, status: ev.target.value } })} aria-label="Call status">{STATUSES.map((s) => <option key={s} value={s}>{s.replace("_", " ")}</option>)}</select>
+              <select className={input} value={e.status} onChange={(ev) => setEdit({ ...edit, [r.id]: { ...e, status: ev.target.value } })} aria-label="Call status">{STATUSES.map((s) => <option key={s} value={s}>{s.replace(/_/g, " ")}</option>)}</select>
               <input type="date" className={input} value={e.deadline} onChange={(ev) => setEdit({ ...edit, [r.id]: { ...e, deadline: ev.target.value } })} aria-label="Deadline" />
               <input className={input} value={e.note} onChange={(ev) => setEdit({ ...edit, [r.id]: { ...e, note: ev.target.value } })} placeholder="what you checked (kept in the audit log)" aria-label="Note" />
               <Button size="sm" loading={pending} onClick={() => run(() => verifyEvent(r.id, e.status, e.deadline || null, e.note), () => `${r.name} verified.`)}>Verified</Button>
@@ -181,7 +181,7 @@ export function TicketsPanel({ rows }: { rows: TicketRow[] }) {
       <ul className="flex flex-col divide-y divide-[var(--border-subtle)]">
         {rows.map((t) => (
           <li key={t.id} className="flex flex-col gap-1 py-3 t-compact sm:flex-row sm:items-start sm:justify-between">
-            <div><strong>{t.kind.replace("_", " ")}</strong> · {t.event_name ?? "no event"} · {new Date(t.created_at).toLocaleDateString("en-GB")}<br />{t.note}{t.url && <> · <a className="underline" href={t.url} target="_blank" rel="noreferrer">link</a></>}</div>
+            <div><strong>{t.kind.replace(/_/g, " ")}</strong> · {t.event_name ?? "no event"} · {new Date(t.created_at).toLocaleDateString("en-GB")}<br />{t.note}{t.url && <> · <a className="underline" href={t.url} target="_blank" rel="noreferrer">link</a></>}</div>
             <div className="flex shrink-0 gap-2"><Button size="sm" loading={pending} onClick={() => run(() => resolveReport(t.id, "resolved"), () => "Resolved.")}>Resolved</Button><Button size="sm" variant="ghost" loading={pending} onClick={() => run(() => resolveReport(t.id, "dismissed"), () => "Dismissed.")}>Dismiss</Button></div>
           </li>
         ))}

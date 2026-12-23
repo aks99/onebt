@@ -157,7 +157,7 @@ export function AIDraftBlock(p: AIDraftBlockProps) {
 export interface GateNoticeProps {
   what: string;                      // "Write the script from your finalized outline"
   reason: string;                    // "Members get 3 full drafts a month"
-  seatsRemaining: number;            // founding seats left; 0 switches to the regular price
+  seatsRemaining: number | null;     // founding seats left; 0 switches to the regular price; null (not known) links to the plans
   trialAvailable: boolean;
   onStartTrial?: () => void;
   onChoosePlan?: (period: "monthly" | "six_month" | "twelve_month" | "regular_monthly") => void;
@@ -172,7 +172,8 @@ export function GateNotice(p: GateNoticeProps) {
       </div>
     );
   }
-  const founding = p.seatsRemaining > 0;
+  const unknown = p.seatsRemaining === null;
+  const founding = !unknown && (p.seatsRemaining as number) > 0;
   return (
     <div role="region" aria-label="Member feature" className="rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--surface)] p-4">
       <div className="flex items-start gap-2">
@@ -183,7 +184,9 @@ export function GateNotice(p: GateNoticeProps) {
         </div>
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
-        {founding ? (
+        {unknown ? (
+          <a href="/me/plan" className="inline-flex h-9 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 text-[14px] font-medium text-[var(--text)] hover:bg-[var(--surface-2)]">See the plans</a>
+        ) : founding ? (
           <>
             <Button size="sm" variant="secondary" onClick={() => p.onChoosePlan?.("monthly")}>$17 a month</Button>
             <Button size="sm" variant="secondary" onClick={() => p.onChoosePlan?.("six_month")}>$77 for six months</Button>

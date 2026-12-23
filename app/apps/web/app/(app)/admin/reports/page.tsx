@@ -51,7 +51,7 @@ export default async function ReportsPage() {
       <section className="flex flex-col gap-2">
         <h2 className="t-section">Churn by plan and billing period</h2>
         <Table head={["Plan", "Period", "Subscriptions", "Canceled or expired", "Churn"]} label="Churn">
-          {churn.map((c, i) => <tr key={i}><td className={td}>{c.plan}</td><td className={td}>{String(c.period ?? "").replace("_", " ")}</td><td className={`${td} tabular`}>{c.total}</td><td className={`${td} tabular`}>{c.canceled}</td><td className={`${td} tabular`}>{c.churn_pct}%</td></tr>)}
+          {churn.map((c, i) => <tr key={i}><td className={td}>{c.plan}</td><td className={td}>{String(c.period ?? "").replace(/_/g, " ")}</td><td className={`${td} tabular`}>{c.total}</td><td className={`${td} tabular`}>{c.canceled}</td><td className={`${td} tabular`}>{c.churn_pct}%</td></tr>)}
           {churn.length === 0 && <tr><td className={td} colSpan={5}>No subscriptions yet.</td></tr>}
         </Table>
       </section>

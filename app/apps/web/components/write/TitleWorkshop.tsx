@@ -1,4 +1,6 @@
 "use client";
+import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
+import { fingerprint } from "@/lib/ui/serverState";
 import { useState, useTransition } from "react";
 import { Button, Card } from "@onebigtalk/ui";
 import { GuidedHint } from "@/components/ui/GuidedHint";
@@ -13,10 +15,13 @@ export function TitleWorkshop({ talkId, lockedIdea, initialCandidates, initialWi
   const [msg, setMsg] = useState<Msg>(null); const [ok, setOk] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const fail = (m: string, code = "ERROR") => setMsg({ code, message: m });
+  const [saved, setSaved] = useState(() => fingerprint(initialCandidates));
+  const dirty = fingerprint(cands) !== saved;
+  useUnsavedWarning(dirty);
   const upd = (i: number, patch: Partial<TitleCandidate>) => setCands((c) => c.map((x, j) => j === i ? { ...x, ...patch } : x));
   const persist = (list: TitleCandidate[], w: { title: string; catchphrase: string } | null, done: string) => start(async () => {
     const r = await postPhase2b({ kind: "title_save", talkId, candidates: list, winner_title: w?.title ?? "", winner_catchphrase: w?.catchphrase ?? "" });
-    if (!r.ok) return fail(r.message, r.code); setOk(done);
+    if (!r.ok) return fail(r.message, r.code); setSaved(fingerprint(list)); setOk(done);
   });
   const generate = () => { setMsg(null); setOk(null); start(async () => {
     const r = await callPhase2bAi<{ candidates: TitleCandidate[] }>("title_workshop", talkId, { locked_idea: lockedIdea, audience, notes });
@@ -58,7 +63,7 @@ export function TitleWorkshop({ talkId, lockedIdea, initialCandidates, initialWi
               );
             })}
           </ul>
-          <div><Button variant="secondary" loading={pending} onClick={() => persist(cands, winner, "Shortlist saved.")}>Save shortlist</Button></div>
+          <div><Button variant="secondary" loading={pending} onClick={() => persist(cands, winner, "Shortlist saved.")}>Save shortlist</Button>{dirty && <span role="status" className="t-metadata ml-2 text-[var(--warning-text)]">Unsaved changes.</span>}</div>
         </>
       )}
     </div>
