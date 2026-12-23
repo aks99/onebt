@@ -17,7 +17,7 @@ insert into public.reviews(id,user_id,purchase_id,kind,status,due_at,notes)
  values('d2300000-0000-0000-0000-000000000021','d2300000-0000-0000-0000-000000000001','d2300000-0000-0000-0000-000000000020','application_review','purchased',current_date+5,'{}');
 
 -- Cohort privacy behavior: isolate the role count, then exercise both sides of 100 and 20.
-update public.user_roles set access='suspended';
+update public.user_roles set access='invited';
 update public.user_roles set access='active' where user_id in ('d2300000-0000-0000-0000-000000000001','d2300000-0000-0000-0000-000000000002','d2300000-0000-0000-0000-000000000003','d2300000-0000-0000-0000-000000000004');
 insert into public.events(id,name,country_code,city,event_date,curator_verified,expired)
  values('d2300000-0000-0000-0000-000000000030','Cohort check','US','Test',current_date+30,true,false);
@@ -56,11 +56,11 @@ do $$ begin
  begin update public.reviews set status='returned' where id='d2300000-0000-0000-0000-000000000021'; raise exception 'member changed review status'; exception when insufficient_privilege then null; end;
  begin update public.reviews set due_at=current_date where id='d2300000-0000-0000-0000-000000000021'; raise exception 'member changed review due_at'; exception when insufficient_privilege then null; end;
  begin update public.reviews set notes='{}' where id='d2300000-0000-0000-0000-000000000021'; raise exception 'member changed review notes'; exception when insufficient_privilege then null; end;
- begin update public.organizer_claims set status='approved' where id='d2300000-0000-0000-0000-000000000011'; raise exception 'member updated organizer claim'; exception when insufficient_privilege then null; end;
+ declare n int; begin update public.organizer_claims set status='approved' where id='d2300000-0000-0000-0000-000000000011'; get diagnostics n = row_count; if n <> 0 then raise exception 'member updated organizer claim'; end if; end;
 end $$;
 reset role;
 set role anon;
-do $$ begin if (select count(*) from public.organizer_claims)<>0 then raise exception 'anon read organizer_claims'; end if; end $$;
+do $$ begin begin if (select count(*) from public.organizer_claims)<>0 then raise exception 'anon read organizer_claims'; end if; exception when insufficient_privilege then null; end; end $$;
 reset role;
 set role authenticated;
 select set_config('request.jwt.claims','{"sub":"d2300000-0000-0000-0000-000000000003","role":"authenticated"}',true);
