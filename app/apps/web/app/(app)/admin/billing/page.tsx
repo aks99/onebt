@@ -1,4 +1,5 @@
 import { supabaseServer } from "@/lib/supabase/server";
+import { planLabel } from "@/lib/admin/labels";
 import { Stat, Table, money, td, when } from "@/components/admin/ui";
 
 export const dynamic = "force-dynamic";
@@ -22,7 +23,7 @@ export default async function BillingPage() {
       <section className="flex flex-col gap-2">
         <h2 className="t-section">Subscriptions</h2>
         <Table head={["Member", "Status", "Plan", "Period", "Founding", "Amount", "Monthly value", "Period ends", "Cancels"]} label="Subscriptions">
-          {subs.map((s) => <tr key={s.id} className={s.status === "past_due" ? "bg-[var(--surface-2)]" : undefined}><td className={td}>{s.email}</td><td className={td}>{String(s.status ?? "").replace(/_/g, " ")}{s.status === "past_due" ? " (dunning)" : ""}</td><td className={td}>{s.plan}</td><td className={td}>{String(s.period).replace(/_/g, " ")}</td><td className={td}>{s.founding ? "founding" : ""}</td><td className={`${td} tabular`}>{money(s.amount_cents)}</td><td className={`${td} tabular`}>{money(s.monthly_cents)}</td><td className={td}>{when(s.period_end)}</td><td className={td}>{when(s.cancel_at) || when(s.canceled_at)}</td></tr>)}
+          {subs.map((s) => <tr key={s.id} className={s.status === "past_due" ? "bg-[var(--surface-2)]" : undefined}><td className={td}>{s.email}</td><td className={td}>{String(s.status ?? "").replace(/_/g, " ")}{s.status === "past_due" ? " (dunning)" : ""}</td><td className={td}>{planLabel(s.plan)}</td><td className={td}>{String(s.period).replace(/_/g, " ")}</td><td className={td}>{s.founding ? "founding" : ""}</td><td className={`${td} tabular`}>{money(s.amount_cents)}</td><td className={`${td} tabular`}>{money(s.monthly_cents)}</td><td className={td}>{when(s.period_end)}</td><td className={td}>{when(s.cancel_at) || when(s.canceled_at)}</td></tr>)}
           {subs.length === 0 && <tr><td className={td} colSpan={9}>No subscriptions yet. Stripe test-mode purchases appear here through the webhook.</td></tr>}
         </Table>
       </section>

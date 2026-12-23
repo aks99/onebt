@@ -86,7 +86,6 @@ export async function generateOutline(talkId: string, attempt?: string): Promise
   if (!brief) return { ok: false, code: "BRIEF_TOO_SHORT", message: "Save your Idea Brief first (500 characters at least). The outline is written only from it." };
   if (!idea) return { ok: false, code: "IDEA_NOT_LOCKED", message: "Lock your idea in the Idea Lab first." };
   let outlineId = outline?.id as string | undefined; const template = outline?.structure_template ?? "ted_four_beat";
-  if (!outlineId) { const r = await setStructure(talkId, template); if (!r.ok || !r.data) return r as any; outlineId = r.data.outlineId; }
   const { data: expansion } = await sb.from("idea_expansions").select("*").eq("idea_id", idea.id).order("created_at", { ascending: false }).limit(1).maybeSingle();
   const budget = wordBudget(talk.slot_minutes, (talk as any).target_wpm ?? 150);
   const r = await runActionForUser<OutlineDoc>("outline", {
@@ -96,12 +95,20 @@ export async function generateOutline(talkId: string, attempt?: string): Promise
       expansion_json: expansion ? JSON.stringify({ thesis: expansion.thesis, why_it_matters: expansion.why_it_matters, key_points: expansion.key_points, story_candidates: expansion.story_candidates, contrast: expansion.contrast }) : "none", profile: profileText(profile) },
   });
   if (!r.ok) return r;
+  // The outline row is made only now, after the draft exists. Making it before the model call left an empty
+  // outline behind whenever the generation failed.
+  let createdHere = false;
+  if (!outlineId) { const made = await setStructure(talkId, template); if (!made.ok || !made.data) return { ok: false, code: "SAVE_FAILED", message: "Generated but not saved. Try again; you were charged once." }; outlineId = made.data.outlineId; createdHere = true; }
   // Fill any missing time budgets from the template so every section carries one (7.1 principle 3).
   const defaults = defaultSections(template, talk.slot_minutes, (talk as any).target_wpm ?? 150);
   const doc: OutlineDoc = { sections: r.result.output.sections.map((s, i) => ({ ...s, id: s.id || `s${i + 1}`, target_seconds: s.target_seconds || defaults[Math.min(i, defaults.length - 1)].target_seconds, target_words: s.target_words || defaults[Math.min(i, defaults.length - 1)].target_words, ending_point: !!s.ending_point, talking_points: (s.talking_points ?? []).map((p, j) => ({ ...p, id: p.id || `${s.id || `s${i + 1}`}-p${j + 1}` })) })) };
   const { data: vnum } = await sb.rpc("next_outline_version", { p_outline: outlineId });
   const { data: v, error } = await sb.from("outline_versions").insert({ user_id: user.id, outline_id: outlineId, version: Number(vnum ?? 1), doc, status: "draft", source: "llm" }).select("id, version").single();
-  if (error || !v) return { ok: false, code: "SAVE_FAILED", message: "Generated but not saved. Try again; you were charged once." };
+  if (error || !v) {
+    // Do not leave the row this call made without a version. A row that was already there holds the member's structure choice and stays.
+    if (createdHere) await sb.from("outlines").delete().eq("id", outlineId).eq("user_id", user.id);
+    return { ok: false, code: "SAVE_FAILED", message: "Generated but not saved. Try again; you were charged once." };
+  }
   bump();
   return { ok: true, data: { versionId: v.id, version: v.version } };
 }

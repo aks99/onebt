@@ -5,6 +5,7 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 import { loadServiceAccount } from "@/lib/catalogue/sheets";
 import { DedupPanel, DiffPanel, OrganizersPanel, SourcesPanel, TagsPanel, TicketsPanel, VerifyPanel, type DedupRow, type DiffRow, type OrganizerRow, type TagRow, type TicketRow, type VerifyRow } from "@/components/curate/CuratorControls";
 
+import { readableDateTime, runLabel } from "@/lib/dates";
 import { ClaimsQueue } from "@/components/curate/ClaimsQueue";
 
 export const dynamic = "force-dynamic";
@@ -52,7 +53,7 @@ export default async function CuratePage({ searchParams }: { searchParams: Promi
           <h2 className="t-section">Import runs</h2>
           {!runs?.length ? <p className="t-compact text-[var(--text-secondary)]">Connect the Google Sheet or import the first crawler run.</p> : (
             <div className="overflow-x-auto"><table className="w-full t-compact"><thead><tr className="text-left text-[var(--text-muted)]"><th className="py-1 pr-3">Run</th><th className="pr-3">Kind</th><th className="pr-3 tabular">Total</th><th className="pr-3 tabular">New</th><th className="pr-3 tabular">Changed</th><th className="pr-3 tabular">Unchanged</th><th className="pr-3 tabular">Expired</th><th className="pr-3 tabular">Errors</th><th>Diff</th></tr></thead>
-              <tbody>{runs.map((r) => <tr key={r.id} className="border-t border-[var(--border-subtle)]"><td className="py-1 pr-3">{new Date(r.started_at).toLocaleString("en-GB")} {r.run_label ? `· ${r.run_label}` : ""}</td><td className="pr-3">{r.kind === "google_sheet" ? "sheet" : "upload"}</td><td className="pr-3 tabular">{r.rows_total}</td><td className="pr-3 tabular">{r.rows_new}</td><td className="pr-3 tabular">{r.rows_changed}</td><td className="pr-3 tabular">{r.rows_unchanged}</td><td className="pr-3 tabular">{r.rows_expired}</td><td className="pr-3 tabular">{r.rows_error}</td><td><Link className="inline-flex min-h-11 items-center underline" href={`/curate?tab=diff&run=${r.id}`} aria-label={`Open the changes from the run started ${new Date(r.started_at).toLocaleString("en-GB")}`}>open</Link></td></tr>)}</tbody></table></div>
+              <tbody>{runs.map((r) => <tr key={r.id} className="border-t border-[var(--border-subtle)]"><td className="py-1 pr-3">{readableDateTime(r.started_at)}{runLabel(r.run_label) ? ` · ${runLabel(r.run_label)}` : ""}</td><td className="pr-3">{r.kind === "google_sheet" ? "sheet" : "upload"}</td><td className="pr-3 tabular">{r.rows_total}</td><td className="pr-3 tabular">{r.rows_new}</td><td className="pr-3 tabular">{r.rows_changed}</td><td className="pr-3 tabular">{r.rows_unchanged}</td><td className="pr-3 tabular">{r.rows_expired}</td><td className="pr-3 tabular">{r.rows_error}</td><td><Link className="inline-flex min-h-11 items-center underline" href={`/curate?tab=diff&run=${r.id}`} aria-label={`Open the changes from the run started ${readableDateTime(r.started_at)}`}>open</Link></td></tr>)}</tbody></table></div>
           )}
           {runs?.[0]?.report && ((runs[0].report as any).problems?.length > 0 || (runs[0].report as any).columnProblems?.length > 0) && (
             <details className="t-compact"><summary className="cursor-pointer py-3">Problems in the latest run</summary>

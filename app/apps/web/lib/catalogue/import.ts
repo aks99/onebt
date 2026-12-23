@@ -17,6 +17,20 @@ export interface ImportResult {
   pending: number; auto: number; expired: number;
 }
 
+// Files whose header row lacks a required column, as plain sentences ("events.csv is missing the column(s) name").
+// A CSV upload checks this before anything is written: a rejected file must not become an import run, or it would
+// replace the last real run as "the latest run" on the Import runs and Diff tabs.
+export function rejectedFiles(input: ImportInput): string[] {
+  const out: string[] = [];
+  const check = (file: ImportInput["events"], kind: "events" | "organizers" | "calls", name: string) => {
+    if (!file) return;
+    const c = checkColumns(file.headers, kind);
+    if (!c.ok) out.push(`${name} is missing the column(s) ${c.missingRequired.join(", ")}`);
+  };
+  check(input.events, "events", "events.csv"); check(input.organizers, "organizers", "organizers.csv"); check(input.calls, "calls", "application_calls.csv");
+  return out;
+}
+
 export async function runImport(db: SupabaseClient, input: ImportInput, opts: { kind: "google_sheet" | "csv_upload"; sourceId: string | null; label: string; actorId: string | null; now?: Date }): Promise<ImportResult> {
   const now = opts.now ?? new Date();
   const problems: RowProblem[] = [];

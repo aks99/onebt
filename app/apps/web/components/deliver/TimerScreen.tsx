@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Card, PracticeTimer, cx } from "@onebigtalk/ui";
 import { saveRun, setTargetWpm } from "@/app/(app)/deliver/actions";
-import { checkpoints, cumulative, runVerdict, type Beat } from "@/lib/deliver/rules";
+import { checkpoints, cumulative, runPace, runPaceNote, runVerdict, type Beat } from "@/lib/deliver/rules";
 import { formatClock, paceLine, type ScriptDoc } from "@/lib/write/rules";
 
 // S5.3 Practice timer: count-up to learn the real length, count-down to the slot with 6-minute checkpoints and the
@@ -38,7 +38,7 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
     setOpen(false); setErr(null);
     const v = runVerdict(r.durationSeconds, slotMinutes);
     if (sample) { setSaved({ text: `${v.text}. Sample runs are not saved; your own runs will be.`, under: v.under, wpm: null }); return; }
-    start(async () => { const res = await saveRun(talkId, r.durationSeconds, r.beatReached); if (!res.ok) setErr(res.message); else { setSaved({ text: v.text, under: v.under, wpm: res.data!.measured_wpm }); router.refresh(); } });
+    start(async () => { const res = await saveRun(talkId, r.durationSeconds, r.beatReached); if (!res.ok) setErr(res.message); else { const short = wordCount > 0 && runPace(wordCount, r.durationSeconds) === null; setSaved({ text: short ? `${v.text}. That run was too short to measure your pace, so it does not count toward it` : v.text, under: v.under, wpm: short ? null : res.data!.measured_wpm }); router.refresh(); } });
   };
 
   if (open) {
@@ -73,7 +73,7 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
           </form>
         )}
       </Card>
-      {saved && <div role="status" className={cx("rounded-[var(--radius)] border p-3 t-compact", saved.under ? "border-[var(--accent-outline)] bg-[var(--surface-2)]" : "border-[var(--warning-text)]")}>{saved.text}{saved.wpm !== null ? ` Measured pace now ${saved.wpm} wpm.` : ""}</div>}
+      {saved && <div role="status" className={cx("rounded-[var(--radius)] border p-3 t-compact", saved.under ? "border-[var(--accent-outline)] bg-[var(--surface-2)]" : "border-[var(--warning-text)]")}>{saved.text}{/[.!?]$/.test(saved.text) ? "" : "."}{saved.wpm !== null ? ` Measured pace now ${saved.wpm} wpm.` : ""}</div>}
       {err && <p role="alert" className="t-compact text-[var(--danger-text)]">{err}</p>}
 
       {runs.length > 0 && (
@@ -86,7 +86,7 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
                 <span className="w-28 text-[var(--text-muted)]">{new Date(r.started_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</span>
                 <span className={cx("tabular font-medium", r.under_slot ? "text-[var(--accent-text)]" : "text-[var(--warning-text)]")}>{formatClock(r.duration_s)}</span>
                 <span className="h-2 flex-1 rounded-full bg-[var(--surface-2)]" aria-hidden="true"><span className={cx("block h-2 rounded-full", r.under_slot ? "bg-[var(--accent-solid)]" : "bg-[var(--warning-text)]")} style={{ width: `${Math.min(100, (r.duration_s / (slotMinutes * 60)) * 100)}%` }} /></span>
-                <span className="t-metadata text-[var(--text-muted)]">{r.beat_reached ? `reached beat ${r.beat_reached}` : ""}{r.wpm ? ` · ${r.wpm} wpm` : ""}</span>
+                <span className="t-metadata text-[var(--text-muted)]">{[r.beat_reached ? `reached beat ${r.beat_reached}` : "", runPaceNote(r.word_count, r.duration_s)].filter(Boolean).join(" · ")}</span>
               </li>
             ))}
           </ol>

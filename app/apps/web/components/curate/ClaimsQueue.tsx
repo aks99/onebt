@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { Button, Card, cx } from "@onebigtalk/ui";
+import { readableValue } from "@/lib/dates";
 import { inputClass } from "@/components/amplify/shared";
 
 // Decision 6A: curator queue for organizer claims. The API computes whether the claimant's email domain matches the
@@ -58,7 +59,7 @@ function ClaimItem({ claim: c, onDone }: { claim: Claim; onDone: () => void }) {
       {c.review_note && <p className="t-compact"><strong>Review note:</strong> {c.review_note}</p>}
       <dl className="grid grid-cols-[160px_1fr] gap-y-1 t-compact">
         {entries.length === 0 && <dd className="col-span-2 text-[var(--text-secondary)]">No updates proposed.</dd>}
-        {entries.map(([k, v]) => (<div key={k} className="contents"><dt className="text-[var(--text-muted)]">{LABELS[k] ?? k}</dt><dd className="break-words">{String(v)}</dd></div>))}
+        {entries.map(([k, v]) => (<div key={k} className="contents"><dt className="text-[var(--text-muted)]">{LABELS[k] ?? k}</dt><dd className="break-words">{readableValue(v)}</dd></div>))}
       </dl>
       <label className="flex flex-col t-metadata">Review note<input value={note} onChange={(e) => setNote(e.target.value)} className={inputClass} placeholder="What you checked, or why you are rejecting" /></label>
       {err && <p role="alert" className="t-compact text-[var(--danger-text)]">{err}</p>}

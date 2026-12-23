@@ -5,7 +5,7 @@ import { cx } from "@onebigtalk/ui";
 import { PRODUCT_NAME } from "@/lib/product";
 
 // Navigation (5.2): a left rail with five top-level items on desktop, a bottom tab bar on phones
-// (Today, Journey, Find, Write, Practice, Amplify; Reviews and Me in the header). Built phone-first: 16px gutters, 44px targets,
+// (Today, Journey, Find, Write, Deliver, Amplify; Reviews and Me in the header). Built phone-first: 16px gutters, 44px targets,
 // no horizontal scroll. The rail shows under md (768px) as tabs.
 
 interface Item { href: string; label: string; short: string; glyph: string }
@@ -14,7 +14,7 @@ const ITEMS: Item[] = [
   { href: "/journey", label: "Journey", short: "Journey", glyph: "⟶" },
   { href: "/find/idea-lab", label: "FIND", short: "Find", glyph: "◇" },
   { href: "/write/brief", label: "WRITE", short: "Write", glyph: "✎" },
-  { href: "/deliver/memorize", label: "DELIVER", short: "Practice", glyph: "▷" },
+  { href: "/deliver/memorize", label: "DELIVER", short: "Deliver", glyph: "▷" },
   { href: "/amplify/launch", label: "AMPLIFY", short: "Amplify", glyph: "↗" },
 ];
 const SUB: Record<string, { href: string; label: string }[]> = {

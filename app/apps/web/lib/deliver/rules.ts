@@ -156,8 +156,25 @@ export function runVerdict(durationS: number, slotMinutes: number) {
   if (diff <= 0) return { under: true, text: `${formatClock(durationS)}, ${formatClock(-diff)} inside the ${slotMinutes}-minute slot` };
   return { under: false, text: `${formatClock(durationS)}, ${formatClock(diff)} over the ${slotMinutes}-minute slot` };
 }
+// A pace is only worth showing when the run was long enough to be a real read-through. A run stopped after a few
+// seconds divides the whole script by almost nothing (129 words in 3 s reads as 2,580 wpm). The floor and the
+// plausible range match the database (migration 0029 and the 60 to 260 check on talks.measured_wpm).
+export const MIN_PACE_RUN_SECONDS = 30;
+export const PACE_RANGE = [60, 260] as const;
+export function runPace(wordCount: number | null | undefined, durationS: number): number | null {
+  if (!wordCount || !Number.isFinite(durationS) || durationS < MIN_PACE_RUN_SECONDS) return null;
+  const wpm = Math.round((wordCount / durationS) * 60);
+  return wpm >= PACE_RANGE[0] && wpm <= PACE_RANGE[1] ? wpm : null;
+}
+// What the run list says where the pace would go. Empty when there is no script to measure against.
+export function runPaceNote(wordCount: number | null | undefined, durationS: number): string {
+  if (!wordCount) return "";
+  const wpm = runPace(wordCount, durationS);
+  if (wpm !== null) return `${wpm} wpm`;
+  return durationS < MIN_PACE_RUN_SECONDS || (wordCount / durationS) * 60 > PACE_RANGE[1] ? "too short to measure pace" : "pace not measured";
+}
 export function measuredWpm(runs: { word_count: number | null; duration_s: number }[]) {
-  const usable = runs.filter((r) => r.word_count && r.duration_s > 0);
+  const usable = runs.filter((r) => runPace(r.word_count, r.duration_s) !== null);
   if (usable.length < 3) return null;
   return Math.round((usable.reduce((n, r) => n + (r.word_count ?? 0), 0) / usable.reduce((n, r) => n + r.duration_s, 0)) * 60);
 }

@@ -3,6 +3,7 @@ import { useRef, useState, useTransition } from "react";
 import { tagSuccessText } from "@/lib/catalogue/tagMessages";
 import { useRouter } from "next/navigation";
 import { Button, Card } from "@onebigtalk/ui";
+import { readableDate, readableDateTime, readableValue } from "@/lib/dates";
 import { acceptHighConfidence, acceptTags, decide, keepBoth, mergeEvents, requestRemoval, resolveReport, saveSheetSource, suggestTags, syncNow, uploadCsv, verifyEvent } from "@/app/(app)/curate/actions";
 
 const input = "h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-body";
@@ -40,7 +41,7 @@ export function SourcesPanel({ source, serviceAccountEmail }: { source: { id: st
         </form>
         <dl className="grid grid-cols-[120px_1fr] gap-y-1 t-compact">
           <dt className="text-[var(--text-muted)]">Share with</dt><dd className="break-all">{serviceAccountEmail ?? "Service account not configured (GOOGLE_SERVICE_ACCOUNT_JSON)."}</dd>
-          <dt className="text-[var(--text-muted)]">Last synced</dt><dd>{source?.last_synced_at ? new Date(source.last_synced_at).toLocaleString("en-GB") : "never"}</dd>
+          <dt className="text-[var(--text-muted)]">Last synced</dt><dd>{source?.last_synced_at ? readableDateTime(source.last_synced_at) : "never"}</dd>
           <dt className="text-[var(--text-muted)]">Status</dt><dd>{source?.last_status ?? "not yet run"}</dd>
           <dt className="text-[var(--text-muted)]">Schedule</dt><dd>weekly ({source?.schedule_cron ?? "0 6 * * 1"})</dd>
         </dl>
@@ -65,7 +66,7 @@ export function SourcesPanel({ source, serviceAccountEmail }: { source: { id: st
 export interface DiffRow { id: number; entity: string; record_key: string; field: string; before: unknown; after: unknown; confidence: number | null; status: string; name?: string | null }
 export function DiffPanel({ runId, rows }: { runId: string | null; rows: DiffRow[] }) {
   const { pending, msg, run } = useRun();
-  const fmt = (v: unknown) => v === null || v === undefined ? "(none)" : typeof v === "object" ? JSON.stringify(v) : String(v);
+  const fmt = (v: unknown) => v === null || v === undefined ? "(none)" : readableValue(v);
   return (
     <Card className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -104,7 +105,7 @@ export function VerifyPanel({ rows }: { rows: VerifyRow[] }) {
         {rows.map((r) => { const e = edit[r.id] ?? { status: r.application_status, deadline: r.application_deadline ?? "", note: "" }; return (
           <li key={r.id} className="flex flex-col gap-2 py-3">
             <div className="flex flex-wrap items-baseline justify-between gap-2 t-compact">
-              <span><strong>{r.name}</strong> · {r.city}{r.country_code ? `, ${r.country_code}` : ""} · {r.event_date ?? "date unknown"}</span>
+              <span><strong>{r.name}</strong> · {r.city}{r.country_code ? `, ${r.country_code}` : ""} · {r.event_date ? readableDate(r.event_date) : "date unknown"}</span>
               <span className="text-[var(--text-muted)]">{r.curator_verified ? "verified" : "unverified"} · {r.stale_days} d since check · interest {r.interest}{r.confidence != null ? ` · confidence ${r.confidence}` : ""}</span>
             </div>
             <div className="flex flex-wrap gap-2 t-compact">
@@ -112,9 +113,9 @@ export function VerifyPanel({ rows }: { rows: VerifyRow[] }) {
               {r.form_url && <a className="underline" href={r.form_url} target="_blank" rel="noreferrer">application form</a>}
               {r.status_source_url && <a className="underline" href={r.status_source_url} target="_blank" rel="noreferrer">status source</a>}
             </div>
-            <div className="grid gap-2 sm:grid-cols-[160px_160px_1fr_auto]">
+            <div className="grid items-end gap-2 sm:grid-cols-[160px_160px_1fr_auto]">
               <select className={input} value={e.status} onChange={(ev) => setEdit({ ...edit, [r.id]: { ...e, status: ev.target.value } })} aria-label="Call status">{STATUSES.map((s) => <option key={s} value={s}>{s.replace(/_/g, " ")}</option>)}</select>
-              <input type="date" className={input} value={e.deadline} onChange={(ev) => setEdit({ ...edit, [r.id]: { ...e, deadline: ev.target.value } })} aria-label="Deadline" />
+              <label className="flex flex-col gap-1 t-metadata text-[var(--text-muted)]"><span>Deadline: {e.deadline ? readableDate(e.deadline) : "none"}</span><input type="date" className={input} value={e.deadline} onChange={(ev) => setEdit({ ...edit, [r.id]: { ...e, deadline: ev.target.value } })} /></label>
               <input className={input} value={e.note} onChange={(ev) => setEdit({ ...edit, [r.id]: { ...e, note: ev.target.value } })} placeholder="what you checked (kept in the audit log)" aria-label="Note" />
               <Button size="sm" loading={pending} onClick={() => run(() => verifyEvent(r.id, e.status, e.deadline || null, e.note), () => `${r.name} verified.`)}>Verified</Button>
             </div>
@@ -136,7 +137,7 @@ export function DedupPanel({ rows }: { rows: DedupRow[] }) {
       <ul className="flex flex-col divide-y divide-[var(--border-subtle)]">
         {rows.map((r) => (
           <li key={`${r.id}-${r.candidate_id}`} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between t-compact">
-            <div><strong>{r.name}</strong> ({r.city}, {r.event_date ?? "?"}) and <strong>{r.candidate_name}</strong> ({r.candidate_city}, {r.candidate_date ?? "?"})<br /><span className="text-[var(--text-muted)]">name similarity {Math.round(r.similarity * 100)}%{r.km != null ? ` · ${Math.round(r.km)} km apart` : ""}{r.days_apart != null ? ` · ${r.days_apart} days apart` : ""}</span></div>
+            <div><strong>{r.name}</strong> ({r.city}, {r.event_date ? readableDate(r.event_date) : "date unknown"}) and <strong>{r.candidate_name}</strong> ({r.candidate_city}, {r.candidate_date ? readableDate(r.candidate_date) : "date unknown"})<br /><span className="text-[var(--text-muted)]">name similarity {Math.round(r.similarity * 100)}%{r.km != null ? ` · ${Math.round(r.km)} km apart` : ""}{r.days_apart != null ? ` · ${r.days_apart} days apart` : ""}</span></div>
             <div className="flex shrink-0 flex-wrap gap-2">
               <Button size="sm" loading={pending} onClick={() => run(() => mergeEvents(r.id, r.candidate_id), () => "Merged.")}>Keep first, merge second</Button>
               <Button size="sm" variant="secondary" loading={pending} onClick={() => run(() => mergeEvents(r.candidate_id, r.id), () => "Merged.")}>Keep second</Button>
@@ -162,8 +163,8 @@ export function OrganizersPanel({ rows }: { rows: OrganizerRow[] }) {
           <li key={o.id} className="flex flex-col gap-1 py-3 t-compact sm:flex-row sm:items-start sm:justify-between">
             <div>
               <strong>{o.name}</strong> {o.website_domain && <a className="underline" href={`https://${o.website_domain}`} target="_blank" rel="noreferrer">{o.website_domain}</a>} <span className="text-[var(--text-muted)]">· {o.city ?? ""}{o.country_code ? `, ${o.country_code}` : ""} · {o.events} event{o.events === 1 ? "" : "s"}</span><br />
-              {o.contact ? <span>{o.contact.public_contact_email ?? "form only"}{o.contact.public_contact_role ? ` (${o.contact.public_contact_role})` : ""} · <a className="underline" href={o.contact.contact_source_url} target="_blank" rel="noreferrer">source</a> · seen {new Date(o.contact.contact_seen_at).toLocaleDateString("en-GB")} · {o.contact.lawful_basis_note}</span> : <span className="text-[var(--text-muted)]">no public contact stored</span>}
-              {o.removal_requested_at && <span className="block text-[var(--warning-text)]">Removal requested {new Date(o.removal_requested_at).toLocaleDateString("en-GB")}; due {o.removal_due_at ? new Date(o.removal_due_at).toLocaleDateString("en-GB") : ""}.</span>}
+              {o.contact ? <span>{o.contact.public_contact_email ?? "form only"}{o.contact.public_contact_role ? ` (${o.contact.public_contact_role})` : ""} · <a className="underline" href={o.contact.contact_source_url} target="_blank" rel="noreferrer">source</a> · seen {readableDate(o.contact.contact_seen_at)} · {o.contact.lawful_basis_note}</span> : <span className="text-[var(--text-muted)]">no public contact stored</span>}
+              {o.removal_requested_at && <span className="block text-[var(--warning-text)]">Removal requested {readableDate(o.removal_requested_at)}{o.removal_due_at ? `; due ${readableDate(o.removal_due_at)}` : ""}.</span>}
             </div>
             <div className="shrink-0">{o.removal_requested_at ? <Button size="sm" variant="ghost" loading={pending} onClick={() => run(() => requestRemoval(o.id, false), () => "Request cleared.")}>Clear request</Button> : <Button size="sm" variant="ghost" loading={pending} onClick={() => run(() => requestRemoval(o.id, true), () => "Removal recorded; contact deleted.")}>Organizer asked to be removed</Button>}</div>
           </li>
@@ -184,7 +185,7 @@ export function TicketsPanel({ rows }: { rows: TicketRow[] }) {
       <ul className="flex flex-col divide-y divide-[var(--border-subtle)]">
         {rows.map((t) => (
           <li key={t.id} className="flex flex-col gap-1 py-3 t-compact sm:flex-row sm:items-start sm:justify-between">
-            <div><strong>{t.kind.replace(/_/g, " ")}</strong> · {t.event_name ?? "no event"} · {new Date(t.created_at).toLocaleDateString("en-GB")}<br />{t.note}{t.url && <> · <a className="underline" href={t.url} target="_blank" rel="noreferrer">link</a></>}</div>
+            <div><strong>{t.kind.replace(/_/g, " ")}</strong> · {t.event_name ?? "no event"} · {readableDate(t.created_at)}<br />{t.note}{t.url && <> · <a className="underline" href={t.url} target="_blank" rel="noreferrer">link</a></>}</div>
             <div className="flex shrink-0 gap-2"><Button size="sm" loading={pending} onClick={() => run(() => resolveReport(t.id, "resolved"), () => "Resolved.")}>Resolved</Button><Button size="sm" variant="ghost" loading={pending} onClick={() => run(() => resolveReport(t.id, "dismissed"), () => "Dismissed.")}>Dismiss</Button></div>
           </li>
         ))}

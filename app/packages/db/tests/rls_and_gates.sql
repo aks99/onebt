@@ -652,6 +652,13 @@ select tests.check('step9: six runs give a measured pace of 147', (select measur
 select tests.check('step9: the under-time milestone is awarded once', (select count(*) from public.milestones where user_id = 'aaaaaaaa-0000-0000-0000-000000000001' and key = 'first_run_under_time') = 1);
 select tests.check('step9: recent_runs lists six runs, four at 150 wpm under the slot, two over', (select count(*) = 6 and count(*) filter (where wpm = 150 and under_slot) = 4 and count(*) filter (where not under_slot) = 2 from public.recent_runs('7a000000-0000-0000-0000-000000000001')));
 select tests.check('step9: timed runs logged as activity', (select count(*) from public.activity_log where user_id = 'aaaaaaaa-0000-0000-0000-000000000001' and kind = 'timed_run') = 3);
+-- 0029: a run too short to be a read-through is saved but gives no pace and does not move the measured pace
+select public.save_timed_run('7a000000-0000-0000-0000-000000000001', 3, 1);
+select public.save_timed_run('7a000000-0000-0000-0000-000000000001', 3, 1);
+select public.save_timed_run('7a000000-0000-0000-0000-000000000001', 3, 1);
+select tests.check('0029: three 3-second runs are saved and the measured pace stays 147', (select measured_wpm = 147 from public.talks where id = '7a000000-0000-0000-0000-000000000001'));
+select tests.check('0029: recent_runs shows no pace for the 3-second runs', (select count(*) filter (where duration_s = 3) = 3 and count(*) filter (where duration_s = 3 and wpm is not null) = 0 and count(*) filter (where wpm = 150) = 4 from public.recent_runs('7a000000-0000-0000-0000-000000000001', 20)));
+select tests.check('0029: run_pace_wpm bounds', public.run_pace_wpm(129, 3) is null and public.run_pace_wpm(1500, 29) is null and public.run_pace_wpm(1500, 600) = 150 and public.run_pace_wpm(null, 600) is null and public.run_pace_wpm(1500, 6000) is null);
 -- the other member sees nothing of A's beats
 select tests.login('bbbbbbbb-0000-0000-0000-000000000002');
 select tests.expect_error('step9: B cannot build a beat map on A version', $q$select public.build_beat_map('2a000000-0000-0000-0000-000000000002', '[{"order":1,"section_id":"s1","text":"x","first_words":"x","purpose":"care","target_seconds":1}]')$q$, 'NOT_FOUND');
@@ -708,6 +715,7 @@ set role authenticated;
 select tests.login('aaaaaaaa-0000-0000-0000-000000000001');
 select tests.expect_error('step12: a member cannot read the admin overview', $q$select public.admin_overview()$q$, 'ADMIN_ONLY');
 select tests.expect_error('step12: a member cannot list members', $q$select * from public.admin_members()$q$, 'ADMIN_ONLY');
+select tests.expect_error('0029: a member cannot look up audit names', $q$select public.admin_audit_names(array['aaaaaaaa-0000-0000-0000-000000000001']::uuid[])$q$, 'ADMIN_ONLY');
 select tests.expect_error('step12: a member cannot flip a flag', $q$select public.admin_set_flag('prompter', true)$q$, 'ADMIN_ONLY');
 select tests.login('cccccccc-0000-0000-0000-000000000003');
 select tests.expect_error('step12: a curator is not an admin', $q$select public.admin_billing()$q$, 'ADMIN_ONLY');
@@ -735,6 +743,7 @@ select tests.check('step12: AI settings carry flags, prompt versions and eval ru
 select tests.check('step12: billing carries the seat counter, subscriptions and invoices', (select (v ? 'subscriptions') and (v ? 'invoices') and (v ? 'addons') and (v->>'founding_seats_remaining')::int = 0 from public.admin_billing() v));
 select tests.check('step12: reports carry outcomes, churn, allowance burn and event coverage', (select (v ? 'outcomes') and (v ? 'churn') and (v ? 'allowance_burn') and (v->'event_coverage' ? 'deadline_coverage_pct') from public.admin_reports() v));
 select tests.check('step12: audit rows list the admin writes with the actor email', (select count(*) >= 4 and bool_and(actor_email = 'admin@example.com') from public.admin_audit(10) where action in ('set_flag', 'set_role', 'set_plan', 'grant_extension')));
+select tests.check('0029: audit names give the member email and the owner of an idea, never content', (select v->'users'->>'aaaaaaaa-0000-0000-0000-000000000001' = 'a@example.com' and (select count(*) from jsonb_object_keys(v->'owners')) = 1 and (select bool_and(value = 'a@example.com') from jsonb_each_text(v->'owners')) and v->'events' = '{}'::jsonb from public.admin_audit_names(array['aaaaaaaa-0000-0000-0000-000000000001']::uuid[], '{}', (select array_agg(id) from (select id from public.ideas where user_id = 'aaaaaaaa-0000-0000-0000-000000000001' limit 1) i)) v));
 select tests.check('step12: monthly value spreads six and twelve month prices', public.monthly_value_cents(7700, 'six_month') = 1283 and public.monthly_value_cents(14700, 'twelve_month') = 1225 and public.monthly_value_cents(1700, 'monthly') = 1700);
 select tests.logout();
 reset role;
