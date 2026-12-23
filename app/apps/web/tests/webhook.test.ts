@@ -19,6 +19,7 @@ function fakeDeps(seed: Partial<{ seatsRemaining: number; reservations: Record<s
     disputes: [] as any[],
     logs: [] as any[],
     duplicateRefunds: [] as any[],
+    stripeSubs: {} as Record<string, { status: string; period: "monthly" | "six_month" | "twelve_month"; periodEnd: Date | null }>,   // what the payment provider holds
     refundFails: false,
     clock: 1000,
   };
@@ -48,6 +49,14 @@ function fakeDeps(seed: Partial<{ seatsRemaining: number; reservations: Record<s
     },
     refundDuplicateCheckout: async (c) => { if (state.refundFails) throw new Error("stripe refund failed"); state.duplicateRefunds.push(c); },
     isDuplicateSubscription: async (id) => Object.values(state.reservations).some((r: any) => r.subscription_id === id && r.resolution === "duplicate"),
+    // Mirrors the real layer: the stored copy stops counting as active; the kept subscription is read from the provider.
+    retireDuplicateSubscription: async (id) => { if (!state.subs[id]) return false; state.subs[id].status = "canceled"; return true; },
+    getPlanSubscription: async (userId, dupId) => {
+      const kept: any = Object.values(state.reservations).filter((r: any) => r.user_id === userId && r.resolution === "paid" && r.subscription_id && r.subscription_id !== dupId).sort((a: any, b: any) => (b.resolvedAt ?? 0) - (a.resolvedAt ?? 0))[0];
+      const live = kept ? state.stripeSubs[kept.subscription_id] : null;
+      return live ? { id: kept.subscription_id, ...live, founding: kept.claimed_tier === "founding", tier: kept.claimed_tier } : null;
+    },
+    hasOtherActiveSubscription: async (userId, exceptId) => Object.values(state.subs).some((s: any) => s.user_id === userId && s.id !== exceptId && (s.status === "active" || s.status === "trialing")),
     foundingSeatPaid: async (userId) => { state.sold.push(userId); },
     releaseFoundingHold: async (userId, sessionId) => { state.holdsReleased.push({ userId, sessionId }); },
     getSubscription: async (id) => state.subs[id] ?? null,
@@ -162,6 +171,109 @@ describe("Stripe webhook handler", () => {
     const flagged = await handleStripeEvent(sub("sub_c", "customer.subscription.deleted", "canceled", { user_id: "u1", duplicate_checkout: "1" }), deps);
     for (const r of [created, deleted, flagged]) expect(r.note).toBe("duplicate checkout subscription ignored");
     expect(state.plans.u1).toBeUndefined(); expect(state.lapses).toHaveLength(0); expect(state.subs.sub_b).toBeUndefined(); expect(state.notices).toHaveLength(0);
+  });
+
+  // Codex re-audit B1: the duplicate's subscription event can be applied before its checkout is settled as a duplicate.
+  describe("a duplicate subscription that was applied before its checkout was settled", () => {
+    const day = 86400;
+    const subEv = (id: string, type: string, status: string, price: string, end: number, created = t0) => ev(`evt_${type}_${id}_${created}`, type, { id, customer: "cus_1", status, metadata: { user_id: "u1" }, items: { data: [{ price: { id: price }, current_period_end: end }] } }, created);
+    const paid = (id: string, sub: string, price: string) => ev(`evt_${id}`, "checkout.session.completed", { id, mode: "subscription", subscription: sub, invoice: `in_${id}`, amount_total: 1700, metadata: { user_id: "u1", price_id: price } });
+    const seed = () => fakeDeps({ reservations: {
+      cs_a: { user_id: "u1", claimed_tier: "founding", resolution: "released", created: 1 },
+      cs_b: { user_id: "u1", claimed_tier: "regular", resolution: null, created: 2 },
+    } });
+    const endA = t0 + 30 * day, endB = t0 + 365 * day;
+
+    it("puts the plan back to the kept subscription: tier, period, founding price and end date", async () => {
+      const { deps, state } = seed();
+      state.stripeSubs.sub_a = { status: "active", period: "monthly", periodEnd: new Date(endA * 1000) };
+      await handleStripeEvent(paid("cs_a", "sub_a", "price_f_m"), deps);
+      await handleStripeEvent(subEv("sub_a", "customer.subscription.created", "active", "price_f_m", endA), deps);
+      // the duplicate's subscription event lands first and overwrites the plan
+      await handleStripeEvent(subEv("sub_b", "customer.subscription.created", "active", "price_f_12", endB), deps);
+      expect(state.plans.u1.end.toISOString()).toBe(new Date(endB * 1000).toISOString());
+      const r = await handleStripeEvent(paid("cs_b", "sub_b", "price_f_12"), deps);
+      expect(r.note).toBe("duplicate checkout: subscription canceled and payment refunded");
+      expect(state.plans.u1).toEqual({ tier: "founding", period: "monthly", founding: true, end: new Date(endA * 1000) });
+      expect(state.subs.sub_b.status).toBe("canceled"); expect(state.subs.sub_a.status).toBe("active");
+      expect(state.duplicateRefunds).toHaveLength(1); expect(state.sold).toEqual(["u1"]);
+      expect(state.logs.map((l) => l.a)).toEqual(["plan_purchased", "duplicate_checkout_plan_restored", "duplicate_checkout_refunded"]);
+      // later events of the duplicate change nothing
+      const late = await handleStripeEvent(subEv("sub_b", "customer.subscription.updated", "active", "price_f_12", endB, t0 + 5), deps);
+      expect(late.note).toBe("duplicate checkout subscription ignored");
+      expect(state.plans.u1.end).toEqual(new Date(endA * 1000));
+    });
+
+    it("works when the kept subscription's own event has not arrived yet", async () => {
+      const { deps, state } = seed();
+      state.stripeSubs.sub_a = { status: "active", period: "monthly", periodEnd: new Date(endA * 1000) };
+      await handleStripeEvent(paid("cs_a", "sub_a", "price_f_m"), deps);
+      await handleStripeEvent(subEv("sub_b", "customer.subscription.created", "active", "price_f_12", endB), deps);
+      await handleStripeEvent(paid("cs_b", "sub_b", "price_f_12"), deps);
+      expect(state.plans.u1).toEqual({ tier: "founding", period: "monthly", founding: true, end: new Date(endA * 1000) });
+    });
+
+    it("restores the plan even while the refund keeps failing, and again on the retry", async () => {
+      const { deps, state } = seed();
+      state.stripeSubs.sub_a = { status: "active", period: "monthly", periodEnd: new Date(endA * 1000) };
+      await handleStripeEvent(paid("cs_a", "sub_a", "price_f_m"), deps);
+      await handleStripeEvent(subEv("sub_b", "customer.subscription.created", "active", "price_f_12", endB), deps);
+      state.refundFails = true;
+      await expect(handleStripeEvent(paid("cs_b", "sub_b", "price_f_12"), deps)).rejects.toThrow("stripe refund failed");
+      expect(state.plans.u1.end).toEqual(new Date(endA * 1000));
+      state.refundFails = false;
+      await handleStripeEvent(paid("cs_b", "sub_b", "price_f_12"), deps);
+      expect(state.plans.u1.end).toEqual(new Date(endA * 1000)); expect(state.duplicateRefunds).toHaveLength(1);
+    });
+
+    it("the stale copy of the duplicate does not keep the plan alive when the kept subscription ends", async () => {
+      const { deps, state } = seed();
+      state.stripeSubs.sub_a = { status: "active", period: "monthly", periodEnd: new Date(endA * 1000) };
+      await handleStripeEvent(paid("cs_a", "sub_a", "price_f_m"), deps);
+      await handleStripeEvent(subEv("sub_a", "customer.subscription.created", "active", "price_f_m", endA), deps);
+      await handleStripeEvent(subEv("sub_b", "customer.subscription.created", "active", "price_f_12", endB), deps);
+      await handleStripeEvent(paid("cs_b", "sub_b", "price_f_12"), deps);
+      const ended = await handleStripeEvent(subEv("sub_a", "customer.subscription.deleted", "canceled", "price_f_m", endA, endA), deps);
+      expect(ended.note).toContain("lapsed"); expect(state.lapses).toEqual([{ u: "u1", keep: true }]);
+    });
+
+    it("a subscription event that races the settlement undoes itself", async () => {
+      const { deps, state } = seed();
+      state.stripeSubs.sub_a = { status: "active", period: "monthly", periodEnd: new Date(endA * 1000) };
+      await handleStripeEvent(paid("cs_a", "sub_a", "price_f_m"), deps);
+      // the event passes the first duplicate check, then the checkout is settled as a duplicate before it writes
+      const original = deps.isDuplicateSubscription; let calls = 0;
+      deps.isDuplicateSubscription = async (id) => {
+        if (id === "sub_b" && ++calls === 1) { const first = await original(id); await handleStripeEvent(paid("cs_b", "sub_b", "price_f_12"), deps); return first; }
+        return original(id);
+      };
+      const r = await handleStripeEvent(subEv("sub_b", "customer.subscription.created", "active", "price_f_12", endB), deps);
+      expect(r.note).toBe("duplicate checkout subscription undone");
+      expect(state.plans.u1).toEqual({ tier: "founding", period: "monthly", founding: true, end: new Date(endA * 1000) });
+      expect(state.subs.sub_b.status).toBe("canceled");
+    });
+
+    it("lapses the plan when the kept subscription has ended meanwhile, and only logs when there is nothing to restore from", async () => {
+      const a = seed();
+      a.state.stripeSubs.sub_a = { status: "canceled", period: "monthly", periodEnd: new Date(endA * 1000) };
+      await handleStripeEvent(paid("cs_a", "sub_a", "price_f_m"), a.deps);
+      await handleStripeEvent(subEv("sub_b", "customer.subscription.created", "active", "price_f_12", endB), a.deps);
+      await handleStripeEvent(paid("cs_b", "sub_b", "price_f_12"), a.deps);
+      expect(a.state.lapses).toEqual([{ u: "u1", keep: true }]);
+      const b = seed();   // the provider has no record of the kept subscription
+      await handleStripeEvent(paid("cs_a", "sub_a", "price_f_m"), b.deps);
+      await handleStripeEvent(subEv("sub_b", "customer.subscription.created", "active", "price_f_12", endB), b.deps);
+      await handleStripeEvent(paid("cs_b", "sub_b", "price_f_12"), b.deps);
+      expect(b.state.lapses).toHaveLength(0); expect(b.state.logs.map((l) => l.a)).toContain("duplicate_checkout_plan_unreconciled");
+    });
+
+    it("leaves the plan alone when the duplicate never wrote anything", async () => {
+      const { deps, state } = seed();
+      await handleStripeEvent(paid("cs_a", "sub_a", "price_f_m"), deps);
+      const before = { ...state.plans.u1 };
+      await handleStripeEvent(paid("cs_b", "sub_b", "price_f_12"), deps);
+      expect(state.plans.u1).toEqual(before); expect(state.logs.map((l) => l.a)).toEqual(["plan_purchased", "duplicate_checkout_refunded"]);
+    });
   });
 
   it("ignores an older subscription event that arrives after a newer one", async () => {

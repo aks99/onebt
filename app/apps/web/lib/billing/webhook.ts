@@ -8,7 +8,9 @@
 //  * a paid founding checkout turns the member's hold into a sold seat, once;
 //  * an expired or abandoned checkout gives back only its own hold, never a newer checkout's;
 //  * a member pays for one plan: if a second checkout of the same member is paid while the first
-//    existed, its subscription is canceled and its payment refunded, and it changes nothing else;
+//    existed, its subscription is canceled and its payment refunded, and it changes nothing else.
+//    Its subscription events can arrive before the checkout is known to be a duplicate; whatever they
+//    wrote is then undone and the plan is put back to what the member's paid subscription says;
 //  * a lapse of more than 30 days loses the founding price (10.10);
 //  * an add-on purchase creates a review with a due date 5 business days out.
 
@@ -37,6 +39,11 @@ export interface BillingDeps {
   // Cancels the duplicate subscription and refunds its payment. Must throw if either is not confirmed, so the event is retried.
   refundDuplicateCheckout(c: { sessionId: string; subscriptionId: string | null; invoiceId: string | null; paymentIntentId: string | null; amountTotal: number }): Promise<void>;
   isDuplicateSubscription(subscriptionId: string): Promise<boolean>;
+  // Marks the stored copy of a duplicate subscription as canceled, so it never counts as an active one.
+  // True when a copy existed, which means its events were applied before the checkout was settled.
+  retireDuplicateSubscription(subscriptionId: string): Promise<boolean>;
+  // The subscription of the member's paid checkout (never the duplicate), as the payment provider has it now.
+  getPlanSubscription(userId: string, duplicateSubscriptionId: string): Promise<PlanSubscription | null>;
   // Best effort: closes any other checkout the member still has open once a plan is paid.
   closeOtherCheckouts?(userId: string, paidSessionId: string): Promise<void>;
   foundingSeatPaid(userId: string, checkoutSessionId: string): Promise<void>;
@@ -57,6 +64,8 @@ export interface BillingDeps {
   notify(userId: string, notice: BillingNotice): Promise<void>;
   log(action: string, details: Record<string, unknown>): Promise<void>;
 }
+
+export interface PlanSubscription { id: string; status: string; tier: Tier; period: Period; founding: boolean; periodEnd: Date | null }
 
 export type BillingNotice =
   | { kind: "plan_purchased"; founding: boolean; period: Period; periodEnd: string }
@@ -126,7 +135,9 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
       const verdict = await d.settlePlanCheckout({ userId, sessionId: o.id, sessionCreated: new Date(Number(o.created ?? ev.created) * 1000), tier, subscriptionId });
       if (verdict === "duplicate") {
         // A second checkout was paid for the same member. Nothing is applied and no seat is counted;
-        // the second subscription is canceled and the money goes back.
+        // the second subscription is canceled and the money goes back. The plan is put right first, so
+        // it does not wait on the refund.
+        if (subscriptionId) await restorePlanAfterDuplicate(d, userId, subscriptionId);
         await d.refundDuplicateCheckout({ sessionId: o.id, subscriptionId, invoiceId: idOf(o.invoice), paymentIntentId: idOf(o.payment_intent), amountTotal: Number(o.amount_total ?? 0) });
         await d.log("duplicate_checkout_refunded", { userId, sessionId: o.id, subscriptionId, tier, period: info.period });
         note = "duplicate checkout: subscription canceled and payment refunded";
@@ -188,6 +199,12 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
       } else {
         note = `subscription ${o.status} mirrored (dunning banner shows while past_due)`;
       }
+      // Checked again after the writes: the checkout of this subscription may have been settled as a
+      // duplicate while this event was being applied. Whichever of the two finishes last puts the plan right.
+      if (await d.isDuplicateSubscription(o.id)) {
+        await restorePlanAfterDuplicate(d, userId, o.id);
+        note = "duplicate checkout subscription undone";
+      }
       break;
     }
     case "invoice.paid":
@@ -224,6 +241,27 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
       note = `unhandled type ${ev.type}`;
   }
   return { handled: note !== "ignored", note };
+}
+
+// A duplicate subscription's events may have been applied before its checkout was settled as a duplicate.
+// This takes them back: the stored copy stops counting as active, and the member's plan (tier, period,
+// founding price, end date) is set again from the subscription of the checkout that was kept.
+// Safe to run more than once. Does nothing when the duplicate never wrote anything.
+async function restorePlanAfterDuplicate(d: BillingDeps, userId: string, duplicateSubscriptionId: string): Promise<void> {
+  if (!(await d.retireDuplicateSubscription(duplicateSubscriptionId))) return;
+  const kept = await d.getPlanSubscription(userId, duplicateSubscriptionId);
+  const details = { userId, duplicateSubscriptionId, subscriptionId: kept?.id ?? null, status: kept?.status ?? null };
+  if (kept && (kept.status === "active" || kept.status === "trialing") && kept.periodEnd) {
+    await d.applyPaidPlan(userId, kept.tier, kept.period, kept.founding, kept.periodEnd);
+    await d.log("duplicate_checkout_plan_restored", { ...details, periodEnd: kept.periodEnd.toISOString() });
+  } else if (kept && ["canceled", "unpaid", "incomplete_expired"].includes(kept.status)) {
+    // The kept subscription has ended in the meantime, so the duplicate must not leave a paid plan behind.
+    if (!(await d.hasOtherActiveSubscription?.(userId, duplicateSubscriptionId) ?? false)) await d.lapsePlan(userId, true);
+    await d.log("duplicate_checkout_plan_restored", { ...details, lapsed: true });
+  } else {
+    // Nothing reliable to restore from (not found, or mid-dunning). Left for an admin to look at.
+    await d.log("duplicate_checkout_plan_unreconciled", details);
+  }
 }
 
 // Business days helper shared with the SQL function business_days_from (0006).

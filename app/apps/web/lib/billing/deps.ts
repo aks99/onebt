@@ -86,6 +86,33 @@ export function realDeps(): BillingDeps {
       const rows = await checked(db.from("founding_seat_reservations").select("checkout_session_id").eq("subscription_id", subscriptionId).eq("resolution", "duplicate").limit(1));
       return !!rows?.length;
     },
+    async retireDuplicateSubscription(subscriptionId) {
+      const rows = await checked(db.from("subscriptions").update({ status: "canceled", canceled_at: new Date().toISOString() }).eq("id", subscriptionId).select("id"));
+      return !!rows?.length;
+    },
+    async getPlanSubscription(userId, duplicateSubscriptionId) {
+      // The kept checkout is the member's latest paid one. Rows paid before 0024 carry no subscription id;
+      // then the stored copy of the member's other active subscription names it.
+      const paid = await checked(db.from("founding_seat_reservations").select("subscription_id, claimed_tier").eq("user_id", userId).eq("resolution", "paid")
+        .not("subscription_id", "is", null).neq("subscription_id", duplicateSubscriptionId).order("resolved_at", { ascending: false }).limit(1));
+      let id = (paid?.[0]?.subscription_id as string | undefined) ?? null;
+      let founding: boolean | null = paid?.[0] ? paid[0].claimed_tier === "founding" : null;
+      if (!id) {
+        const duplicates = await checked(db.from("founding_seat_reservations").select("subscription_id").eq("user_id", userId).eq("resolution", "duplicate").not("subscription_id", "is", null));
+        const skip = new Set([duplicateSubscriptionId, ...(duplicates ?? []).map((r) => r.subscription_id as string)]);
+        const mirrors = await checked(db.from("subscriptions").select("id, founding_price").eq("user_id", userId).in("status", ["active", "trialing"]).order("current_period_end", { ascending: false }));
+        const mirror = (mirrors ?? []).find((m) => !skip.has(m.id as string));
+        if (!mirror) return null;
+        id = mirror.id as string; founding = !!mirror.founding_price;
+      }
+      const sub = await stripe().subscriptions.retrieve(id);
+      const item = sub.items?.data?.[0];
+      const info = item?.price?.id ? priceToPlan(item.price.id) : null;
+      if (!info || "addon" in info) return null;
+      const end = (item as { current_period_end?: number } | undefined)?.current_period_end ?? (sub as { current_period_end?: number }).current_period_end;
+      const isFounding = founding ?? info.tier === "founding";
+      return { id, status: sub.status, tier: isFounding ? "founding" : "regular", period: info.period, founding: isFounding, periodEnd: end ? new Date(end * 1000) : null };
+    },
     async closeOtherCheckouts(userId, paidSessionId) {
       const rows = await checked(db.from("founding_seat_reservations").select("checkout_session_id").eq("user_id", userId).is("resolution", null).neq("checkout_session_id", paidSessionId));
       for (const row of rows ?? []) {
