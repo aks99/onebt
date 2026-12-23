@@ -5,6 +5,7 @@ import { NextResponse, type NextRequest } from "next/server";
 const memberPrefixes = ["/today", "/journey", "/find", "/write", "/deliver", "/amplify", "/me", "/admin", "/curate", "/onboarding"];
 
 export async function middleware(req: NextRequest) {
+  req.headers.set("x-pathname", req.nextUrl.pathname);
   let res = NextResponse.next({ request: req });
   const sb = createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
     cookies: {
@@ -14,8 +15,6 @@ export async function middleware(req: NextRequest) {
   });
   const { data } = await sb.auth.getUser();
   const path = req.nextUrl.pathname;
-  req.headers.set("x-pathname", path);
-  res = NextResponse.next({ request: req });
   if (data.user) {
     const { data: role } = await sb.from("user_roles").select("access").eq("user_id", data.user.id).maybeSingle();
     if (role?.access === "paused" || role?.access === "removed") {

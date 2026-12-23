@@ -10,6 +10,11 @@ update public.user_roles set role='curator' where user_id='d2300000-0000-0000-00
 update public.user_roles set role='admin' where user_id='d2300000-0000-0000-0000-000000000004';
 insert into public.events(id,name,country_code,city,event_date,curator_verified,expired)
  values('d2300000-0000-0000-0000-000000000010','Dec23 check','US','Test',current_date+30,true,false);
+insert into public.talks(id,user_id,title) values
+ ('d2300000-0000-0000-0000-000000000040','d2300000-0000-0000-0000-000000000001','Owner talk'),
+ ('d2300000-0000-0000-0000-000000000041','d2300000-0000-0000-0000-000000000002','Other talk');
+insert into public.applications(id,user_id,talk_id,event_id,status) values
+ ('d2300000-0000-0000-0000-000000000042','d2300000-0000-0000-0000-000000000002','d2300000-0000-0000-0000-000000000041','d2300000-0000-0000-0000-000000000010','planned');
 insert into public.organizer_claims(id,event_id,claimant_email,claimant_name,claimant_role,official_domain,proposed_updates)
  values('d2300000-0000-0000-0000-000000000011','d2300000-0000-0000-0000-000000000010','owner@tedx.example','Owner','Host','tedx.example','{}');
 insert into public.addon_purchases(id,user_id,kind) values('d2300000-0000-0000-0000-000000000020','d2300000-0000-0000-0000-000000000001','application_review');
@@ -65,6 +70,12 @@ reset role;
 set role authenticated;
 select set_config('request.jwt.claims','{"sub":"d2300000-0000-0000-0000-000000000001","role":"authenticated"}',true);
 do $$ begin
+ begin insert into public.interview_preps(user_id,talk_id,application_id,question) values('d2300000-0000-0000-0000-000000000001','d2300000-0000-0000-0000-000000000040','d2300000-0000-0000-0000-000000000042','Question'); raise exception 'interview prep accepted another member application'; exception when insufficient_privilege then null; end;
+ begin insert into public.organizer_research(user_id,talk_id,application_id) values('d2300000-0000-0000-0000-000000000001','d2300000-0000-0000-0000-000000000040','d2300000-0000-0000-0000-000000000042'); raise exception 'organizer research accepted another member application'; exception when insufficient_privilege then null; end;
+ insert into public.interview_preps(id,user_id,talk_id,question) values('d2300000-0000-0000-0000-000000000043','d2300000-0000-0000-0000-000000000001','d2300000-0000-0000-0000-000000000040','Question');
+ insert into public.organizer_research(id,user_id,talk_id) values('d2300000-0000-0000-0000-000000000044','d2300000-0000-0000-0000-000000000001','d2300000-0000-0000-0000-000000000040');
+ begin update public.interview_preps set application_id='d2300000-0000-0000-0000-000000000042' where id='d2300000-0000-0000-0000-000000000043'; raise exception 'interview prep update accepted another member application'; exception when insufficient_privilege then null; end;
+ begin update public.organizer_research set application_id='d2300000-0000-0000-0000-000000000042' where id='d2300000-0000-0000-0000-000000000044'; raise exception 'organizer research update accepted another member application'; exception when insufficient_privilege then null; end;
  if (select count(*) from public.organizer_claims)<>0 then raise exception 'member read organizer_claims'; end if;
  if (select count(*) from public.reviews where id='d2300000-0000-0000-0000-000000000021')<>1 then raise exception 'owner cannot read review'; end if;
  if (select count(*) from public.reviews where user_id='d2300000-0000-0000-0000-000000000002')<>0 then raise exception 'member read another review'; end if;

@@ -46,7 +46,7 @@ export function AppShell({ children, talkTitle, rings, staff, admin, featureFlag
   const path = usePathname() ?? "";
   const section = "/" + path.split("/")[1];
   const enabled = new Set(featureFlags);
-  const visibleItems = ITEMS.filter((item) => item.href !== "/amplify/launch" || ["clip_plan", "quote_cards", "press_kit", "article_pitches", "talk_stats", "outcome_capture"].some((key) => enabled.has(key)));
+  const visibleItems = ITEMS;
   const sub = SUB[section]?.filter((link) => !LINK_FLAGS[link.href] || LINK_FLAGS[link.href].some((flag) => enabled.has(flag)));
   return (
     <div className="min-h-dvh bg-[var(--bg)] text-[var(--text)]">

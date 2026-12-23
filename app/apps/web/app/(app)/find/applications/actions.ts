@@ -203,13 +203,15 @@ export async function markFollowUpSent(appId: string): Promise<ActionResult> {
 }
 
 // F1.3.9 outcome logging. Acceptance captures the event date; a decline offers the feedback request draft.
-export async function logOutcome(appId: string, outcome: "accepted" | "declined" | "withdrawn", date: string, reason: string, eventDate?: string | null, reapply?: boolean): Promise<ActionResult<{ feedbackDraft?: { subject: string; body: string } }>> {
+export async function logOutcome(appId: string, outcome: "accepted" | "declined" | "withdrawn", date: string, reason: string, eventDate?: string | null, reapply?: boolean, timezoneOffset?: number): Promise<ActionResult<{ feedbackDraft?: { subject: string; body: string } }>> {
   const { user, sb } = await me();
   const app = await loadApp(sb, user.id, appId);
   if (!app) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
   const transition = canMove(app.status, outcome, { activeDrafts: 0, readinessPassed: !!app.readiness_passed, isThisActive: false });
   if (!transition.ok) return { ok: false, code: "OUTCOME_REFUSED", message: transition.reason ?? "Log an outcome after the application is sent." };
-  const patch: Record<string, unknown> = { status: outcome, outcome, outcome_at: date || new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date()), outcome_reason: reason?.slice(0, 1000) || null };
+  const offset = typeof timezoneOffset === "number" && Number.isFinite(timezoneOffset) ? timezoneOffset : 0;
+  const localToday = new Date(Date.now() - offset * 60_000).toISOString().slice(0, 10);
+  const patch: Record<string, unknown> = { status: outcome, outcome, outcome_at: date || localToday, outcome_reason: reason?.slice(0, 1000) || null };
   if (outcome === "accepted" && eventDate) patch.event_date = eventDate;
   if (outcome === "declined") { patch.rejection_reason = reason?.slice(0, 1000) || null; if (reapply) { const d = app.events?.application_deadline ?? app.applied_at; patch.reapply_at = d ? addDays(d, 365 - 30) : null; } }
   const { data, error } = await sb.from("applications").update(patch).eq("id", appId).eq("user_id", user.id).select("id").maybeSingle();

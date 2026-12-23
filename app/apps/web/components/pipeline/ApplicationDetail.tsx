@@ -172,9 +172,9 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
           <Card className="flex flex-col gap-2 t-compact">
             <h2 className="t-section">Outcome</h2>
             {app.outcome ? <p>{app.outcome} on {app.outcome_at}{app.outcome_reason ? `: ${app.outcome_reason}` : ""}</p> : sent ? (outcomeOpen ? (
-              <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); run("Outcome", () => logOutcome(app.id, String(f.get("outcome")) as any, String(f.get("date")), String(f.get("reason") ?? ""), String(f.get("eventDate") ?? "") || null, f.get("reapply") === "on"), (d) => { setOutcomeOpen(false); if (d?.feedbackDraft) setFeedback(d.feedbackDraft); }); }}>
+              <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); run("Outcome", () => logOutcome(app.id, String(f.get("outcome")) as any, String(f.get("date")), String(f.get("reason") ?? ""), String(f.get("eventDate") ?? "") || null, f.get("reapply") === "on", new Date().getTimezoneOffset()), (d) => { setOutcomeOpen(false); if (d?.feedbackDraft) setFeedback(d.feedbackDraft); }); }}>
                 <select name="outcome" className={input} defaultValue="accepted" aria-label="Outcome"><option value="accepted">Accepted</option><option value="declined">Declined</option><option value="withdrawn">Withdrawn</option></select>
-                <label>Date<input name="date" type="date" className={input} defaultValue={new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date())} /></label>
+                <label>Date<input name="date" type="date" className={input} defaultValue={(() => { const today = new Date(); return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`; })()} /></label>
                 <label>Event date (if accepted)<input name="eventDate" type="date" className={input} defaultValue={app.event_date ?? ""} /></label>
                 <label>Reason, if they gave one<input name="reason" className={input} /></label>
                 <label className="flex items-center gap-2"><input name="reapply" type="checkbox" className="h-6 w-6" defaultChecked /> Remind me to re-apply next cycle (if declined)</label>

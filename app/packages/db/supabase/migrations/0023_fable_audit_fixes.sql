@@ -310,3 +310,19 @@ create policy talk_stats_owner_delete on public.talk_stats for delete to authent
 drop policy if exists talk_stats_owner on public.talk_stats;
 create policy talk_stats_owner on public.talk_stats for select to authenticated
   using ((exists(select 1 from public.talks t where t.id=talk_stats.talk_id and t.user_id=auth.uid()) and public.account_is_active()) or public.is_admin());
+
+-- Keep optional application references owned by the caller after the active-account policy refresh above.
+drop policy interview_preps_owner_insert on public.interview_preps;
+drop policy interview_preps_owner_update on public.interview_preps;
+create policy interview_preps_owner_insert on public.interview_preps for insert to authenticated
+  with check (user_id=auth.uid() and public.account_is_active() and exists(select 1 from public.talks x where x.id=talk_id and x.user_id=auth.uid()) and (application_id is null or exists(select 1 from public.applications a where a.id=application_id and a.user_id=auth.uid())));
+create policy interview_preps_owner_update on public.interview_preps for update to authenticated
+  using ((user_id=auth.uid() and public.account_is_active() and exists(select 1 from public.talks x where x.id=talk_id and x.user_id=auth.uid())) or public.is_admin())
+  with check ((user_id=auth.uid() and public.account_is_active() and exists(select 1 from public.talks x where x.id=talk_id and x.user_id=auth.uid()) and (application_id is null or exists(select 1 from public.applications a where a.id=application_id and a.user_id=auth.uid()))) or public.is_admin());
+drop policy organizer_research_owner_insert on public.organizer_research;
+drop policy organizer_research_owner_update on public.organizer_research;
+create policy organizer_research_owner_insert on public.organizer_research for insert to authenticated
+  with check (user_id=auth.uid() and public.account_is_active() and exists(select 1 from public.talks x where x.id=talk_id and x.user_id=auth.uid()) and (application_id is null or exists(select 1 from public.applications a where a.id=application_id and a.user_id=auth.uid())));
+create policy organizer_research_owner_update on public.organizer_research for update to authenticated
+  using ((user_id=auth.uid() and public.account_is_active() and exists(select 1 from public.talks x where x.id=talk_id and x.user_id=auth.uid())) or public.is_admin())
+  with check ((user_id=auth.uid() and public.account_is_active() and exists(select 1 from public.talks x where x.id=talk_id and x.user_id=auth.uid()) and (application_id is null or exists(select 1 from public.applications a where a.id=application_id and a.user_id=auth.uid()))) or public.is_admin());
