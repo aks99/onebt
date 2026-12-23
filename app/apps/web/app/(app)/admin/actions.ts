@@ -11,7 +11,7 @@ async function call(fn: string, args: Record<string, unknown>): Promise<ActionRe
   await assertAdmin();
   const sb = await supabaseServer();
   const { error } = await sb.rpc(fn, args);
-  if (error) { const code = codeOf(error.message); return { ok: false, code, message: code === "CANNOT_DEMOTE_SELF" ? "You cannot remove your own admin role." : code === "NOT_FOUND" ? "Not found." : "Could not save." }; }
+  if (error) { const code = codeOf(error.message); return { ok: false, code, message: code === "CANNOT_DEMOTE_SELF" ? "You cannot remove your own admin role." : code === "NOT_FOUND" ? "Not found." : code === "PAID_PLAN_REQUIRES_PERIOD" ? "Choose a billing period for a paid plan." : "Could not save." }; }
   bump();
   return { ok: true };
 }

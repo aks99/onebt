@@ -28,7 +28,7 @@ function fakeDeps(seed: Partial<{ seatsRemaining: number; reservations: Record<s
   };
   const deps: BillingDeps = {
     claimEvent: async (id) => { if (state.processed.has(id)) return false; state.processed.add(id); return true; },
-    releaseEvent: async (id) => { state.processed.delete(id); },
+    releaseEvent: async (id) => { state.processed.delete(id); }, completeEvent: async () => {},
     priceToPlan: (id) => prices[id] ?? null,
     findReservation: async (id) => state.reservations[id] ?? null,
     resolveReservation: async (id, r) => { state.reservations[id].resolution = r; },

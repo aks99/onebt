@@ -94,7 +94,7 @@ export function buildQuoteCardSvg(quote: { text: string; attribution?: string },
   const size = lines.length > 4 ? 52 : 60; const lh = size * 1.3;
   const startY = 280 - ((lines.length - 1) * lh) / 2;
   const body = lines.map((l, i) => `<text x="100" y="${Math.round(startY + i * lh)}" font-family="Georgia, 'Times New Roman', serif" font-size="${size}" fill="${th.text}">${xmlEscape(l)}</text>`).join("");
-  const who = quote.attribution ? `<text x="100" y="500" font-family="Helvetica, Arial, sans-serif" font-size="30" fill="${th.accent}">${xmlEscape("— " + quote.attribution)}</text>` : "";
+  const who = quote.attribution ? `<text x="100" y="500" font-family="Helvetica, Arial, sans-serif" font-size="30" fill="${th.accent}">${xmlEscape("- " + quote.attribution)}</text>` : "";
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630" role="img" aria-label="${xmlEscape(quote.text.slice(0, 120))}">`
     + `<rect width="1200" height="630" fill="${th.bg}"/><rect x="40" y="40" width="1120" height="550" fill="none" stroke="${th.accent}" stroke-opacity="0.5" stroke-width="2"/>`
     + `<text x="100" y="170" font-family="Georgia, serif" font-size="140" fill="${th.accent}">“</text>${body}${who}`
@@ -135,10 +135,10 @@ export function formatStatsTrend(rows: StatRow[]) {
   });
   const withViews = sorted.filter((r) => r.views != null);
   let summary = "No stats logged yet. Add a first reading once the official video is live.";
-  if (withViews.length === 1) summary = `${withViews[0].views!.toLocaleString("en-US")} views logged. Add another reading later to see growth.`;
+  if (withViews.length === 1) summary = `${(withViews[0].views ?? 0).toLocaleString("en-US")} views logged. Add another reading later to see growth.`;
   else if (withViews.length > 1) {
-    const first = withViews[0]; const last = withViews[withViews.length - 1]; const gain = last.views! - first.views!;
-    const pct = first.views! > 0 ? Math.round((gain / first.views!) * 100) : null;
+    const first = withViews[0]; const last = withViews[withViews.length - 1]; const firstViews = first.views ?? 0; const lastViews = last.views ?? 0; const gain = lastViews - firstViews;
+    const pct = firstViews > 0 ? Math.round((gain / firstViews) * 100) : null;
     summary = `${gain >= 0 ? "+" : "-"}${Math.abs(gain).toLocaleString("en-US")} views between ${first.on_date} and ${last.on_date}${pct != null ? ` (${gain >= 0 ? "+" : ""}${pct}%)` : ""}.`;
   }
   const max = Math.max(0, ...sorted.map((r) => r.views ?? 0));

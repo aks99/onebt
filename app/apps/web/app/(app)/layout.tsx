@@ -16,10 +16,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   if (!user) redirect("/login");
   const talk = await currentTalk(user.id);
   const r = await currentRole();
-  const staff = !!r && (r.role === "curator" || r.role === "admin");
-  if (!staff && (r?.access === "paused" || r?.access === "removed")) redirect("/login?access=paused");
-  if (!talk && !staff) redirect("/onboarding");
   const sb = await supabaseServer();
+  const { data: accessRow } = await sb.from("user_roles").select("access").eq("user_id", user.id).maybeSingle();
+  const staff = !!r && (r.role === "curator" || r.role === "admin");
+  if (accessRow?.access === "paused" || accessRow?.access === "removed") redirect("/login?access=paused");
+  if (!talk && !staff) redirect("/onboarding");
   const prof = await safeSelect<any>(sb.from("profiles").select("ui_mode").eq("user_id", user.id).maybeSingle());
   const uiMode = prof?.ui_mode === "expert" ? "expert" : "guided";
   return <UiModeProvider mode={uiMode}><AppShell talkTitle={talk?.title ?? null} staff={staff || undefined} admin={r?.role === "admin" || undefined}>{children}</AppShell></UiModeProvider>;

@@ -55,7 +55,7 @@ interface GeneratedIdea { title_working: string; throughline: string; belief_cha
 // F1.1.2 + F1.1.3: one batch of five ideas, each scored. The batch is one idea_batch allowance; each
 // scorecard counts toward the scorecards fair-use cap (Appendix C, 1 Nov 2026). A scorecard that fails
 // leaves the idea unscored and the member can rescore it.
-export async function generateIdeas(talkId: string, steer?: string, attempt: string = randomUUID()): Promise<ActionResult<{ batchId: string; count: number; flags: number }>> {
+export async function generateIdeas(talkId: string, steer?: string, attempt?: string): Promise<ActionResult<{ batchId: string; count: number; flags: number }>> {
   const { user, sb } = await me();
   const [{ data: profile }, d] = await Promise.all([
     sb.from("profiles").select("display_name, expertise_line, city, country_code, segment").eq("user_id", user.id).maybeSingle(),
@@ -123,7 +123,7 @@ export async function rescoreIdea(ideaId: string) {
 }
 
 // F1.1.8 Idea Expansion
-export async function expandIdea(ideaId: string, attempt: string = randomUUID()): Promise<ActionResult> {
+export async function expandIdea(ideaId: string, attempt?: string): Promise<ActionResult> {
   const { user, sb } = await me();
   const { data: idea } = await sb.from("ideas").select("*").eq("id", ideaId).eq("user_id", user.id).maybeSingle();
   if (!idea) return { ok: false, code: "NOT_FOUND", message: "That idea is not here." };
@@ -198,7 +198,7 @@ export async function unlockIdea(talkId: string, reason: string): Promise<Action
 
 export async function archiveIdea(ideaId: string): Promise<ActionResult> {
   const { user, sb } = await me();
-  const { error } = await sb.from("ideas").update({ status: "archived", archived_at: new Date().toISOString() }).eq("id", ideaId).eq("user_id", user.id).neq("status", "locked");
+  const { error } = await sb.rpc("archive_idea", { p_idea: ideaId });
   if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not archive." };
   revalidatePath("/find/idea-lab");
   return { ok: true };

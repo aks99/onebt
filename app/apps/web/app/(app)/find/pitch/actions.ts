@@ -20,7 +20,7 @@ function bump() { revalidatePath("/find/pitch"); revalidatePath("/today"); }
 
 export interface PackFields { titles?: string[]; one_sentence?: string; idea_statement?: string; why_now?: string; why_you?: string; accomplishment?: string; bio_150?: string; bio_250?: string; youtube_bio?: string; pitch_video_script_90s?: string; links?: string; experience_summary?: string; needs_source?: string[] }
 
-export async function generatePack(steer?: string, attempt: string = randomUUID()): Promise<ActionResult<{ version: number; flags: number }>> {
+export async function generatePack(steer?: string, attempt?: string): Promise<ActionResult<{ version: number; flags: number }>> {
   const { user, sb } = await me();
   const talk = await currentTalk(user.id);
   if (!talk) return { ok: false, code: "NO_TALK", message: "Finish onboarding first." };

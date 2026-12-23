@@ -8,7 +8,7 @@ import { pipelineCsv } from "@/lib/pipeline/rules";
 // Build step 14: the security rules, each one tested without Stripe, a database or a network.
 
 function checkoutFake(opts: Partial<{ paid: boolean; foundingGrace: boolean; open: Record<string, "open" | "complete" | "expired" | "unknown">; seats: number; sold: number; stripeFails: boolean; held: string[] }> = {}) {
-  const state = { holds: new Set<string>(opts.held ?? []), sold: opts.sold ?? 0, total: opts.seats ?? 30, expired: [] as string[], released: [] as string[], reservations: [] as { id: string; userId: string; tier: string }[], sessions: 0 };
+  const state = { holds: new Set<string>(opts.held ?? []), sold: opts.sold ?? 0, total: opts.seats ?? 30, expired: [] as string[], released: [] as string[], reservations: [] as { id: string; userId: string; tier: string; seatHeld: boolean }[], sessions: 0 };
   const deps: CheckoutDeps = {
     hasPaidPlan: async () => !!opts.paid,
     hasFoundingGrace: async () => !!opts.foundingGrace,
@@ -25,7 +25,7 @@ function checkoutFake(opts: Partial<{ paid: boolean; foundingGrace: boolean; ope
     releaseHold: async (userId) => { state.holds.delete(userId); },
     priceIdFor: (tier, period) => `price_${tier}_${period}`,
     createSession: async ({ priceId }) => { if (opts.stripeFails) throw new Error("stripe down"); state.sessions++; return { id: `cs_${state.sessions}`, url: `https://checkout.example/${priceId}` }; },
-    recordReservation: async (id, userId, tier) => { state.reservations.push({ id, userId, tier }); },
+    recordReservation: async (id, userId, tier, seatHeld) => { state.reservations.push({ id, userId, tier, seatHeld }); },
   };
   return { deps, state };
 }
@@ -35,7 +35,7 @@ describe("founding seats at checkout", () => {
     const { deps, state } = checkoutFake();
     const r = await createPlanCheckoutWith(deps, "u1", "a@example.com", "six_month", "https://onebigtalk.com");
     expect(r).toMatchObject({ tier: "founding", period: "six_month" });
-    expect(state.holds.size).toBe(1); expect(state.reservations).toEqual([{ id: "cs_1", userId: "u1", tier: "founding" }]);
+    expect(state.holds.size).toBe(1); expect(state.reservations).toEqual([{ id: "cs_1", userId: "u1", tier: "founding", seatHeld: true }]);
   });
   it("a second click closes the earlier checkout and reuses the same hold", async () => {
     const { deps, state } = checkoutFake({ open: { cs_old: "open" }, held: ["u1"] });
@@ -69,7 +69,7 @@ describe("founding seats at checkout", () => {
     const r = await createPlanCheckoutWith(deps, "returning-founder", "founder@example.com", "six_month", "https://onebigtalk.com");
     expect(r).toMatchObject({ tier: "founding", period: "six_month" });
     expect(state.holds.size).toBe(0);
-    expect(state.reservations).toEqual([{ id: "cs_1", userId: "returning-founder", tier: "founding" }]);
+    expect(state.reservations).toEqual([{ id: "cs_1", userId: "returning-founder", tier: "founding", seatHeld: false }]);
   });
 });
 

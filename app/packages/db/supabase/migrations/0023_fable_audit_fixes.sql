@@ -3,7 +3,7 @@
 create or replace function public.has_member_access(p_user uuid) returns boolean
 language sql stable security definer set search_path = public as $$
   select public.caller_may_act_for(p_user) and (
-    coalesce((select role in ('curator','admin') from public.user_roles where user_id = p_user), false)
+    coalesce((select role in ('curator','admin') and access = 'active' from public.user_roles where user_id = p_user), false)
     or coalesce((
     select coalesce(ur.access::text, 'active') not in ('paused', 'removed') and (
       (m.plan in ('founding', 'regular') and (m.plan_ends_at is null or m.plan_ends_at > now()) and (m.paused_until is null or m.paused_until < now()))
@@ -27,7 +27,7 @@ select e.id, e.tedx_event_id, e.name, e.city, e.country_code, e.event_date, e.ap
 from public.events e
 left join (select event_id, count(*) n from public.event_watches group by event_id) w on w.event_id = e.id
 left join (select event_id, count(*) n from public.target_list group by event_id) t on t.event_id = e.id
-where public.is_curator() and not e.expired and (e.event_date is null or e.event_date >= (now() at time zone 'utc')::date - 30)
+where (public.is_curator() or public.caller_is_server()) and not e.expired and (e.event_date is null or e.event_date >= (now() at time zone 'utc')::date - 30)
   and (not e.curator_verified or e.needs_review or e.last_verified_at is null or e.last_verified_at < now() - interval '14 days'
        or (e.application_deadline is not null and e.application_deadline between (now() at time zone 'utc')::date and (now() at time zone 'utc')::date + 45));
 
@@ -119,7 +119,7 @@ create or replace function public.enforce_trial_event_limit() returns trigger
 language plpgsql security definer set search_path = public as $$
 declare n integer;
 begin
-  if public.is_trial_active(new.user_id) or public.is_spark_free(new.user_id) then
+  if new.event_id is not null and (public.is_trial_active(new.user_id) or public.is_spark_free(new.user_id)) then
     perform pg_advisory_xact_lock(hashtextextended(new.user_id::text, 0));
     select count(distinct event_id) into n from (
       select event_id from public.target_list where user_id = new.user_id
@@ -168,17 +168,23 @@ end $$;
 insert into public.feature_flags (key, enabled, note) values ('phase2_amplify', true, 'Server gate for Phase 2 Amplify routes'), ('phase2b', true, 'Server gate for Phase 2B find and write routes') on conflict (key) do nothing;
 
 -- A grace-period founder has no active seat hold, so their return must not consume another seat.
-create or replace function public.founding_seat_paid(p_user uuid) returns void
+alter table public.founding_seat_reservations add column if not exists seat_held boolean not null default false;
+alter table public.founding_seat_reservations add column if not exists seat_counted boolean not null default false;
+create or replace function public.founding_seat_paid(p_user uuid, p_session text) returns void
 language plpgsql security definer set search_path = public as $$
-declare s public.founding_seats%rowtype; held integer; removed integer;
+declare s public.founding_seats%rowtype; held integer; r public.founding_seat_reservations%rowtype;
 begin
+  select * into r from public.founding_seat_reservations where checkout_session_id=p_session and user_id=p_user for update;
+  if not found or not r.seat_held or r.seat_counted then return; end if;
   select * into s from public.founding_seats where id = true for update;
   delete from public.founding_seat_holds where user_id = p_user;
-  get diagnostics removed = row_count;
-  if removed = 0 then return; end if;
   select count(*)::int into held from public.founding_seat_holds;
-  update public.founding_seats set sold = s.sold + removed, taken = least(total, s.sold + removed + held), updated_at = now() where id = true;
+  update public.founding_seats set sold = s.sold + 1, taken = least(total, s.sold + 1 + held), updated_at = now() where id = true;
+  update public.founding_seat_reservations set seat_counted=true where checkout_session_id=p_session;
 end $$;
+revoke all on function public.founding_seat_paid(uuid) from public, anon, authenticated;
+revoke all on function public.founding_seat_paid(uuid,text) from public, anon, authenticated;
+grant execute on function public.founding_seat_paid(uuid,text) to service_role;
 
 create or replace function public.decide_organizer_claim(p_claim uuid, p_actor uuid, p_decision text, p_review_note text)
 returns public.organizer_claims language plpgsql security definer set search_path = public as $$
@@ -192,9 +198,9 @@ begin
   if p_decision = 'approved' and c.event_id is null then raise exception 'CLAIM_EVENT_REQUIRED' using errcode = 'check_violation'; end if;
   if p_decision = 'approved' then
     update public.events set
-      application_status = coalesce(c.proposed_updates->>'application_status', application_status),
+      application_status = coalesce((c.proposed_updates->>'call_status')::public.call_status, application_status),
       application_deadline = coalesce((c.proposed_updates->>'application_deadline')::date, application_deadline),
-      form_url = coalesce(c.proposed_updates->>'form_url', form_url),
+      form_url = coalesce(c.proposed_updates->>'application_url', form_url),
       public_contact_email = coalesce(c.proposed_updates->>'public_contact_email', public_contact_email)
     where id = c.event_id;
     if not found then raise exception 'CLAIM_EVENT_NOT_FOUND' using errcode = 'no_data_found'; end if;
@@ -202,8 +208,85 @@ begin
   update public.organizer_claims set status = p_decision, reviewed_by = p_actor, reviewed_at = now(), review_note = p_review_note
     where id = p_claim returning * into result;
   insert into public.audit_log(actor_id, actor_role, action, resource_type, resource_id, details)
-    values (p_actor, case when exists(select 1 from public.user_roles where user_id=p_actor and role='admin') then 'admin' else 'curator' end, 'organizer_claim_'||p_decision, 'organizer_claim', p_claim::text, jsonb_build_object('event_id',c.event_id,'fields',case when p_decision='approved' then (select coalesce(jsonb_agg(k), '[]'::jsonb) from jsonb_object_keys(c.proposed_updates) k) else '[]'::jsonb end));
+    values (p_actor, case when exists(select 1 from public.user_roles where user_id=p_actor and role='admin') then 'admin'::public.app_role else 'curator'::public.app_role end, 'organizer_claim_'||p_decision, 'organizer_claim', p_claim::text, jsonb_build_object('event_id',c.event_id,'fields',case when p_decision='approved' then (select coalesce(jsonb_agg(k), '[]'::jsonb) from jsonb_object_keys(c.proposed_updates) k) else '[]'::jsonb end));
   return result;
 end $$;
 revoke all on function public.decide_organizer_claim(uuid, uuid, text, text) from public, anon, authenticated;
 grant execute on function public.decide_organizer_claim(uuid, uuid, text, text) to service_role;
+
+-- Member-owned application and idea writes that touch server-managed gate fields.
+create or replace function public.save_application_readiness(p_application uuid, p_readiness jsonb, p_passed boolean, p_checked_at timestamptz)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null or not exists (select 1 from public.applications where id = p_application and user_id = auth.uid()) then
+    raise exception 'application not owned by caller' using errcode = 'insufficient_privilege';
+  end if;
+  update public.applications set readiness = p_readiness, readiness_passed = p_passed, readiness_checked_at = p_checked_at where id = p_application;
+end $$;
+revoke all on function public.save_application_readiness(uuid, jsonb, boolean, timestamptz) from public, anon;
+grant execute on function public.save_application_readiness(uuid, jsonb, boolean, timestamptz) to authenticated;
+
+create or replace function public.archive_idea(p_idea uuid)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null then raise exception 'authentication required' using errcode = 'insufficient_privilege'; end if;
+  update public.ideas set status = 'archived', archived_at = now()
+    where id = p_idea and user_id = auth.uid() and status <> 'locked';
+  if not found then raise exception 'IDEA_NOT_FOUND_OR_LOCKED' using errcode = 'check_violation'; end if;
+end $$;
+revoke all on function public.archive_idea(uuid) from public, anon;
+grant execute on function public.archive_idea(uuid) to authenticated;
+
+alter table public.stripe_events add column if not exists status text not null default 'done' check (status in ('processing','done'));
+alter table public.stripe_events add column if not exists processing_at timestamptz;
+alter table public.stripe_events alter column processed_at drop not null;
+alter table public.invoices add column if not exists stripe_payment_intent_id text;
+create index if not exists invoices_payment_intent_idx on public.invoices(stripe_payment_intent_id) where stripe_payment_intent_id is not null;
+create or replace function public.claim_stripe_event(p_id text, p_type text, p_created timestamptz) returns boolean
+language plpgsql security definer set search_path = public as $$
+declare claimed integer;
+begin
+  insert into public.stripe_events(id,type,created,status,processing_at,processed_at)
+  values(p_id,p_type,p_created,'processing',now(),null)
+  on conflict(id) do update set type=excluded.type, created=excluded.created, status='processing', processing_at=now(), processed_at=null
+    where public.stripe_events.status='processing' and public.stripe_events.processing_at < now() - interval '5 minutes';
+  get diagnostics claimed = row_count;
+  return claimed > 0;
+end $$;
+revoke all on function public.claim_stripe_event(text,text,timestamptz) from public, anon, authenticated;
+grant execute on function public.claim_stripe_event(text,text,timestamptz) to service_role;
+
+create or replace function public.account_is_active() returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select access='active' from public.user_roles where user_id=auth.uid()), false)
+$$;
+revoke all on function public.account_is_active() from public, anon;
+grant execute on function public.account_is_active() to authenticated, service_role;
+
+-- The owner-row policies also apply to direct Supabase data API requests.
+drop policy if exists week_commitments_own on public.week_commitments;
+drop policy if exists milestones_own_read on public.milestones;
+drop policy if exists activity_own_read on public.activity_log;
+drop policy if exists calendar_tokens_own on public.calendar_tokens;
+do $$ declare t text; begin
+  foreach t in array array['profiles','consents','talks','idea_dossiers','ideas','idea_expansions','writing_samples',
+    'prior_stages','event_watches','target_list','pitch_packs','pitch_variants','applications','idea_briefs',
+    'outlines','outline_versions','scripts','script_versions','claims','beats','beat_progress','timed_runs',
+    'runs','rehearsal_plans','live_audience_logs','launch_plans','clip_plans','press_kits','outcomes',
+    'event_reports','week_commitments','milestones','activity_log',
+    'calendar_tokens','allowances','credits_ledger','llm_calls','subscriptions','invoices','addon_purchases','reviews'] loop
+    execute format('drop policy if exists %I on public.%I', t || '_own_select', t);
+    execute format('drop policy if exists %I on public.%I', t || '_own_insert', t);
+    execute format('drop policy if exists %I on public.%I', t || '_own_update', t);
+    execute format('drop policy if exists %I on public.%I', t || '_own_delete', t);
+    execute format('create policy %I on public.%I for select to authenticated using ((user_id = auth.uid() and public.account_is_active()) or public.is_admin())', t || '_own_select', t);
+    if t not in ('profiles','allowances','credits_ledger','llm_calls','subscriptions','invoices','addon_purchases','reviews','milestones','activity_log','calendar_tokens') then
+      execute format('create policy %I on public.%I for insert to authenticated with check (user_id = auth.uid() and public.account_is_active())', t || '_own_insert', t);
+      execute format('create policy %I on public.%I for update to authenticated using (user_id = auth.uid() and public.account_is_active()) with check (user_id = auth.uid() and public.account_is_active())', t || '_own_update', t);
+      execute format('create policy %I on public.%I for delete to authenticated using (user_id = auth.uid() and public.account_is_active())', t || '_own_delete', t);
+    end if;
+  end loop;
+end $$;
+drop policy if exists talk_stats_owner on public.talk_stats;
+create policy talk_stats_owner on public.talk_stats for select to authenticated
+  using ((exists(select 1 from public.talks t where t.id=talk_stats.talk_id and t.user_id=auth.uid()) and public.account_is_active()) or public.is_admin());

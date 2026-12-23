@@ -16,6 +16,15 @@ insert into public.addon_purchases(id,user_id,kind) values('d2300000-0000-0000-0
 insert into public.reviews(id,user_id,purchase_id,kind,status,due_at,notes)
  values('d2300000-0000-0000-0000-000000000021','d2300000-0000-0000-0000-000000000001','d2300000-0000-0000-0000-000000000020','application_review','purchased',current_date+5,'{}');
 
+-- Claim approval applies submitted form keys atomically to the event.
+insert into public.organizer_claims(id,event_id,claimant_email,claimant_name,claimant_role,official_domain,proposed_updates)
+ values('d2300000-0000-0000-0000-000000000012','d2300000-0000-0000-0000-000000000010','another@tedx.example','Owner','Host','tedx.example','{"call_status":"open","application_url":"https://tedx.example/apply"}');
+select public.decide_organizer_claim('d2300000-0000-0000-0000-000000000012','d2300000-0000-0000-0000-000000000004','approved','checked');
+do $$ begin
+ if (select application_status from public.events where id='d2300000-0000-0000-0000-000000000010') <> 'open' then raise exception 'claim call_status was not applied'; end if;
+ if (select form_url from public.events where id='d2300000-0000-0000-0000-000000000010') <> 'https://tedx.example/apply' then raise exception 'claim application_url was not applied'; end if;
+end $$;
+
 -- Cohort privacy behavior: isolate the role count, then exercise both sides of 100 and 20.
 update public.user_roles set access='invited';
 update public.user_roles set access='active' where user_id in ('d2300000-0000-0000-0000-000000000001','d2300000-0000-0000-0000-000000000002','d2300000-0000-0000-0000-000000000003','d2300000-0000-0000-0000-000000000004');

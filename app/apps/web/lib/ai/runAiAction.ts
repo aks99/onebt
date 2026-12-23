@@ -150,7 +150,7 @@ async function runAiActionCore<T = unknown>(
   const userId = member?.id ?? "public";
   if (deps.getCachedResult && (ctx.cacheResult || !member)) {
     const cached = await deps.getCachedResult(userId, idempotencyKey);
-    if (cached) return cached as AiResult<T>;
+    if (cached && !(cached as AiResult<T>).blocking) return cached as AiResult<T>;
   }
 
   // 4. Allowance, fair use, cost cap. An action marked allowanceOncePer (a script section) uses the allowance
@@ -228,7 +228,7 @@ async function runAiActionCore<T = unknown>(
   const llmCallId = await deps.logCall({ userId, talkId: ctx.talkId, actionKey, model: model.id, promptVersion: version, inputTokens: res.inputTokens, outputTokens: res.outputTokens, cacheReadTokens: res.cacheReadTokens ?? 0, costUsd: estimateCostUsd(spec.model, res.inputTokens, res.outputTokens, res.cacheReadTokens), latencyMs: res.latencyMs, creditsCharged: reservation ? credits : 0, status: blocking ? "blocked_by_linter" : "ok" });
   if (reservation) await deps.settleCredits(reservation.id, llmCallId);
   const result: AiResult<T> = { output, flags, blocking, linterRan, llmCallId, promptVersion: version, model: model.id, creditsCharged: reservation ? credits : 0 };
-  if (deps.putCachedResult && (ctx.cacheResult || !member)) await deps.putCachedResult(userId, idempotencyKey, result);
+  if (!blocking && deps.putCachedResult && (ctx.cacheResult || !member)) await deps.putCachedResult(userId, idempotencyKey, result);
   return result;
 }
 

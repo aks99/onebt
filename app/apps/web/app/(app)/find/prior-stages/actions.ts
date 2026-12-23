@@ -58,7 +58,7 @@ function ideaJson(i: Record<string, unknown>) {
 
 // F1.5.2 Strong-candidate framing. Output is checked sentence by sentence for the fresh-idea rule; a violation
 // is reported and the text is not shown as approved.
-export async function generateFraming(talkId: string, attempt: string = randomUUID()): Promise<ActionResult<{ experience: string; firstTime: string; overlap: { entry_id: string; why: string }[]; violations: string[]; flags: number }>> {
+export async function generateFraming(talkId: string, attempt?: string): Promise<ActionResult<{ experience: string; firstTime: string; overlap: { entry_id: string; why: string }[]; violations: string[]; flags: number }>> {
   const { user, sb } = await me();
   const [{ data: stages }, { data: idea }] = await Promise.all([
     sb.from("prior_stages").select("*").eq("user_id", user.id).order("year", { ascending: false }),
@@ -76,7 +76,7 @@ export async function generateFraming(talkId: string, attempt: string = randomUU
 }
 
 // F1.5.5 Experience summary for forms (about 60 words).
-export async function generateExperienceSummary(talkId: string, attempt: string = randomUUID()): Promise<ActionResult<{ paragraph: string; wordCount: number; violations: string[] }>> {
+export async function generateExperienceSummary(talkId: string, attempt?: string): Promise<ActionResult<{ paragraph: string; wordCount: number; violations: string[] }>> {
   const { user, sb } = await me();
   const [{ data: stages }, { data: idea }, { data: profile }] = await Promise.all([
     sb.from("prior_stages").select("*").eq("user_id", user.id).order("year", { ascending: false }),

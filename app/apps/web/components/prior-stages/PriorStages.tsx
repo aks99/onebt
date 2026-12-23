@@ -83,7 +83,7 @@ export function PriorStages({ talkId, stages, lockedIdeaText, hasMemberAccess, o
               <div className="mt-2"><Button size="sm" variant="secondary" onClick={() => navigator.clipboard?.writeText(`${framing.experience} ${framing.firstTime}`)}>Copy</Button></div>
             </AIDraftBlock>
           )}
-          {!framing && <div><Button variant="secondary" loading={pending} disabled={stages.length === 0 || !hasMemberAccess} onClick={() => run("Framing", async () => { const r = await generateFraming(talkId, crypto.randomUUID()); if (r.ok && r.data) setFraming(r.data); return r; })}>Generate framing</Button></div>}
+          {!framing && <div><Button variant="secondary" loading={pending} disabled={stages.length === 0 || !hasMemberAccess} onClick={() => run("Framing", async () => { const r = await generateFraming(talkId); if (r.ok && r.data) setFraming(r.data); return r; })}>Generate framing</Button></div>}
           {!hasMemberAccess && <p className="t-metadata text-[var(--text-muted)]">The log is free. Framing and the summary are member tools.</p>}
         </Card>
         <Card className="flex flex-col gap-3">
@@ -96,7 +96,7 @@ export function PriorStages({ talkId, stages, lockedIdeaText, hasMemberAccess, o
               <div className="mt-2"><Button size="sm" variant="secondary" onClick={() => navigator.clipboard?.writeText(summary.paragraph)}>Copy</Button></div>
             </AIDraftBlock>
           )}
-          {!summary && <div><Button variant="secondary" loading={pending} disabled={!hasMemberAccess} onClick={() => run("Summary", async () => { const r = await generateExperienceSummary(talkId, crypto.randomUUID()); if (r.ok && r.data) setSummary(r.data); return r; })}>Generate</Button></div>}
+          {!summary && <div><Button variant="secondary" loading={pending} disabled={!hasMemberAccess} onClick={() => run("Summary", async () => { const r = await generateExperienceSummary(talkId); if (r.ok && r.data) setSummary(r.data); return r; })}>Generate</Button></div>}
         </Card>
       </div>
     </div>

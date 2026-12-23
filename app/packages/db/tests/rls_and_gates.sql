@@ -66,6 +66,7 @@ insert into public.events (id, tedx_event_id, name, name_key, city, country_code
 values ('e0000000-0000-0000-0000-000000000001', 'tedx-wilson-park-2027', 'TEDxWilson Park', 'wilson park', 'Edinburgh', 'GB', '2027-03-14', 'standard', 'open', current_date + 30, true, 55.95, -3.19, now()),
        ('e0000000-0000-0000-0000-000000000002', 'tedx-wilsonpark-2027-dup', 'TEDxWilsonPark 2027', 'wilsonpark', 'Edinburgh', 'GB', '2027-03-20', 'standard', 'unknown', null, false, 55.96, -3.20, now()),
        ('e0000000-0000-0000-0000-000000000003', 'tedx-pune-2027', 'TEDxPune', 'pune', 'Pune', 'IN', '2027-05-02', 'standard', 'invitation_only', null, true, 18.52, 73.86, now());
+select tests.check('server caller can read verify queue', exists(select 1 from public.verify_queue where id='e0000000-0000-0000-0000-000000000002'));
 insert into public.organizers (id, name, website_domain) values ('0a000000-0000-0000-0000-000000000001', 'Wilson Park Ideas CIC', 'tedxwilsonpark.com');
 insert into public.organizer_contacts (organizer_id, public_contact_email, public_contact_role, contact_source_url, contact_seen_at)
 values ('0a000000-0000-0000-0000-000000000001', 'speakers@tedxwilsonpark.com', 'speakers', 'https://tedxwilsonpark.com/speak', now());
@@ -133,6 +134,12 @@ values ('2a000000-0000-0000-0000-000000000001', 'aaaaaaaa-0000-0000-0000-0000000
 
 -- Application gates (Section 6.3)
 insert into public.applications (id, user_id, talk_id, event_id, status) values ('8a000000-0000-0000-0000-000000000001', 'aaaaaaaa-0000-0000-0000-000000000001', '7a000000-0000-0000-0000-000000000001', 'e0000000-0000-0000-0000-000000000001', 'planned');
+select tests.expect_error('member cannot directly write readiness gate', $q$update public.applications set readiness_passed=true, readiness_checked_at=now() where id='8a000000-0000-0000-0000-000000000001'$q$, 'server-managed application gate columns');
+select public.save_application_readiness('8a000000-0000-0000-0000-000000000001', '{"scores":[]}', false, now());
+select tests.check('member readiness RPC works for owned application', (select readiness is not null from public.applications where id='8a000000-0000-0000-0000-000000000001'));
+insert into public.ideas(id,user_id,talk_id,status,throughline) values ('1a000000-0000-0000-0000-000000000002','aaaaaaaa-0000-0000-0000-000000000001','7a000000-0000-0000-0000-000000000001','candidate','Another idea');
+select public.archive_idea('1a000000-0000-0000-0000-000000000002');
+select tests.check('member can archive own unlocked idea', (select status='archived' from public.ideas where id='1a000000-0000-0000-0000-000000000002'));
 select tests.expect_error('one application per event per cycle',
   $q$insert into public.applications (user_id, talk_id, event_id) values ('aaaaaaaa-0000-0000-0000-000000000001', '7a000000-0000-0000-0000-000000000001', 'e0000000-0000-0000-0000-000000000001')$q$,
   'duplicate key');
@@ -260,8 +267,10 @@ select tests.check('a second click reuses the same hold',
 select tests.check('holds do not lower the public count', public.founding_seats_remaining() = 30);
 select tests.expect_error('all seats held and none sold: nobody is charged the regular price',
   $q$select public.claim_founding_seat('bbbbbbbb-0000-0000-0000-000000000002')$q$, 'FOUNDING_SEATS_HELD');
-select public.founding_seat_paid(('f0000000-0000-0000-0000-' || lpad(g::text, 12, '0'))::uuid) from generate_series(1, 30) g;
-select public.founding_seat_paid('bbbbbbbb-0000-0000-0000-000000000002');
+insert into public.founding_seat_reservations(checkout_session_id,user_id,claimed_tier,seat_held)
+select 'cs_seat_'||g, ('f0000000-0000-0000-0000-' || lpad(g::text, 12, '0'))::uuid, 'founding', true from generate_series(1,30) g;
+select public.founding_seat_paid(('f0000000-0000-0000-0000-' || lpad(g::text, 12, '0'))::uuid, 'cs_seat_'||g) from generate_series(1, 30) g;
+select public.founding_seat_paid('bbbbbbbb-0000-0000-0000-000000000002', 'cs_grace_return_without_hold');
 select tests.check('returning founder without a seat hold does not consume a new seat', (select sold = 30 from public.founding_seats where id = true));
 select tests.check('31st purchase is regular', public.claim_founding_seat('bbbbbbbb-0000-0000-0000-000000000002') = 'regular');
 select tests.check('seats remaining is zero', public.founding_seats_remaining() = 0 and (select count(*) from public.founding_seat_holds) = 0);
@@ -822,6 +831,16 @@ update public.scripts set draft_doc = '{"sections": []}'::jsonb where user_id = 
 select tests.check('step15: a member cannot see another member''s draft', (select count(*) from public.scripts where user_id = 'aaaaaaaa-0000-0000-0000-000000000001') = 0);
 select tests.logout();
 reset role;
+
+-- Paused accounts retain only the status read needed to explain their sign-in state.
+update public.user_roles set access='paused' where user_id='aaaaaaaa-0000-0000-0000-000000000001';
+set role authenticated;
+select tests.login('aaaaaaaa-0000-0000-0000-000000000001');
+select tests.check('paused member cannot read own talk through data API', (select count(*) from public.talks where user_id='aaaaaaaa-0000-0000-0000-000000000001')=0);
+select tests.check('paused member can still read own access state', (select access='paused' from public.user_roles where user_id='aaaaaaaa-0000-0000-0000-000000000001'));
+select tests.logout();
+reset role;
+update public.user_roles set access='active' where user_id='aaaaaaaa-0000-0000-0000-000000000001';
 
 select name, case when passed then 'PASS' else 'FAIL' end as result, coalesce(left(detail, 90), '') as detail from tests.results where name like 'step12:%' order by passed, name;
 

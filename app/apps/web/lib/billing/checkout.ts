@@ -28,7 +28,7 @@ export interface CheckoutDeps {
   releaseHold(userId: string): Promise<void>;
   priceIdFor(tier: Tier, period: Period): string;
   createSession(args: { userId: string; email: string; priceId: string; tier: Tier; period: Period; origin: string }): Promise<{ id: string; url: string }>;
-  recordReservation(sessionId: string, userId: string, tier: Tier): Promise<void>;
+  recordReservation(sessionId: string, userId: string, tier: Tier, seatHeld: boolean): Promise<void>;
 }
 
 export async function createPlanCheckoutWith(d: CheckoutDeps, userId: string, email: string, period: Period, origin: string) {
@@ -60,7 +60,7 @@ export async function createPlanCheckoutWith(d: CheckoutDeps, userId: string, em
     if (tier === "founding" && !foundingGrace) await d.releaseHold(userId).catch(() => {});
     throw e;
   }
-  await d.recordReservation(session.id, userId, tier);
+  await d.recordReservation(session.id, userId, tier, tier === "founding" && !foundingGrace);
   return { url: session.url, tier, period: effectivePeriod };
 }
 
@@ -112,8 +112,8 @@ export function realCheckoutDeps(): CheckoutDeps {
       });
       return { id: session.id, url: String(session.url) };
     },
-    async recordReservation(sessionId, userId, tier) {
-      await db.from("founding_seat_reservations").insert({ checkout_session_id: sessionId, user_id: userId, claimed_tier: tier });
+    async recordReservation(sessionId, userId, tier, seatHeld) {
+      await db.from("founding_seat_reservations").insert({ checkout_session_id: sessionId, user_id: userId, claimed_tier: tier, seat_held: seatHeld });
       if (tier === "founding") await db.from("founding_seat_holds").update({ checkout_session_id: sessionId }).eq("user_id", userId);
     },
   };

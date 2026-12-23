@@ -72,7 +72,7 @@ export async function setStructure(talkId: string, template: string): Promise<Ac
 }
 
 // --- Outline Builder (F2.3) ----------------------------------------------------------------------
-export async function generateOutline(talkId: string, attempt: string = randomUUID()): Promise<ActionResult<{ versionId: string; version: number }>> {
+export async function generateOutline(talkId: string, attempt?: string): Promise<ActionResult<{ versionId: string; version: number }>> {
   const { user, sb } = await me();
   const [talk, { data: brief }, { data: idea }, { data: profile }, { data: outline }] = await Promise.all([
     currentTalk(user.id, talkId),
@@ -269,7 +269,7 @@ export async function runPass(scriptId: string, passKey: string, percent?: numbe
 // --- Script rubric (7.4) and lock (F2.10) --------------------------------------------------------------------
 export async function scoreScript(versionId: string): Promise<ActionResult<ScriptRubric>> {
   const { user, sb } = await me();
-  const { data: v } = await sb.from("script_versions").select("*, scripts(talk_id, slot_minutes, target_wpm)").eq("id", versionId).eq("user_id", user.id).maybeSingle();
+  const { data: v } = await sb.from("script_versions").select("*, scripts!script_versions_script_id_fkey(talk_id, slot_minutes, target_wpm)").eq("id", versionId).eq("user_id", user.id).maybeSingle();
   if (!v) return { ok: false, code: "NOT_FOUND", message: "Version not found." };
   const s = (v as any).scripts;
   const r = await runActionForUser<ScriptRubric>("script_rubric", { talkId: s.talk_id, idempotencyKey: `rubric:${versionId}`, vars: { slot_minutes: String(s.slot_minutes), target_wpm: String(s.target_wpm), word_count: String(v.word_count), script_json: JSON.stringify((v.doc as ScriptDoc).sections.map((x) => ({ id: x.id, title: x.title, text: x.text }))) } });
@@ -306,7 +306,7 @@ export async function setScriptDeadline(scriptId: string, date: string | null): 
 // --- Fact-check Flagger (F2.8) -------------------------------------------------------------------------
 export async function runFactcheck(versionId: string): Promise<ActionResult<{ count: number }>> {
   const { user, sb } = await me();
-  const { data: v } = await sb.from("script_versions").select("doc, scripts(talk_id)").eq("id", versionId).eq("user_id", user.id).maybeSingle();
+  const { data: v } = await sb.from("script_versions").select("doc, scripts!script_versions_script_id_fkey(talk_id)").eq("id", versionId).eq("user_id", user.id).maybeSingle();
   if (!v) return { ok: false, code: "NOT_FOUND", message: "Version not found." };
   const r = await runActionForUser<{ claims: { text: string; section_id: string; type: string; risk: string; fact_checker_asks: string; r5_flag: boolean; overclaim_flag: boolean }[]; note: string }>("factcheck", { talkId: (v as any).scripts.talk_id, idempotencyKey: `factcheck:${versionId}`, vars: { script_json: JSON.stringify((v.doc as ScriptDoc).sections.map((s) => ({ id: s.id, text: s.text }))) } });
   if (!r.ok) return r;
@@ -314,7 +314,6 @@ export async function runFactcheck(versionId: string): Promise<ActionResult<{ co
   const { data: existing } = await sb.from("claims").select("id, text, status, source_url, note").eq("script_version_id", versionId);
   const prev = new Map((existing ?? []).map((c) => [c.text, c]));
   const rows = r.result.output.claims.map((c) => ({ user_id: user.id, script_version_id: versionId, section_id: c.section_id, text: c.text, claim_type: c.type, risk: c.risk, status: prev.get(c.text)?.status ?? (c.type === "firsthand" ? "firsthand_account" : "needs_source"), source_url: prev.get(c.text)?.source_url ?? null, note: prev.get(c.text)?.note ?? c.fact_checker_asks, r5_flag: c.r5_flag, overclaim_flag: c.overclaim_flag }));
-  if (!rows.length) return { ok: false, code: "SAVE_FAILED", message: "The fact-check returned no claims. Your existing reviewed claims are unchanged." };
   if (rows.length) {
     const { error } = await sb.from("claims").insert(rows);
     if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save the new fact-check. Your existing reviewed claims are unchanged." };

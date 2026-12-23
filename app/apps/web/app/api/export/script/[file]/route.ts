@@ -11,7 +11,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ file: s
   const user = await currentUser();
   if (!user) return new Response("Log in first.", { status: 401 });
   const sb = await supabaseServer();
-  const { data: v } = await sb.from("script_versions").select("version, doc, scripts(slot_minutes, target_wpm, locked_version_id, talks(title))").eq("id", m[1]).maybeSingle();
+  const { data: v } = await sb.from("script_versions").select("version, doc, scripts!script_versions_script_id_fkey(slot_minutes, target_wpm, locked_version_id, talks(title))").eq("id", m[1]).maybeSingle();
   if (!v) return new Response("Not found.", { status: 404 });
   const s = (v as any).scripts; const title = s?.talks?.title ?? "Talk script"; const doc = v.doc as ScriptDoc;
   const footer = `${PRODUCT_NAME} · ${DISCLAIMER.slice(0, 120)}`;

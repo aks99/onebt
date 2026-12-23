@@ -66,7 +66,7 @@ export async function saveAnswer(appId: string, key: string, text: string): Prom
   else sources[key] = text.trim() === originals[key].trim() ? "llm" : "ai_assisted";
   const a = authorship(answers, Object.fromEntries(Object.entries(sources).map(([k, v]) => [k, v === "ai_assisted" ? "llm" : v])), originals);
   const status: PipelineStatus = app.status === "planned" || app.status === "researching" ? "drafting" : app.status === "ready" ? "drafting" : app.status;   // an edit after Ready re-opens the draft
-  const { error } = await sb.from("applications").update({ answers, answer_sources: sources, authorship: a, status, readiness_passed: status === "drafting" && app.status === "ready" ? false : app.readiness_passed }).eq("id", appId);
+  const { error } = await sb.from("applications").update({ answers, answer_sources: sources, authorship: a, status }).eq("id", appId);
   if (error) return { ok: false, code: "SAVE_FAILED", message: /DRAFT_LIMIT/.test(error.message) ? "Finish or park one of your 5 drafts first." : "Could not save." };
   bump(appId);
   return { ok: true, data: { yourWords: a.your_words_pct } };
@@ -136,7 +136,7 @@ export async function checkReadiness(appId: string): Promise<ActionResult<Readin
   if (!r.ok) return r;
   const out = r.result.output;
   const verdict = readinessPassed(out);
-  const { error } = await sb.from("applications").update({ readiness: out, readiness_passed: verdict.ok, readiness_checked_at: new Date().toISOString() }).eq("id", appId);
+  const { error } = await sb.rpc("save_application_readiness", { p_application: appId, p_readiness: out, p_passed: verdict.ok, p_checked_at: new Date().toISOString() });
   if (error) return { ok: false, code: "SAVE_FAILED", message: "Readiness was checked but could not be saved." };
   bump(appId);
   return { ok: true, data: { ...out, passed: verdict.ok, reason: verdict.reason } };
@@ -207,7 +207,7 @@ export async function logOutcome(appId: string, outcome: "accepted" | "declined"
   if (!app) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
   const transition = canMove(app.status, outcome, { activeDrafts: 0, readinessPassed: !!app.readiness_passed, isThisActive: false });
   if (!transition.ok) return { ok: false, code: "OUTCOME_REFUSED", message: transition.reason ?? "Log an outcome after the application is sent." };
-  const patch: Record<string, unknown> = { status: outcome, outcome, outcome_at: date || new Date().toISOString().slice(0, 10), outcome_reason: reason?.slice(0, 1000) || null };
+  const patch: Record<string, unknown> = { status: outcome, outcome, outcome_at: date || new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date()), outcome_reason: reason?.slice(0, 1000) || null };
   if (outcome === "accepted" && eventDate) patch.event_date = eventDate;
   if (outcome === "declined") { patch.rejection_reason = reason?.slice(0, 1000) || null; if (reapply) { const d = app.events?.application_deadline ?? app.applied_at; patch.reapply_at = d ? addDays(d, 365 - 30) : null; } }
   const { data, error } = await sb.from("applications").update(patch).eq("id", appId).eq("user_id", user.id).select("id").maybeSingle();

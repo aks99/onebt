@@ -42,7 +42,7 @@ export function OutlineEditor({ talkId, versionId, doc: initial, status, version
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div><h1 className="t-page-title">Outline Builder</h1><p className="t-compact text-[var(--text-secondary)]">Talking points, not prose. Edit every line, then finalize. The script is written only from the finalized outline.</p></div>
         <div className="flex flex-wrap gap-2">
-          {!final && <Button variant={doc ? "secondary" : "milestone"} disabled={!hasBrief} loading={pending} loadingLabel="Building the outline" onClick={() => run(() => generateOutline(talkId, crypto.randomUUID()))}>{doc ? "Regenerate from the brief" : "Build the outline from my brief"}{outlinesLeft !== null ? ` (${outlinesLeft} left)` : ""}</Button>}
+          {!final && <Button variant={doc ? "secondary" : "milestone"} disabled={!hasBrief} loading={pending} loadingLabel="Building the outline" onClick={() => run(() => generateOutline(talkId, doc ? crypto.randomUUID() : undefined))}>{doc ? "Regenerate from the brief" : "Build the outline from my brief"}{outlinesLeft !== null ? ` (${outlinesLeft} left)` : ""}</Button>}
           {doc && !final && <Button disabled={!dirty} loading={pending} onClick={() => run(() => saveOutline(versionId!, doc))}>Save edits</Button>}
           {doc && !final && versionId && <Button variant="milestone" disabled={dirty || consentIssues.length > 0} loading={pending} onClick={() => run(() => finalizeOutline(versionId))}>Finalize outline</Button>}
           {final && versionId && <Button variant="ghost" loading={pending} onClick={() => run(() => reopenOutline(versionId))}>Reopen to edit</Button>}

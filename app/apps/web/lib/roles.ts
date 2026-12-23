@@ -9,7 +9,7 @@ export async function currentRole(): Promise<{ userId: string; role: "member" | 
   const sb = await supabaseServer();
   const { data } = await sb.from("user_roles").select("role, access").eq("user_id", user.id).maybeSingle();
   if (!data) return null;
-  if (data.access !== "active" && data.role !== "curator" && data.role !== "admin") return null;
+  if (data.access !== "active") return null;
   return { userId: user.id, role: data.role, access: data.access };
 }
 

@@ -23,11 +23,12 @@ export interface BillingDeps {
   // idempotency
   claimEvent(id: string, type: string, created: Date): Promise<boolean>;
   releaseEvent(id: string): Promise<void>;
+  completeEvent(id: string): Promise<void>;
   // lookups
   priceToPlan(priceId: string): { tier: Tier; period: Period; amountCents: number } | { addon: "application_review" | "script_review"; amountCents: number } | null;
   findReservation(checkoutSessionId: string): Promise<{ user_id: string; claimed_tier: Tier; resolution: string | null } | null>;
   resolveReservation(checkoutSessionId: string, resolution: "paid" | "expired"): Promise<void>;
-  foundingSeatPaid(userId: string): Promise<void>;
+  foundingSeatPaid(userId: string, checkoutSessionId: string): Promise<void>;
   releaseFoundingHold(userId: string, checkoutSessionId: string): Promise<void>;
   getSubscription(id: string): Promise<SubscriptionMirror | null>;
   hasOtherActiveSubscription?(userId: string, exceptId: string): Promise<boolean>;
@@ -35,7 +36,7 @@ export interface BillingDeps {
   getMembership(userId: string): Promise<{ plan: string; founding_price: boolean; plan_ends_at: string | null } | null>;
   applyPaidPlan(userId: string, tier: Tier, period: Period, founding: boolean, periodEnd: Date): Promise<void>;
   lapsePlan(userId: string, keepFounding: boolean): Promise<void>;
-  upsertInvoice(inv: { id: string; user_id: string; subscription_id: string | null; amount_paid_cents: number; tax_cents: number; status: string; hosted_invoice_url: string | null; paid_at: Date | null }): Promise<void>;
+  upsertInvoice(inv: { id: string; user_id: string; subscription_id: string | null; payment_intent_id: string | null; amount_paid_cents: number; tax_cents: number; status: string; hosted_invoice_url: string | null; paid_at: Date | null }): Promise<void>;
   recordRefund(charge: { invoiceId: string | null; paymentIntentId: string | null; amountRefunded: number; refundedAt: Date }): Promise<void>;
   recordDispute(charge: { invoiceId: string | null; paymentIntentId: string | null; status: string }): Promise<void>;
   getCharge(id: string): Promise<{ invoiceId: string | null; paymentIntentId: string | null; amount: number } | null>;
@@ -65,7 +66,9 @@ export const periodMonths: Record<Period, number> = { monthly: 1, six_month: 6, 
 export async function handleStripeEvent(ev: StripeEventLike, d: BillingDeps): Promise<{ handled: boolean; note: string }> {
   if (!(await d.claimEvent(ev.id, ev.type, new Date(ev.created * 1000)))) return { handled: false, note: "duplicate event ignored" };
   try {
-    return await processClaimedEvent(ev, d);
+    const result = await processClaimedEvent(ev, d);
+    await d.completeEvent(ev.id);
+    return result;
   } catch (error) {
     await d.releaseEvent(ev.id);
     throw error;
@@ -105,7 +108,7 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
       const months = periodMonths[info.period];
       const periodEnd = new Date(created); periodEnd.setUTCMonth(periodEnd.getUTCMonth() + months);
       await d.applyPaidPlan(userId, tier, info.period, founding, periodEnd);
-      if (founding) await d.foundingSeatPaid(userId);   // events are applied once (stripe_events), so a seat is sold once
+      if (founding && res) await d.foundingSeatPaid(userId, o.id);
       if (res && res.resolution !== "paid") await d.resolveReservation(o.id, "paid");
       await d.log("plan_purchased", { userId, tier, period: info.period, founding });
       await d.notify(userId, { kind: "plan_purchased", founding, period: info.period, periodEnd: periodEnd.toISOString() });
@@ -167,7 +170,7 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
       const resolvedUser = userId ?? (subId ? (await d.getSubscription(subId))?.user_id : undefined);
       if (!resolvedUser) { note = "invoice without user"; break; }
       await d.upsertInvoice({
-        id: o.id, user_id: resolvedUser, subscription_id: subId, amount_paid_cents: Number(o.amount_paid ?? 0), tax_cents: Number(o.total_taxes?.[0]?.amount ?? o.tax ?? 0),
+        id: o.id, user_id: resolvedUser, subscription_id: subId, payment_intent_id: typeof o.payment_intent === "string" ? o.payment_intent : o.payments?.data?.[0]?.payment?.payment_intent ?? null, amount_paid_cents: Number(o.amount_paid ?? 0), tax_cents: Number(o.total_taxes?.[0]?.amount ?? o.tax ?? 0),
         status: String(o.status ?? (ev.type === "invoice.paid" ? "paid" : "open")), hosted_invoice_url: o.hosted_invoice_url ?? null,
         paid_at: ev.type === "invoice.paid" ? created : null,
       });

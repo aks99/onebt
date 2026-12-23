@@ -25,7 +25,7 @@ export async function saveTarget(eventId: string, priority = 2, note = ""): Prom
   const talk = await currentTalk(user.id);
   if (!(await trialAllows(sb, user.id))) return { ok: false, code: "TRIAL_LIMIT", message: "Your trial covers three events. Become a member to save more." };
   const { error } = await sb.from("target_list").upsert({ user_id: user.id, event_id: eventId, talk_id: talk?.id ?? null, priority, note: note || null }, { onConflict: "user_id,event_id" });
-  if (error) return { ok: false, code: "SAVE_FAILED", message: /TARGET_LIMIT/.test(error.message) ? "Your target list holds 50 events. Remove one first." : "Could not save. Try again." };
+  if (error) return { ok: false, code: "SAVE_FAILED", message: /TARGET_LIMIT/.test(error.message) ? "Your target list holds 50 events. Remove one first." : /TRIAL_EVENT_LIMIT/.test(error.message) ? "The free trial can track up to three different events. Remove one before adding another." : "Could not save. Try again." };
   bump();
   return { ok: true };
 }

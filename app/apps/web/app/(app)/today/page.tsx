@@ -21,14 +21,15 @@ export default async function TodayPage() {
   const talk = await currentTalk(user.id);
   if (!talk) {
     const role = await currentRole();
-    if (role?.role === "admin" || role?.role === "curator") redirect("/admin");
+    if (role?.role === "admin") redirect("/admin");
+    if (role?.role === "curator") redirect("/curate");
     redirect("/onboarding");
   }
   const sb = await supabaseServer();
   const [input, deadlines, lastWeek, access, sparkFree] = await Promise.all([
     loadJourneyInput(user.id, talk),
     sb.from("applications").select("id, status, event_name_manual, events(name, application_deadline, deadline_time, deadline_timezone, deadline_timezone_status, last_verified_at, city)")
-      .eq("talk_id", talk.id).in("status", ["planned", "researching", "drafting", "ready"]).not("events.application_deadline", "is", null).order("application_deadline", { referencedTable: "events", ascending: true, nullsFirst: false }).limit(10),
+      .eq("talk_id", talk.id).in("status", ["planned", "researching", "drafting", "ready"]).not("events.application_deadline", "is", null),
     sb.from("week_commitments").select("completed, target, paused").eq("user_id", user.id).eq("week_start", mondayIso(new Date(Date.now() - 7 * 86400000))).maybeSingle(),
     sb.rpc("has_member_access", { p_user: user.id }),
     sb.rpc("is_spark_free", { p_user: user.id }),

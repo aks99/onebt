@@ -143,7 +143,7 @@ export function Launch(p: LaunchProps) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="t-section">Copy kit</h2>
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant={Object.keys(p.kit).filter((k) => k !== "bio_updates").length ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={() => { if (kitDirty && !confirm("Regenerate and lose unsaved edits?")) return; run(() => generateCopyKit(p.talkId, crypto.randomUUID()), () => setKitDirty(false)); }}>{Object.keys(p.kit).filter((k) => k !== "bio_updates").length ? "Regenerate (15 credits)" : "Write the kit (15 credits)"}</Button>
+              <Button size="sm" variant={Object.keys(p.kit).filter((k) => k !== "bio_updates").length ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={() => { if (kitDirty && !confirm("Regenerate and lose unsaved edits?")) return; run(() => generateCopyKit(p.talkId, Object.keys(p.kit).filter((k) => k !== "bio_updates").length ? crypto.randomUUID() : undefined), () => setKitDirty(false)); }}>{Object.keys(p.kit).filter((k) => k !== "bio_updates").length ? "Regenerate (15 credits)" : "Write the kit (15 credits)"}</Button>
               {kitDirty && <Button size="sm" loading={pending} disabled={kitFlags.some((f) => f.blocking)} onClick={() => run(() => saveCopyKit(p.talkId, kit), () => setKitDirty(false))}>Save edits</Button>}
               {Object.keys(kit).length > 0 && <Copy text={kitText(kit)} label="Copy all" />}
             </div>
@@ -174,7 +174,7 @@ export function Launch(p: LaunchProps) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="t-section">Upload pack for the organizer</h2>
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant={pack.titles?.length ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={() => run(() => generateUploadPack(p.talkId), () => setPackDirty(false))}>{pack.titles?.length ? "Regenerate (5 credits)" : "Write the pack (5 credits)"}</Button>
+              <Button size="sm" variant={pack.titles?.length ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={() => run(() => generateUploadPack(p.talkId, pack.titles?.length ? crypto.randomUUID() : undefined), () => setPackDirty(false))}>{pack.titles?.length ? "Regenerate (5 credits)" : "Write the pack (5 credits)"}</Button>
               {packDirty && <Button size="sm" loading={pending} onClick={() => run(() => saveUploadPack(p.talkId, pack), () => setPackDirty(false))}>Save edits</Button>}
               {pack.titles?.length ? <Copy text={uploadPackText(pack)} label="Copy all" /> : null}
             </div>
@@ -198,7 +198,7 @@ export function Launch(p: LaunchProps) {
           <label className="flex flex-col gap-1 t-compact">LinkedIn About (current)<textarea value={bioIn.linkedin_about} rows={4} onChange={(e) => setBioIn((b) => ({ ...b, linkedin_about: e.target.value }))} className={ta} /></label>
           <label className="flex flex-col gap-1 t-compact">Website bio (current)<textarea value={bioIn.website_bio} rows={3} onChange={(e) => setBioIn((b) => ({ ...b, website_bio: e.target.value }))} className={ta} /></label>
           <label className="flex flex-col gap-1 t-compact">Email signature line (current)<input value={bioIn.signature_line} onChange={(e) => setBioIn((b) => ({ ...b, signature_line: e.target.value }))} className={input} /></label>
-          <div><Button size="sm" variant="secondary" loading={pending} disabled={!bioIn.linkedin_about && !bioIn.website_bio && !bioIn.signature_line} onClick={() => run(async () => { const r = await updateBio(p.talkId, bioIn); if (r.ok) setBioOut(r.data!); return r; })}>Rewrite with the talk (3 credits{p.hasMemberAccess ? "" : ", one use on the free plan"})</Button></div>
+          <div><Button size="sm" variant="secondary" loading={pending} disabled={!bioIn.linkedin_about && !bioIn.website_bio && !bioIn.signature_line} onClick={() => run(async () => { const r = await updateBio(p.talkId, bioIn, crypto.randomUUID()); if (r.ok) setBioOut(r.data!); return r; })}>Rewrite with the talk (3 credits{p.hasMemberAccess ? "" : ", one use on the free plan"})</Button></div>
           {bioOut && (["linkedin_about", "website_bio", "signature_line"] as const).map((k) => (
             <div key={k} className="flex flex-col gap-1">
               <div className="flex items-center justify-between"><span className="t-compact font-medium">{k === "linkedin_about" ? "LinkedIn About" : k === "website_bio" ? "Website bio" : "Signature line"}</span><Copy text={bioOut[k] ?? ""} /></div>

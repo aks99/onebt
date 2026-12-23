@@ -25,7 +25,7 @@ export function IdeaSpark({ talkId, initialText = "", allowanceLeft, interviewHr
       const saved = await savePastedMaterial(talkId, text);
       if (!saved.ok) { setError(saved); setPhase("idle"); return; }
       setPhase("writing");
-      const r = await generateIdeas(talkId, steer, crypto.randomUUID());
+      const r = await generateIdeas(talkId, steer);
       setPhase("idle");
       if (!r.ok) { setError(r); return; }
       onDone?.(); router.refresh();

@@ -57,11 +57,11 @@ export async function setPublication(talkId: string, input: { state: Publication
 }
 
 // F4.2 Upload asset pack (5 credits, Sonnet, linted)
-export async function generateUploadPack(talkId: string): Promise<ActionResult<UploadPack>> {
+export async function generateUploadPack(talkId: string, attempt?: string): Promise<ActionResult<UploadPack>> {
   const { user, sb } = await me();
   const c = await context(user.id, talkId);
   if (c.ideaJson === "none") return { ok: false, code: "IDEA_NOT_LOCKED", message: "Lock your idea first; the pack is written from it." };
-  const r = await runActionForUser<UploadPack>("upload_pack", { talkId, idempotencyKey: `upload-pack:${talkId}`, vars: { event_name: c.eventName, idea_json: c.ideaJson, summary: c.summary, profile: c.profile } });
+  const r = await runActionForUser<UploadPack>("upload_pack", { talkId, attempt, idempotencyKey: `upload-pack:${talkId}`, vars: { event_name: c.eventName, idea_json: c.ideaJson, summary: c.summary, profile: c.profile } });
   if (!r.ok) return r;
   const generatedText = [...(r.result.output.titles ?? []), r.result.output.description ?? "", r.result.output.bio ?? ""].join("\n");
   const generatedFlags = complianceFlags(generatedText).filter((f) => f.blocking);
@@ -133,7 +133,7 @@ export async function datePlanFromLaunch(talkId: string, launchIso: string): Pro
 }
 
 // F4.4 Launch copy kit (15 credits, Sonnet, linted)
-export async function generateCopyKit(talkId: string, attempt: string = randomUUID()): Promise<ActionResult<CopyKit>> {
+export async function generateCopyKit(talkId: string, attempt?: string): Promise<ActionResult<CopyKit>> {
   const { user, sb } = await me();
   const c = await context(user.id, talkId);
   if (c.ideaJson === "none") return { ok: false, code: "IDEA_NOT_LOCKED", message: "Lock your idea first; the kit is written from it." };
@@ -163,11 +163,11 @@ export async function saveCopyKit(talkId: string, kit: CopyKit): Promise<ActionR
 }
 
 // F4.11 Bio and profile updater (3 credits; the free plan has one use through its allowance)
-export async function updateBio(talkId: string, current: { linkedin_about: string; website_bio: string; signature_line: string }): Promise<ActionResult<{ linkedin_about: string; website_bio: string; signature_line: string }>> {
+export async function updateBio(talkId: string, current: { linkedin_about: string; website_bio: string; signature_line: string }, attempt?: string): Promise<ActionResult<{ linkedin_about: string; website_bio: string; signature_line: string }>> {
   const { user, sb } = await me();
   const c = await context(user.id, talkId);
   const texts = Object.fromEntries(Object.entries(current).map(([k, v]) => [k, String(v ?? "").slice(0, 3000)]));
-  const r = await runActionForUser<{ linkedin_about: string; website_bio: string; signature_line: string }>("bio_updater", { talkId, idempotencyKey: `bio-updater:${talkId}`, vars: { event_name: c.eventName, year: String(c.year), current_texts: JSON.stringify(texts), idea_json: c.ideaJson, profile: c.profile } });
+  const r = await runActionForUser<{ linkedin_about: string; website_bio: string; signature_line: string }>("bio_updater", { talkId, attempt, idempotencyKey: `bio-updater:${talkId}`, vars: { event_name: c.eventName, year: String(c.year), current_texts: JSON.stringify(texts), idea_json: c.ideaJson, profile: c.profile } });
   if (!r.ok) return r;
   const generatedFlags = complianceFlags(Object.values(r.result.output).join("\n")).filter((f) => f.blocking);
   if (r.result.blocking || generatedFlags.length) return { ok: false, code: "COMPLIANCE", message: generatedFlags[0] ? `${generatedFlags[0].rule}: ${generatedFlags[0].fix}` : "The generated copy did not pass the compliance review. Try again." };
