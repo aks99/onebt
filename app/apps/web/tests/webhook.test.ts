@@ -13,6 +13,7 @@ function fakeDeps(seed: Partial<{ seatsRemaining: number; reservations: Record<s
     subs: seed.subs ?? {} as Record<string, any>,
     plans: {} as Record<string, any>,
     lapses: [] as any[],
+    endedAsOf: [] as any[],
     invoices: [] as any[],
     addons: [] as any[],
     refunds: [] as any[],
@@ -64,6 +65,7 @@ function fakeDeps(seed: Partial<{ seatsRemaining: number; reservations: Record<s
     getMembership: async () => null,
     applyPaidPlan: async (u, tier, period, founding, end) => { state.plans[u] = { tier, period, founding, end }; },
     lapsePlan: async (u, keep) => { state.lapses.push({ u, keep }); },
+    endPlanAsOf: async (u, founding, endedAt) => { state.endedAsOf.push({ u, founding, endedAt }); delete state.plans[u]; },
     upsertInvoice: async (inv) => { state.invoices.push(inv); },
     recordRefund: async (refund) => { state.refunds.push(refund); },
     recordDispute: async (dispute) => { state.disputes.push(dispute); },
@@ -253,18 +255,71 @@ describe("Stripe webhook handler", () => {
       expect(state.subs.sub_b.status).toBe("canceled");
     });
 
-    it("lapses the plan when the kept subscription has ended meanwhile, and only logs when there is nothing to restore from", async () => {
-      const a = seed();
-      a.state.stripeSubs.sub_a = { status: "canceled", period: "monthly", periodEnd: new Date(endA * 1000) };
-      await handleStripeEvent(paid("cs_a", "sub_a", "price_f_m"), a.deps);
-      await handleStripeEvent(subEv("sub_b", "customer.subscription.created", "active", "price_f_12", endB), a.deps);
-      await handleStripeEvent(paid("cs_b", "sub_b", "price_f_12"), a.deps);
-      expect(a.state.lapses).toEqual([{ u: "u1", keep: true }]);
+    // Codex re-audit 3, B1: a kept subscription in dunning is still the member's plan.
+    it("puts the plan back to a kept subscription that is past due, and leaves its dunning state alone", async () => {
+      const { deps, state } = seed();
+      state.stripeSubs.sub_a = { status: "active", period: "monthly", periodEnd: new Date(endA * 1000) };
+      await handleStripeEvent(paid("cs_a", "sub_a", "price_f_m"), deps);
+      await handleStripeEvent(subEv("sub_a", "customer.subscription.created", "active", "price_f_m", endA), deps);
+      await handleStripeEvent(subEv("sub_a", "customer.subscription.updated", "past_due", "price_f_m", endA, t0 + 10), deps);
+      state.stripeSubs.sub_a.status = "past_due";
+      await handleStripeEvent(subEv("sub_b", "customer.subscription.created", "active", "price_r_m", endB, t0 + 20), deps);
+      expect(state.plans.u1).toEqual({ tier: "regular", period: "monthly", founding: false, end: new Date(endB * 1000) });
+      await handleStripeEvent(paid("cs_b", "sub_b", "price_r_m"), deps);
+      expect(state.plans.u1).toEqual({ tier: "founding", period: "monthly", founding: true, end: new Date(endA * 1000) });
+      expect(state.subs.sub_a.status).toBe("past_due"); expect(state.subs.sub_b.status).toBe("canceled");
+      expect(state.lapses).toHaveLength(0); expect(state.endedAsOf).toHaveLength(0);
+      const actions = state.logs.map((l) => l.a);
+      expect(actions).toContain("duplicate_checkout_plan_restored"); expect(actions).not.toContain("duplicate_checkout_plan_unreconciled");
+    });
+
+    // Codex re-audit 3, B2: the 30-day founding rule is judged from the kept subscription's period end.
+    const endedKept = async (keptEnd: number, keptPrice = "price_f_m", dupPrice = "price_f_12") => {
+      const s = seed();
+      if (keptPrice === "price_r_m") s.state.reservations.cs_a.claimed_tier = "regular";
+      s.state.stripeSubs.sub_a = { status: "canceled", period: "monthly", periodEnd: new Date(keptEnd * 1000) };
+      await handleStripeEvent(paid("cs_a", "sub_a", keptPrice), s.deps);
+      await handleStripeEvent(subEv("sub_b", "customer.subscription.created", "active", dupPrice, endB), s.deps);
+      await handleStripeEvent(paid("cs_b", "sub_b", dupPrice), s.deps);
+      return s.state;
+    };
+
+    it("ends the plan and keeps the founding price when the kept subscription ended 30 days ago or less", async () => {
+      const state = await endedKept(t0 - 30 * day);
+      expect(state.endedAsOf).toEqual([{ u: "u1", founding: true, endedAt: new Date((t0 - 30 * day) * 1000) }]);
+      expect(state.plans.u1).toBeUndefined(); expect(state.lapses).toHaveLength(0);
+      expect(state.logs.find((l) => l.a === "duplicate_checkout_plan_restored").d).toMatchObject({ lapsed: true, keepsFounding: true });
+    });
+
+    it("ends the plan and drops the founding price when the kept subscription ended more than 30 days ago", async () => {
+      const state = await endedKept(t0 - 31 * day);
+      expect(state.endedAsOf).toEqual([{ u: "u1", founding: false, endedAt: new Date((t0 - 31 * day) * 1000) }]);
+      expect(state.plans.u1).toBeUndefined();
+    });
+
+    it("never hands the duplicate's founding flag to a member whose kept subscription was regular", async () => {
+      const state = await endedKept(t0 - 2 * day, "price_r_m", "price_f_12");
+      expect(state.endedAsOf).toEqual([{ u: "u1", founding: false, endedAt: new Date((t0 - 2 * day) * 1000) }]);
+    });
+
+    it("does not date the end of the plan in the future when the kept subscription was canceled mid-period", async () => {
+      const state = await endedKept(endA);
+      expect(state.endedAsOf).toEqual([{ u: "u1", founding: true, endedAt: new Date(t0 * 1000) }]);
+    });
+
+    it("only logs when there is nothing to restore from", async () => {
       const b = seed();   // the provider has no record of the kept subscription
       await handleStripeEvent(paid("cs_a", "sub_a", "price_f_m"), b.deps);
       await handleStripeEvent(subEv("sub_b", "customer.subscription.created", "active", "price_f_12", endB), b.deps);
       await handleStripeEvent(paid("cs_b", "sub_b", "price_f_12"), b.deps);
-      expect(b.state.lapses).toHaveLength(0); expect(b.state.logs.map((l) => l.a)).toContain("duplicate_checkout_plan_unreconciled");
+      expect(b.state.lapses).toHaveLength(0); expect(b.state.endedAsOf).toHaveLength(0);
+      expect(b.state.logs.map((l) => l.a)).toContain("duplicate_checkout_plan_unreconciled");
+      const c = seed();   // past due, but the provider gives no period end
+      c.state.stripeSubs.sub_a = { status: "past_due", period: "monthly", periodEnd: null };
+      await handleStripeEvent(paid("cs_a", "sub_a", "price_f_m"), c.deps);
+      await handleStripeEvent(subEv("sub_b", "customer.subscription.created", "active", "price_f_12", endB), c.deps);
+      await handleStripeEvent(paid("cs_b", "sub_b", "price_f_12"), c.deps);
+      expect(c.state.endedAsOf).toHaveLength(0); expect(c.state.logs.map((l) => l.a)).toContain("duplicate_checkout_plan_unreconciled");
     });
 
     it("leaves the plan alone when the duplicate never wrote anything", async () => {

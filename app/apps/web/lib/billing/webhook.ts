@@ -54,6 +54,8 @@ export interface BillingDeps {
   getMembership(userId: string): Promise<{ plan: string; founding_price: boolean; plan_ends_at: string | null } | null>;
   applyPaidPlan(userId: string, tier: Tier, period: Period, founding: boolean, periodEnd: Date): Promise<void>;
   lapsePlan(userId: string, keepFounding: boolean): Promise<void>;
+  // Ends the plan as of a known moment and sets the founding price flag outright (not relative to what is stored).
+  endPlanAsOf(userId: string, founding: boolean, endedAt: Date): Promise<void>;
   upsertInvoice(inv: { id: string; user_id: string; subscription_id: string | null; payment_intent_id: string | null; amount_paid_cents: number; tax_cents: number; status: string; hosted_invoice_url: string | null; paid_at: Date | null }): Promise<void>;
   recordRefund(charge: { invoiceId: string | null; paymentIntentId: string | null; amountRefunded: number; refundedAt: Date }): Promise<void>;
   recordDispute(charge: { invoiceId: string | null; paymentIntentId: string | null; status: string }): Promise<void>;
@@ -137,7 +139,7 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
         // A second checkout was paid for the same member. Nothing is applied and no seat is counted;
         // the second subscription is canceled and the money goes back. The plan is put right first, so
         // it does not wait on the refund.
-        if (subscriptionId) await restorePlanAfterDuplicate(d, userId, subscriptionId);
+        if (subscriptionId) await restorePlanAfterDuplicate(d, userId, subscriptionId, created);
         await d.refundDuplicateCheckout({ sessionId: o.id, subscriptionId, invoiceId: idOf(o.invoice), paymentIntentId: idOf(o.payment_intent), amountTotal: Number(o.amount_total ?? 0) });
         await d.log("duplicate_checkout_refunded", { userId, sessionId: o.id, subscriptionId, tier, period: info.period });
         note = "duplicate checkout: subscription canceled and payment refunded";
@@ -202,7 +204,7 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
       // Checked again after the writes: the checkout of this subscription may have been settled as a
       // duplicate while this event was being applied. Whichever of the two finishes last puts the plan right.
       if (await d.isDuplicateSubscription(o.id)) {
-        await restorePlanAfterDuplicate(d, userId, o.id);
+        await restorePlanAfterDuplicate(d, userId, o.id, created);
         note = "duplicate checkout subscription undone";
       }
       break;
@@ -246,20 +248,33 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
 // A duplicate subscription's events may have been applied before its checkout was settled as a duplicate.
 // This takes them back: the stored copy stops counting as active, and the member's plan (tier, period,
 // founding price, end date) is set again from the subscription of the checkout that was kept.
+//  * kept subscription active, trialing or past_due: its plan values are applied. Past due is still a
+//    plan the member holds; the dunning banner reads the kept subscription's own stored status, which
+//    is not touched here.
+//  * kept subscription ended: the plan ends as of that subscription's period end, and the founding price
+//    survives only if that is 30 days ago or less (10.10), the same rule as a normal subscription end.
 // Safe to run more than once. Does nothing when the duplicate never wrote anything.
-async function restorePlanAfterDuplicate(d: BillingDeps, userId: string, duplicateSubscriptionId: string): Promise<void> {
+async function restorePlanAfterDuplicate(d: BillingDeps, userId: string, duplicateSubscriptionId: string, now: Date): Promise<void> {
   if (!(await d.retireDuplicateSubscription(duplicateSubscriptionId))) return;
   const kept = await d.getPlanSubscription(userId, duplicateSubscriptionId);
   const details = { userId, duplicateSubscriptionId, subscriptionId: kept?.id ?? null, status: kept?.status ?? null };
-  if (kept && (kept.status === "active" || kept.status === "trialing") && kept.periodEnd) {
+  if (kept && ["active", "trialing", "past_due"].includes(kept.status) && kept.periodEnd) {
     await d.applyPaidPlan(userId, kept.tier, kept.period, kept.founding, kept.periodEnd);
     await d.log("duplicate_checkout_plan_restored", { ...details, periodEnd: kept.periodEnd.toISOString() });
   } else if (kept && ["canceled", "unpaid", "incomplete_expired"].includes(kept.status)) {
     // The kept subscription has ended in the meantime, so the duplicate must not leave a paid plan behind.
-    if (!(await d.hasOtherActiveSubscription?.(userId, duplicateSubscriptionId) ?? false)) await d.lapsePlan(userId, true);
-    await d.log("duplicate_checkout_plan_restored", { ...details, lapsed: true });
+    if (await d.hasOtherActiveSubscription?.(userId, duplicateSubscriptionId) ?? false) {
+      await d.log("duplicate_checkout_plan_restored", { ...details, lapsed: false, anotherActive: true });
+      return;
+    }
+    const endedAt = kept.periodEnd && kept.periodEnd < now ? kept.periodEnd : now;
+    const daysLapsed = (now.getTime() - endedAt.getTime()) / 86400000;
+    const keepsFounding = kept.founding && daysLapsed <= 30;
+    await d.endPlanAsOf(userId, keepsFounding, endedAt);
+    await d.log("duplicate_checkout_plan_restored", { ...details, lapsed: true, endedAt: endedAt.toISOString(), keepsFounding });
   } else {
-    // Nothing reliable to restore from (not found, or mid-dunning). Left for an admin to look at.
+    // Nothing reliable to restore from: the kept subscription was not found, has no period end, or is in a
+    // state that is neither held nor ended (incomplete, paused). Left for an admin to look at.
     await d.log("duplicate_checkout_plan_unreconciled", details);
   }
 }

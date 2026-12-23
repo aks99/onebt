@@ -59,11 +59,27 @@ begin
   -- another member is never affected
   if public.settle_plan_checkout(u2, 'cs_c1_u2', now() - interval '1 hour', 'regular', 'sub_c1_u2') <> 'paid' then raise exception 'members must be settled separately'; end if;
 end $$;
+-- B2: ending a plan as of the kept subscription's end sets the founding flag outright and keeps that end date
+do $$
+declare u1 uuid := 'c1000000-0000-0000-0000-000000000001'; m public.memberships%rowtype; ended timestamptz := now() - interval '40 days';
+begin
+  perform public.apply_paid_plan(u1, 'founding', 'twelve_month', true, now() + interval '300 days');   -- what a duplicate left behind
+  perform public.end_plan_as_of(u1, false, ended);
+  select * into m from public.memberships where user_id = u1;
+  if m.plan <> 'spark' or m.billing_period is not null or m.founding_price or m.plan_ends_at <> ended then raise exception 'plan must end as of the given date without the founding price'; end if;
+  perform public.apply_paid_plan(u1, 'regular', 'monthly', false, now() + interval '20 days');
+  perform public.end_plan_as_of(u1, true, now() - interval '5 days');
+  select * into m from public.memberships where user_id = u1;
+  if m.plan <> 'spark' or not m.founding_price or m.plan_ends_at > now() - interval '5 days' then raise exception 'founding price must be put back inside the 30 days'; end if;
+  perform public.end_plan_as_of(u1, true, now() + interval '10 days');
+  select * into m from public.memberships where user_id = u1;
+  if m.plan_ends_at > now() then raise exception 'an ended plan must not end in the future'; end if;
+end $$;
 -- members and visitors cannot call any of it
 do $$
 declare fn text;
 begin
-  foreach fn in array array['claim_plan_checkout(uuid,text)','record_plan_checkout(uuid,text,text,public.plan_kind,boolean)','abandon_plan_checkout(uuid,text)','settle_plan_checkout(uuid,text,timestamptz,public.plan_kind,text)'] loop
+  foreach fn in array array['claim_plan_checkout(uuid,text)','record_plan_checkout(uuid,text,text,public.plan_kind,boolean)','abandon_plan_checkout(uuid,text)','settle_plan_checkout(uuid,text,timestamptz,public.plan_kind,text)','end_plan_as_of(uuid,boolean,timestamptz)'] loop
     if has_function_privilege('authenticated', ('public.' || fn)::regprocedure, 'execute') or has_function_privilege('anon', ('public.' || fn)::regprocedure, 'execute') then
       raise exception '% is open to members or visitors', fn; end if;
     if not has_function_privilege('service_role', ('public.' || fn)::regprocedure, 'execute') then raise exception '% is closed to the server', fn; end if;

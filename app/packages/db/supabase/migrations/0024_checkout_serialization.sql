@@ -119,3 +119,19 @@ revoke all on function public.claim_plan_checkout(uuid, text), public.record_pla
   public.abandon_plan_checkout(uuid, text), public.settle_plan_checkout(uuid, text, timestamptz, public.plan_kind, text) from public, anon, authenticated;
 grant execute on function public.claim_plan_checkout(uuid, text), public.record_plan_checkout(uuid, text, text, public.plan_kind, boolean),
   public.abandon_plan_checkout(uuid, text), public.settle_plan_checkout(uuid, text, timestamptz, public.plan_kind, text) to service_role;
+
+-- Ends a member's plan as of a known moment (Codex re-audit B2). Used when a refunded duplicate checkout
+-- had written its own plan values and the subscription that was kept has since ended: the member returns
+-- to Spark, the founding price flag is set outright (the webhook applies the 30-day rule, 10.10, to the
+-- kept subscription) and the end date is the kept subscription's, so the 30-day window is not restarted.
+create or replace function public.end_plan_as_of(p_user uuid, p_founding boolean, p_ended_at timestamptz) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.caller_is_server() then raise exception 'permission denied' using errcode = 'insufficient_privilege'; end if;
+  update public.memberships set plan = 'spark', billing_period = null, founding_price = coalesce(p_founding, false),
+    plan_ends_at = least(coalesce(p_ended_at, now()), now()), updated_at = now()
+  where user_id = p_user;
+  perform public.ensure_allowance_row(p_user);
+end $$;
+revoke all on function public.end_plan_as_of(uuid, boolean, timestamptz) from public, anon, authenticated;
+grant execute on function public.end_plan_as_of(uuid, boolean, timestamptz) to service_role;
