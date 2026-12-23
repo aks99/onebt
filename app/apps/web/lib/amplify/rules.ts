@@ -70,6 +70,25 @@ export function nextMondayOrTuesday(from: Date): string {
 }
 const REL = /^launch day\s*(?:([+-])\s*(\d+))?$/i;
 export function isRelative(when: string) { return REL.test(when.trim()); }
+// A plan item's "when" is a calendar day ("2027-03-01"), a relative day ("launch day + 2"), or, when the model
+// writes something else ("the week before"), plain words. Only a calendar day is formatted or counted as due.
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+export function isDatedWhen(when: string) { const w = String(when ?? "").trim(); return ISO_DAY.test(w) && !Number.isNaN(Date.parse(`${w}T00:00:00Z`)); }
+/** The model's "when" in one of the two forms the plan understands, or its own words (40 characters at most). */
+export function normalizeWhen(when: string): string {
+  const w = String(when ?? "").trim();
+  const iso = w.match(/\d{4}-\d{2}-\d{2}/);
+  if (iso && isDatedWhen(iso[0])) return iso[0];
+  const rel = w.match(/^(?:launch(?:\s*day)?|l|t)\s*(?:(\+|plus|-|\u2212|\u2013|minus)\s*(\d+))?(?:\s*days?)?$/i);
+  if (rel) return rel[2] ? `launch day ${/^(\+|plus)$/i.test(rel[1]) ? "+" : "-"} ${rel[2]}` : "launch day";
+  const around = w.match(/^(\d+)\s*days?\s*(before|after)\s*(?:the\s*)?launch(?:\s*day)?$/i);
+  if (around) return `launch day ${around[2].toLowerCase() === "before" ? "-" : "+"} ${around[1]}`;
+  return w.slice(0, 40);
+}
+/** How a plan item's day is shown: "Mon 1 Mar" for a calendar day, otherwise the words as they are. */
+export function whenLabel(when: string): string {
+  return isDatedWhen(when) ? new Date(`${when.trim()}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }) : String(when ?? "").trim();
+}
 export function datePlan(items: PlanItem[], launchIso: string): PlanItem[] {
   const base = new Date(launchIso + "T00:00:00Z");
   return items.map((it) => {
@@ -80,7 +99,7 @@ export function datePlan(items: PlanItem[], launchIso: string): PlanItem[] {
   }).sort((a, b) => a.when.localeCompare(b.when));
 }
 export function planProgress(items: PlanItem[]) { const done = items.filter((i) => i.done).length; return { done, total: items.length, percent: items.length ? Math.round((done / items.length) * 100) : 0 }; }
-export function dueNow(items: PlanItem[], todayIso: string) { return items.filter((i) => !i.done && !isRelative(i.when) && i.when <= todayIso); }
+export function dueNow(items: PlanItem[], todayIso: string) { return items.filter((i) => !i.done && isDatedWhen(i.when) && i.when.trim() <= todayIso); }
 
 // --- Copy kit (F4.4) and upload pack (F4.2) --------------------------------------------------------
 export interface CopyKit { personal_email?: string; linkedin_post?: string; newsletter_block?: string; email_signature_line?: string; ten_second_angles?: string[]; blogger_outreach?: string[]; bio_line?: string; bio_updates?: { linkedin_about?: string; website_bio?: string; signature_line?: string } }

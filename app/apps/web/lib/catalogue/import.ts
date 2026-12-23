@@ -20,15 +20,29 @@ export interface ImportResult {
 // Files whose header row lacks a required column, as plain sentences ("events.csv is missing the column(s) name").
 // A CSV upload checks this before anything is written: a rejected file must not become an import run, or it would
 // replace the last real run as "the latest run" on the Import runs and Diff tabs.
-export function rejectedFiles(input: ImportInput): string[] {
+export function rejectedFiles(input: ImportInput, names: { events: string; organizers: string; calls: string } = { events: "events.csv", organizers: "organizers.csv", calls: "application_calls.csv" }): string[] {
   const out: string[] = [];
   const check = (file: ImportInput["events"], kind: "events" | "organizers" | "calls", name: string) => {
     if (!file) return;
     const c = checkColumns(file.headers, kind);
     if (!c.ok) out.push(`${name} is missing the column(s) ${c.missingRequired.join(", ")}`);
   };
-  check(input.events, "events", "events.csv"); check(input.organizers, "organizers", "organizers.csv"); check(input.calls, "calls", "application_calls.csv");
+  check(input.events, "events", names.events); check(input.organizers, "organizers", names.organizers); check(input.calls, "calls", names.calls);
   return out;
+}
+
+/** True when every file or tab that was supplied has a wrong header row, so nothing at all could be imported. */
+export function nothingImportable(input: ImportInput): boolean {
+  const supplied = [input.events, input.organizers, input.calls].filter(Boolean).length;
+  return supplied > 0 && rejectedFiles(input).length === supplied;
+}
+
+// A run recorded before uploads were checked first (or by an older sync): no rows, and a header row that lacked a
+// required column. It imported nothing, so the Curator Console does not treat it as "the latest run".
+export function isRejectedRun(run: { rows_total?: number | null; report?: unknown }): boolean {
+  if (Number(run.rows_total ?? 0) > 0) return false;
+  const cp = (run.report as { columnProblems?: unknown } | null)?.columnProblems;
+  return Array.isArray(cp) && cp.some((p) => typeof p === "string" && p.includes(": missing "));
 }
 
 export async function runImport(db: SupabaseClient, input: ImportInput, opts: { kind: "google_sheet" | "csv_upload"; sourceId: string | null; label: string; actorId: string | null; now?: Date }): Promise<ImportResult> {
@@ -80,7 +94,11 @@ export async function runImport(db: SupabaseClient, input: ImportInput, opts: { 
 
   // --- diff -------------------------------------------------------------------
   const items: DiffItem[] = [];
-  for (const e of events) items.push(...diffRecords("event", e.tedx_event_id, e as any, (curEventBy.get(e.tedx_event_id) as any) ?? null, EVENT_FIELDS as any, e.curator_verified));
+  // needs_review on an unverified event is the app's own flag: every unverified event is stored with it set (see the
+  // inserts below) until a curator verifies it. A file that leaves the column blank or says "no" for such a row is
+  // not asking for a change, so it must not come back as a pending "needs_review: true to false" on every sync.
+  const ownFlag = (e: EventRecord) => (it: DiffItem) => !(it.field === "needs_review" && !e.curator_verified && it.after === false);
+  for (const e of events) items.push(...diffRecords("event", e.tedx_event_id, e as any, (curEventBy.get(e.tedx_event_id) as any) ?? null, EVENT_FIELDS as any, e.curator_verified).filter(ownFlag(e)));
   for (const o of organizers) items.push(...diffRecords("organizer", o.external_id, o as any, (curOrgBy.get(o.external_id) as any) ?? null, ORGANIZER_FIELDS as any, true));   // organizer facts carry no member-facing status; apply them
   for (const k of calls) items.push(...diffRecords("call", k.call_id, k as any, (curCallBy.get(k.call_id) as any) ?? null, CALL_FIELDS as any, k.curator_verified));
 

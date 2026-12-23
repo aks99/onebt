@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 
 const HREF: Record<JourneyStage["stage"], string> = {
   position: "/find/idea-lab", discover: "/find/events", apply: "/find/applications", write: "/write/brief",
-  rehearse: "/deliver/memorize", perform: "/deliver/event-day", amplify: "/amplify/launch",
+  rehearse: "/deliver/memorize", perform: "/deliver/timer", amplify: "/amplify/launch",
 };
 const MILESTONE_LABEL: Record<string, string> = {
   idea_locked: "Idea locked", first_application_sent: "First application sent", acceptance_logged: "Acceptance logged",

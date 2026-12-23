@@ -18,7 +18,16 @@ export default async function ApplicationPage({ params }: { params: Promise<{ ap
     sb.rpc("has_member_access", { p_user: user.id }),
     sb.rpc("is_spark_free", { p_user: user.id }),
   ]);
+  // The last personalization for this application is saved (pitch_variants) and cost one of the month's tailored
+  // applications. Bring it back on every visit until the application is sent, so a reload or a trip to another
+  // screen does not throw the suggestions away.
+  let savedVariant: { fields: { key: string; text: string }[]; what_changed: string[]; cautions: string[] } | null = null;
+  if ((app as any).pitch_variant_id && ["planned", "researching", "drafting", "ready"].includes(String((app as any).status))) {
+    const { data: pv } = await sb.from("pitch_variants").select("fields, what_changed, cautions").eq("id", (app as any).pitch_variant_id).maybeSingle();
+    const vf = pv?.fields && typeof pv.fields === "object" ? Object.entries(pv.fields as Record<string, unknown>).filter(([, t]) => typeof t === "string" && t.trim() !== "").map(([key, text]) => ({ key, text: text as string })) : [];
+    if (vf.length) savedVariant = { fields: vf, what_changed: Array.isArray(pv?.what_changed) ? (pv!.what_changed as string[]) : [], cautions: Array.isArray(pv?.cautions) ? (pv!.cautions as string[]) : [] };
+  }
   const e = (app as any).events ?? {};
   const ev: AppEvent = { id: e.id ?? null, name: e.name ?? app.event_name_manual ?? "Event", city: e.city ?? null, country_code: e.country_code ?? null, theme: e.theme ?? null, form_url: e.form_url ?? null, application_deadline: sparkFree ? null : e.application_deadline ?? null, ai_policy: e.ai_policy ?? "unknown", ai_policy_snippet: e.ai_policy_snippet ?? null, talk_length_target: e.talk_length_target ?? null, local_connection_required: e.local_connection_required ?? null, pitch_video_required: e.pitch_video_required ?? null, expired: !!e.expired };
-  return <ApplicationDetail app={app as unknown as AppDetail} ev={ev} fields={fieldsForEvent(e.form_fields)} hasPack={!!pack} tailoredLeft={allowance ? Math.max(0, allowance.tailored_applications_allowed - allowance.tailored_applications_used) : null} hasMemberAccess={!!access} />;
+  return <ApplicationDetail app={app as unknown as AppDetail} ev={ev} fields={fieldsForEvent(e.form_fields)} hasPack={!!pack} tailoredLeft={allowance ? Math.max(0, allowance.tailored_applications_allowed - allowance.tailored_applications_used) : null} hasMemberAccess={!!access} savedVariant={savedVariant} />;
 }

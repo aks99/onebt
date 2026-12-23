@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
 import { PitchStudio, type PackRow } from "@/components/pipeline/PitchStudio";
+import { normalizePackFields } from "@/lib/pipeline/formMapper";
 
 export const dynamic = "force-dynamic";
 
@@ -17,5 +18,6 @@ export default async function PitchPage() {
     sb.from("writing_samples").select("id", { count: "exact", head: true }).eq("user_id", user.id),
     sb.rpc("has_member_access", { p_user: user.id }),
   ]);
-  return <PitchStudio pack={(pack as PackRow) ?? null} hasLockedIdea={!!idea} hasSample={(samples ?? 0) > 0} packsLeft={access ? null : pack ? 0 : 1} />;
+  const row = pack ? ({ ...pack, fields: normalizePackFields(pack.fields), ai_fields: normalizePackFields(pack.ai_fields) } as PackRow) : null;
+  return <PitchStudio pack={row} hasLockedIdea={!!idea} hasSample={(samples ?? 0) > 0} packsLeft={access ? null : pack ? 0 : 1} />;
 }

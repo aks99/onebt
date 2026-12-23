@@ -6,6 +6,7 @@ import { loadServiceAccount } from "@/lib/catalogue/sheets";
 import { DedupPanel, DiffPanel, OrganizersPanel, SourcesPanel, TagsPanel, TicketsPanel, VerifyPanel, type DedupRow, type DiffRow, type OrganizerRow, type TagRow, type TicketRow, type VerifyRow } from "@/components/curate/CuratorControls";
 
 import { readableDateTime, runLabel } from "@/lib/dates";
+import { isRejectedRun } from "@/lib/catalogue/import";
 import { ClaimsQueue } from "@/components/curate/ClaimsQueue";
 
 export const dynamic = "force-dynamic";
@@ -30,7 +31,9 @@ export default async function CuratePage({ searchParams }: { searchParams: Promi
   const { count: queueCount } = await db.from("verify_queue").select("id", { count: "exact", head: true });
   const { count: ticketCount } = await db.from("event_reports").select("id", { count: "exact", head: true }).eq("status", "open");
   const badge: Partial<Record<Tab, number | null>> = { diff: pendingCount, verify: queueCount, tickets: ticketCount };
-  const latestRun = sp.run ?? runs?.[0]?.id ?? null;
+  // "The latest run" is the latest one that imported something. Runs recorded for a rejected upload (a wrong header
+  // row, nothing imported) stay in the list, marked as rejected, but never stand in for the last real run.
+  const latest = (runs ?? []).find((r) => !isRejectedRun(r)) ?? null;
 
   return (
     <div className="flex flex-col gap-4">
@@ -53,16 +56,17 @@ export default async function CuratePage({ searchParams }: { searchParams: Promi
           <h2 className="t-section">Import runs</h2>
           {!runs?.length ? <p className="t-compact text-[var(--text-secondary)]">Connect the Google Sheet or import the first crawler run.</p> : (
             <div className="overflow-x-auto"><table className="w-full t-compact"><thead><tr className="text-left text-[var(--text-muted)]"><th className="py-1 pr-3">Run</th><th className="pr-3">Kind</th><th className="pr-3 tabular">Total</th><th className="pr-3 tabular">New</th><th className="pr-3 tabular">Changed</th><th className="pr-3 tabular">Unchanged</th><th className="pr-3 tabular">Expired</th><th className="pr-3 tabular">Errors</th><th>Diff</th></tr></thead>
-              <tbody>{runs.map((r) => <tr key={r.id} className="border-t border-[var(--border-subtle)]"><td className="py-1 pr-3">{readableDateTime(r.started_at)}{runLabel(r.run_label) ? ` · ${runLabel(r.run_label)}` : ""}</td><td className="pr-3">{r.kind === "google_sheet" ? "sheet" : "upload"}</td><td className="pr-3 tabular">{r.rows_total}</td><td className="pr-3 tabular">{r.rows_new}</td><td className="pr-3 tabular">{r.rows_changed}</td><td className="pr-3 tabular">{r.rows_unchanged}</td><td className="pr-3 tabular">{r.rows_expired}</td><td className="pr-3 tabular">{r.rows_error}</td><td><Link className="inline-flex min-h-11 items-center underline" href={`/curate?tab=diff&run=${r.id}`} aria-label={`Open the changes from the run started ${readableDateTime(r.started_at)}`}>open</Link></td></tr>)}</tbody></table></div>
+              <tbody>{runs.map((r) => <tr key={r.id} className="border-t border-[var(--border-subtle)]"><td className="py-1 pr-3">{readableDateTime(r.started_at)}{runLabel(r.run_label) ? ` · ${runLabel(r.run_label)}` : ""}</td><td className="pr-3">{r.kind === "google_sheet" ? "sheet" : "upload"}{isRejectedRun(r) ? " · rejected, nothing imported" : ""}</td><td className="pr-3 tabular">{r.rows_total}</td><td className="pr-3 tabular">{r.rows_new}</td><td className="pr-3 tabular">{r.rows_changed}</td><td className="pr-3 tabular">{r.rows_unchanged}</td><td className="pr-3 tabular">{r.rows_expired}</td><td className="pr-3 tabular">{r.rows_error}</td><td><Link className="inline-flex min-h-11 items-center underline" href={`/curate?tab=diff&run=${r.id}`} aria-label={`Open the changes from the run started ${readableDateTime(r.started_at)}`}>open</Link></td></tr>)}</tbody></table></div>
           )}
-          {runs?.[0]?.report && ((runs[0].report as any).problems?.length > 0 || (runs[0].report as any).columnProblems?.length > 0) && (
+          {latest?.report && ((latest.report as any).problems?.length > 0 || (latest.report as any).columnProblems?.length > 0) && (
             <details className="t-compact"><summary className="cursor-pointer py-3">Problems in the latest run</summary>
-              <ul className="list-disc pl-5">{((runs[0].report as any).columnProblems ?? []).map((p: string, i: number) => <li key={`c${i}`}>{p}</li>)}{((runs[0].report as any).problems ?? []).slice(0, 50).map((p: any, i: number) => <li key={i}>row {p.row} ({p.key}): {p.problem}</li>)}</ul></details>
+              <ul className="list-disc pl-5">{((latest.report as any).columnProblems ?? []).map((p: string, i: number) => <li key={`c${i}`}>{p}</li>)}{((latest.report as any).problems ?? []).slice(0, 50).map((p: any, i: number) => <li key={i}>row {p.row} ({p.key}): {p.problem}</li>)}</ul></details>
           )}
         </Card>
       )}
 
-      {tab === "diff" && <DiffTab db={db} runId={latestRun} />}
+      {tab === "diff" && sp.run && <p className="t-compact text-[var(--text-secondary)]">Showing the changes from one import run. <Link className="underline" href="/curate?tab=diff">Show every pending change</Link></p>}
+      {tab === "diff" && <DiffTab db={db} runId={sp.run ?? null} />}
       {tab === "verify" && <VerifyTab db={db} />}
       {tab === "dedup" && <DedupTab db={db} />}
       {tab === "organizers" && <OrganizersTab db={db} />}
@@ -77,7 +81,12 @@ type Db = ReturnType<typeof supabaseAdmin>;
 
 async function DiffTab({ db, runId }: { db: Db; runId: string | null }) {
   const q = db.from("import_diffs").select("*").eq("status", "pending").order("created_at", { ascending: false }).limit(300);
+  // With no run chosen the tab lists every pending change, so it always matches the number on the tab. Opening a
+  // run from Import runs narrows it to that run.
   const { data } = runId ? await q.eq("run_id", runId) : await q;
+  // "Accept all high-confidence" works on one run: offer it when the list is one run's changes.
+  const runsShown = Array.from(new Set((data ?? []).map((d) => d.run_id)));
+  if (!runId && runsShown.length === 1) runId = runsShown[0] as string;
   const keys = Array.from(new Set((data ?? []).filter((d) => d.entity === "event").map((d) => d.record_key)));
   const { data: names } = keys.length ? await db.from("events").select("tedx_event_id, name").in("tedx_event_id", keys) : { data: [] as any[] };
   const nameBy = new Map((names ?? []).map((n: any) => [n.tedx_event_id, n.name]));

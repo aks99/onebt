@@ -116,7 +116,9 @@ export function nextBestAction(s: JourneyInput): NextAction {
   if (s.fitToTime !== true) return { title: "Do a timed run", minutes: 12, reason: s.fitToTime === null ? "because your script is locked and you have not timed it yet" : "because your last timed run went over the slot", href: "/deliver/timer" };
 
   // Stage 6: Perform.
-  if (eventDays !== null && eventDays >= 0 && eventDays <= 14) return { title: "Go through the event-day checklist", minutes: 10, reason: `because the event is in ${plural(eventDays, "day")}`, href: "/deliver/event-day" };
+  // The event-day kit is not built yet (it arrives after launch), so the last two weeks point at what exists:
+  // a full run against the clock. Today must never send the member to a screen that is not there.
+  if (eventDays !== null && eventDays >= 0 && eventDays <= 14) return { title: "Run the whole talk against the clock", minutes: 15, reason: `because the event is in ${plural(eventDays, "day")} and a full run keeps it cold`, href: "/deliver/timer", alt: { title: "Review your beat map", minutes: 5, href: "/deliver/memorize" } };
   if (eventDays !== null && eventDays < 0 && !s.published) return { title: "Add the link once your talk is published", minutes: 2, reason: "because the event has happened and the launch plan starts from the link", href: "/amplify/launch" };
 
   return { title: "Keep your talk cold with a short run", minutes: 10, reason: "because you fit the slot and every beat is mastered", href: "/deliver/timer" };

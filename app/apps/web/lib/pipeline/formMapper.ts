@@ -6,6 +6,25 @@ export interface FormField { key: string; label: string; limit_type?: "chars" | 
 export interface PitchFields { titles?: string[]; one_sentence?: string; idea_statement?: string; why_now?: string; why_you?: string; accomplishment?: string; bio_150?: string; bio_250?: string; youtube_bio?: string; pitch_video_script_90s?: string; links?: string; experience_summary?: string }
 export type Source = keyof PitchFields | "member" | "video_link";
 
+// The pitch_pack prompt returns the 90-second video script as three timed parts
+// ({ idea_0_30, why_it_matters_30_60, why_you_60_90 }); the screens, the pacer and the form mapper read one text.
+// This turns either shape into that text (three paragraphs in spoken order), so a pack saved in the old shape
+// still opens.
+export function pitchScriptText(v: unknown): string {
+  if (typeof v === "string") return v;
+  if (!v || typeof v !== "object") return "";
+  const o = v as Record<string, unknown>;
+  const known = ["idea_0_30", "why_it_matters_30_60", "why_you_60_90"].map((k) => o[k]);
+  const parts = (known.some((x) => typeof x === "string" && x.trim()) ? known : Object.values(o)).filter((x): x is string => typeof x === "string" && x.trim() !== "");
+  return parts.map((x) => x.trim()).join("\n\n");
+}
+/** Pack fields as the app reads them: the video script is always one text. */
+export function normalizePackFields<T extends object>(fields: T | null | undefined): T {
+  const f = { ...(fields ?? {}) } as Record<string, unknown>;
+  if ("pitch_video_script_90s" in f) f.pitch_video_script_90s = pitchScriptText(f.pitch_video_script_90s);
+  return f as T;
+}
+
 export const DEFAULT_FORM_FIELDS: FormField[] = [
   { key: "one_sentence", label: "Your idea in one sentence", limit_type: "words", limit: 15, required: true },
   { key: "idea_statement", label: "Describe your talk idea", limit_type: "words", limit: 250, required: true },

@@ -29,7 +29,7 @@ export default async function AuditPage() {
             <td className={td}>{r.actor_email ?? "system"}{r.actor_role ? ` (${r.actor_role})` : ""}</td>
             <td className={td}><span title={r.action}>{auditActionLabel(r.action)}</span></td>
             <td className={td}>{res.text}{res.id && <details className="t-metadata text-[var(--text-muted)]"><summary className="cursor-pointer">id</summary><code className="break-all text-[12px]">{res.id}</code></details>}</td>
-            <td className={td}>{details.length === 0 ? <span className="text-[var(--text-muted)]">none</span> : <ul className="flex flex-col gap-0.5">{details.map((d) => <li key={d.label}><span className="text-[var(--text-muted)]">{d.label}:</span> {d.value}</li>)}</ul>}</td>
+            <td className={td}>{details.length === 0 ? <span className="text-[var(--text-muted)]">none</span> : <ul className="flex flex-col gap-0.5">{details.map((d, i) => <li key={i}><span className="text-[var(--text-muted)]">{d.label}:</span> {d.value}</li>)}</ul>}</td>
           </tr>
         );
       })}

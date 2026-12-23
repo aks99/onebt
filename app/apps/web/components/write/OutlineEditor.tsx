@@ -17,7 +17,7 @@ const CONSENT = [["not_a_story", "not a story"], ["named_with_permission", "name
 
 // S4.2 Outline Builder: every line editable in place, reorder, add or delete points, running time total,
 // story consent chips, Finalize. Editing saves a new user version; history is kept.
-export function OutlineEditor({ talkId, versionId, doc: initial, status, versions, slotMinutes, hasBrief, outlinesLeft, hasScript }: { talkId: string; versionId: string | null; doc: OutlineDoc | null; status: "draft" | "final" | null; versions: OutlineVersionRow[]; slotMinutes: number; hasBrief: boolean; outlinesLeft: number | null; hasScript: boolean }) {
+export function OutlineEditor({ talkId, versionId, doc: initial, status, versions, slotMinutes, hasBrief, briefUnsaved = false, outlinesLeft, hasScript }: { talkId: string; versionId: string | null; doc: OutlineDoc | null; status: "draft" | "final" | null; versions: OutlineVersionRow[]; slotMinutes: number; hasBrief: boolean; briefUnsaved?: boolean; outlinesLeft: number | null; hasScript: boolean }) {
   // Follows the server: a generated outline, a saved edit or another version shows as soon as it exists.
   const [doc, setDoc] = useServerState<OutlineDoc | null>(initial);
   const [dirty, setDirty] = useState(false);
@@ -54,7 +54,7 @@ export function OutlineEditor({ talkId, versionId, doc: initial, status, version
           {final && <Link href="/write/script" className="inline-flex h-10 items-center rounded-[var(--radius)] bg-[var(--primary)] px-4 t-compact font-medium text-[var(--primary-foreground)]">Next: write the script</Link>}
         </div>
       </div>
-      {!hasBrief && <Card><p className="t-body text-[var(--text-secondary)]">Save your <Link href="/write/brief" className="underline">Idea Brief</Link> first (500 characters at least). The outline is written only from it.</p></Card>}
+      {!hasBrief && !final && <Card><p className="t-body text-[var(--text-secondary)]">{briefUnsaved ? <>Your <Link href="/write/brief" className="underline">Idea Brief</Link> has edits that are not saved yet. Open it and press Save brief; the outline is written only from the saved brief.</> : <>Save your <Link href="/write/brief" className="underline">Idea Brief</Link> first (500 characters at least). The outline is written only from it.</>}</p></Card>}
       {final && <div role="status" className="rounded-[var(--radius)] border border-[var(--accent-outline)] bg-[var(--surface-2)] p-3 t-compact">Finalized. {hasScript ? "A script exists for this outline; reopening and changing it marks the script as written from an earlier outline." : "Write the script whenever you are ready."}</div>}
       {savedNote && !dirty && !final && <p role="status" className="t-compact text-[var(--accent-text)]">Edits saved.</p>}
       {dirty && <p role="status" className="t-compact text-[var(--warning-text)]">Unsaved edits. Save before finalizing, regenerating or leaving this page.</p>}

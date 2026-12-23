@@ -43,6 +43,14 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
     if (talk.path === "invited" && sp.step !== "expect") step = ideas.length === 0 ? "spark" : "pick";
   }
 
+  // The paste is saved before the ideas are generated. Show it again when the member comes back (after a failed
+  // generation, a reload or a new login), so the text they pasted is never seen as lost.
+  let pasted = "";
+  if (step === "spark" && talk) {
+    const { data: dossier } = await sb.from("idea_dossiers").select("pasted_material").eq("talk_id", talk.id).order("updated_at", { ascending: false }).limit(1).maybeSingle();
+    pasted = dossier?.pasted_material ?? "";
+  }
+
   let matches: MatchRow[] = [];
   let showDeadlines = false;
   if (step === "pick" && talk) {
@@ -89,7 +97,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
         {step === "spark" && talk && (
           <Card className="flex flex-col gap-4">
             <div><h1 className="t-page-title">Give the Idea Lab something to work with</h1><p className="t-body text-[var(--text-secondary)]">Paste a bio, a book summary or your LinkedIn About. You get five candidate ideas with scores. Nothing is recorded. Text only.</p></div>
-            <IdeaSpark talkId={talk.id} allowanceLeft={null} interviewHref="/find/idea-lab/interview" />
+            <IdeaSpark talkId={talk.id} initialText={pasted} allowanceLeft={null} interviewHref="/find/idea-lab/interview" />
           </Card>
         )}
         {step === "pick" && talk && <PickAndMatch talkId={talk.id} ideas={ideas} matches={matches} showDeadlines={showDeadlines} path={talk.path} initialPicked={ideas.find((i) => !!talk.title && i.title_working === talk.title)?.id ?? null} />}

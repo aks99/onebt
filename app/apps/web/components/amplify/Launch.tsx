@@ -6,7 +6,7 @@ import { Button, Card, cx } from "@onebigtalk/ui";
 import { useServerState } from "@/components/ui/useServerState";
 import { fingerprint } from "@/lib/ui/serverState";
 import { datePlanFromLaunch, generateCopyKit, generatePlan, generateUploadPack, saveCopyKit, savePlan, saveUploadPack, setItemDone, setPublication, updateBio, useStandardPlan } from "@/app/(app)/amplify/actions";
-import { KIT_BLOCKS, PHASE_LABEL, PUBLICATION, SECOND_TALK_GUARD, bioLine, complianceFlags, dueNow, isOfficialUrl, isRelative, kitText, nextMondayOrTuesday, planProgress, uploadPackChecks, uploadPackText, type CopyKit, type PlanItem, type PublicationState, type UploadPack } from "@/lib/amplify/rules";
+import { KIT_BLOCKS, PHASE_LABEL, PUBLICATION, SECOND_TALK_GUARD, bioLine, complianceFlags, dueNow, isDatedWhen, isOfficialUrl, isRelative, kitText, nextMondayOrTuesday, planProgress, uploadPackChecks, uploadPackText, whenLabel, type CopyKit, type PlanItem, type PublicationState, type UploadPack } from "@/lib/amplify/rules";
 import { Gate, gateFor } from "@/components/Gate";
 
 // S6.1 Launch plan and copy kit, with the publication tracker on top and the bio updater at #bio.
@@ -130,7 +130,7 @@ export function Launch(p: LaunchProps) {
                       <li key={index} className={cx("flex items-start gap-2 py-1", item.done && "opacity-70")}>
                         <input type="checkbox" className="mt-0.5 h-6 w-6 shrink-0" checked={!!item.done} onChange={(e) => run(() => setItemDone(p.talkId, index, e.target.checked))} aria-label={`Done: ${item.text}`} />
                         <div className="min-w-0">
-                          <span className={cx("t-metadata tabular", !item.done && !isRelative(item.when) && item.when <= p.todayIso ? "text-[var(--accent-text)]" : "text-[var(--text-muted)]")}>{isRelative(item.when) ? item.when : new Date(item.when + "T00:00:00Z").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })}</span>
+                          <span className={cx("t-metadata tabular", !item.done && isDatedWhen(item.when) && item.when.trim() <= p.todayIso ? "text-[var(--accent-text)]" : "text-[var(--text-muted)]")}>{whenLabel(item.when)}</span>
                           {editingPlan ? <textarea value={plan[index]?.text ?? item.text} onChange={(e) => setPlan((pl) => pl.map((x, k) => k === index ? { ...x, text: e.target.value } : x))} rows={2} className={ta} aria-label="Plan item" /> : <p className={cx("t-compact", item.done && "line-through")}>{item.text}</p>}
                         </div>
                       </li>

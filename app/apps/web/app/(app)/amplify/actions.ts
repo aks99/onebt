@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { runActionForUser, profileText } from "@/lib/ai/server";
-import { STANDARD_PLAN, complianceFlags, datePlan, insertLink, isOfficialUrl, nextMondayOrTuesday, type CopyKit, type PlanItem, type PublicationState, type UploadPack } from "@/lib/amplify/rules";
+import { STANDARD_PLAN, complianceFlags, datePlan, insertLink, isOfficialUrl, nextMondayOrTuesday, normalizeWhen, type CopyKit, type PlanItem, type PublicationState, type UploadPack } from "@/lib/amplify/rules";
 import type { ScriptDoc } from "@/lib/write/rules";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
 
@@ -99,7 +99,7 @@ export async function generatePlan(talkId: string): Promise<ActionResult<PlanIte
   const expected = c.url ? nextMondayOrTuesday(new Date()) : window ? (window.match(/\d{4}-\d{2}-\d{2}/g)?.[1] ?? "unknown") : "unknown";
   const r = await runActionForUser<{ items: PlanItem[] }>("launch_plan", { talkId, idempotencyKey: `launch-plan:${talkId}`, vars: { expected_date: expected, idea_json: c.ideaJson, profile: c.profile } });
   if (!r.ok) return r;
-  let items: PlanItem[] = (r.result.output.items ?? []).map((i) => ({ ...i, done: false }));
+  let items: PlanItem[] = (r.result.output.items ?? []).map((i) => ({ ...i, when: normalizeWhen(i.when), done: false }));
   if (c.url) items = datePlan(items, nextMondayOrTuesday(new Date()));
   const { error } = await sb.rpc("save_launch_plan", { p_talk: talkId, p_items: items });
   if (error) return { ok: false, code: codeOf(error.message), message: "Could not save the plan." };

@@ -855,6 +855,19 @@ select name, case when passed then 'PASS' else 'FAIL' end as result, coalesce(le
 
 
 
+-- 0030: the server role can call the service-only functions; a run under 30 seconds earns no under-time milestone
+select tests.check('0030: service_role can execute the allowance, credit and plan functions', has_function_privilege('service_role', 'public.consume_allowance(uuid, text)', 'execute') and has_function_privilege('service_role', 'public.consume_fair_use(uuid, text, integer)', 'execute') and has_function_privilege('service_role', 'public.settle_credits(bigint, uuid)', 'execute') and has_function_privilege('service_role', 'public.release_credits(bigint, text)', 'execute') and has_function_privilege('service_role', 'public.apply_paid_plan(uuid, public.plan_kind, public.billing_period, boolean, timestamptz)', 'execute') and has_function_privilege('service_role', 'public.lapse_plan(uuid, boolean)', 'execute'));
+select tests.check('0030: members and visitors still cannot execute them', not has_function_privilege('authenticated', 'public.consume_allowance(uuid, text)', 'execute') and not has_function_privilege('anon', 'public.consume_allowance(uuid, text)', 'execute') and not has_function_privilege('authenticated', 'public.apply_paid_plan(uuid, public.plan_kind, public.billing_period, boolean, timestamptz)', 'execute') and not has_function_privilege('authenticated', 'public.settle_credits(bigint, uuid)', 'execute'));
+delete from public.milestones where user_id = 'aaaaaaaa-0000-0000-0000-000000000001' and key = 'first_run_under_time';
+set role authenticated;
+select tests.login('aaaaaaaa-0000-0000-0000-000000000001');
+select public.save_timed_run('7a000000-0000-0000-0000-000000000001', 29, 1);
+select tests.check('0030: a 29-second run is saved but earns no under-time milestone', (select count(*) from public.timed_runs where talk_id = '7a000000-0000-0000-0000-000000000001' and duration_s = 29) = 1 and (select count(*) from public.milestones where user_id = 'aaaaaaaa-0000-0000-0000-000000000001' and key = 'first_run_under_time') = 0);
+select public.save_timed_run('7a000000-0000-0000-0000-000000000001', 30, 1);
+select tests.check('0030: a 30-second run inside the slot earns it', (select count(*) = 1 and min((meta->>'duration_s')::int) = 30 from public.milestones where user_id = 'aaaaaaaa-0000-0000-0000-000000000001' and key = 'first_run_under_time'));
+select tests.logout();
+reset role;
+
 select name, case when passed then 'PASS' else 'FAIL' end as result, coalesce(left(detail, 90), '') as detail from tests.results where not passed order by name;
 select count(*) filter (where passed) as passed, count(*) filter (where not passed) as failed from tests.results;
 do $$ begin

@@ -160,6 +160,12 @@ export function runVerdict(durationS: number, slotMinutes: number) {
 // seconds divides the whole script by almost nothing (129 words in 3 s reads as 2,580 wpm). The floor and the
 // plausible range match the database (migration 0029 and the 60 to 260 check on talks.measured_wpm).
 export const MIN_PACE_RUN_SECONDS = 30;
+// The same floor decides whether a timed run counts as a run-through at all. A run stopped after a few seconds
+// is still saved and listed, but it is not "a run under the slot": it does not tick readiness on Today and does
+// not earn the first-run-under-time milestone (migration 0030 applies the same rule in the database).
+export const MIN_RUN_THROUGH_SECONDS = MIN_PACE_RUN_SECONDS;
+export function isRunThrough(durationS: number): boolean { return Number.isFinite(durationS) && durationS >= MIN_RUN_THROUGH_SECONDS; }
+export const TOO_SHORT_RUN_NOTE = "too short to count as a run-through";
 export const PACE_RANGE = [60, 260] as const;
 export function runPace(wordCount: number | null | undefined, durationS: number): number | null {
   if (!wordCount || !Number.isFinite(durationS) || durationS < MIN_PACE_RUN_SECONDS) return null;

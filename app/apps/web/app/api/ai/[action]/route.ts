@@ -9,6 +9,7 @@ import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { runActionForUser } from "@/lib/ai/server";
 import { validateClipPlan } from "@/lib/amplify/phase2";
 import { phase2Gate, phase2MasterFlag } from "@/lib/phase2-gate";
+import { lockedScript } from "@/lib/phase2-server";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -20,7 +21,32 @@ export const maxDuration = 60;
 // A public action runs only when its feature flag is on, the body is small, and the caller is under the
 // rate limit (per address and site-wide). All three are checked before any model call.
 const MAX_BODY_BYTES = 4_000;
-const MEMBER_BODY_BYTES = 16_000;
+// A pasted transcript of an 18-minute talk is about 17,000 characters; the prompts cap their own input further on.
+const MEMBER_BODY_BYTES = 64_000;
+
+// Clips, quotes and the article are written from the member's own talk text. The browser only says which source
+// to use ("locked_script", or "transcript" with the text the member pasted); the text itself is read here from the
+// member's saved rows, so these prompts get the {{text}} they need and a browser cannot swap in another script.
+type Sb = Awaited<ReturnType<typeof supabaseServer>>;
+async function talkSourceVars(db: Sb, action: string, talkId: string, vars: Record<string, unknown>): Promise<{ ok: true; vars: Record<string, string> } | { ok: false; code: string; message: string }> {
+  const { data: talk } = await db.from("talks").select("target_wpm, measured_wpm").eq("id", talkId).maybeSingle();
+  const wpm = String(talk?.measured_wpm ?? talk?.target_wpm ?? 150);
+  const script = await lockedScript(db, talkId);
+  if (action === "article_pitches") {
+    const { data: idea } = await db.from("ideas").select("title_working, throughline, belief_challenged, evidence_notes, audience_action, why_this_speaker").eq("talk_id", talkId).eq("status", "locked").maybeSingle();
+    if (!idea) return { ok: false, code: "IDEA_NOT_LOCKED", message: "Lock your idea in the Idea Lab first. The article and the pitches are written from it." };
+    const lines = [`Working title: ${idea.title_working ?? ""}`, `Idea: ${idea.throughline ?? ""}`, `Belief it challenges: ${idea.belief_challenged ?? ""}`, `Evidence: ${idea.evidence_notes ?? ""}`, `What the audience would do: ${idea.audience_action ?? ""}`, `Why this speaker: ${idea.why_this_speaker ?? ""}`];
+    const text = `${lines.join("\n")}${script.locked && script.text.trim() ? `\n\nLocked script:\n${script.text.trim()}` : ""}`;
+    return { ok: true, vars: { text } };
+  }
+  const pasted = typeof vars.transcript === "string" ? vars.transcript.trim() : "";
+  if (vars.source === "transcript") {
+    if (pasted.length < 200) return { ok: false, code: "TEXT_TOO_SHORT", message: "Paste the transcript of your talk first (200 characters at least)." };
+    return { ok: true, vars: { text: pasted, target_wpm: wpm } };
+  }
+  if (!script.locked || !script.text.trim()) return { ok: false, code: "SCRIPT_NOT_LOCKED", message: "Lock your script in Script Studio first, or paste the transcript of your talk." };
+  return { ok: true, vars: { text: script.text.trim(), target_wpm: wpm } };
+}
 
 export async function POST(req: Request, { params }: { params: Promise<{ action: string }> }) {
   const { action } = await params;
@@ -34,12 +60,18 @@ export async function POST(req: Request, { params }: { params: Promise<{ action:
       if (!gate.ok) return NextResponse.json({ error: gate.error }, { status: gate.status });
     }
     const raw = await req.text().catch(() => "");
-    if (new TextEncoder().encode(raw).byteLength > MEMBER_BODY_BYTES) return NextResponse.json({ error: "INPUT_TOO_LARGE" }, { status: 413 });
+    if (new TextEncoder().encode(raw).byteLength > MEMBER_BODY_BYTES) return NextResponse.json({ error: "INPUT_TOO_LARGE", message: "That is more text than this step can take. Shorten it and try again." }, { status: 413 });
     let body: { talkId?: string; vars?: Record<string, unknown> }; try { body = raw ? JSON.parse(raw) : {}; } catch { return NextResponse.json({ error: "INVALID" }, { status: 400 }); }
     if (!body.talkId || !body.vars || typeof body.vars !== "object") return NextResponse.json({ error: "INVALID" }, { status: 400 });
     const db = await supabaseServer(); const { data: talk } = await db.from("talks").select("id").eq("id", body.talkId).eq("user_id", user.id).maybeSingle();
     if (!talk) return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 });
-    const outcome = await runActionForUser(action, { talkId: body.talkId, vars: body.vars });
+    let vars = body.vars;
+    if (action === "clip_plan" || action === "quote_carousel" || action === "article_pitches") {
+      const built = await talkSourceVars(db, action, body.talkId, body.vars);
+      if (!built.ok) return NextResponse.json({ error: built.code, message: built.message }, { status: 400 });
+      vars = built.vars;
+    }
+    const outcome = await runActionForUser(action, { talkId: body.talkId, vars });
     if (!outcome.ok) { const status: Record<string, number> = { NOT_AUTHENTICATED: 401, PLAN_REQUIRED: 403, FORBIDDEN: 403, ALLOWANCE_EXHAUSTED: 402, COST_CAP_REACHED: 402, IN_PROGRESS: 409, RATE_LIMITED: 429 }; return NextResponse.json({ error: outcome.code, message: outcome.message }, { status: status[outcome.code] ?? 400 }); }
     if (action === "clip_plan" && !validateClipPlan((outcome.result.output as any)?.clips)) return NextResponse.json({ error: "INVALID_CLIP_PLAN", message: "Clip durations must be 60 seconds or less." }, { status: 502 });
     return NextResponse.json({ output: outcome.result.output });

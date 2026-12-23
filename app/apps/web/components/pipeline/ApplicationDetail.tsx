@@ -23,11 +23,12 @@ const input = "w-full rounded-[var(--radius)] border border-[var(--input)] bg-[v
 
 // S3.7 Application detail: Step 1 research, Step 2 fields from the Pitch Pack with personalization and the
 // readiness panel, Step 3 submit assist and follow-up, then the outcome. The product never submits.
-export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasMemberAccess }: { app: AppDetail; ev: AppEvent; fields: FormField[]; hasPack: boolean; tailoredLeft: number | null; hasMemberAccess: boolean }) {
+export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasMemberAccess, savedVariant = null }: { app: AppDetail; ev: AppEvent; fields: FormField[]; hasPack: boolean; tailoredLeft: number | null; hasMemberAccess: boolean; savedVariant?: { fields: { key: string; text: string }[]; what_changed: string[]; cautions: string[] } | null }) {
   const [research, setResearch] = useState<Record<string, string>>(app.research_answers ?? {});
   // Follows the server field by field: answers filled from the Pitch Pack show at once, and typing elsewhere is kept.
   const [drafts, setDrafts] = useServerFields(app.answers ?? EMPTY);
-  const [variant, setVariant] = useState<{ fields: { key: string; text: string }[]; what_changed: string[]; cautions: string[] } | null>(null);
+  // Starts from the saved personalization, if any of its suggestions still differs from the member's answer.
+  const [variant, setVariant] = useState<{ fields: { key: string; text: string }[]; what_changed: string[]; cautions: string[] } | null>(() => savedVariant && savedVariant.fields.some((x) => fields.some((f) => f.key === x.key) && x.text.trim() !== String(app.answers?.[x.key] ?? "").trim()) ? savedVariant : null);
   const [msg, setMsg] = useState<Msg>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [followUp, setFollowUp] = useState<{ subject: string; body: string } | null>(app.follow_up_draft ? { subject: app.follow_up_draft.split("\n\n")[0], body: app.follow_up_draft.split("\n\n").slice(1).join("\n\n") } : null);

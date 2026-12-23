@@ -7,7 +7,7 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 import { runActionForUser, profileText } from "@/lib/ai/server";
 import { PRODUCT_NAME } from "@/lib/product";
 import { authorship, canMove, feedbackRequestDraft, followUpDraft, readinessPassed, researchComplete, type PipelineStatus, type Readiness } from "@/lib/pipeline/rules";
-import { fieldsForEvent, prefill, type PitchFields } from "@/lib/pipeline/formMapper";
+import { fieldsForEvent, normalizePackFields, prefill, type PitchFields } from "@/lib/pipeline/formMapper";
 import { renderDossier, type Answers } from "@/lib/find/interview";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
 
@@ -43,7 +43,7 @@ export async function prefillFromPack(appId: string): Promise<ActionResult<{ fil
   const { data: pack } = await sb.from("pitch_packs").select("fields").eq("talk_id", app.talk_id).order("version", { ascending: false }).limit(1).maybeSingle();
   if (!pack) return { ok: false, code: "NO_PACK", message: "Build your Pitch Pack first (about 8 minutes)." };
   const fields = fieldsForEvent(app.events?.form_fields);
-  const pre = prefill(fields, pack.fields as PitchFields);
+  const pre = prefill(fields, normalizePackFields(pack.fields as PitchFields));
   const answers = { ...(app.answers as Record<string, string>) }, sources = { ...(app.answer_sources as Record<string, string>) }, originals = { ...(app.ai_originals as Record<string, string>) };
   let filled = 0;
   for (const f of fields) { if (!(answers[f.key] ?? "").trim() && pre.answers[f.key]) { answers[f.key] = pre.answers[f.key]; sources[f.key] = "llm"; originals[f.key] = pre.answers[f.key]; filled++; } }
@@ -90,7 +90,7 @@ export async function personalize(appId: string, attempt?: string): Promise<Acti
   const profileLines = [profileText(profile), profile?.hometown ? `Hometown: ${profile.hometown}` : "", profile?.alma_mater ? `Alma mater: ${profile.alma_mater}` : "", profile?.places_lived?.length ? `Places lived: ${profile.places_lived.join(", ")}` : ""].filter(Boolean).join("\n");
   const r = await runActionForUser<{ fields: { key: string; text: string }[]; what_changed: string[]; cautions: string[]; theme_phrases_used: string[] }>("personalization", {
     talkId: app.talk_id, applicationId: appId, attempt, idempotencyKey: `personalization:${appId}:${attempt ?? randomUUID()}`,
-    vars: { pitch_pack: JSON.stringify(pack.fields), event_json: eventJson, form_fields: JSON.stringify(fields.map((f) => ({ key: f.key, label: f.label, limit: f.limit, limit_type: f.limit_type }))), profile: profileLines },
+    vars: { pitch_pack: JSON.stringify(normalizePackFields(pack.fields as PitchFields)), event_json: eventJson, form_fields: JSON.stringify(fields.map((f) => ({ key: f.key, label: f.label, limit: f.limit, limit_type: f.limit_type }))), profile: profileLines },
   });
   if (!r.ok) return r;
   const o = r.result.output;

@@ -5,6 +5,7 @@ import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
 import { runActionForUser, profileText } from "@/lib/ai/server";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
+import { normalizePackFields } from "@/lib/pipeline/formMapper";
 
 // Pitch Studio actions (6.4, 13.5). The pack is generated only from the locked idea, its expansion, the
 // profile, the Prior Stages log and a writing sample. Edits are the member's words; regenerating makes a
@@ -40,14 +41,16 @@ export async function generatePack(steer?: string, attempt?: string): Promise<Ac
     vars: { idea_json: ideaJson, expansion_json: expansion ? JSON.stringify({ thesis: expansion.thesis, why_it_matters: expansion.why_it_matters, key_points: expansion.key_points, story_candidates: expansion.story_candidates, contrast: expansion.contrast }) : "none", profile: profileText(profile) + (steer ? `\nSteer from the speaker: ${steer.slice(0, 300)}` : ""), prior_stages: stagesText, voice_sample: sample?.text?.slice(0, 3000) ?? "none provided" },
   });
   if (!r.ok) return r;
-  const fields: PackFields = { ...r.result.output };
+  // The model returns the video script as three timed parts; the pack stores it as one text.
+  const aiFields = normalizePackFields(r.result.output as Record<string, unknown>) as PackFields;
+  const fields: PackFields = { ...aiFields };
   // Member-owned fields carry over from the previous version (their words stay theirs).
   const prevFields = (prev?.fields as PackFields | undefined) ?? {};
   if (prevFields.links) fields.links = prevFields.links;
   const { data: v } = await sb.rpc("next_pitch_pack_version", { p_talk: talk.id });
   const version = Number(v ?? 1);
   const sources = Object.fromEntries(Object.keys(fields).map((k) => [k, k === "links" ? "user" : "llm"]));
-  const { error } = await sb.from("pitch_packs").insert({ user_id: user.id, talk_id: talk.id, version, fields, ai_fields: r.result.output, field_sources: sources, stale: false });
+  const { error } = await sb.from("pitch_packs").insert({ user_id: user.id, talk_id: talk.id, version, fields, ai_fields: aiFields, field_sources: sources, stale: false });
   if (error) return { ok: false, code: "SAVE_FAILED", message: "Generated but not saved. Try again; you were charged once." };
   bump();
   return { ok: true, data: { version, flags: r.result.flags.length } };
@@ -57,7 +60,7 @@ export async function updatePackField(packId: string, key: keyof PackFields, val
   const { user, sb } = await me();
   const { data: pack } = await sb.from("pitch_packs").select("fields, field_sources").eq("id", packId).eq("user_id", user.id).maybeSingle();
   if (!pack) return { ok: false, code: "NOT_FOUND", message: "That pack is not here." };
-  const fields = { ...(pack.fields as PackFields), [key]: key === "titles" ? (Array.isArray(value) ? value.slice(0, 5) : String(value).split("\n").map((s) => s.trim()).filter(Boolean).slice(0, 5)) : String(value).slice(0, 20000) };
+  const fields = { ...normalizePackFields(pack.fields as PackFields), [key]: key === "titles" ? (Array.isArray(value) ? value.slice(0, 5) : String(value).split("\n").map((s) => s.trim()).filter(Boolean).slice(0, 5)) : String(value).slice(0, 20000) };
   const sources = { ...(pack.field_sources as Record<string, string>), [key]: "user" };
   const { error } = await sb.from("pitch_packs").update({ fields, field_sources: sources }).eq("id", packId);
   if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save." };
@@ -69,9 +72,9 @@ export async function resetPackField(packId: string, key: keyof PackFields): Pro
   const { user, sb } = await me();
   const { data: pack } = await sb.from("pitch_packs").select("fields, ai_fields, field_sources").eq("id", packId).eq("user_id", user.id).maybeSingle();
   if (!pack) return { ok: false, code: "NOT_FOUND", message: "That pack is not here." };
-  const ai = (pack.ai_fields as PackFields)[key];
+  const ai = normalizePackFields(pack.ai_fields as PackFields)[key];
   if (ai === undefined) return { ok: false, code: "NO_AI_VERSION", message: "There is no AI version of this field." };
-  const { error } = await sb.from("pitch_packs").update({ fields: { ...(pack.fields as PackFields), [key]: ai }, field_sources: { ...(pack.field_sources as Record<string, string>), [key]: "llm" } }).eq("id", packId);
+  const { error } = await sb.from("pitch_packs").update({ fields: { ...normalizePackFields(pack.fields as PackFields), [key]: ai }, field_sources: { ...(pack.field_sources as Record<string, string>), [key]: "llm" } }).eq("id", packId);
   if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not reset." };
   bump();
   return { ok: true };

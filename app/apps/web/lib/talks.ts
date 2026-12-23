@@ -1,6 +1,7 @@
 import { supabaseServer } from "@/lib/supabase/server";
 import type { JourneyInput, Stage, TalkPath } from "@/lib/journey/recommender";
 import { dossierChars } from "@/lib/find/interview";
+import { MIN_RUN_THROUGH_SECONDS } from "@/lib/deliver/rules";
 
 // The Talk Record is the spine (5.1). One active talk at a time by default; the member can have more.
 
@@ -35,10 +36,12 @@ export async function loadJourneyInput(userId: string, talk: Talk): Promise<Jour
     sb.from("applications").select("id, status, applied_at, follow_up_at, event_id, event_name_manual, events(name, application_deadline)").eq("talk_id", talk.id),
     sb.from("prior_stages").select("id", { count: "exact", head: true }).eq("user_id", userId),
     sb.from("idea_briefs").select("char_count, is_draft").eq("talk_id", talk.id).order("updated_at", { ascending: false }).limit(1).maybeSingle(),
-    sb.from("outline_versions").select("id").eq("talk_id", talk.id).eq("status", "final").limit(1).maybeSingle(),
+    // outline_versions has no talk_id of its own; the talk is reached through its outline.
+    sb.from("outline_versions").select("id, outlines!inner(talk_id)").eq("status", "final").eq("outlines.talk_id", talk.id).limit(1).maybeSingle(),
     sb.from("scripts").select("locked_version_id").eq("talk_id", talk.id).limit(1).maybeSingle(),
     sb.rpc("beat_summary", { p_talk: talk.id }).maybeSingle(),
-    sb.from("timed_runs").select("duration_s").eq("talk_id", talk.id).order("started_at", { ascending: false }).limit(1).maybeSingle(),
+    // The last run-through: a run of a few seconds (under 30 s) is saved but does not say the talk fits the slot.
+    sb.from("timed_runs").select("duration_s").eq("talk_id", talk.id).gte("duration_s", MIN_RUN_THROUGH_SECONDS).order("started_at", { ascending: false }).limit(1).maybeSingle(),
     sb.from("launch_plans").select("plan").eq("talk_id", talk.id).limit(1).maybeSingle(),
     sb.from("week_commitments").select("target, completed, paused").eq("user_id", userId).eq("week_start", weekStart).maybeSingle(),
     sb.from("activity_log").select("created_at").eq("user_id", userId).order("created_at", { ascending: false }).limit(1).maybeSingle(),

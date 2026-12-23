@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Card, PracticeTimer, cx } from "@onebigtalk/ui";
 import { saveRun, setTargetWpm } from "@/app/(app)/deliver/actions";
-import { checkpoints, cumulative, runPace, runPaceNote, runVerdict, type Beat } from "@/lib/deliver/rules";
+import { MIN_RUN_THROUGH_SECONDS, TOO_SHORT_RUN_NOTE, checkpoints, cumulative, isRunThrough, runPace, runPaceNote, runVerdict, type Beat } from "@/lib/deliver/rules";
 import { formatClock, paceLine, type ScriptDoc } from "@/lib/write/rules";
 
 // S5.3 Practice timer: count-up to learn the real length, count-down to the slot with 6-minute checkpoints and the
@@ -33,12 +33,22 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
   const endings = cps.filter((c) => c.kind === "ending").map((c) => c.at).slice(0, 2);
   const labels = cps.filter((c) => c.kind === "checkpoint").map((c) => ({ at: c.at, label: c.beat ? `${c.beat.order} "${c.beat.first_words} ..."` : "" }));
   const pace = paceLine(wordCount, slotMinutes, measuredWpm ?? targetWpm, measuredWpm !== null);
+  const real = runs.filter((r) => isRunThrough(r.duration_s));
 
   const finish = (r: { durationSeconds: number; beatReached: number | null }) => {
     setOpen(false); setErr(null);
     const v = runVerdict(r.durationSeconds, slotMinutes);
     if (sample) { setSaved({ text: `${v.text}. Sample runs are not saved; your own runs will be.`, under: v.under, wpm: null }); return; }
-    start(async () => { const res = await saveRun(talkId, r.durationSeconds, r.beatReached); if (!res.ok) setErr(res.message); else { const short = wordCount > 0 && runPace(wordCount, r.durationSeconds) === null; setSaved({ text: short ? `${v.text}. That run was too short to measure your pace, so it does not count toward it` : v.text, under: v.under, wpm: short ? null : res.data!.measured_wpm }); router.refresh(); } });
+    start(async () => {
+      const res = await saveRun(talkId, r.durationSeconds, r.beatReached);
+      if (!res.ok) { setErr(res.message); return; }
+      // Three cases: a run of a few seconds (saved, but not a run-through), a real run whose pace cannot be
+      // measured against the locked script, and a normal run.
+      if (!isRunThrough(r.durationSeconds)) setSaved({ text: `${formatClock(r.durationSeconds)} saved. A run under ${MIN_RUN_THROUGH_SECONDS} seconds is ${TOO_SHORT_RUN_NOTE}, so it does not count toward your pace or your readiness`, under: true, wpm: null });
+      else if (wordCount > 0 && runPace(wordCount, r.durationSeconds) === null) setSaved({ text: `${v.text}. The pace of that run is outside 60 to 260 words a minute for your locked script, so it does not count toward your measured pace`, under: v.under, wpm: null });
+      else setSaved({ text: v.text, under: v.under, wpm: res.data!.measured_wpm });
+      router.refresh();
+    });
   };
 
   if (open) {
@@ -64,7 +74,7 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
           {cps.map((c) => <li key={`${c.kind}-${c.at}`} className="tabular">{c.kind === "slot" ? `${c.label} slot ends` : c.kind === "ending" ? `${formatClock(c.at)} ending point${c.beat ? ` after ${c.beat.order}` : ""}` : `${c.label} you should be on ${c.beat ? `${c.beat.order} "${c.beat.first_words} ..."` : "the last beat"}`}</li>)}
           {beats.length === 0 && <li>Build the beat map to see which beat you should be on at each checkpoint.</li>}
         </ul>
-        <p className="t-compact">{wordCount > 0 ? pace.text : "No script yet, so there is no length estimate. Use count-up to time yourself speaking from notes."}</p>
+        <p className="t-compact">{wordCount > 0 ? pace.text : "No locked script yet, so there is no length estimate and no pace. Use count-up to time yourself speaking from notes."}</p>
         {!sample && (
           <form className="flex flex-wrap items-end gap-2 t-compact" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); start(async () => { const r = await setTargetWpm(talkId, Number(f.get("wpm"))); if (!r.ok) setErr(r.message); else router.refresh(); }); }}>
             <label className="flex flex-col t-metadata">Target pace (words a minute, 110 to 190)<input name="wpm" type="number" min={110} max={190} defaultValue={targetWpm} className="h-10 w-28 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 t-compact" /></label>
@@ -79,14 +89,14 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
       {runs.length > 0 && (
         <Card className="flex flex-col gap-2">
           <h2 className="t-section">Runs</h2>
-          <p className="t-metadata text-[var(--text-muted)]">{runs.length === 1 ? `Your last run is ${runs[0].under_slot ? "under" : "over"} the slot` : `Your last ${Math.min(3, runs.length)} ${runs.slice(0, 3).every((r) => r.under_slot) ? "are all under the slot" : "include a run over the slot"}`}. Shown as bands, never as a score.</p>
+          <p className="t-metadata text-[var(--text-muted)]">{real.length === 0 ? `No full run-through yet: runs under ${MIN_RUN_THROUGH_SECONDS} seconds are listed but do not count` : real.length === 1 ? `Your last run-through is ${real[0].under_slot ? "under" : "over"} the slot` : `Your last ${Math.min(3, real.length)} run-throughs ${real.slice(0, 3).every((r) => r.under_slot) ? "are all under the slot" : "include a run over the slot"}`}. Shown as bands, never as a score.</p>
           <ol className="flex flex-col gap-1 t-compact">
             {runs.map((r) => (
               <li key={r.id} className="flex flex-wrap items-center gap-3">
                 <span className="w-28 text-[var(--text-muted)]">{new Date(r.started_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</span>
-                <span className={cx("tabular font-medium", r.under_slot ? "text-[var(--accent-text)]" : "text-[var(--warning-text)]")}>{formatClock(r.duration_s)}</span>
+                <span className={cx("tabular font-medium", !isRunThrough(r.duration_s) ? "text-[var(--text-muted)]" : r.under_slot ? "text-[var(--accent-text)]" : "text-[var(--warning-text)]")}>{formatClock(r.duration_s)}</span>
                 <span className="h-2 flex-1 rounded-full bg-[var(--surface-2)]" aria-hidden="true"><span className={cx("block h-2 rounded-full", r.under_slot ? "bg-[var(--accent-solid)]" : "bg-[var(--warning-text)]")} style={{ width: `${Math.min(100, (r.duration_s / (slotMinutes * 60)) * 100)}%` }} /></span>
-                <span className="t-metadata text-[var(--text-muted)]">{[r.beat_reached ? `reached beat ${r.beat_reached}` : "", runPaceNote(r.word_count, r.duration_s)].filter(Boolean).join(" · ")}</span>
+                <span className="t-metadata text-[var(--text-muted)]">{[r.beat_reached ? `reached beat ${r.beat_reached}` : "", !isRunThrough(r.duration_s) ? TOO_SHORT_RUN_NOTE : runPaceNote(r.word_count, r.duration_s)].filter(Boolean).join(" · ")}</span>
               </li>
             ))}
           </ol>

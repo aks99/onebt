@@ -14,7 +14,8 @@ export default async function OutlinePage({ searchParams }: { searchParams: Prom
   const sp = await searchParams;
   const sb = await supabaseServer();
   const [{ data: brief }, { data: outline }, { data: allowance }] = await Promise.all([
-    sb.from("idea_briefs").select("id").eq("talk_id", talk.id).eq("is_draft", false).order("version", { ascending: false }).limit(1).maybeSingle(),
+    // The latest brief row. Editing a saved brief turns it back into a draft until "Save brief" is pressed again.
+    sb.from("idea_briefs").select("id, is_draft, char_count").eq("talk_id", talk.id).order("version", { ascending: false }).limit(1).maybeSingle(),
     sb.from("outlines").select("id").eq("talk_id", talk.id).limit(1).maybeSingle(),
     sb.from("allowances").select("outlines_allowed, outlines_used").eq("user_id", user.id).order("period_start", { ascending: false }).limit(1).maybeSingle(),
   ]);
@@ -26,5 +27,5 @@ export default async function OutlinePage({ searchParams }: { searchParams: Prom
     const { count } = await sb.from("scripts").select("id", { count: "exact", head: true }).eq("talk_id", talk.id);
     hasScript = (count ?? 0) > 0;
   }
-  return <OutlineEditor talkId={talk.id} versionId={current?.id ?? null} doc={(current?.doc as OutlineDoc) ?? null} status={current?.status ?? null} versions={versions} slotMinutes={talk.slot_minutes} hasBrief={!!brief} outlinesLeft={allowance ? Math.max(0, allowance.outlines_allowed - allowance.outlines_used) : null} hasScript={hasScript} />;
+  return <OutlineEditor talkId={talk.id} versionId={current?.id ?? null} doc={(current?.doc as OutlineDoc) ?? null} status={current?.status ?? null} versions={versions} slotMinutes={talk.slot_minutes} hasBrief={!!brief && !brief.is_draft} briefUnsaved={!!brief && brief.is_draft && brief.char_count >= 500} outlinesLeft={allowance ? Math.max(0, allowance.outlines_allowed - allowance.outlines_used) : null} hasScript={hasScript} />;
 }
