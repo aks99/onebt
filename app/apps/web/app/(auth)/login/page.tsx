@@ -3,15 +3,19 @@ import { PRODUCT_NAME } from "@/lib/product";
 import { sendMagicLink } from "./actions";
 import { Button } from "@onebigtalk/ui";
 import { PortalButton } from "@/components/PlanButtons";
+import { currentUser } from "@/lib/supabase/server";
 
 // S0.4 Log in or start free. Passwordless. Same message whether or not the address exists.
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ sent?: string; next?: string; error?: string; access?: string; out?: string }> }) {
   const sp = await searchParams;
+  // Someone already signed in (a bookmark, the Back button) gets a way straight in instead of a second link.
+  const signedIn = !sp.access && !sp.sent && !sp.out ? await currentUser().catch(() => null) : null;
   return (
     <main className="mx-auto max-w-sm px-4 py-16">
       <p className="mb-6"><Link href="/" className="inline-flex min-h-11 items-center t-compact text-[var(--text-secondary)] hover:text-[var(--text)]">← {PRODUCT_NAME}</Link></p>
       <h1 className="t-page-title mb-2">Log in or start free</h1>
       <p className="t-compact text-[var(--text-secondary)] mb-6">No password. The link lasts 15 minutes. Three days of {PRODUCT_NAME} on us, no card, one idea and three events.</p>
+      {signedIn && <p role="status" className="mb-4 rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface)] p-3 t-compact">You are already logged in{signedIn.email ? ` as ${signedIn.email}` : ""}. <Link href="/today" className="font-medium underline">Go to your Today screen</Link></p>}
       {sp.out && !sp.sent && <p role="status" className="mb-4 rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface)] p-3 t-compact">You are logged out on this device.</p>}
       {sp.access === "paused" && <div role="status" className="mb-4 rounded-[var(--radius)] border border-[var(--border-subtle)] p-3 t-compact"><p>Your account is paused. You can manage or cancel your subscription in the billing portal.</p><div className="mt-2"><PortalButton label="Open billing portal" /></div><p className="mt-2">Contact support@globalbookpublishing.com if you need help.</p></div>}
       {sp.access === "removed" && <div role="status" className="mb-4 rounded-[var(--radius)] border border-[var(--border-subtle)] p-3 t-compact"><p>Your account access has been removed. You can still manage or cancel your subscription in the billing portal.</p><div className="mt-2"><PortalButton label="Open billing portal" /></div><p className="mt-2">Contact support@globalbookpublishing.com if you believe this is a mistake.</p></div>}

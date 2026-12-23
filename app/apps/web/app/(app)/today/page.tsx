@@ -62,7 +62,7 @@ export default async function TodayPage() {
           <p className="t-body text-[var(--text-secondary)]">{action.reason}</p>
           <div className="flex flex-wrap items-center gap-3">
             <Link href={action.href} className="inline-flex h-11 items-center rounded-[var(--radius)] bg-[var(--primary)] px-5 font-medium text-[var(--primary-foreground)]">Start</Link>
-            {action.alt && <Link href={action.alt.href} className="t-compact text-[var(--text-secondary)] underline-offset-2 hover:underline">or: {action.alt.title} ({action.alt.minutes} min)</Link>}
+            {action.alt && <Link href={action.alt.href} className="inline-flex min-h-11 items-center t-compact text-[var(--text-secondary)] underline underline-offset-2">or: {action.alt.title} ({action.alt.minutes} min)</Link>}
           </div>
         </Card>
       </section>
@@ -76,7 +76,9 @@ export default async function TodayPage() {
         <Card>
           <h2 className="t-label mb-3 text-[var(--text-muted)]">DEADLINES</h2>
           {upcoming.length === 0 ? (
-            <p className="t-compact text-[var(--text-secondary)]">No open deadlines tracked yet. <Link className="underline" href="/find/events">Find events</Link>.</p>
+            input.trackedEvents > 0
+              ? <p className="t-compact text-[var(--text-secondary)]">Deadlines show here once you start an application. You have {input.trackedEvents} saved {input.trackedEvents === 1 ? "event" : "events"}: <Link className="underline" href="/find/targets">open Targets</Link>.</p>
+              : <p className="t-compact text-[var(--text-secondary)]">No open deadlines tracked yet. <Link className="underline" href="/find/events">Find events</Link>.</p>
           ) : (
             <ul className="flex flex-col gap-2">
               {upcoming.map((a) => (

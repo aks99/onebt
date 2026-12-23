@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Button, Card, StatusBadge, type PipelineStatus } from "@onebigtalk/ui";
 import { removeTarget, trackEvent, updateTarget } from "@/app/(app)/find/events/actions";
 
-export interface TargetData { eventId: string; priority: number; note: string | null; name: string; city: string | null; country_code: string | null; event_date: string | null; application_status: string; application_deadline: string | null; expired: boolean; appStatus: string | null }
+export interface TargetData { eventId: string; priority: number; note: string | null; name: string; city: string | null; country_code: string | null; event_date: string | null; application_status: string; application_deadline: string | null; expired: boolean; appStatus: string | null; applicationId?: string | null }
 
 export function TargetRow({ t, showDeadline }: { t: TargetData; showDeadline: boolean }) {
   const [note, setNote] = useState(t.note ?? "");
@@ -33,6 +33,7 @@ export function TargetRow({ t, showDeadline }: { t: TargetData; showDeadline: bo
         <input value={note} onChange={(e) => setNote(e.target.value)} onBlur={() => { if (note !== (t.note ?? "")) run(() => updateTarget(t.eventId, { note })); }} placeholder="Private note" className="h-11 flex-1 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-compact" aria-label={`Note for ${t.name}`} />
         <div className="flex gap-2">
           {!t.appStatus && !t.expired && !["invitation_only", "nomination", "closed"].includes(t.application_status) && <Button size="sm" loading={pending} onClick={() => run(() => trackEvent(t.eventId))}>Track</Button>}
+          {t.appStatus && t.applicationId && <Link href={`/find/applications/${t.applicationId}`} className="inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact">Open the application</Link>}
           <Button size="sm" variant="ghost" loading={pending} onClick={() => run(() => removeTarget(t.eventId))}>Remove</Button>
         </div>
       </div>

@@ -155,3 +155,41 @@ describe("U35 to U37: unsaved work and deletes on the other editors", () => {
     expect(read("components/write/OutlineEditor.tsx")).toContain("disabled={!hasBrief || dirty}");
   });
 });
+
+// UX pass 3 (U38+): regressions found by running the signed-in flows against a real database.
+import { validateOrganizerResearch } from "@/lib/phase2b/validators";
+import { shortDate, formatStatsTrend } from "@/lib/phase2-client";
+import { computeActiveCelebrations } from "@/lib/phase2b-client";
+
+describe("UX pass 3", () => {
+  it("saves a research card that is not linked to an application", () => {
+    const base = { event_name: "TEDxLeeds", theme: "", organizer_names: "", past_talks_notes: "", audience_profile: "", angle_fit: "", source_url: "" };
+    expect(validateOrganizerResearch({ ...base, application_id: null })).toMatchObject({ event_name: "TEDxLeeds", application_id: null });
+    expect(validateOrganizerResearch({ ...base, application_id: "" })?.application_id).toBeNull();
+    expect(validateOrganizerResearch({ ...base })?.application_id).toBeNull();
+    expect(validateOrganizerResearch({ ...base, application_id: "11111111-1111-1111-1111-111111111111" })?.application_id).toBe("11111111-1111-1111-1111-111111111111");
+    expect(validateOrganizerResearch({ ...base, application_id: "not-an-id" })).toBeNull();
+    expect(validateOrganizerResearch({ ...base, source_url: "not a link" })).toBeNull();
+  });
+
+  it("shows calendar days as written, never shifted by a time zone", () => {
+    expect(shortDate("2026-12-23")).toBe("23 Dec 2026");
+    expect(shortDate("not-a-date")).toBe("not-a-date");
+    const t = formatStatsTrend([{ on_date: "2026-12-01", views: 100, likes: null, comments: null }, { on_date: "2026-12-23", views: 150, likes: null, comments: null }] as any);
+    expect(t.summary).toContain("between 1 Dec 2026 and 23 Dec 2026");
+    expect(t.summary).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+  });
+
+  it("keeps every earned milestone available so the banner can show the newest only", () => {
+    const c = computeActiveCelebrations({ ideaLocked: true, applicationsCount: 1, scriptLocked: true, talkPublished: false, dismissedKeys: [] });
+    expect(c.map((x) => x.key)).toEqual(["idea_locked", "first_application", "script_locked"]);
+    expect(c.slice(-1)[0].key).toBe("script_locked");
+  });
+
+  it("keeps the drill queue fixed for the whole run and sends tracked events to Targets", () => {
+    const src = (f: string) => readFileSync(join(process.cwd(), f), "utf8");
+    expect(src("components/deliver/DrillRunner.tsx")).toContain("drillQueue(startRows, onlyDue)");
+    expect(src("lib/journey/recommender.ts")).toMatch(/Start an application for a tracked event[^\n]*href: "\/find\/targets"/);
+    expect(src("app/(app)/find/events/actions.ts")).toContain("trialAllows(sb, user.id, eventId)");
+  });
+});

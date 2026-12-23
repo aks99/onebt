@@ -32,6 +32,7 @@ export function IdeaGrid({ ideas, compare }: { ideas: IdeaRow[]; compare?: boole
             <ScoreLine score={locked.score} />
             <UnlockButton talkId={locked.talk_id} onDone={() => router.refresh()} />
           </div>
+          <div><Link href="/find/events" className="inline-flex min-h-11 items-center justify-center rounded-[var(--radius)] bg-[var(--primary)] px-4 t-compact font-medium text-[var(--primary-foreground)]">Next: find events that fit it</Link></div>
         </Card>
       )}
       {msg && (gateFor(msg.code, msg.message, "Idea Lock") ? <Gate {...gateFor(msg.code, msg.message, "Idea Lock")!} onNotNow={() => setMsg(null)} /> : <p role="alert" className="t-compact text-[var(--danger-text)]">{msg.message}</p>)}
@@ -67,7 +68,7 @@ export function IdeaGrid({ ideas, compare }: { ideas: IdeaRow[]; compare?: boole
                   <Link href={`/find/idea-lab/${i.id}`} className="inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact">Open</Link>
                   {!locked && verdict.ok && <Button size="sm" variant="milestone" onClick={() => start(async () => { const r = await lockIdea(i.id); if (!r.ok) setMsg(r); else router.refresh(); })}>Lock</Button>}
                   {compare !== false && <Button size="sm" variant="ghost" aria-pressed={sel} onClick={() => toggle(i.id)}>{sel ? "Picked" : "Compare"}</Button>}
-                  <Button size="sm" variant="ghost" onClick={() => start(async () => { const r = await archiveIdea(i.id); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "Could not archive that idea. Try again." }); else { setMsg(null); setPicked((p) => p.filter((x) => x !== i.id)); router.refresh(); } })}>Archive</Button>
+                  <Button size="sm" variant="ghost" onClick={() => { if (!window.confirm(`Archive "${i.title_working ?? "this idea"}"? It leaves your Idea Lab and cannot be brought back from here.`)) return; start(async () => { const r = await archiveIdea(i.id); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "Could not archive that idea. Try again." }); else { setMsg(null); setPicked((p) => p.filter((x) => x !== i.id)); router.refresh(); } }); }}>Archive</Button>
                 </div>
               </Card>
             </li>

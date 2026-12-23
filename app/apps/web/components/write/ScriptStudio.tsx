@@ -56,7 +56,8 @@ export function ScriptStudio(p: StudioProps) {
   const qk = text ? quirks(text) : [];
   const lock = lockCheck(p.rubric, override);
 
-  const run = (what: string, fn: () => Promise<{ ok: boolean; code?: string; message?: string; data?: any }>, after?: (d: any) => void) => { setMsg(null); start(async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work.", what }); else { after?.(r.data); router.refresh(); } }); };
+  const [savedNote, setSavedNote] = useState(false);
+  const run = (what: string, fn: () => Promise<{ ok: boolean; code?: string; message?: string; data?: any }>, after?: (d: any) => void) => { setMsg(null); setSavedNote(false); start(async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work.", what }); else { after?.(r.data); router.refresh(); } }); };
 
   // Section-by-section writing: each call writes one section and returns; the UI shows which one is being written.
   function writeAll() {
@@ -81,7 +82,7 @@ export function ScriptStudio(p: StudioProps) {
         <div className="flex flex-wrap gap-2">
           {!doc && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Starting"} onClick={() => writeAll()}>Write the script from my finalized outline{p.draftsLeft !== null ? ` (${p.draftsLeft} left)` : ""}</Button>}
           {unfinished && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Continuing"} onClick={() => writeAll()}>Continue writing ({progress.written} of {progress.total} sections written)</Button>}
-          {doc && !locked && !unfinished && <Button disabled={!dirty} loading={pending} onClick={() => run("Save", () => saveScriptEdit(p.scriptId!, doc), () => setDirty(false))}>Save edits</Button>}
+          {doc && !locked && !unfinished && <Button disabled={!dirty} loading={pending} onClick={() => run("Save", () => saveScriptEdit(p.scriptId!, doc), () => { setDirty(false); setSavedNote(true); })}>Save edits</Button>}
           {doc && p.versionId && <a href={dirty ? undefined : `/api/export/script/${p.versionId}.pdf`} aria-disabled={dirty || undefined} title={dirty ? "Save your edits first. The file is made from the saved version." : undefined} className={`inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact${dirty ? " cursor-not-allowed opacity-50" : ""}`}>PDF</a>}
           {doc && p.versionId && <a href={dirty ? undefined : `/api/export/script/${p.versionId}.docx`} aria-disabled={dirty || undefined} title={dirty ? "Save your edits first. The file is made from the saved version." : undefined} className={`inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact${dirty ? " cursor-not-allowed opacity-50" : ""}`}>DOCX</a>}
           {doc && p.versionId && <a href={dirty ? undefined : `/api/export/script/${p.versionId}.txt`} aria-disabled={dirty || undefined} title={dirty ? "Save your edits first. The file is made from the saved version." : undefined} className={`inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact${dirty ? " cursor-not-allowed opacity-50" : ""}`}>Prompter text</a>}
@@ -92,6 +93,7 @@ export function ScriptStudio(p: StudioProps) {
       {p.outlineChangedAfterScript && <div role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">The outline was finalized again after this script was written. Re-read the sections or write a fresh draft.</div>}
       {locked && <div role="status" className="rounded-[var(--radius)] border border-[var(--accent-outline)] bg-[var(--surface-2)] p-3 t-compact">Script locked{isLockedVersion ? "" : ` (version ${p.versions.find((v) => v.id === p.lockedVersionId)?.version ?? ""} is the locked one; you are viewing another)`}. This is the rehearsal baseline. Edits need an unlock and are marked post-lock. <Link href="/deliver/memorize" className="underline">Next: build your beat map in Memorize</Link></div>}
       {msg && (gateFor(msg.code, msg.message, msg.what) ? <Gate {...gateFor(msg.code, msg.message, msg.what)!} onNotNow={() => setMsg(null)} /> : <p role="alert" className="rounded-[var(--radius)] border border-[var(--danger-text)] p-3 t-compact">{msg.message}</p>)}
+      {savedNote && !dirty && <p role="status" className="t-compact text-[var(--accent-text)]">Edits saved as a new version.</p>}
       {dirty && <p role="status" className="t-compact text-[var(--warning-text)]">Unsaved edits. Save before running a pass, scoring, locking, downloading or leaving this page.</p>}
       {unfinished && !pending && <div role="status" className="rounded-[var(--radius)] border border-[var(--border-strong)] bg-[var(--surface-2)] p-3 t-compact">This draft is saved as it is written: {progress.written} of {progress.total} sections so far. Continue writing picks up at the next section and uses nothing more from your allowance. You can edit every section once the draft is complete.</div>}
       {writingName && <p role="status" className="t-compact text-[var(--ai-text)]">Writing {writingName}. Each section cites the talking points it covers.</p>}
@@ -177,7 +179,7 @@ export function ScriptStudio(p: StudioProps) {
               {jarg.length > 0 && <p><strong>Jargon:</strong> {jarg.map((j) => `${j.word}${j.plain ? ` (try "${j.plain}")` : ""}`).join(", ")}</p>}
               {qk.length > 0 ? <ul className="flex flex-col gap-1">{qk.map((q) => <li key={q.key}><strong>{q.name}:</strong> "{q.quote}" <span className="text-[var(--text-secondary)]">{q.fix}</span></li>)}</ul> : <p className="text-[var(--text-secondary)]">No quirks from TED's list found.</p>}
               {cov && <p>Coverage: {cov.covered} of {cov.total} talking points covered{cov.uncovered.length ? `, ${cov.uncovered.length} listed as uncovered` : ""}{cov.missing.length ? `, ${cov.missing.length} unaccounted` : ""}.</p>}
-              <Link href="/write/factcheck" className="underline">Fact-check the claims</Link>
+              <Link href="/write/factcheck" className="inline-flex min-h-11 items-center underline">Fact-check the claims</Link>
             </Card>
 
             {p.versions.length > 0 && (

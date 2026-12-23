@@ -84,7 +84,7 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
                 {!aiOff && <Button size="sm" variant="milestone" disabled={!researchDone || !hasPack || pending} loading={pending} onClick={() => run("Personalize for this event", () => personalize(app.id, crypto.randomUUID()), (d) => setVariant(d))}>Personalize for this event{tailoredLeft !== null ? ` (${tailoredLeft} left)` : ""}</Button>}
               </div>
             </div>
-            {!researchDone && <p className="t-metadata text-[var(--text-muted)]">Personalize opens once Step 1 is complete.</p>}
+            {!aiOff && (!researchDone || !hasPack) && <p className="t-metadata text-[var(--text-muted)]">{!researchDone ? "Personalize opens once Step 1 is complete." : "Personalize opens once you have a Pitch Pack. You can still write every field yourself below."}</p>}
             {variant && (
               <div className="flex flex-col gap-2 rounded-[var(--radius)] bg-[var(--ai-bg)] p-3 t-compact">
                 <p><strong>What changed:</strong> {variant.what_changed.join("; ") || "nothing material"}</p>

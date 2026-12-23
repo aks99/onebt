@@ -35,7 +35,8 @@ export default async function JourneyPage() {
   const celebrations = computeActiveCelebrations({ ideaLocked: input.ideaLocked, applicationsCount: input.applications.filter((a) => !!a.appliedAt).length, scriptLocked: input.scriptLocked, talkPublished: input.published, dismissedKeys: (dismissals ?? []).map((d) => d.milestone_key) });
   const stages = computeJourney(input);
   const here = stages.find((s) => s.state === "in_progress") ?? stages[stages.length - 1];
-  const fmt = (d: string) => new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  // Date-only values (applied, follow-up) are calendar days: format them in UTC so the day never slips.
+  const fmt = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) ? new Date(d + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) : new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 
   return (
     <div className="flex flex-col gap-6">

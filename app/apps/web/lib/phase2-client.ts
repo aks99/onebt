@@ -139,7 +139,7 @@ export function formatStatsTrend(rows: StatRow[]) {
   else if (withViews.length > 1) {
     const first = withViews[0]; const last = withViews[withViews.length - 1]; const firstViews = first.views ?? 0; const lastViews = last.views ?? 0; const gain = lastViews - firstViews;
     const pct = firstViews > 0 ? Math.round((gain / firstViews) * 100) : null;
-    summary = `${gain >= 0 ? "+" : "-"}${Math.abs(gain).toLocaleString("en-US")} views between ${first.on_date} and ${last.on_date}${pct != null ? ` (${gain >= 0 ? "+" : ""}${pct}%)` : ""}.`;
+    summary = `${gain >= 0 ? "+" : "-"}${Math.abs(gain).toLocaleString("en-US")} views between ${shortDate(first.on_date)} and ${shortDate(last.on_date)}${pct != null ? ` (${gain >= 0 ? "+" : ""}${pct}%)` : ""}.`;
   }
   const max = Math.max(0, ...sorted.map((r) => r.views ?? 0));
   const bars = sorted.map((r) => ({ on_date: r.on_date, views: r.views ?? 0, pct: max > 0 ? Math.round(((r.views ?? 0) / max) * 100) : 0 }));
@@ -161,6 +161,12 @@ export function outcomeTotals(rows: OutcomeRow[]) {
   return { total: rows.length, byKind, revenueCents, revenueLabel: formatDollars(revenueCents) };
 }
 export const dollarsToCents = (s: string): number | null => { const n = Number(s.replace(/[$,\s]/g, "")); return s.trim() && Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : null; };
+
+// A calendar day ("2026-12-23") as "23 Dec 2026", never shifted by the reader's time zone.
+export function shortDate(iso: string): string {
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? new Date(iso + "T00:00:00Z") : null;
+  return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : iso;
+}
 
 // ---------------- Shared fetch helper ----------------
 export async function postAmplify(resource: string, talkId: string, payload: unknown): Promise<{ ok: boolean; code?: string; message?: string; data?: any }> {

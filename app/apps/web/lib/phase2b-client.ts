@@ -68,7 +68,19 @@ async function post(url: string, body: unknown): Promise<{ ok: boolean; status: 
   const json = await r.json().catch(() => ({}));
   return { ok: r.ok, status: r.status, json };
 }
-function errMsg(j: any) { return (typeof j?.message === "string" && j.message) || (typeof j?.error === "string" && j.error) || "That didn't work. Try again."; }
+// Server codes are for logs, never for members: each maps to a plain sentence.
+const CODE_TEXT: Record<string, string> = {
+  INVALID: "Some details are missing or not valid. Check the fields (links must start with https://) and try again.",
+  SAVE_FAILED: "Could not save that. Nothing was lost on this page; try again.",
+  DELETE_FAILED: "Could not delete that. Try again.",
+  LOAD_FAILED: "Could not load this. Reload the page and try again.",
+  NOT_FOUND: "That item is no longer here. Reload the page.",
+  FEATURE_OFF: "This tool is not switched on yet.",
+  ROW_TOO_LARGE: "That is too much text to save in one go. Shorten it and try again.",
+  ROW_LIMIT_REACHED: "You have reached the limit for this list. Delete one you no longer need, then try again.",
+  UNAUTHENTICATED: "Your session ended. Log in again to continue.",
+};
+function errMsg(j: any) { return (typeof j?.message === "string" && j.message) || (typeof j?.error === "string" && (CODE_TEXT[j.error] ?? (/^[A-Z0-9_]+$/.test(j.error) ? "" : j.error))) || "That didn't work. Try again."; }
 
 export async function postPhase2b<T = any>(payload: { kind: string; talkId: string; [k: string]: unknown }): Promise<Res<T>> {
   try {

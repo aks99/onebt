@@ -81,7 +81,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
             <IdeaSpark talkId={talk.id} allowanceLeft={null} interviewHref="/find/idea-lab/interview" />
           </Card>
         )}
-        {step === "pick" && talk && <PickAndMatch talkId={talk.id} ideas={ideas} matches={matches} showDeadlines={showDeadlines} path={talk.path} />}
+        {step === "pick" && talk && <PickAndMatch talkId={talk.id} ideas={ideas} matches={matches} showDeadlines={showDeadlines} path={talk.path} initialPicked={ideas.find((i) => !!talk.title && i.title_working === talk.title)?.id ?? null} />}
         {step === "expect" && (
           <div className="flex flex-col gap-4">
             <h1 className="t-page-title">What to expect</h1>
@@ -94,7 +94,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
             </Card>
             <div className="flex flex-wrap items-center gap-3">
               <ExpectationsAck action={acknowledgeExpectations} />
-              {!profile?.expectation_acknowledged_at && <Link href="/onboarding" className="t-compact underline">Back</Link>}
+              {!profile?.expectation_acknowledged_at && <Link href="/onboarding" className="inline-flex min-h-11 items-center px-2 t-compact underline">Back</Link>}
             </div>
           </div>
         )}

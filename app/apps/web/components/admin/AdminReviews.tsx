@@ -39,7 +39,7 @@ function Item({ row, onChanged }: { row: ReviewRow; onChanged: () => void }) {
         <div><h2 className="t-title">{kindLabel(row.kind)}</h2><p className="t-metadata text-[var(--text-muted)]">{row.member_email ?? "Member"} · status {String(row.status).replace(/_/g, " ")}{row.due_at && row.status !== "purchased" ? ` · due ${whenTime(row.due_at)}` : ""}</p></div>
         <span className={cx("t-metadata rounded-full bg-[var(--surface-2)] px-2 py-1", tone[sla.tone])}>{sla.label}</span>
       </div>
-      {body ? <details open={row.status === "submitted"}><summary className="cursor-pointer py-3 t-compact">Submission</summary><pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap rounded-[var(--radius)] bg-[var(--surface-2)] p-3 t-compact">{body}</pre></details> : <p className="t-compact text-[var(--text-secondary)]">{row.status === "purchased" ? "Paid. The member has not submitted anything yet." : "No submission text."}</p>}
+      {body ? <details open={row.status === "in_progress"}><summary className="cursor-pointer py-3 t-compact">Submission</summary><pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap rounded-[var(--radius)] bg-[var(--surface-2)] p-3 t-compact">{body}</pre></details> : <p className="t-compact text-[var(--text-secondary)]">{row.status === "purchased" ? "Paid. The member has not submitted anything yet." : "No submission text."}</p>}
       {row.status === "in_progress" && <FulfillForm reviewId={row.id} onDone={onChanged} />}
       {row.status === "returned" && <ReturnedView row={row} />}
     </Card>

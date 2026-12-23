@@ -11,11 +11,19 @@ import { recordSampleResult } from "@/components/deliver/sample-progress";
 // typed mode is scored, spoken mode is self-marked) and bottom-up chaining (last beat first, add the previous beat
 // each round). Results go to the spaced schedule. Nothing is recorded.
 
+function dueLabel(next: string) {
+  const d = /^\d{4}-\d{2}-\d{2}/.test(next) ? new Date(next.slice(0, 10) + "T00:00:00Z") : null;
+  return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) : "tomorrow";
+}
+
 type Outcome = { beat: BeatRow; result: "hit" | "miss"; next: string };
 
 export function DrillRunner({ kind, rows, onlyDue, sample, talkId }: { kind: DrillKind; rows: BeatRow[]; onlyDue: boolean; sample: boolean; talkId: string }) {
   const drill = DRILLS.find((d) => d.key === kind)!;
-  const queue = useMemo(() => drillQueue(rows, onlyDue), [rows, onlyDue]);
+  // The queue is fixed when the drill starts. Each saved result refreshes the page data, and a beat that
+  // was just marked is no longer "due"; rebuilding the queue mid-run would skip every other beat.
+  const [startRows] = useState(rows);
+  const queue = useMemo(() => drillQueue(startRows, onlyDue), [startRows, onlyDue]);
   const rounds = useMemo(() => (kind === "chaining" ? chainingRounds(queue) : [queue.map((q) => q.order)]), [kind, queue]);
   const [round, setRound] = useState(0);
   const [i, setI] = useState(0);
@@ -62,7 +70,7 @@ export function DrillRunner({ kind, rows, onlyDue, sample, talkId }: { kind: Dri
       <Card className="flex flex-col gap-3">
         <h1 className="t-title">{drill.name}: done</h1>
         <p className="t-body">{up.length} marked got it, {down.length} missed. Missed beats are due again tomorrow; the rest moved to their next review date.</p>
-        {down.length > 0 && <ul className="t-compact flex flex-col gap-1">{down.map((o) => <li key={o.beat.id}>{o.beat.order} "{o.beat.first_words} ..." due {o.next || "tomorrow"}</li>)}</ul>}
+        {down.length > 0 && <ul className="t-compact flex flex-col gap-1">{down.map((o) => <li key={o.beat.id}>{o.beat.order} "{o.beat.first_words} ..." due {dueLabel(o.next)}</li>)}</ul>}
         {kind === "blank_fill" && level + 1 < BLANK_LEVELS.length && <p className="t-compact text-[var(--text-secondary)]">Next time this drill removes {BLANK_LEVELS[level + 1]} percent of the words.</p>}
         {unsaved > 0 && <p role="alert" className="t-compact text-[var(--danger-text)]">{unsaved} {unsaved === 1 ? "result was" : "results were"} not saved because the connection dropped. Those beats keep their earlier review dates; run the drill again to record them.</p>}
         {sample && <p className="t-metadata text-[var(--text-muted)]">Sample progress is kept in this browser only.</p>}
@@ -77,6 +85,7 @@ export function DrillRunner({ kind, rows, onlyDue, sample, talkId }: { kind: Dri
 
   return (
     <div className="flex flex-col gap-3">
+      <h1 className="sr-only">{drill.name}</h1>
       <div className="flex flex-wrap items-center justify-between gap-2 t-compact text-[var(--text-secondary)]">
         <span>{drill.how}</span>
         {kind === "chaining" && <span className="tabular">Round {round + 1} of {rounds.length}: beats {current[0]} to {current[current.length - 1]}</span>}

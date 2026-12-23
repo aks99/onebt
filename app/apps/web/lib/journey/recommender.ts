@@ -96,7 +96,7 @@ export function nextBestAction(s: JourneyInput): NextAction {
     const accepted = s.applications.some((a) => a.status === "accepted");
     if (!accepted) {
       if (drafting > 0) return { title: "Work on your next application", minutes: 25, reason: `because ${plural(drafting, "application")} are in progress and ${sent} ${sent === 1 ? "has" : "have"} been sent`, href: "/find/applications", alt: { title: "Track another event", minutes: 5, href: "/find/events" } };
-      return { title: "Start an application for a tracked event", minutes: 20, reason: `because you track ${plural(s.trackedEvents, "event")} and have sent ${plural(sent, "application")}`, href: "/find/applications", alt: { title: "Build your Pitch Pack", minutes: 15, href: "/find/pitch" } };
+      return { title: "Start an application for a tracked event", minutes: 20, reason: `because you track ${plural(s.trackedEvents, "event")} and have sent ${plural(sent, "application")}`, href: "/find/targets", alt: { title: "Build your Pitch Pack", minutes: 15, href: "/find/pitch" } };
     }
     if (s.briefChars < 500) return { title: "Write your Idea Brief", minutes: 15, reason: `because you have been accepted and the outline is written only from your brief (${s.briefChars} of 500 characters so far)`, href: "/write/brief" };
   }

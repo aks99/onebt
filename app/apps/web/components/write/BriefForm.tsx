@@ -51,7 +51,7 @@ export function BriefForm(p: BriefProps) {
           <Button disabled={!can} loading={pending} onClick={() => start(async () => { const r = await saveBrief(p.talkId, answers, true); if (!r.ok) setMsg(r); else { setSavedAt("saved"); setMsg(null); router.refresh(); } })}>Save brief</Button>
           <span className={`t-compact tabular ${can ? "text-[var(--text-secondary)]" : "text-[var(--warning-text)]"}`} aria-live="polite">{chars.toLocaleString()} / {BRIEF_MIN} characters{can ? "" : `; ${BRIEF_MIN - chars} more before Save opens`}{savedAt ? ` · ${savedAt}` : ""}</span>
           {p.briefId && !p.isDraft && <Button variant="ghost" size="sm" loading={pending} onClick={() => start(async () => { const r = await briefCompleteness(p.briefId!); if (!r.ok) setMsg(r); else router.refresh(); })}>Check completeness</Button>}
-          {p.briefId && !p.isDraft && <Link href="/write/outline" className="t-compact underline">Next: build the outline</Link>}
+          {p.briefId && !p.isDraft && <Link href="/write/outline" className="inline-flex min-h-11 items-center t-compact underline">Next: build the outline</Link>}
         </div>
       </div>
       <aside className="flex flex-col gap-4">

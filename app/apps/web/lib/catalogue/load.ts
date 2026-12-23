@@ -37,7 +37,7 @@ export async function loadFinder(userId: string, talkId: string | null, f: Filte
     sb.rpc("has_member_access", { p_user: userId }),
     sb.from("target_list").select("event_id").eq("user_id", userId),
     sb.from("event_watches").select("event_id").eq("user_id", userId),
-    sb.from("applications").select("event_id").eq("user_id", userId).not("event_id", "is", null),
+    sb.from("applications").select("id, event_id, created_at").eq("user_id", userId).not("event_id", "is", null).order("created_at", { ascending: true }),
     sb.rpc("is_spark_free", { p_user: userId }),
   ]);
   // F1.4.4 Local-connection finder: events in the member's city, hometown, places lived, or at the alma mater.
@@ -64,7 +64,9 @@ export async function loadFinder(userId: string, talkId: string | null, f: Filte
   if (f.slot) { const byId = new Map(matchEvents.map((e) => [e.id, e])); apply = apply.filter((r) => { const t = byId.get(r.eventId)?.talk_length_target; if (!t) return true; const nums = t.match(/\d+/g)?.map(Number) ?? []; return nums.length === 0 || nums.some((n) => n >= f.slot!); }); }
   const matches = new Map<string, MatchResult>([...apply, ...watch].map((r) => [r.eventId, r]));
   const tSet = new Set((targets ?? []).map((t) => t.event_id)), wSet = new Set((watches ?? []).map((w) => w.event_id)), aSet = new Set((apps ?? []).map((a) => a.event_id as string));
-  const state = new Map<string, MemberState>(ids.map((id) => [id, { targeted: tSet.has(id), tracked: aSet.has(id), watched: wSet.has(id) }]));
+  // The newest application per event wins, so "Tracked" opens this cycle's application directly.
+  const appIdBy = new Map<string, string>((apps ?? []).map((a: any) => [a.event_id as string, a.id as string]));
+  const state = new Map<string, MemberState>(ids.map((id) => [id, { targeted: tSet.has(id), tracked: aSet.has(id), watched: wSet.has(id), applicationId: appIdBy.get(id) ?? null }]));
   const limited = sparkFree === true;
   const publicList = list.map((e) => hideEventDeadlines(e, limited));
   if (limited) for (const [id, match] of matches) matches.set(id, { ...match, daysToDeadline: null });

@@ -64,7 +64,7 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
           {cps.map((c) => <li key={`${c.kind}-${c.at}`} className="tabular">{c.kind === "slot" ? `${c.label} slot ends` : c.kind === "ending" ? `${formatClock(c.at)} ending point${c.beat ? ` after ${c.beat.order}` : ""}` : `${c.label} you should be on ${c.beat ? `${c.beat.order} "${c.beat.first_words} ..."` : "the last beat"}`}</li>)}
           {beats.length === 0 && <li>Build the beat map to see which beat you should be on at each checkpoint.</li>}
         </ul>
-        <p className="t-compact">{pace.text}</p>
+        <p className="t-compact">{wordCount > 0 ? pace.text : "No script yet, so there is no length estimate. Use count-up to time yourself speaking from notes."}</p>
         {!sample && (
           <form className="flex flex-wrap items-end gap-2 t-compact" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); start(async () => { const r = await setTargetWpm(talkId, Number(f.get("wpm"))); if (!r.ok) setErr(r.message); else router.refresh(); }); }}>
             <label className="flex flex-col t-metadata">Target pace (words a minute, 110 to 190)<input name="wpm" type="number" min={110} max={190} defaultValue={targetWpm} className="h-10 w-28 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 t-compact" /></label>
@@ -79,7 +79,7 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
       {runs.length > 0 && (
         <Card className="flex flex-col gap-2">
           <h2 className="t-section">Runs</h2>
-          <p className="t-metadata text-[var(--text-muted)]">Your last {Math.min(3, runs.length)} {runs.slice(0, 3).every((r) => r.under_slot) ? "are all under the slot" : "include a run over the slot"}. Shown as bands, never as a score.</p>
+          <p className="t-metadata text-[var(--text-muted)]">{runs.length === 1 ? `Your last run is ${runs[0].under_slot ? "under" : "over"} the slot` : `Your last ${Math.min(3, runs.length)} ${runs.slice(0, 3).every((r) => r.under_slot) ? "are all under the slot" : "include a run over the slot"}`}. Shown as bands, never as a score.</p>
           <ol className="flex flex-col gap-1 t-compact">
             {runs.map((r) => (
               <li key={r.id} className="flex flex-wrap items-center gap-3">

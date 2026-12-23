@@ -15,15 +15,23 @@ async function me() {
 }
 function bump() { revalidatePath("/find/events"); revalidatePath("/find/targets"); revalidatePath("/today"); revalidatePath("/journey"); }
 
-async function trialAllows(sb: Awaited<ReturnType<typeof supabaseServer>>, userId: string) {
+// The trial covers three different events. An event already on the member's Targets list or board
+// is one of those three, so saving it again or starting its application is always allowed (the
+// database triggers apply the same rule).
+async function trialAllows(sb: Awaited<ReturnType<typeof supabaseServer>>, userId: string, eventId: string) {
   const { data } = await sb.rpc("trial_limit_check", { p_user: userId, p_kind: "track_event" });
-  return data !== false;
+  if (data !== false) return true;
+  const [{ data: t }, { data: a }] = await Promise.all([
+    sb.from("target_list").select("event_id").eq("user_id", userId).eq("event_id", eventId).limit(1),
+    sb.from("applications").select("id").eq("user_id", userId).eq("event_id", eventId).limit(1),
+  ]);
+  return (t?.length ?? 0) > 0 || (a?.length ?? 0) > 0;
 }
 
 export async function saveTarget(eventId: string, priority = 2, note = ""): Promise<ActionResult> {
   const { user, sb } = await me();
   const talk = await currentTalk(user.id);
-  if (!(await trialAllows(sb, user.id))) return { ok: false, code: "TRIAL_LIMIT", message: "Your trial covers three events. Become a member to save more." };
+  if (!(await trialAllows(sb, user.id, eventId))) return { ok: false, code: "TRIAL_LIMIT", message: "Your trial covers three events. Become a member to save more." };
   const { error } = await sb.from("target_list").upsert({ user_id: user.id, event_id: eventId, talk_id: talk?.id ?? null, priority, note: note || null }, { onConflict: "user_id,event_id" });
   if (error) return { ok: false, code: "SAVE_FAILED", message: /TARGET_LIMIT/.test(error.message) ? "Your target list holds 50 events. Remove one first." : /TRIAL_EVENT_LIMIT/.test(error.message) ? "The free trial can track up to three different events. Remove one before adding another." : "Could not save. Try again." };
   bump();
@@ -53,7 +61,7 @@ export async function trackEvent(eventId: string): Promise<ActionResult<{ applic
   if (!talk) return { ok: false, code: "NO_TALK", message: "Finish onboarding first." };
   const { data: appAllowed } = await sb.rpc("trial_limit_check", { p_user: user.id, p_kind: "application" });
   if (appAllowed === false) return { ok: false, code: "TRIAL_LIMIT", message: "Your Spark plan includes one application record. Become a member to track more." };
-  if (!(await trialAllows(sb, user.id))) return { ok: false, code: "TRIAL_LIMIT", message: "Your trial covers three events. Become a member to track more." };
+  if (!(await trialAllows(sb, user.id, eventId))) return { ok: false, code: "TRIAL_LIMIT", message: "Your trial covers three events. Become a member to track more." };
   const { data: ev } = await sb.from("events").select("application_status, event_date").eq("id", eventId).maybeSingle();
   if (ev?.application_status === "invitation_only" || ev?.application_status === "nomination") return { ok: false, code: "NOT_OPEN_CALL", message: "This event does not take applications. You can watch it instead." };
   const { data, error } = await sb.from("applications").insert({ user_id: user.id, talk_id: talk.id, event_id: eventId, status: "planned", event_date: ev?.event_date ?? null }).select("id").single();

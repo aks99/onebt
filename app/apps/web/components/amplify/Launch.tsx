@@ -28,7 +28,8 @@ export function Launch(p: LaunchProps) {
   const [msg, setMsg] = useState<Msg>(null);
   const [pending, start] = useTransition();
   const router = useRouter();
-  const run = (fn: () => Promise<{ ok: boolean; code?: string; message?: string }>, after?: () => void) => { setMsg(null); start(async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work." }); else { after?.(); router.refresh(); } }); };
+  const [pubSaved, setPubSaved] = useState(false);
+  const run = (fn: () => Promise<{ ok: boolean; code?: string; message?: string }>, after?: () => void) => { setMsg(null); setPubSaved(false); start(async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work." }); else { after?.(); router.refresh(); } }); };
   const gate = msg ? gateFor(msg.code, msg.message, "Launch tools") : null;
 
   // --- Publication tracker ---
@@ -93,7 +94,8 @@ export function Launch(p: LaunchProps) {
         </div>
         {url && !isOfficialUrl(url) && <p className="t-metadata text-[var(--warning-text)]">Only the official upload counts: a youtube.com, youtu.be or ted.com link.</p>}
         <div className="flex flex-wrap items-center gap-2">
-          <Button loading={pending} disabled={state === "published" && !isOfficialUrl(url)} onClick={() => run(() => setPublication(p.talkId, { state, url: url || null, organizerTimeline: timeline || null, windowStart: ws || null, windowEnd: we || null, eventName: eventName || null }))}>Save publication</Button>
+          <Button loading={pending} disabled={state === "published" && !isOfficialUrl(url)} onClick={() => run(() => setPublication(p.talkId, { state, url: url || null, organizerTimeline: timeline || null, windowStart: ws || null, windowEnd: we || null, eventName: eventName || null }), () => setPubSaved(true))}>Save publication</Button>
+          {pubSaved && <span role="status" className="t-compact text-[var(--accent-text)]">Publication details saved.</span>}
           {p.publishedAt && <span className="t-metadata text-[var(--text-muted)]">Link logged {new Date(p.publishedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}. The plan and the copy kit carry it.</span>}
         </div>
       </Card>

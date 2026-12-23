@@ -23,6 +23,12 @@ export function Board({ cards }: { cards: BoardCard[] }) {
   const fmt = (iso: string) => new Date(iso + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
   function move(id: string, to: PipelineStatus, confirmed = false) {
     setMsg(null);
+    // One tap must not log a decision by accident: these moves cannot be taken back from the board.
+    if (!confirmed && (to === "interview" || to === "accepted" || to === "declined")) {
+      const name = cards.find((k) => k.id === id)?.name ?? "this application";
+      setConfirm({ id, to, text: to === "interview" ? `Move ${name} to Interview? It cannot be moved back from the board.` : `Mark ${name} as ${to}? It cannot be moved back from the board.` });
+      return;
+    }
     const d = new Date(); const appliedAt = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     start(async () => { const r = await moveStatus(id, to, { confirmed, appliedAt }); if (!r.ok) setMsg(r.message); else if (r.data?.confirm) setConfirm({ id, to, text: r.data.confirm }); else { setConfirm(null); router.refresh(); } });
   }
@@ -30,11 +36,6 @@ export function Board({ cards }: { cards: BoardCard[] }) {
   return (
     <div className="flex flex-col gap-3" aria-busy={pending || undefined}>
       {msg && <p role="alert" className="t-compact text-[var(--danger-text)]">{msg}</p>}
-      {confirm && (
-        <div role="dialog" aria-label="Confirm" className="flex flex-wrap items-center gap-2 rounded-[var(--radius)] border border-[var(--border-strong)] bg-[var(--surface)] p-3 t-compact">
-          <span>{confirm.text}</span><Button size="sm" onClick={() => move(confirm.id, confirm.to, true)}>Yes</Button><Button size="sm" variant="ghost" onClick={() => setConfirm(null)}>Not yet</Button>
-        </div>
-      )}
       <div className="flex flex-col gap-4 md:grid md:auto-cols-[minmax(220px,1fr)] md:grid-flow-col md:overflow-x-auto md:pb-2">
         {visible.map((col) => {
           const items = cards.filter((k) => k.status === col.key);
@@ -59,6 +60,11 @@ export function Board({ cards }: { cards: BoardCard[] }) {
                   <div className="flex flex-wrap gap-1">
                     {(MOVES[k.status] ?? []).map((to) => <Button key={to} size="sm" variant="ghost" onClick={() => move(k.id, to)}>{labelFor(to)}</Button>)}
                   </div>
+                  {confirm?.id === k.id && (
+                    <div role="group" aria-label="Confirm" className="flex flex-wrap items-center gap-2 rounded-[var(--radius)] border border-[var(--border-strong)] bg-[var(--surface-2)] p-2 t-compact">
+                      <span role="status">{confirm.text}</span><Button size="sm" loading={pending} onClick={() => move(confirm.id, confirm.to, true)}>Yes</Button><Button size="sm" variant="ghost" onClick={() => setConfirm(null)}>Not yet</Button>
+                    </div>
+                  )}
                 </Card>
               ))}
             </section>

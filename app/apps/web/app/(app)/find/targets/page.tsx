@@ -15,12 +15,13 @@ export default async function TargetsPage() {
   const sb = await supabaseServer();
   const [{ data: targets }, { data: apps }, { data: access }, { data: sparkFree }] = await Promise.all([
     sb.from("target_list").select("event_id, priority, note, created_at, events(id, name, city, country_code, event_date, application_status, application_deadline, expired)").eq("user_id", user.id).order("priority").limit(50),
-    sb.from("applications").select("event_id, status").eq("user_id", user.id).not("event_id", "is", null),
+    sb.from("applications").select("id, event_id, status, created_at").eq("user_id", user.id).not("event_id", "is", null).order("created_at", { ascending: true }),
     sb.rpc("has_member_access", { p_user: user.id }),
     sb.rpc("is_spark_free", { p_user: user.id }),
   ]);
+  const appIdBy = new Map((apps ?? []).map((a) => [a.event_id as string, a.id as string]));
   const appBy = new Map((apps ?? []).map((a) => [a.event_id as string, a.status as string]));
-  const rows: TargetData[] = ((targets ?? []) as any[]).filter((t) => t.events).map((t) => ({ eventId: t.event_id, priority: t.priority, note: t.note, name: t.events.name, city: t.events.city, country_code: t.events.country_code, event_date: t.events.event_date, application_status: t.events.application_status, application_deadline: sparkFree ? null : t.events.application_deadline, expired: t.events.expired, appStatus: appBy.get(t.event_id) ?? null }))
+  const rows: TargetData[] = ((targets ?? []) as any[]).filter((t) => t.events).map((t) => ({ eventId: t.event_id, priority: t.priority, note: t.note, name: t.events.name, city: t.events.city, country_code: t.events.country_code, event_date: t.events.event_date, application_status: t.events.application_status, application_deadline: sparkFree ? null : t.events.application_deadline, expired: t.events.expired, appStatus: appBy.get(t.event_id) ?? null, applicationId: appIdBy.get(t.event_id) ?? null }))
     .sort((a, b) => a.priority - b.priority || (a.application_deadline ?? "9999").localeCompare(b.application_deadline ?? "9999"));
   return (
     <div className="flex flex-col gap-4">

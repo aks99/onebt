@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { Button, Card, cx } from "@onebigtalk/ui";
-import { OUTCOME_KINDS, dollarsToCents, formatDollars, formatStatsTrend, outcomeTotals, postAmplify, type OutcomeKind, type OutcomeRow, type StatRow } from "@/lib/phase2-client";
+import { OUTCOME_KINDS, dollarsToCents, formatDollars, formatStatsTrend, outcomeTotals, postAmplify, shortDate, type OutcomeKind, type OutcomeRow, type StatRow } from "@/lib/phase2-client";
 import { MsgBanner, Notice, PageHead, inputClass, taClass, type Msg } from "./shared";
 
 // F4.8 Talk stats and F4.13 Outcome capture. Numbers are logged by hand from the official video page.
@@ -23,6 +23,7 @@ export function StatsOutcomes({ talkId, publishedUrl, todayIso, initialStats, in
   const num = (s: string) => (s.trim() === "" ? null : Math.max(0, Math.round(Number(s)) || 0));
 
   const logStat = () => run(async () => {
+    if (num(form.views) == null && num(form.likes) == null && num(form.comments) == null) return fail({ message: "Enter at least one number (views, likes or comments) for this reading." });
     const row = { on_date: form.on_date, views: num(form.views), likes: num(form.likes), comments: num(form.comments), published_url: url || null };
     const r = await postAmplify("talk_stat", talkId, row); if (!r.ok) return fail(r);
     setStats((s) => [...s.filter((x) => x.on_date !== row.on_date), { on_date: row.on_date, views: row.views, likes: row.likes, comments: row.comments }]); setOk("Reading logged.");
@@ -58,7 +59,7 @@ export function StatsOutcomes({ talkId, publishedUrl, todayIso, initialStats, in
         <p className="t-compact" aria-live="polite">{trend.summary}</p>
         {trend.bars.length > 0 && (
           <div role="img" aria-label="Views over time" className="flex h-24 items-end gap-1 rounded-[var(--radius)] bg-[var(--surface-2)] p-2">
-            {trend.bars.map((b) => <div key={b.on_date} title={`${b.on_date}: ${n(b.views)} views`} className="min-w-1 flex-1 rounded-t bg-[var(--accent-solid)]" style={{ height: `${Math.max(b.pct, 3)}%` }} />)}
+            {trend.bars.map((b) => <div key={b.on_date} title={`${shortDate(b.on_date)}: ${n(b.views)} views`} className="min-w-1 flex-1 rounded-t bg-[var(--accent-solid)]" style={{ height: `${Math.max(b.pct, 3)}%` }} />)}
           </div>
         )}
         {trend.rows.length > 0 && (
@@ -66,9 +67,9 @@ export function StatsOutcomes({ talkId, publishedUrl, todayIso, initialStats, in
             <thead><tr><th className={cx(th, "text-left")} scope="col">Date</th><th className={th} scope="col">Views</th><th className={th} scope="col">Change</th><th className={th} scope="col">Likes</th><th className={th} scope="col">Comments</th><th className={th}><span className="sr-only">Remove</span></th></tr></thead>
             <tbody>{[...trend.rows].reverse().map((r) => (
               <tr key={r.on_date} className="border-t border-[var(--border-subtle)]">
-                <th scope="row" className="px-2 py-2 text-left t-compact font-normal">{r.on_date}</th>
+                <th scope="row" className="px-2 py-2 text-left t-compact font-normal">{shortDate(r.on_date)}</th>
                 <td className={td}>{n(r.views)}</td><td className={cx(td, "text-[var(--text-secondary)]")}>{d(r.viewsDelta)}</td><td className={td}>{n(r.likes)}</td><td className={td}>{n(r.comments)}</td>
-                <td className="px-1 text-right"><Button size="sm" variant="ghost" className="min-h-11" aria-label={`Remove reading for ${r.on_date}`} onClick={() => delStat(r.on_date)}>Remove</Button></td>
+                <td className="px-1 text-right"><Button size="sm" variant="ghost" className="min-h-11" aria-label={`Remove reading for ${shortDate(r.on_date)}`} onClick={() => delStat(r.on_date)}>Remove</Button></td>
               </tr>))}</tbody>
           </table></div>
         )}
@@ -96,7 +97,7 @@ export function StatsOutcomes({ talkId, publishedUrl, todayIso, initialStats, in
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2"><span className="t-metadata rounded-full bg-[var(--surface-2)] px-2 py-1">{kindLabel(o.kind)}</span>
                   {typeof o.amount_cents === "number" && <span className="t-compact tabular font-medium">{formatDollars(o.amount_cents)}</span>}
-                  {o.occurred_at && <span className="t-metadata text-[var(--text-muted)]">{o.occurred_at}</span>}
+                  {o.occurred_at && <span className="t-metadata text-[var(--text-muted)]">{shortDate(String(o.occurred_at).slice(0, 10))}</span>}
                   <span className="t-metadata text-[var(--text-muted)]">{o.consent_to_share ? "Shareable" : "Private"}</span></div>
                 <p className="t-compact mt-1 break-words">{o.note}</p>
               </div>
