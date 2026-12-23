@@ -18,9 +18,9 @@ export default async function PrintPage({ params, searchParams }: { params: Prom
   const cards = what === "cue-cards";
   return (
     <div className="print-sheet mx-auto max-w-3xl">
-      <style>{`@media print { nav, header, aside, .no-print { display: none !important; } body { background: #fff; color: #000; } .print-sheet { font-size: 12pt; line-height: 1.4; color: #000; } .print-card { break-inside: avoid; border: 1px solid #000; padding: 10pt; margin-bottom: 8pt; } }`}</style>
+      <style>{`@media print { nav, header, aside, footer, .no-print { display: none !important; } body { background: #fff; color: #000; } [data-app-shell] { min-height: 0 !important; background: #fff !important; } #main { max-width: none !important; padding: 0 !important; } .print-sheet { font-size: 12pt; line-height: 1.4; color: #000; } .print-card { break-inside: avoid; border: 1px solid #000; padding: 10pt; margin-bottom: 8pt; } }`}</style>
       <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-2">
-        <Link href="/deliver/memorize" className="t-compact underline">Back to Memorize</Link>
+        <Link href="/deliver/memorize" className="inline-flex min-h-11 items-center t-compact underline">Back to Memorize</Link>
         <p className="t-compact text-[var(--text-secondary)]">Use your browser's print dialog (Ctrl or Cmd and P).</p>
       </div>
       <h1 className="t-title">{ctx.title}: {cards ? "cue cards" : "beat map"}</h1>

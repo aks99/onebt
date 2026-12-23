@@ -18,13 +18,16 @@ export default async function PricingPage({ searchParams }: { searchParams: Prom
   let seats: number | null = null;
   let user: Awaited<ReturnType<typeof currentUser>> = null;
   let foundingGrace = false;
+  let alreadyMember = false;
   try {
     const sb = await supabaseServer();
     const { data: counts, error } = await sb.from("public_counts").select("*").maybeSingle();
     if (!error && counts?.founding_seats_remaining != null && Number.isFinite(Number(counts.founding_seats_remaining))) seats = Number(counts.founding_seats_remaining);
     user = await currentUser();
     if (user) {
-      const { data: membership } = await sb.from("memberships").select("founding_price,plan_ends_at").eq("user_id", user.id).maybeSingle();
+      const { data: membership } = await sb.from("memberships").select("plan,founding_price,plan_ends_at").eq("user_id", user.id).maybeSingle();
+      // A member with a running plan is not offered the plan again (checkout would refuse it anyway).
+      alreadyMember = (membership?.plan === "founding" || membership?.plan === "regular") && (!membership.plan_ends_at || new Date(membership.plan_ends_at) > new Date());
       foundingGrace = isFoundingGrace(!!membership?.founding_price, membership?.plan_ends_at ?? null);
     }
   } catch { /* counts stay unknown */ }
@@ -73,7 +76,9 @@ export default async function PricingPage({ searchParams }: { searchParams: Prom
             <li>5 outlines, 3 script drafts, 30 editing passes</li><li>Memorization system and practice timer</li><li>Launch kit</li>
           </ul>
           <div className="mt-6">
-            {seatsUnknown
+            {alreadyMember
+              ? <p className="t-compact text-[var(--text-secondary)]">You already have a plan. <Link href="/me/plan" className="inline-flex min-h-11 items-center font-medium text-[var(--text)] underline">Change or cancel it under Me</Link></p>
+              : seatsUnknown
               ? <p role="status" className="t-compact text-[var(--text-secondary)]">We cannot check how many founding seats are left right now, so the plan buttons are paused. <Link href="/pricing" className="underline">Try again</Link> in a minute.</p>
               : <PlanButtons seatsRemaining={seats ?? 0} foundingGrace={foundingGrace} signedIn={!!user} />}
           </div>

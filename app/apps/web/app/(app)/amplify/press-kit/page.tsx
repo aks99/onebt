@@ -28,5 +28,9 @@ export default async function PressKitPage() {
     speaking_topics: talk.title ? [talk.title] : [], prior_stages: priorStages, contact_email: user.email ?? "", contact_website: "", speaker_name: profile?.display_name ?? "",
     event_name: t?.events?.name ?? t?.event_name_manual ?? "",
   };
-  return <PressKit talkId={talk.id} initial={{ ...defaults, ...(kit?.content ?? {}) }} />;
+  // Pre-filled values that the saved copy does not hold yet (no saved copy at all, or a field added since) show in the
+  // preview but would be missing from a download, so downloads wait for one save.
+  const savedContent = (kit?.content ?? {}) as Record<string, unknown>;
+  const prefillUnsaved = !kit || (Object.keys(defaults) as (keyof PressKitContent)[]).some((k) => !(k in savedContent) && (Array.isArray(defaults[k]) ? (defaults[k] as unknown[]).length > 0 : !!defaults[k]));
+  return <PressKit talkId={talk.id} initial={{ ...defaults, ...(kit?.content ?? {}) }} neverSaved={prefillUnsaved} />;
 }

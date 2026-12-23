@@ -43,8 +43,20 @@ export async function uploadCsv(form: FormData): Promise<ActionResult<{ runId: s
   const [events, organizers, calls] = await Promise.all([read("events"), read("organizers"), read("calls")]);
   if (!events && !organizers && !calls) return { ok: false, code: "NO_FILES", message: "Choose at least one of events.csv, organizers.csv or application_calls.csv." };
   const label = String(form.get("label") ?? "").trim() || `upload ${new Date().toISOString().slice(0, 10)}`;
-  const result = await runImport(supabaseAdmin(), { events, organizers, calls }, { kind: "csv_upload", sourceId: null, label, actorId: userId });
+  let result: Awaited<ReturnType<typeof runImport>>;
+  try {
+    result = await runImport(supabaseAdmin(), { events, organizers, calls }, { kind: "csv_upload", sourceId: null, label, actorId: userId });
+  } catch (e) {
+    revalidatePath("/curate");
+    return { ok: false, code: "IMPORT_FAILED", message: `The import stopped part-way. ${e instanceof Error ? e.message : "Try again."} Check Import runs before uploading again.` };
+  }
   revalidatePath("/curate");
+  // A file whose header row lacks a required column is skipped whole. Say so, instead of "Imported: 0 new".
+  const skipped = result.columnProblems.filter((p) => p.includes(": missing ")).map((p) => p.replace(" tab: missing ", ".csv is missing the column(s) "));
+  if (skipped.length) {
+    const rest = result.summary.total > 0 ? ` The other rows were imported: ${result.summary.new} new, ${result.summary.changed} changed.` : " Nothing was imported.";
+    return { ok: false, code: "MISSING_COLUMNS", message: `${skipped.join("; ")}. Fix the header row and upload again.${rest}` };
+  }
   return { ok: true, data: { runId: result.runId, summary: result.summary as unknown as Record<string, number>, pending: result.pending, problems: result.problems.length } };
 }
 

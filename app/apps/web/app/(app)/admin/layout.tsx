@@ -10,7 +10,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="t-page-title">Admin</h1>
-        <Link href="/curate" className="t-compact underline">Curator Console</Link>
+        <Link href="/curate" className="inline-flex min-h-11 items-center t-compact underline">Curator Console</Link>
       </div>
       <AdminNav />
       {children}

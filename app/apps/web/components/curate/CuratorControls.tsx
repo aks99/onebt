@@ -21,6 +21,7 @@ function Note({ msg }: { msg: Msg }) { return msg ? <p role={msg.ok ? "status" :
 export function SourcesPanel({ source, serviceAccountEmail }: { source: { id: string; label: string; google_sheet_id: string | null; events_tab: string; organizers_tab: string; calls_tab: string; last_synced_at: string | null; last_status: string | null; schedule_cron: string | null } | null; serviceAccountEmail: string | null }) {
   const [v, setV] = useState({ sheetUrlOrId: source?.google_sheet_id ?? "", eventsTab: source?.events_tab ?? "events", organizersTab: source?.organizers_tab ?? "organizers", callsTab: source?.calls_tab ?? "application_calls", label: source?.label ?? "Owner sheet" });
   const { pending, msg, run } = useRun();
+  const csv = useRun();
   const fileForm = useRef<HTMLFormElement>(null);
   return (
     <div className="grid gap-4 md:grid-cols-2">
@@ -47,13 +48,14 @@ export function SourcesPanel({ source, serviceAccountEmail }: { source: { id: st
       <Card className="flex flex-col gap-3">
         <h2 className="t-section">CSV upload (fallback)</h2>
         <p className="t-compact text-[var(--text-secondary)]">The three files from one crawler run folder. Same diff, dedup and verify pipeline.</p>
-        <form ref={fileForm} className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); const fd = new FormData(e.currentTarget); run(() => uploadCsv(fd), (d) => `Imported: ${d.summary.new} new, ${d.summary.changed} changed, ${d.pending} waiting for review, ${d.problems} row problems.`); }}>
+        <form ref={fileForm} className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); const fd = new FormData(e.currentTarget); csv.run(() => uploadCsv(fd), (d) => `Imported: ${d.summary.new} new, ${d.summary.changed} changed, ${d.pending} waiting for review, ${d.problems} row ${d.problems === 1 ? "problem" : "problems"}${d.problems ? " (listed under Import runs)" : ""}.`); }}>
           <label className="t-compact">Run label<input name="label" className={input} placeholder="2026-11-02 incremental" /></label>
-          <label className="t-compact">events.csv<input name="events" type="file" accept=".csv,text/csv" className="block w-full t-compact" /></label>
-          <label className="t-compact">organizers.csv<input name="organizers" type="file" accept=".csv,text/csv" className="block w-full t-compact" /></label>
-          <label className="t-compact">application_calls.csv<input name="calls" type="file" accept=".csv,text/csv" className="block w-full t-compact" /></label>
-          <div><Button type="submit" size="sm" variant="secondary" loading={pending}>Import files</Button></div>
+          <label className="t-compact">events.csv<input name="events" type="file" accept=".csv,text/csv" className="block min-h-11 w-full py-2 t-compact" /></label>
+          <label className="t-compact">organizers.csv<input name="organizers" type="file" accept=".csv,text/csv" className="block min-h-11 w-full py-2 t-compact" /></label>
+          <label className="t-compact">application_calls.csv<input name="calls" type="file" accept=".csv,text/csv" className="block min-h-11 w-full py-2 t-compact" /></label>
+          <div><Button type="submit" size="sm" variant="secondary" loading={csv.pending}>Import files</Button></div>
         </form>
+        <Note msg={csv.msg} />
       </Card>
     </div>
   );
@@ -78,7 +80,7 @@ export function DiffPanel({ runId, rows }: { runId: string | null; rows: DiffRow
                 <span className="font-medium">{r.name ?? r.record_key}</span> <span className="text-[var(--text-muted)]">{r.entity}</span><br />
                 {r.field === "*" ? <span>NEW record{r.confidence != null ? ` · confidence ${r.confidence}` : ""}</span> : <span><span className="text-[var(--text-muted)]">{r.field}</span> {fmt(r.before)} → <strong>{fmt(r.after)}</strong>{r.confidence != null ? <span className="text-[var(--text-muted)]"> · {r.confidence}</span> : null}</span>}
               </div>
-              <div className="flex shrink-0 gap-2"><Button size="sm" onClick={() => run(() => decide(r.id, true), () => "Accepted.")} aria-label={`Accept ${r.field} for ${r.record_key}`}>Accept</Button><Button size="sm" variant="ghost" onClick={() => run(() => decide(r.id, false), () => "Rejected.")} aria-label={`Reject ${r.field} for ${r.record_key}`}>Reject</Button></div>
+              <div className="flex shrink-0 gap-2"><Button size="sm" onClick={() => run(() => decide(r.id, true), () => "Accepted.")} aria-label={`Accept ${r.field === "*" ? "new record" : r.field} for ${r.record_key}`}>Accept</Button><Button size="sm" variant="ghost" onClick={() => run(() => decide(r.id, false), () => "Rejected.")} aria-label={`Reject ${r.field === "*" ? "new record" : r.field} for ${r.record_key}`}>Reject</Button></div>
             </li>
           ))}
         </ul>

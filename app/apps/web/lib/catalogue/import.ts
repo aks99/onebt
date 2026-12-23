@@ -31,7 +31,10 @@ export async function runImport(db: SupabaseClient, input: ImportInput, opts: { 
     const c = checkColumns(input.events.headers, "events");
     if (!c.ok) columnProblems.push(`events tab: missing ${c.missingRequired.join(", ")}`);
     else input.events.rows.forEach((r, i) => { const e = toEvent(remap(r, c.mapped), i + 2, problems); if (e) events.push(e); });
-    if (c.unknown.length) columnProblems.push(`events tab: ignored columns ${c.unknown.join(", ")}`);
+    // Call columns folded into the events file (call_status, deadline, form link) are read further down, so they are not "ignored".
+    const callHeaders = new Set(input.calls ? [] : Object.keys(checkColumns(input.events.headers, "calls").mapped));
+    const ignored = c.unknown.filter((h) => !callHeaders.has(h));
+    if (ignored.length) columnProblems.push(`events tab: ignored columns ${ignored.join(", ")}`);
   }
   if (input.organizers) {
     const c = checkColumns(input.organizers.headers, "organizers");
@@ -139,7 +142,11 @@ export async function runImport(db: SupabaseClient, input: ImportInput, opts: { 
   // --- diff items and the run row --------------------------------------------------
   if (items.length) {
     const rows = items.map((i) => ({ run_id: runId, entity: i.entity, record_key: i.key, field: i.field, before: i.before === undefined ? null : i.before, after: i.after === undefined ? null : i.after, confidence: i.confidence, status: i.auto ? "auto" : "pending", decided_at: i.auto ? now.toISOString() : null }));
-    for (let i = 0; i < rows.length; i += 500) await db.from("import_diffs").insert(rows.slice(i, i + 500));
+    for (let i = 0; i < rows.length; i += 500) {
+      // Without the change list the Diff tab would say "Nothing waiting" while changes are in fact unreviewed.
+      const { error } = await db.from("import_diffs").insert(rows.slice(i, i + 500));
+      if (error) throw new Error(`Could not save the list of changes for review: ${error.message}`);
+    }
   }
   const { data: curKeys } = opts.kind === "google_sheet" && opts.sourceId ? await db.from("events").select("tedx_event_id").eq("source", "google_sheet").eq("expired", false) : { data: [] as any[] };
   const summary = summarize(items, [...eventKeys, ...organizers.map((o) => o.external_id), ...calls.map((k) => k.call_id)], expired ? missingKeys(((curKeys ?? []) as any[]).map((x) => x.tedx_event_id), eventKeys) : [], problems.length);

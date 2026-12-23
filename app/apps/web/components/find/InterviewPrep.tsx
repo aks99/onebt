@@ -53,13 +53,17 @@ export function InterviewPrep({ talkId, lockedIdea, initial }: { talkId: string;
           <ul className="flex flex-col gap-2">{log.map((row, i) => (
             <li key={row.id ?? i}><Card className="flex flex-col gap-2">
               <p className="t-body font-medium">{row.question}</p><p className="t-compact whitespace-pre-wrap text-[var(--text-secondary)]">{row.answer}</p>
-              {row.feedback && <FeedbackCard fb={row.feedback} compact />}
+              {hasFeedback(row.feedback) ? <FeedbackCard fb={row.feedback} compact /> : <p className="t-metadata text-[var(--text-muted)]">Saved without AI feedback.</p>}
               <div><Button size="sm" variant="ghost" className="min-h-11" onClick={() => del(row)}>Delete</Button></div>
             </Card></li>))}</ul>
         )}
       </section>
     </div>
   );
+}
+// An answer saved with "Save to log" has an empty feedback object; show a plain note instead of blank labels.
+function hasFeedback(fb: InterviewFeedback | null | undefined): fb is InterviewFeedback {
+  return !!fb && Boolean(fb.score || fb.strength || fb.tighten || fb.follow_up);
 }
 function FeedbackCard({ fb, compact = false }: { fb: InterviewFeedback; compact?: boolean }) {
   return (

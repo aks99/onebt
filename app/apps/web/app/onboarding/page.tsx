@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { Card } from "@onebigtalk/ui";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
+import { currentRole } from "@/lib/roles";
 import { PRODUCT_NAME, THE_PROMISE } from "@/lib/product";
 import { IdeaSpark } from "@/components/idea-lab/IdeaSpark";
 import { PathAndQuestions, PickAndMatch, type MatchRow, type OnboardingIdea } from "@/components/onboarding/Steps";
@@ -27,6 +28,10 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
     currentTalk(user.id),
   ]);
   if (profile?.expectation_acknowledged_at && sp.step !== "expect") redirect("/today");
+  // A curator or admin has no talk by default, so Journey, Write and the other member screens send them here.
+  // Say why, and give them the way back to their own console.
+  const role = talk ? null : await currentRole();
+  const staffHome = role?.role === "admin" ? { href: "/admin", label: "Admin", who: "an admin" } : role?.role === "curator" ? { href: "/curate", label: "Curator Console", who: "a curator" } : null;
 
   let step: "path" | "spark" | "pick" | "expect";
   let ideas: OnboardingIdea[] = [];
@@ -74,6 +79,12 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
         </div>
       </header>
       <main className="mx-auto w-full max-w-3xl px-4 py-8">
+        {staffHome && (
+          <div role="note" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-2)] p-3">
+            <p className="t-compact">You are signed in as {staffHome.who}. The member screens need a talk of your own; set one up below only if you want to use them yourself.</p>
+            <Link href={staffHome.href} className="inline-flex min-h-11 items-center rounded-[var(--radius)] border border-[var(--border-strong)] bg-[var(--surface)] px-3 t-compact font-medium">Back to {staffHome.label}</Link>
+          </div>
+        )}
         {step === "path" && <PathAndQuestions initialPath={talk?.path} />}
         {step === "spark" && talk && (
           <Card className="flex flex-col gap-4">

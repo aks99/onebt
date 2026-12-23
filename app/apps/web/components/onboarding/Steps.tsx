@@ -48,19 +48,20 @@ export function PathAndQuestions({ initialPath }: { initialPath?: OnboardingPath
       start(async () => { const r = await startTalk(path, q); if (!r.ok) { setMsg(r.message); if (r.detail) setErrors(r.detail as Record<string, string>); } else router.refresh(); });
     }}>
       <div><button type="button" className="inline-flex min-h-11 items-center t-compact text-[var(--text-secondary)] underline" onClick={() => setPath(null)}>← Change path</button></div>
-      <h1 className="t-page-title">Three questions</h1>
+      <h1 className="t-page-title">{path === "apply" ? "Three questions" : "A few questions"}</h1>
       <p className="t-compact text-[var(--text-secondary)]">Everything else is asked when it is needed.</p>
       <Field label="Your expertise in one line" error={errors.expertise}><input className={input} value={q.expertise} maxLength={120} onChange={(e) => set("expertise", e.target.value)} placeholder="for example: patient safety in surgical teams" autoFocus /></Field>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="City" error={errors.city}><input className={input} value={q.city} onChange={(e) => set("city", e.target.value)} /></Field>
         <Field label="Country" error={errors.countryCode}><select className={input} value={q.countryCode} autoComplete="country" onChange={(e) => set("countryCode", e.target.value)}><option value="">Pick a country</option>{COUNTRIES.map(([code, name]) => <option key={code} value={code}>{name}</option>)}</select></Field>
       </div>
-      <Field label="When would you like to give the talk?" error={errors.targetMonth}>
+      {/* Only asked on the apply path: an invited speaker gives the event date below, and a published talk is already given. */}
+      {path === "apply" && <Field label="When would you like to give the talk?" error={errors.targetMonth}>
         <div className="flex flex-wrap items-center gap-3">
           <input type="month" className={cx(input, "sm:w-56")} disabled={notSure} value={q.targetMonth ?? ""} onChange={(e) => set("targetMonth", e.target.value || null)} />
           <label className="flex items-center gap-2 t-compact"><input type="checkbox" checked={notSure} onChange={(e) => { setNotSure(e.target.checked); if (e.target.checked) set("targetMonth", null); }} className="h-6 w-6" /> Not sure yet</label>
         </div>
-      </Field>
+      </Field>}
       {path === "invited" && (
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Event name" error={errors.eventName}><input className={input} value={q.eventName ?? ""} onChange={(e) => set("eventName", e.target.value)} /></Field>

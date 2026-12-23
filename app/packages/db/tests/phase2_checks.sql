@@ -102,4 +102,16 @@ begin
   raise notice 'PASS: 0027 outcomes and clip plans insert; Phase 2 table grants present';
 end $$;
 
+-- 4. Migration 0028: the server role reaches every table and view in public, including those created after 0007.
+do $$
+declare t record;
+begin
+  for t in select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind in ('r','v','p') loop
+    if not has_table_privilege('service_role', 'public.'||quote_ident(t.relname), 'select') then raise exception 'service_role cannot read %', t.relname; end if;
+  end loop;
+  if not has_table_privilege('service_role', 'public.import_diffs', 'insert') then raise exception 'service_role cannot write import_diffs'; end if;
+  if has_table_privilege('anon', 'public.import_diffs', 'select') then raise exception 'anon can read import_diffs'; end if;
+  raise notice 'PASS: 0028 service_role grants cover every public table and view';
+end $$;
+
 rollback;

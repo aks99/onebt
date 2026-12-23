@@ -41,7 +41,7 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
         <div><h1 className="t-page-title">Applications</h1><p className="t-compact text-[var(--text-secondary)]">One per event per year. You write, you submit on the organizer's form, you mark it applied.</p></div>
         <div className="flex flex-wrap items-center gap-3">
           <span className="t-compact tabular">Ready applications sent: <strong>{counter?.sent ?? 0}</strong> of 100</span>
-          <a href="/api/export/pipeline.csv" className="t-compact underline">CSV</a>
+          <a href="/api/export/pipeline.csv" className="inline-flex min-h-11 items-center t-compact underline" aria-label="Download your applications as a CSV file">CSV</a>
           <Link href="/find/events" className="inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact">Add from the Event Finder</Link>
         </div>
       </div>

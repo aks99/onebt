@@ -35,7 +35,7 @@ export default async function CuratePage({ searchParams }: { searchParams: Promi
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div><h1 className="t-page-title">Curator Console</h1><p className="t-compact text-[var(--text-secondary)]">{counts?.open_calls ?? 0} open calls published to members. The app never crawls; it reads what you maintain.</p></div>
-        <Link href="/find/events" className="t-compact underline">See the Event Finder as a member</Link>
+        <Link href="/find/events" className="inline-flex min-h-11 items-center t-compact underline">See the Event Finder as a member</Link>
       </div>
       <nav aria-label="Console tabs" className="-mx-4 overflow-x-auto px-4 [scrollbar-width:none]">
         <ul className="flex gap-1">
@@ -52,7 +52,7 @@ export default async function CuratePage({ searchParams }: { searchParams: Promi
           <h2 className="t-section">Import runs</h2>
           {!runs?.length ? <p className="t-compact text-[var(--text-secondary)]">Connect the Google Sheet or import the first crawler run.</p> : (
             <div className="overflow-x-auto"><table className="w-full t-compact"><thead><tr className="text-left text-[var(--text-muted)]"><th className="py-1 pr-3">Run</th><th className="pr-3">Kind</th><th className="pr-3 tabular">Total</th><th className="pr-3 tabular">New</th><th className="pr-3 tabular">Changed</th><th className="pr-3 tabular">Unchanged</th><th className="pr-3 tabular">Expired</th><th className="pr-3 tabular">Errors</th><th>Diff</th></tr></thead>
-              <tbody>{runs.map((r) => <tr key={r.id} className="border-t border-[var(--border-subtle)]"><td className="py-1 pr-3">{new Date(r.started_at).toLocaleString("en-GB")} {r.run_label ? `· ${r.run_label}` : ""}</td><td className="pr-3">{r.kind === "google_sheet" ? "sheet" : "upload"}</td><td className="pr-3 tabular">{r.rows_total}</td><td className="pr-3 tabular">{r.rows_new}</td><td className="pr-3 tabular">{r.rows_changed}</td><td className="pr-3 tabular">{r.rows_unchanged}</td><td className="pr-3 tabular">{r.rows_expired}</td><td className="pr-3 tabular">{r.rows_error}</td><td><Link className="underline" href={`/curate?tab=diff&run=${r.id}`}>open</Link></td></tr>)}</tbody></table></div>
+              <tbody>{runs.map((r) => <tr key={r.id} className="border-t border-[var(--border-subtle)]"><td className="py-1 pr-3">{new Date(r.started_at).toLocaleString("en-GB")} {r.run_label ? `· ${r.run_label}` : ""}</td><td className="pr-3">{r.kind === "google_sheet" ? "sheet" : "upload"}</td><td className="pr-3 tabular">{r.rows_total}</td><td className="pr-3 tabular">{r.rows_new}</td><td className="pr-3 tabular">{r.rows_changed}</td><td className="pr-3 tabular">{r.rows_unchanged}</td><td className="pr-3 tabular">{r.rows_expired}</td><td className="pr-3 tabular">{r.rows_error}</td><td><Link className="inline-flex min-h-11 items-center underline" href={`/curate?tab=diff&run=${r.id}`} aria-label={`Open the changes from the run started ${new Date(r.started_at).toLocaleString("en-GB")}`}>open</Link></td></tr>)}</tbody></table></div>
           )}
           {runs?.[0]?.report && ((runs[0].report as any).problems?.length > 0 || (runs[0].report as any).columnProblems?.length > 0) && (
             <details className="t-compact"><summary className="cursor-pointer py-3">Problems in the latest run</summary>

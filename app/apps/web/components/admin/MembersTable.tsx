@@ -37,7 +37,7 @@ export function MembersTable({ rows, query, selected, timeline, allowances }: { 
             <td className={`${td} tabular`}>{r.ready_applications} / 100</td>
             <td className={`${td} tabular`}>{r.credits_this_month}</td>
             <td className={td}>{when(r.last_activity_at) || "never"}</td>
-            <td className={td}><Link href={`/admin/members?q=${encodeURIComponent(query)}&u=${r.user_id}`} className="underline">Open</Link></td>
+            <td className={td}><Link href={`/admin/members?q=${encodeURIComponent(query)}&u=${r.user_id}`} className="inline-flex min-h-11 items-center underline" aria-label={`Open ${r.email ?? "member"}`}>Open</Link></td>
           </tr>
         ))}
         {rows.length === 0 && <tr><td className={td} colSpan={11}>No members match.</td></tr>}

@@ -193,3 +193,36 @@ describe("UX pass 3", () => {
     expect(src("app/(app)/find/events/actions.ts")).toContain("trialAllows(sb, user.id, eventId)");
   });
 });
+
+// UX retest 4 (U64 onwards).
+describe("UX retest 4 fixes", () => {
+  it("a week past its target never reads '9 of 3'", async () => {
+    const { weekMessage, computeJourney } = await import("@/lib/journey/recommender");
+    expect(weekMessage({ weekCompleted: 9, weekTarget: 3, weekPaused: false }, false)).toBe("Week done: you met your target of 3 and did 6 extra.");
+    expect(weekMessage({ weekCompleted: 3, weekTarget: 3, weekPaused: false }, false)).toMatch(/^Week done: 3 of 3/);
+    expect(read("../../packages/ui/src/primitives.tsx")).toContain("blocks, plus ${extra} extra");
+    const base = { path: "published" as const, stage: "amplify" as const, ideaCount: 0, ideaLocked: false, dossierChars: 0, trackedEvents: 0, applications: [], priorStages: 0, briefChars: 0, outlineFinal: false, scriptLocked: false, fitToTime: null, beatsMastered: 0, beatsTotal: 0, eventDate: null, published: true, launchSteps: 0, weekCompleted: 0, weekTarget: 3, weekPaused: false, now: new Date("2026-12-23T12:00:00Z") };
+    const j = computeJourney(base);
+    expect(j[1].note).toBe("skipped (talk published)");
+    expect(j.slice(0, 6).every((s) => s.state === "done" && !/not started|no idea yet|brief 0/.test(s.note))).toBe(true);
+    expect(computeJourney({ ...base, path: "invited", published: false, eventDate: "2027-06-02" })[5].note).toBe("event 2 Jun 2027");
+  });
+  it("removals ask first, and screen-reader text cannot widen the page", () => {
+    expect(read("components/find/StageLadder.tsx")).toContain('window.confirm("Remove this step from your ladder?');
+    expect(read("components/events/TargetRow.tsx")).toMatch(/window\.confirm\(`Remove \$\{t\.name\} from your Targets\?/);
+    expect(read("components/amplify/StatsOutcomes.tsx")).toMatch(/delStat = [^\n]*window\.confirm/);
+    expect(read("components/amplify/StatsOutcomes.tsx")).toContain('className="relative -mx-2 overflow-x-auto"');
+  });
+  it("a CSV with the wrong header row is reported, not counted as an import", () => {
+    const a = read("app/(app)/curate/actions.ts");
+    expect(a).toContain('code: "MISSING_COLUMNS"');
+    expect(a).toContain('code: "IMPORT_FAILED"');
+    expect(read("lib/catalogue/import.ts")).toContain("Could not save the list of changes for review");
+    expect(read("components/curate/CuratorControls.tsx")).toContain("<Note msg={csv.msg} />");
+  });
+  it("staff without a talk get a way back from onboarding; members with a plan are not sold it again", () => {
+    expect(read("app/onboarding/page.tsx")).toContain("Back to {staffHome.label}");
+    expect(read("app/pricing/page.tsx")).toContain("You already have a plan.");
+    expect(read("app/(app)/deliver/print/[what]/page.tsx")).toContain("nav, header, aside, footer, .no-print");
+  });
+});

@@ -122,6 +122,12 @@ export function nextBestAction(s: JourneyInput): NextAction {
   return { title: "Keep your talk cold with a short run", minutes: 10, reason: "because you fit the slot and every beat is mastered", href: "/deliver/timer" };
 }
 
+// "2027-06-02" reads as "2 Jun 2027" on the path. Anything that is not a plain date is shown as given.
+function shortEventDate(iso: string) {
+  const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso + "T00:00:00Z" : iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+}
+
 export function computeJourney(s: JourneyInput): JourneyStage[] {
   const sent = s.applications.filter((a) => ["applied", "follow_up_due", "interview", "accepted", "declined", "reapply"].includes(a.status)).length;
   const accepted = s.applications.some((a) => a.status === "accepted");
@@ -135,16 +141,24 @@ export function computeJourney(s: JourneyInput): JourneyStage[] {
     perform: !!s.eventDate && new Date(s.eventDate) < (s.now ?? new Date()),
     amplify: s.published && s.launchSteps >= 5,
   };
+  const skipNote = s.path === "published" ? "skipped (talk published)" : "skipped (invited)";
   const notes: Record<Stage, string> = {
     position: s.ideaLocked ? "idea locked" : s.ideaCount > 0 ? `${s.ideaCount} candidates` : "no idea yet",
-    discover: skipsFind ? "skipped (invited)" : `${s.trackedEvents} tracked`,
-    apply: skipsFind ? "skipped (invited)" : `${sent} sent${accepted ? ", accepted" : ""}`,
+    discover: skipsFind ? skipNote : `${s.trackedEvents} tracked`,
+    apply: skipsFind ? skipNote : `${sent} sent${accepted ? ", accepted" : ""}`,
     write: s.scriptLocked ? "script locked" : s.outlineFinal ? "outline final" : `brief ${Math.min(s.briefChars, 500)}/500`,
     rehearse: s.beatsTotal > 0 ? `${s.beatsMastered}/${s.beatsTotal} beats` : "not started",
-    perform: s.eventDate ? `event ${s.eventDate}` : "no date yet",
+    perform: s.eventDate ? `event ${shortEventDate(s.eventDate)}` : "no date yet",
     amplify: s.published ? `${s.launchSteps} launch steps` : "not published",
   };
-  if (s.path === "published") { done.position = done.discover = done.apply = done.write = done.rehearse = done.perform = true; }
+  if (s.path === "published") {
+    // The talk is already given, so the earlier stages count as done. Their notes must not read "not started" beside a tick.
+    if (!done.position) notes.position = "talk already given";
+    if (!done.write) notes.write = "talk already given";
+    if (!done.rehearse) notes.rehearse = "talk already given";
+    if (!done.perform) notes.perform = s.eventDate ? notes.perform : "talk already given";
+    done.position = done.discover = done.apply = done.write = done.rehearse = done.perform = true;
+  }
   const firstOpen = STAGE_ORDER.findIndex((st) => !done[st]);
   return STAGE_ORDER.map((stage, i) => {
     let state: StageState;
@@ -161,6 +175,7 @@ export function computeJourney(s: JourneyInput): JourneyStage[] {
 export function weekMessage(s: Pick<JourneyInput, "weekCompleted" | "weekTarget" | "weekPaused">, missedLastWeek: boolean) {
   if (s.weekPaused) return "This week is paused. Resume when you are ready.";
   if (missedLastWeek && s.weekCompleted === 0) return "Fresh start. Last week got away; this week's target is set again.";
+  if (s.weekCompleted > s.weekTarget) return `Week done: you met your target of ${s.weekTarget} and did ${s.weekCompleted - s.weekTarget} extra.`;
   if (s.weekCompleted >= s.weekTarget) return `Week done: ${s.weekCompleted} of ${s.weekTarget}. Anything more is extra.`;
   return `${s.weekCompleted} of ${s.weekTarget} this week.`;
 }

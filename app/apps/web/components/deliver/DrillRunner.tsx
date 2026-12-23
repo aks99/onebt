@@ -62,7 +62,14 @@ export function DrillRunner({ kind, rows, onlyDue, sample, talkId }: { kind: Dri
   };
   const checkTyped = () => { if (!blanks) return; const s = scoreTyped(blanks.answers, typed); setScore(s); };
 
-  if (!queue.length) return <Card><p className="t-body">No beats yet. <Link className="underline" href="/deliver/memorize">Build the beat map</Link> first.</p></Card>;
+  if (!queue.length) return (
+    <div className="flex flex-col gap-4">
+      <h1 className="t-page-title">{drill.name}</h1>
+      <Card>{startRows.length > 0 && onlyDue
+        ? <p className="t-body">Nothing is due right now. <Link className="underline" href={`/deliver/drill/${kind}${sample ? "?sample=1" : ""}`}>Run all beats</Link> or go <Link className="underline" href="/deliver/memorize">back to Memorize</Link>.</p>
+        : <p className="t-body">No beats yet. <Link className="underline" href="/deliver/memorize">Build the beat map</Link> first.</p>}</Card>
+    </div>
+  );
 
   if (done) {
     const up = outcomes.filter((o) => o.result === "hit"), down = outcomes.filter((o) => o.result === "miss");

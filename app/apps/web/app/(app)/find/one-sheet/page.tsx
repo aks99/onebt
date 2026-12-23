@@ -27,5 +27,5 @@ export default async function OneSheetPage() {
     prior_stages: saved.prior_stages ?? (stages ?? []).map((s) => [s.organization, s.topic, s.year, s.city].filter(Boolean).join(", ")),
     contact_email: saved.contact_email ?? user.email ?? "", contact_website: saved.contact_website ?? "", location: saved.location ?? "",
   };
-  return <OneSheetBuilder talkId={talk.id} initial={content} />;
+  return <OneSheetBuilder talkId={talk.id} initial={content} neverSaved={!row} />;
 }

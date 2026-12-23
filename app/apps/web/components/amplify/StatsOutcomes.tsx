@@ -28,7 +28,7 @@ export function StatsOutcomes({ talkId, publishedUrl, todayIso, initialStats, in
     const r = await postAmplify("talk_stat", talkId, row); if (!r.ok) return fail(r);
     setStats((s) => [...s.filter((x) => x.on_date !== row.on_date), { on_date: row.on_date, views: row.views, likes: row.likes, comments: row.comments }]); setOk("Reading logged.");
   });
-  const delStat = (on_date: string) => run(async () => { const r = await postAmplify("talk_stat_delete", talkId, { on_date }); if (!r.ok) return fail(r); setStats((s) => s.filter((x) => x.on_date !== on_date)); });
+  const delStat = (on_date: string) => window.confirm(`Remove the reading for ${shortDate(on_date)}? This cannot be undone.`) && run(async () => { const r = await postAmplify("talk_stat_delete", talkId, { on_date }); if (!r.ok) return fail(r); setStats((s) => s.filter((x) => x.on_date !== on_date)); });
   const addOutcome = () => run(async () => {
     const cents = of.amount.trim() ? dollarsToCents(of.amount) : null;
     if (of.amount.trim() && cents == null) return setMsg({ code: "INVALID", message: "Enter the amount as a number of dollars, like 2500." });
@@ -63,7 +63,7 @@ export function StatsOutcomes({ talkId, publishedUrl, todayIso, initialStats, in
           </div>
         )}
         {trend.rows.length > 0 && (
-          <div className="-mx-2 overflow-x-auto"><table className="w-full min-w-[480px]">
+          <div className="relative -mx-2 overflow-x-auto"><table className="w-full min-w-[480px]">
             <thead><tr><th className={cx(th, "text-left")} scope="col">Date</th><th className={th} scope="col">Views</th><th className={th} scope="col">Change</th><th className={th} scope="col">Likes</th><th className={th} scope="col">Comments</th><th className={th}><span className="sr-only">Remove</span></th></tr></thead>
             <tbody>{[...trend.rows].reverse().map((r) => (
               <tr key={r.on_date} className="border-t border-[var(--border-subtle)]">

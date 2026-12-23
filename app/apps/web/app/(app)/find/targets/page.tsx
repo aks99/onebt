@@ -25,7 +25,7 @@ export default async function TargetsPage() {
     .sort((a, b) => a.priority - b.priority || (a.application_deadline ?? "9999").localeCompare(b.application_deadline ?? "9999"));
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-end justify-between gap-2"><div><h1 className="t-page-title">Targets</h1><p className="t-compact text-[var(--text-secondary)]">{rows.length} of 50 saved. Priority 1 is "apply first".</p></div><Link href="/find/events" className="t-compact underline">Find more events</Link></div>
+      <div className="flex flex-wrap items-end justify-between gap-2"><div><h1 className="t-page-title">Targets</h1><p className="t-compact text-[var(--text-secondary)]">{rows.length} of 50 saved. Priority 1 is "apply first".</p></div><Link href="/find/events" className="inline-flex min-h-11 items-center t-compact underline">Find more events</Link></div>
       {rows.length === 0 ? <Card><p className="t-body text-[var(--text-secondary)]">Nothing saved yet. In the Event Finder, Save keeps an event here; Track starts an application.</p></Card>
         : <ul className="flex flex-col gap-2">{rows.map((r) => <li key={r.eventId}><TargetRow t={r} showDeadline={!!access} /></li>)}</ul>}
       <Card><CalendarLink /></Card>

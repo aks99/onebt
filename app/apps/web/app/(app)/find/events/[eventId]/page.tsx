@@ -45,6 +45,8 @@ export default async function EventDetailPage({ params }: { params: Promise<{ ev
   return (
     <div className="flex flex-col gap-4">
       <Link href="/find/events" className="inline-flex min-h-11 items-center self-start t-compact text-[var(--text-secondary)] hover:text-[var(--text)]">← Event Finder</Link>
+      {/* The card below shows the name as a link; the page still needs a heading for screen readers and the tab title. */}
+      <h1 className="sr-only">{ev.name}</h1>
       {verified !== null && verified > 60 && <div role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">Last verified {verified} days ago. Check the organizer's site before relying on the status or the deadline.</div>}
       <EventCard ev={ev as EventCardData} match={match} state={{ targeted: !!target, tracked: !!app, watched: !!watch, applicationId: app?.id ?? null }} showDeadline={member} />
 

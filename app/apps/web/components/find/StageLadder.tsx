@@ -22,7 +22,7 @@ export function StageLadder({ talkId, lockedIdea, priorStages, initial }: { talk
     const next = [...steps, ...gen]; setSteps(next); persist(next, "Plan generated and saved.");
   }); };
   const setStatus = (id: string, status: StepStatus) => { const next = steps.map((s) => s.id === id ? { ...s, status } : s); setSteps(next); persist(next, "Saved."); };
-  const remove = (id: string) => { const next = steps.filter((s) => s.id !== id); setSteps(next); persist(next, "Step removed."); };
+  const remove = (id: string) => { if (!window.confirm("Remove this step from your ladder? This cannot be undone.")) return; const next = steps.filter((s) => s.id !== id); setSteps(next); persist(next, "Step removed."); };
   const add = () => { if (!draft.title.trim()) return; const next = [...steps, { id: newStepId(), stage_type: draft.stage_type, title: draft.title.trim(), why_it_helps: "", target_timing: "", status: "planned" as StepStatus }]; setSteps(next); setDraft({ ...draft, title: "" }); persist(next, "Step added."); };
   return (
     <div className="flex flex-col gap-4" aria-busy={pending || undefined}>
@@ -44,7 +44,7 @@ export function StageLadder({ talkId, lockedIdea, priorStages, initial }: { talk
             {s.why_it_helps && <p className="t-compact text-[var(--text-secondary)]">{s.why_it_helps}</p>}
             <div className="flex flex-wrap items-center gap-1" role="group" aria-label={`Status for ${s.title}`}>
               {STEP_STATUSES.map((st) => <Button key={st} size="sm" className="min-h-11" variant={s.status === st ? "primary" : "secondary"} aria-pressed={s.status === st} onClick={() => setStatus(s.id, st)}>{STEP_STATUS_LABELS[st]}</Button>)}
-              <Button size="sm" variant="ghost" className="min-h-11" onClick={() => remove(s.id)}>Remove</Button>
+              <Button size="sm" variant="ghost" className="min-h-11" aria-label={`Remove step: ${s.title}`} onClick={() => remove(s.id)}>Remove</Button>
             </div>
           </Card></li>))}</ol>
       )}

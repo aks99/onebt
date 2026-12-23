@@ -8,7 +8,9 @@ import { ComplianceNote, MsgBanner, Notice, PageHead, inputClass, taClass, type 
 // F4.7 Press kit: editor on one side, a clean preview on the other; PDF and Markdown come from the saved copy.
 const lines = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
 
-export function PressKit({ talkId, initial }: { talkId: string; initial: PressKitContent }) {
+// neverSaved: the fields are pre-filled but nothing is stored yet, so a download would not match the preview.
+export function PressKit({ talkId, initial, neverSaved = false }: { talkId: string; initial: PressKitContent; neverSaved?: boolean }) {
+  const [unsaved, setUnsaved] = useState(neverSaved);
   const [c, setC] = useState<PressKitContent>(initial);
   const [msg, setMsg] = useState<Msg>(null); const [ok, setOk] = useState<string | null>(null);
   const [pending, start] = useTransition(); const [dirty, setDirty] = useState(false);
@@ -16,7 +18,7 @@ export function PressKit({ talkId, initial }: { talkId: string; initial: PressKi
   const set = (patch: Partial<PressKitContent>) => { setC((x) => ({ ...x, ...patch })); setDirty(true); setOk(null); };
   const save = () => { setMsg(null); setOk(null); start(async () => {
     const r = await postAmplify("press_kit", talkId, { content: c });
-    if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work." }); else { setOk("Press kit saved."); setDirty(false); }
+    if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work." }); else { setOk("Press kit saved."); setDirty(false); setUnsaved(false); }
   }); };
   const dl = "inline-flex min-h-11 items-center rounded-[var(--radius)] border border-[var(--border)] px-3 t-compact hover:bg-[var(--surface-2)]";
   return (
@@ -45,10 +47,11 @@ export function PressKit({ talkId, initial }: { talkId: string; initial: PressKi
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button loading={pending} onClick={save}>Save press kit</Button>
-            <a className={dl} href={`/api/export/press-kit/${talkId}?format=pdf`}>Download PDF</a>
-            <a className={dl} href={`/api/export/press-kit/${talkId}?format=md`}>Download Markdown</a>
+            <a className={`${dl} ${unsaved ? "cursor-not-allowed opacity-60" : ""}`} aria-disabled={unsaved || undefined} href={unsaved ? undefined : `/api/export/press-kit/${talkId}?format=pdf`}>Download PDF</a>
+            <a className={`${dl} ${unsaved ? "cursor-not-allowed opacity-60" : ""}`} aria-disabled={unsaved || undefined} href={unsaved ? undefined : `/api/export/press-kit/${talkId}?format=md`}>Download Markdown</a>
           </div>
-          {dirty && <p className="t-metadata text-[var(--warning-text)]">Unsaved changes. Downloads use the last saved version.</p>}
+          {unsaved ? <p className="t-metadata text-[var(--text-muted)]">Not saved yet. Check the pre-filled fields and save once; downloads open after that.</p>
+            : dirty && <p className="t-metadata text-[var(--warning-text)]">Unsaved changes. Downloads use the last saved version.</p>}
         </Card>
         <Card className="min-w-0 break-words" aria-label="Preview">
           <p className="t-label text-[var(--text-muted)]">Preview</p>
