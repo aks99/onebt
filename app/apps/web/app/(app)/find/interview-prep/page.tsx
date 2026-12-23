@@ -3,12 +3,14 @@ import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
 import { safeSelect } from "@/lib/phase2-server";
 import { lockedIdeaText } from "@/lib/phase2b-server";
+import { requireFlag } from "@/lib/feature-flags";
 
 export const dynamic = "force-dynamic";
 import { InterviewPrep } from "@/components/find/InterviewPrep";
 import type { InterviewPrepRow } from "@/lib/phase2b-client";
 
 export default async function InterviewPrepPage() {
+  await requireFlag(["interview_prep"]);
   const user = await currentUser();
   if (!user) redirect("/login?next=/find/interview-prep");
   const talk = await currentTalk(user.id);

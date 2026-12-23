@@ -3,12 +3,14 @@ import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
 import { safeSelect } from "@/lib/phase2-server";
 import { lockedIdeaText } from "@/lib/phase2b-server";
+import { requireFlag } from "@/lib/feature-flags";
 
 export const dynamic = "force-dynamic";
 import { StageLadder } from "@/components/find/StageLadder";
 import type { StageLadderStep } from "@/lib/phase2b-client";
 
 export default async function StageLadderPage() {
+  await requireFlag(["stage_ladder"]);
   const user = await currentUser();
   if (!user) redirect("/login?next=/find/stage-ladder");
   const talk = await currentTalk(user.id);

@@ -3,12 +3,14 @@ import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
 import { safeSelect } from "@/lib/phase2-server";
 import { lockedIdeaText } from "@/lib/phase2b-server";
+import { requireFlag } from "@/lib/feature-flags";
 
 export const dynamic = "force-dynamic";
 import { StoryBank } from "@/components/write/StoryBank";
 import type { StoryCard } from "@/lib/phase2b-client";
 
 export default async function StoriesPage() {
+  await requireFlag(["story_extract"]);
   const user = await currentUser();
   if (!user) redirect("/login?next=/write/stories");
   const talk = await currentTalk(user.id);

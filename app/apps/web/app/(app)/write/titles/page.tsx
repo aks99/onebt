@@ -3,12 +3,14 @@ import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
 import { safeSelect } from "@/lib/phase2-server";
 import { lockedIdeaText } from "@/lib/phase2b-server";
+import { requireFlag } from "@/lib/feature-flags";
 
 export const dynamic = "force-dynamic";
 import { TitleWorkshop } from "@/components/write/TitleWorkshop";
 import type { TitleCandidate } from "@/lib/phase2b-client";
 
 export default async function TitlesPage() {
+  await requireFlag(["title_workshop"]);
   const user = await currentUser();
   if (!user) redirect("/login?next=/write/titles");
   const talk = await currentTalk(user.id);

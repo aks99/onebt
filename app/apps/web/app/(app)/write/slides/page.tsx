@@ -3,12 +3,14 @@ import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
 import { latestScriptText, safeSelect } from "@/lib/phase2-server";
 import { GuidedHint } from "@/components/ui/GuidedHint";
+import { requireFlag } from "@/lib/feature-flags";
 import { SlidesRedact } from "@/components/write/SlidesRedact";
 import type { ChecklistItem } from "@/lib/phase2-client";
 
 export const dynamic = "force-dynamic";
 
 export default async function SlidesPage() {
+  await requireFlag(["slides_checklist"]);
   const user = await currentUser();
   if (!user) redirect("/login?next=/write/slides");
   const talk = await currentTalk(user.id);

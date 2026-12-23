@@ -3,11 +3,13 @@ import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
 import { safeSelect } from "@/lib/phase2-server";
 import { PressKit } from "@/components/amplify/PressKit";
+import { requireFlag } from "@/lib/feature-flags";
 import type { PressKitContent } from "@/lib/phase2-client";
 
 export const dynamic = "force-dynamic";
 
 export default async function PressKitPage() {
+  await requireFlag(["press_kit"]);
   const user = await currentUser();
   if (!user) redirect("/login?next=/amplify/press-kit");
   const talk = await currentTalk(user.id);

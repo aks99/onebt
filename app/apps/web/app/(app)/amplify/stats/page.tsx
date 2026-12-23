@@ -3,10 +3,12 @@ import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
 import { safeSelect } from "@/lib/phase2-server";
 import { StatsOutcomes } from "@/components/amplify/StatsOutcomes";
+import { requireFlag } from "@/lib/feature-flags";
 
 export const dynamic = "force-dynamic";
 
 export default async function StatsPage() {
+  await requireFlag(["talk_stats", "outcome_capture"]);
   const user = await currentUser();
   if (!user) redirect("/login?next=/amplify/stats");
   const talk = await currentTalk(user.id);

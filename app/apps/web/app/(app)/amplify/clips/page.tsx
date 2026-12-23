@@ -3,11 +3,13 @@ import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
 import { lockedScript, safeSelect } from "@/lib/phase2-server";
 import { ClipsQuotes } from "@/components/amplify/ClipsQuotes";
+import { requireFlag } from "@/lib/feature-flags";
 import type { CarouselSlide, Clip, Quote } from "@/lib/phase2-client";
 
 export const dynamic = "force-dynamic";
 
 export default async function ClipsPage() {
+  await requireFlag(["clip_plan", "quote_cards"]);
   const user = await currentUser();
   if (!user) redirect("/login?next=/amplify/clips");
   const talk = await currentTalk(user.id);
