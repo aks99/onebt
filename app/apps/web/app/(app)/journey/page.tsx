@@ -69,7 +69,7 @@ export default async function JourneyPage() {
         <Card>
           <h2 className="t-section mb-2">Milestones</h2>
           {(milestones.data ?? []).length === 0
-            ? <p className="t-compact text-[var(--text-secondary)]">Your first milestone is a locked idea. It is earned, not ticked.</p>
+            ? <p className="t-compact text-[var(--text-secondary)]">{input.path === "published" ? "Your talk is already out. Milestones you earn from here on are listed here." : "Your first milestone is a locked idea. It is earned, not ticked."}</p>
             : <ul className="flex flex-col gap-1 t-compact">{(milestones.data ?? []).map((m) => <li key={m.key}>{MILESTONE_LABEL[m.key] ?? m.key} <span className="text-[var(--text-muted)]">({fmt(m.earned_at)})</span></li>)}</ul>}
         </Card>
         <Card>

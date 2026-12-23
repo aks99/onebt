@@ -1,4 +1,5 @@
 "use client";
+import { useBlurSave } from "@/components/ui/useBlurSave";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AIDraftBlock, Button, Card } from "@onebigtalk/ui";
@@ -34,7 +35,9 @@ export function PitchStudio({ pack, hasLockedIdea, hasSample, packsLeft }: { pac
   const [sample, setSample] = useState("");
   const [pending, start] = useTransition();
   const router = useRouter();
-  const run = (what: string, fn: () => Promise<{ ok: boolean; code?: string; message?: string }>) => { setMsg(null); start(async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work.", what }); else router.refresh(); }); };
+  const blurSave = useBlurSave();
+  // "Edit" saves fire when a field loses focus, often because a button is being pressed: they must not make the buttons busy.
+  const run = (what: string, fn: () => Promise<{ ok: boolean; code?: string; message?: string }>) => { setMsg(null); const work = async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work.", what }); else router.refresh(); }; if (what === "Edit") blurSave.save(work); else start(work); };
   const label = (k: string) => pack?.field_sources?.[k] === "user" ? "your_words" : "ai_draft";
 
   return (

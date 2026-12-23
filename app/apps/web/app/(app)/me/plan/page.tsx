@@ -49,12 +49,12 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
       {sp.purchased === "1" && (
         <div role="status" className="mb-4 rounded-[var(--radius)] border border-[var(--accent-outline)] bg-[var(--surface-2)] p-3 t-compact">
           {paid ? "Payment received. Your membership is active. Thank you." : "Payment received. Thank you. Your membership switches on as soon as Stripe confirms it, usually within a minute. Refresh this page if it still shows Free."}
-          {" "}<Link href="/today" className="underline">Go to Today</Link>
+          {" "}<Link href="/today" className="inline-flex min-h-11 items-center underline">Go to Today</Link>
         </div>
       )}
       {sp.addon === "1" && (
         <div role="status" className="mb-4 rounded-[var(--radius)] border border-[var(--accent-outline)] bg-[var(--surface-2)] p-3 t-compact">
-          Review purchased. Thank you. Next, send us what you want reviewed. <Link href="/reviews" className="underline">Open your reviews</Link>
+          Review purchased. Thank you. Next, send us what you want reviewed. <Link href="/reviews" className="inline-flex min-h-11 items-center underline">Open your reviews</Link>
         </div>
       )}
       {dunning && (

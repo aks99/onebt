@@ -1,4 +1,5 @@
 "use client";
+import { useBlurSave } from "@/components/ui/useBlurSave";
 import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -22,20 +23,34 @@ export function BriefForm(p: BriefProps) {
   const can = chars >= BRIEF_MIN;
   const strength = (k: string) => p.completeness?.answers.find((a) => a.key === k)?.strength as "thin" | "adequate" | "strong" | undefined;
 
+  const unsaved = useRef<Record<string, string> | null>(null);
+  const saveDraft = (next: Record<string, string>) => { timer.current = null; unsaved.current = null; start(async () => { const r = await saveBrief(p.talkId, next, false); setSavedAt(r.ok ? "draft saved" : "draft not saved; check your connection"); }); };
   function onChange(key: string, v: string) {
     const next = { ...answers, [key]: v }; setAnswers(next);
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => start(async () => { const r = await saveBrief(p.talkId, next, false); setSavedAt(r.ok ? "draft saved" : "draft not saved; check your connection"); }), 1500);
+    unsaved.current = next;
+    timer.current = setTimeout(() => saveDraft(next), 1500);
+  }
+  // Leaving a field (to tap a link, a tab or Save) saves at once, so words typed in the last second and a half
+  // are not lost when the member moves on before the autosave delay runs out.
+  // This save runs outside the pending state on purpose: the blur comes just before the click on "Save brief",
+  // and a button that turned busy in between would swallow that click.
+  function flushDraft() {
+    if (!timer.current || !unsaved.current) return;
+    clearTimeout(timer.current); timer.current = null;
+    const next = unsaved.current; unsaved.current = null;
+    void saveBrief(p.talkId, next, false).then((r) => setSavedAt((cur) => cur === "saved" ? cur : r.ok ? "draft saved" : "draft not saved; check your connection"));
   }
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   const budget = wordBudget(p.slotMinutes, p.measuredWpm ?? p.targetWpm);
   const [sideMsg, setSideMsg] = useState<string | null>(null);
   // Talk length, pace and structure save as soon as they change; a failure is said, not swallowed.
-  const side = (fn: () => Promise<{ ok: boolean; message?: string }>) => { setSideMsg(null); start(async () => { const r = await fn(); if (!r.ok) setSideMsg(r.message ?? "Could not save that. Try again."); else router.refresh(); }); };
+  const blurSave = useBlurSave();
+  const side = (fn: () => Promise<{ ok: boolean; message?: string }>) => { setSideMsg(null); blurSave.save(async () => { const r = await fn(); if (!r.ok) setSideMsg(r.message ?? "Could not save that. Try again."); else router.refresh(); }); };
 
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-4" onBlur={flushDraft}>
         <div><h1 className="t-page-title">Idea Brief</h1><p className="t-compact text-[var(--text-secondary)]">Your words first. The outline is written only from this brief, and the script only from the outline you finalize. {BRIEF_MIN} characters is the minimum; {BRIEF_RECOMMENDED[0].toLocaleString()} to {BRIEF_RECOMMENDED[1].toLocaleString()} is where good talks start.</p></div>
         {BRIEF_PROMPTS.map((q) => (
           <CharCountField key={q.key} id={`brief-${q.key}`} label={q.label} hint={q.help} value={answers[q.key] ?? ""} onChange={(v) => onChange(q.key, v)} rows={q.key === "not_claiming" ? 3 : 5} maxChars={12000} strength={strength(q.key)} />

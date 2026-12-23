@@ -1,4 +1,5 @@
 "use client";
+import { useBlurSave } from "@/components/ui/useBlurSave";
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { draftProgress } from "@/lib/write/draft";
@@ -57,7 +58,9 @@ export function ScriptStudio(p: StudioProps) {
   const lock = lockCheck(p.rubric, override);
 
   const [savedNote, setSavedNote] = useState(false);
-  const run = (what: string, fn: () => Promise<{ ok: boolean; code?: string; message?: string; data?: any }>, after?: (d: any) => void) => { setMsg(null); setSavedNote(false); start(async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work.", what }); else { after?.(r.data); router.refresh(); } }); };
+  // The deadline saves when its field loses focus; that save must not make the buttons busy, or the click that caused the blur is lost.
+  const blurSave = useBlurSave();
+  const run = (what: string, fn: () => Promise<{ ok: boolean; code?: string; message?: string; data?: any }>, after?: (d: any) => void) => { setMsg(null); setSavedNote(false); const work = async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work.", what }); else { after?.(r.data); router.refresh(); } }; if (what === "Deadline") blurSave.save(work); else start(work); };
 
   // Section-by-section writing: each call writes one section and returns; the UI shows which one is being written.
   function writeAll() {

@@ -12,6 +12,15 @@ export function safeNextPath(next: string | null | undefined, fallback = "/today
   } catch { return fallback; }
 }
 
+// Where an admin or curator who has not set up a talk of their own lands after login: the console page they
+// asked for, or their console's front page. Members (and anyone else) get null and go through onboarding.
+export function staffLanding(role: string | null | undefined, next: string): string | null {
+  const under = (prefix: string) => next === prefix || next.startsWith(prefix + "/") || next.startsWith(prefix + "?");
+  if (role === "admin") return under("/admin") || under("/curate") ? next : "/admin";
+  if (role === "curator") return under("/curate") ? next : "/curate";
+  return null;
+}
+
 // The site's own address for links that leave the app (Stripe return pages). The configured address wins
 // over whatever host header the request carried.
 export function siteOrigin(req: Request): string {

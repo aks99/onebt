@@ -1,4 +1,5 @@
 "use client";
+import { useBlurSave } from "@/components/ui/useBlurSave";
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -12,7 +13,9 @@ export function TargetRow({ t, showDeadline }: { t: TargetData; showDeadline: bo
   const [msg, setMsg] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const router = useRouter();
-  const run = (fn: () => Promise<{ ok: boolean; message?: string }>) => start(async () => { const r = await fn(); setMsg(r.ok ? null : r.message ?? "That didn't work."); if (r.ok) router.refresh(); });
+  const blurSave = useBlurSave();
+  // quiet = a save fired by leaving a field; it must not make Track or Remove busy, or the click that caused the blur is lost.
+  const run = (fn: () => Promise<{ ok: boolean; message?: string }>, quiet = false) => { const work = async () => { const r = await fn(); setMsg(r.ok ? null : r.message ?? "That didn't work."); if (r.ok) router.refresh(); }; if (quiet) blurSave.save(work); else start(work); };
   const fmt = (iso: string) => new Date(iso + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   const days = t.application_deadline ? Math.ceil((new Date(t.application_deadline + "T00:00:00Z").getTime() - Date.now()) / 86400000) : null;
   return (
@@ -30,7 +33,7 @@ export function TargetRow({ t, showDeadline }: { t: TargetData; showDeadline: bo
         {t.appStatus && <StatusBadge status={t.appStatus as PipelineStatus} />}
       </div>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-        <input value={note} onChange={(e) => setNote(e.target.value)} onBlur={() => { if (note !== (t.note ?? "")) run(() => updateTarget(t.eventId, { note })); }} placeholder="Private note" className="h-11 shrink-0 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-compact sm:flex-1" aria-label={`Note for ${t.name}`} />
+        <input value={note} onChange={(e) => setNote(e.target.value)} onBlur={() => { if (note !== (t.note ?? "")) run(() => updateTarget(t.eventId, { note }), true); }} placeholder="Private note" className="h-11 shrink-0 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-compact sm:flex-1" aria-label={`Note for ${t.name}`} />
         <div className="flex gap-2">
           {!t.appStatus && !t.expired && !["invitation_only", "nomination", "closed"].includes(t.application_status) && <Button size="sm" loading={pending} onClick={() => run(() => trackEvent(t.eventId))}>Track</Button>}
           {t.appStatus && t.applicationId && <Link href={`/find/applications/${t.applicationId}`} className="inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact">Open the application</Link>}

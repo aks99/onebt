@@ -23,7 +23,9 @@ export async function middleware(req: NextRequest) {
     }
   }
   if (!data.user && memberPrefixes.some((p) => path.startsWith(p))) {
-    const url = req.nextUrl.clone(); url.pathname = "/login"; url.searchParams.set("next", path);
+    // Keep the query string with the return path, so a member whose session ran out on the way back from
+    // checkout (/me/plan?purchased=1) or on a filtered screen lands on the same view after logging in.
+    const url = req.nextUrl.clone(); url.pathname = "/login"; url.search = ""; url.searchParams.set("next", path + req.nextUrl.search);
     return NextResponse.redirect(url);
   }
   return res;

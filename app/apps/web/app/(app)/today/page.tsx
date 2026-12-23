@@ -108,7 +108,8 @@ export default async function TodayPage() {
           )}
         </Card>
 
-        {inWrite && (
+        {/* A member who arrived with the talk already published has no brief, script or beats here; an all-empty checklist would read as work still owed. */}
+        {inWrite && !(input.path === "published" && input.briefChars === 0 && !input.scriptLocked && input.beatsTotal === 0) && (
           <Card>
             <h2 className="t-label mb-3 text-[var(--text-muted)]">READINESS</h2>
             <ul className="grid grid-cols-1 gap-1 t-compact sm:grid-cols-2">

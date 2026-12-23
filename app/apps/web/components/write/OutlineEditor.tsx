@@ -40,7 +40,7 @@ export function OutlineEditor({ talkId, versionId, doc: initial, status, version
   const delPoint = (i: number, j: number) => update((d) => ({ sections: d.sections.map((s, k) => k === i ? { ...s, talking_points: s.talking_points.filter((_, m) => m !== j) } : s) }));
   const addSection = () => update((d) => ({ sections: [...d.sections, { id: `s${d.sections.length + 1}-${Date.now().toString(36)}`, kind: "evidence", purpose: "", talking_points: [], story_slot: false, target_seconds: 60, target_words: 150, ending_point: false }] }));
   const delSection = (i: number) => update((d) => ({ sections: d.sections.filter((_, k) => k !== i) }));
-  const input = "w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 py-1 t-compact disabled:bg-transparent disabled:border-transparent";
+  const input = "min-h-9 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 py-1 t-compact disabled:bg-transparent disabled:border-transparent";
 
   return (
     <div className="flex flex-col gap-4" aria-busy={pending || undefined}>

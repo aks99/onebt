@@ -225,4 +225,47 @@ describe("UX retest 4 fixes", () => {
     expect(read("app/pricing/page.tsx")).toContain("You already have a plan.");
     expect(read("app/(app)/deliver/print/[what]/page.tsx")).toContain("nav, header, aside, footer, .no-print");
   });
+
+  // UX pass 5 (U82 onwards).
+  it("Suggest tags says so when nothing could be suggested", async () => {
+    const { tagFailureText, tagSuccessText } = await import("@/lib/catalogue/tagMessages");
+    expect(tagFailureText(4)).toMatch(/^Could not suggest tags: .* any of the 4 events tried\. Nothing was changed\./);
+    expect(tagFailureText(1)).toContain("the 1 event tried");
+    expect(tagSuccessText({ tagged: 0, tried: 0, failed: 0 })).toBe("Nothing to tag: every event with a theme already has tags.");
+    expect(tagSuccessText({ tagged: 0, tried: 3, failed: 0 })).toBe("No tags fit the 3 events checked. Nothing was changed.");
+    expect(tagSuccessText({ tagged: 1, tried: 1, failed: 0 })).toBe("Suggested tags for 1 event. Review and accept them below.");
+    expect(tagSuccessText({ tagged: 2, tried: 5, failed: 3 })).toBe("Suggested tags for 2 events. Review and accept them below. 3 events could not be tagged; press the button again to retry.");
+    const a = read("app/(app)/curate/actions.ts");
+    expect(a).toContain('if (todo.length > 0 && n === 0 && failed > 0) return { ok: false, code: "AI_FAILED"');
+    expect(read("components/curate/CuratorControls.tsx")).not.toContain("Suggested tags for ${d.tagged} events.");
+  });
+  it("the return path after login keeps its query, and staff land on their console", async () => {
+    const { safeNextPath, staffLanding } = await import("@/lib/security/safePath");
+    expect(read("middleware.ts")).toContain('url.searchParams.set("next", path + req.nextUrl.search)');
+    expect(safeNextPath("/me/plan?purchased=1")).toBe("/me/plan?purchased=1");
+    expect(staffLanding("admin", "/today")).toBe("/admin");
+    expect(staffLanding("admin", "/admin/members?q=a")).toBe("/admin/members?q=a");
+    expect(staffLanding("admin", "/curate?tab=diff")).toBe("/curate?tab=diff");
+    expect(staffLanding("curator", "/curate?tab=diff")).toBe("/curate?tab=diff");
+    expect(staffLanding("curator", "/admin")).toBe("/curate");
+    expect(staffLanding("curator", "/curated-elsewhere")).toBe("/curate");
+    expect(staffLanding("member", "/today")).toBeNull();
+    expect(staffLanding(null, "/admin")).toBeNull();
+  });
+  it("autosaved text is saved when the member leaves the field, not only after the delay", () => {
+    expect(read("components/write/BriefForm.tsx")).toContain("onBlur={flushDraft}");
+    expect(read("components/idea-lab/InterviewForm.tsx")).toContain("<div onBlur={flush}>");
+    expect(read("components/idea-lab/InterviewForm.tsx")).toContain(".trim().length < p.minChars");
+  });
+  it("a save fired by leaving a field never makes the buttons busy", () => {
+    const hook = read("components/ui/useBlurSave.ts");
+    expect(hook).not.toContain("useTransition");
+    for (const f of ["components/pipeline/ApplicationDetail.tsx", "components/pipeline/PitchStudio.tsx", "components/events/TargetRow.tsx", "components/write/FactcheckPanel.tsx", "components/write/ScriptStudio.tsx", "components/write/BriefForm.tsx"]) expect(read(f), f).toContain("blurSave.save(");
+    expect(read("components/pipeline/ApplicationDetail.tsx")).toContain("if (AUTOSAVED.includes(what)) blurSave.save(work); else start(work);");
+    expect(read("components/write/BriefForm.tsx")).toMatch(/function flushDraft\(\) \{[^}]*void saveBrief\(/);
+  });
+  it("a member who arrived with a published talk is not shown an empty writing checklist", () => {
+    expect(read("app/(app)/today/page.tsx")).toContain('input.path === "published" && input.briefChars === 0');
+    expect(read("app/(app)/journey/page.tsx")).toContain("Your talk is already out.");
+  });
 });

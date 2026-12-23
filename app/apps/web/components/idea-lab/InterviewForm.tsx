@@ -9,7 +9,11 @@ import { Gate, gateFor } from "@/components/Gate";
 // S3.2 Idea Interview: eight prompts, one at a time, autosaved 1.5 s after typing stops. Partial saves resume.
 export function InterviewForm({ talkId, initial }: { talkId: string; initial: Answers }) {
   const [answers, setAnswers] = useState<Answers>(initial);
-  const [i, setI] = useState(() => Math.min(INTERVIEW_PROMPTS.findIndex((p) => !(initial[p.key] ?? "").trim()) === -1 ? INTERVIEW_PROMPTS.length - 1 : INTERVIEW_PROMPTS.findIndex((p) => !(initial[p.key] ?? "").trim()), INTERVIEW_PROMPTS.length - 1));
+  const [i, setI] = useState(() => {
+    // Reopen at the first prompt that still needs work: empty, or started but under its minimum.
+    const first = INTERVIEW_PROMPTS.findIndex((p) => (initial[p.key] ?? "").trim().length < p.minChars);
+    return first === -1 ? INTERVIEW_PROMPTS.length - 1 : first;
+  });
   const [savedAt, setSavedAt] = useState<Date | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [genError, setGenError] = useState<{ code: string; message: string } | null>(null);
@@ -24,15 +28,18 @@ export function InterviewForm({ talkId, initial }: { talkId: string; initial: An
   function onChange(v: string) {
     setAnswers((a) => ({ ...a, [p.key]: v }));
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => save(p.key, v), 1500);
+    timer.current = setTimeout(() => { timer.current = null; save(p.key, v); }, 1500);
   }
+  // Leaving the answer box (Back, a link, another tab) saves at once, so the last words typed are not lost
+  // when the member moves on before the autosave delay runs out.
+  function flush() { if (timer.current) { clearTimeout(timer.current); timer.current = null; save(p.key, value); } }
   async function save(key: string, v: string) {
     const r = await saveInterviewAnswer(talkId, key, v);
     if (r.ok) { setSavedAt(new Date()); setSaveError(null); } else setSaveError(r.message);
   }
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
 
-  function next() { if (timer.current) { clearTimeout(timer.current); save(p.key, value); } setI((x) => Math.min(x + 1, INTERVIEW_PROMPTS.length - 1)); }
+  function next() { flush(); setI((x) => Math.min(x + 1, INTERVIEW_PROMPTS.length - 1)); }
   function back() { setI((x) => Math.max(x - 1, 0)); }
   const ok = value.trim().length >= p.minChars;
 
@@ -45,7 +52,7 @@ export function InterviewForm({ talkId, initial }: { talkId: string; initial: An
       <ol className="flex gap-1" aria-label="Progress">
         {INTERVIEW_PROMPTS.map((q, k) => <li key={q.key} aria-current={k === i ? "step" : undefined} className={`h-1.5 flex-1 rounded-full ${(answers[q.key] ?? "").trim().length >= q.minChars ? "bg-[var(--accent-solid)]" : k === i ? "bg-[var(--text)]" : "bg-[var(--surface-2)]"}`} />)}
       </ol>
-      <CharCountField id={`q-${p.key}`} label={`${i + 1}. ${p.question}`} hint={p.help} value={value} onChange={onChange} minChars={p.minChars} maxChars={4000} rows={7} />
+      <div onBlur={flush}><CharCountField id={`q-${p.key}`} label={`${i + 1}. ${p.question}`} hint={p.help} value={value} onChange={onChange} minChars={p.minChars} maxChars={4000} rows={7} /></div>
       {saveError && <p role="alert" className="t-compact text-[var(--danger-text)]">{saveError}</p>}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Button variant="ghost" onClick={back} disabled={i === 0}>Back</Button>

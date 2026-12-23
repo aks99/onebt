@@ -1,4 +1,5 @@
 "use client";
+import { useBlurSave } from "@/components/ui/useBlurSave";
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -36,6 +37,7 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
   const [savedNote, setSavedNote] = useState<string | null>(null);
   const fmtDate = (iso: string | null) => { if (!iso) return ""; const d = new Date(iso.length === 10 ? iso + "T00:00:00Z" : iso); return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }); };
   const [pending, start] = useTransition();
+  const blurSave = useBlurSave();
   const router = useRouter();
 
   const researchDone = researchComplete(research);
@@ -46,7 +48,9 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
 
   function run(what: string, fn: () => Promise<{ ok: boolean; code?: string; message?: string; data?: any }>, after?: (d: any) => void) {
     setMsg(null); setSavedNote(null);
-    start(async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work.", what }); else { if (AUTOSAVED.includes(what)) setSavedNote(what === "Dates" ? "Dates and notes saved" : what === "Research" ? "Research notes saved" : "Answer saved"); after?.(r.data); router.refresh(); } });
+    const work = async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work.", what }); else { if (AUTOSAVED.includes(what)) setSavedNote(what === "Dates" ? "Dates and notes saved" : what === "Research" ? "Research notes saved" : "Answer saved"); after?.(r.data); router.refresh(); } };
+    // Autosaves fire when a field loses focus, often because a button is being pressed: they must not make the buttons busy.
+    if (AUTOSAVED.includes(what)) blurSave.save(work); else start(work);
   }
   const label = (key: string) => app.answer_sources?.[key] === "user" ? "your_words" : app.answer_sources?.[key] === "ai_assisted" ? "ai_assisted" : app.answer_sources?.[key] === "llm" ? "ai_draft" : "your_words";
 
@@ -55,7 +59,7 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
       <Link href="/find/applications" className="inline-flex min-h-11 items-center self-start t-compact text-[var(--text-secondary)] hover:text-[var(--text)]">← Applications</Link>
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div><h1 className="t-page-title">{ev.name}</h1><p className="t-compact text-[var(--text-secondary)]">{[ev.city, ev.country_code].filter(Boolean).join(", ")}{ev.theme ? ` · theme "${ev.theme}"` : ""}{ev.application_deadline ? ` · deadline ${fmtDate(ev.application_deadline)}` : ""}{ev.expired ? " · event cancelled or past" : ""}</p></div>
-        <div className="flex flex-wrap items-center gap-2"><span role="status" className="t-metadata text-[var(--text-muted)]">{pending ? "Saving…" : savedNote ?? ""}</span><StatusBadge status={app.status} />{app.authorship?.your_words_pct != null && <span className="t-compact tabular">Your words: {app.authorship.your_words_pct}%</span>}</div>
+        <div className="flex flex-wrap items-center gap-2"><span role="status" className="t-metadata text-[var(--text-muted)]">{pending || blurSave.saving ? "Saving…" : savedNote ?? ""}</span><StatusBadge status={app.status} />{app.authorship?.your_words_pct != null && <span className="t-compact tabular">Your words: {app.authorship.your_words_pct}%</span>}</div>
       </header>
       {app.stale && <div role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">Your idea or Prior Stages changed after this was written. Re-read the fields before sending.</div>}
       {aiOff && <div role="status" className="rounded-[var(--radius)] border border-[var(--border-strong)] bg-[var(--surface-2)] p-3 t-compact">This organizer asks for applications written without AI{ev.ai_policy_snippet ? `: "${ev.ai_policy_snippet}"` : ""}. Drafting tools are off inside this application. Scoring, the linter and the completeness check stay on.</div>}

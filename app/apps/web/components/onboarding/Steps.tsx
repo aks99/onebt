@@ -117,6 +117,7 @@ export function PickAndMatch({ talkId, ideas, matches, showDeadlines, path, init
       {path === "apply" && (
         <section className="flex flex-col gap-3">
           <h2 className="t-title">Three events that match</h2>
+          {matches.length > 0 && <p className="t-compact text-[var(--text-secondary)]">Track keeps an event on your Targets list with its deadline. You start the application from there when you are ready.</p>}
           {matches.length === 0 ? <Card><p className="t-compact text-[var(--text-secondary)]">No open calls in the catalogue right now. New events arrive every week; the Event Finder will show them.</p></Card> : (
             <ul className="flex flex-col gap-2">
               {matches.map((m) => (

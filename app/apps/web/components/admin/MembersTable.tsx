@@ -29,7 +29,7 @@ export function MembersTable({ rows, query, selected, timeline, allowances }: { 
           <tr key={r.user_id} className={r.user_id === selected ? "bg-[var(--surface-2)]" : undefined}>
             <td className={td}><div>{r.display_name ?? "(no name)"}</div><div className="t-metadata text-[var(--text-muted)]">{r.email}{r.region ? ` · ${r.region}` : ""}</div></td>
             <td className={td}>{r.role ?? "member"}{r.access && r.access !== "active" ? ` (${r.access})` : ""}</td>
-            <td className={td}>{r.plan ?? "spark"}{r.billing_period ? ` · ${r.billing_period.replace(/_/g, " ")}` : ""}{r.founding_price ? " · founding" : ""}{r.extension_active ? " · extension" : ""}{r.plan === "spark" && r.trial_ends_at && new Date(r.trial_ends_at) > new Date() ? ` · trial to ${when(r.trial_ends_at)}` : ""}</td>
+            <td className={td}>{r.plan ?? "spark"}{r.billing_period ? ` · ${r.billing_period.replace(/_/g, " ")}` : ""}{r.founding_price ? " · founding price" : ""}{r.extension_active ? " · extension" : ""}{r.plan === "spark" && r.trial_ends_at && new Date(r.trial_ends_at) > new Date() ? ` · trial to ${when(r.trial_ends_at)}` : ""}</td>
             <td className={td}>{r.stage ?? ""}{r.path && r.path !== "apply" ? ` (${r.path})` : ""}</td>
             <td className={`${td} tabular`}>{r.ideas_locked}</td>
             <td className={`${td} tabular`}>{r.prior_stages}</td>
@@ -45,7 +45,7 @@ export function MembersTable({ rows, query, selected, timeline, allowances }: { 
 
       {member && (
         <Card className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="t-section">{member.display_name ?? member.email}</h2><Link href={`/admin/members?q=${encodeURIComponent(query)}`} className="t-compact underline">Close</Link></div>
+          <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="t-section">{member.display_name ?? member.email}</h2><Link href={`/admin/members?q=${encodeURIComponent(query)}`} className="inline-flex min-h-11 items-center px-2 t-compact underline">Close</Link></div>
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
             <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); run(() => setRole(member.user_id, String(f.get("role")) as any, String(f.get("access")) as any)); }}>
               <h3 className="t-label text-[var(--text-muted)]">Role and access (A2)</h3>

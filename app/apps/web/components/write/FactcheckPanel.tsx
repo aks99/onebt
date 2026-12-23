@@ -1,4 +1,5 @@
 "use client";
+import { useBlurSave } from "@/components/ui/useBlurSave";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Card } from "@onebigtalk/ui";
@@ -13,7 +14,9 @@ export function FactcheckPanel({ versionId, version, claims, sections, numbersIn
   const [msg, setMsg] = useState<{ code: string; message: string } | null>(null);
   const [pending, start] = useTransition();
   const router = useRouter();
-  const run = (fn: () => Promise<{ ok: boolean; code?: string; message?: string }>) => { setMsg(null); start(async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work." }); else router.refresh(); }); };
+  const blurSave = useBlurSave();
+  // quiet = a save fired by leaving a field; it must not make the buttons busy, or the click that caused the blur is lost.
+  const run = (fn: () => Promise<{ ok: boolean; code?: string; message?: string }>, quiet = false) => { setMsg(null); const work = async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work." }); else router.refresh(); }; if (quiet) blurSave.save(work); else start(work); };
   const title = (id: string | null) => sections.find((s) => s.id === id)?.title ?? "Other";
   const covered = numbersInScript.filter((n) => claims.some((c) => c.text.includes(n)));
   const input = "h-10 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 t-compact";
@@ -36,8 +39,8 @@ export function FactcheckPanel({ versionId, version, claims, sections, numbersIn
               <div className="flex flex-wrap gap-2">{c.r5_flag && <span className="rounded-full border border-[var(--danger-text)] px-2 text-[var(--danger-text)]">R5 health wording: change "cure" or "heal" to "reduce the risk of"</span>}{c.overclaim_flag && <span className="rounded-full border border-[var(--warning-text)] px-2 text-[var(--warning-text)]">overclaim word: narrow it</span>}</div>
               <div className="grid gap-2 sm:grid-cols-[200px_1fr_1fr]">
                 <select value={c.status} onChange={(e) => run(() => updateClaim(c.id, { status: e.target.value }))} className={input} aria-label="Claim status">{Object.entries(CLAIM_STATUS_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-                <input defaultValue={c.source_url ?? ""} placeholder="Source link" inputMode="url" onBlur={(e) => { if ((e.target.value || null) !== c.source_url) run(() => updateClaim(c.id, { source_url: e.target.value || null, ...(e.target.value && c.status === "needs_source" ? { status: "source_added" } : {}) })); }} className={input} aria-label="Source" />
-                <input defaultValue={c.note ?? ""} placeholder="What a fact-checker would ask, or your note" onBlur={(e) => { if ((e.target.value || null) !== c.note) run(() => updateClaim(c.id, { note: e.target.value || null })); }} className={input} aria-label="Note" />
+                <input defaultValue={c.source_url ?? ""} placeholder="Source link" inputMode="url" onBlur={(e) => { if ((e.target.value || null) !== c.source_url) run(() => updateClaim(c.id, { source_url: e.target.value || null, ...(e.target.value && c.status === "needs_source" ? { status: "source_added" } : {}) }), true); }} className={input} aria-label="Source" />
+                <input defaultValue={c.note ?? ""} placeholder="What a fact-checker would ask, or your note" onBlur={(e) => { if ((e.target.value || null) !== c.note) run(() => updateClaim(c.id, { note: e.target.value || null }), true); }} className={input} aria-label="Note" />
               </div>
             </Card></li>
           ))}

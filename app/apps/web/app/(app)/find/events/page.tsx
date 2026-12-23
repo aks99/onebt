@@ -37,14 +37,14 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
 
       <form method="get" className="grid grid-cols-2 items-end gap-2 sm:grid-cols-3 lg:grid-cols-6" aria-label="Filters">
         <input name="q" defaultValue={sp.q ?? ""} placeholder="Name or theme" aria-label="Event name or theme" className={sel} disabled={!member} />
-        <input name="country" defaultValue={sp.country ?? ""} placeholder="Country (US, IN, GB)" aria-label="Country, two-letter code" maxLength={2} className={sel} disabled={!member} />
+        <input name="country" defaultValue={sp.country ?? ""} placeholder="Country code" aria-label="Country, two-letter code" maxLength={2} className={sel} disabled={!member} />
         <input name="city" defaultValue={sp.city ?? ""} placeholder="City" aria-label="City" className={sel} disabled={!member} />
         <select name="type" defaultValue={sp.type ?? ""} className={sel} disabled={!member} aria-label="Event type"><option value="">Any type</option>{TYPES.map((t) => <option key={t} value={t}>{t}</option>)}</select>
         <select name="status" defaultValue={sp.status ?? ""} className={sel} disabled={!member} aria-label="Call status"><option value="">Any status</option>{STATUSES.map((s) => <option key={s} value={s}>{s.replace(/_/g, " ")}</option>)}</select>
         <select name="deadline" defaultValue={sp.deadline ?? ""} className={sel} disabled={!member} aria-label="Deadline window"><option value="">Any deadline</option><option value="14">Within 14 days</option><option value="30">Within 30 days</option><option value="90">Within 90 days</option></select>
         <label className="flex flex-col gap-0.5 t-metadata text-[var(--text-muted)]">Event date from<input type="date" name="from" defaultValue={sp.from ?? ""} className={sel} disabled={!member} /></label>
         <label className="flex flex-col gap-0.5 t-metadata text-[var(--text-muted)]">Event date to<input type="date" name="to" defaultValue={sp.to ?? ""} className={sel} disabled={!member} /></label>
-        <select name="slot" defaultValue={sp.slot ?? ""} className={sel} disabled={!member} aria-label="Talk length"><option value="">Any talk length</option><option value="10">10 minutes or more</option><option value="14">14 minutes or more</option><option value="18">18 minutes</option></select>
+        <select name="slot" defaultValue={sp.slot ?? ""} className={sel} disabled={!member} aria-label="Talk length"><option value="">Any length</option><option value="10">10+ minutes</option><option value="14">14+ minutes</option><option value="18">18 minutes</option></select>
         <button type="submit" disabled={!member} className="h-11 rounded-[var(--radius)] bg-[var(--primary)] px-4 t-compact font-medium text-[var(--primary-foreground)] disabled:opacity-60">Apply filters</button>
         <Link href="/find/events" className="flex h-11 items-center justify-center rounded-[var(--radius)] border border-[var(--border-subtle)] t-compact">Clear</Link>
       </form>

@@ -9,6 +9,7 @@ import { runImport, decideDiff } from "@/lib/catalogue/import";
 import { syncSource } from "@/lib/catalogue/sync";
 import { loadServiceAccount, sheetIdFrom } from "@/lib/catalogue/sheets";
 import { runActionForUser } from "@/lib/ai/server";
+import { tagFailureText } from "@/lib/catalogue/tagMessages";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
 
 // Curator Console actions (S8.3). Every action checks the role; the database checks it again.
@@ -124,30 +125,38 @@ export async function requestRemoval(organizerId: string, requested: boolean): P
 const TAXONOMY = ["health", "medicine", "mental health", "education", "science", "technology", "ai", "climate", "environment", "business", "leadership", "work", "creativity", "arts", "design", "community", "identity", "justice", "equity", "family", "ageing", "youth", "money", "cities", "food", "sport", "language", "history", "philosophy", "faith", "resilience", "disability", "migration", "democracy", "media"];
 
 // Theme tagging (13.14): Haiku suggests tags for events without accepted tags; a curator accepts them.
-export async function suggestTags(limit = 20): Promise<ActionResult<{ tagged: number }>> {
+export async function suggestTags(limit = 20): Promise<ActionResult<{ tagged: number; tried: number; failed: number }>> {
   await assertCurator();
   const db = supabaseAdmin();
-  const { data: events } = await db.from("events").select("id, name, theme, theme_history, city, country_code").eq("expired", false).not("theme", "is", null).limit(200);
-  const { data: tagged } = await db.from("event_topics").select("event_id");
+  const { data: events, error: eventsError } = await db.from("events").select("id, name, theme, theme_history, city, country_code").eq("expired", false).not("theme", "is", null).limit(200);
+  const { data: tagged, error: taggedError } = await db.from("event_topics").select("event_id");
+  if (eventsError || taggedError) return { ok: false, code: "LOAD_FAILED", message: "Could not read the events to tag. Try again." };
   const has = new Set((tagged ?? []).map((t) => t.event_id));
   const todo = (events ?? []).filter((e) => !has.has(e.id)).slice(0, limit);
   let n = 0;
+  let failed = 0;
   for (const e of todo) {
     const themeText = [e.theme, ...((e.theme_history as { theme?: string }[] | null) ?? []).map((t) => t.theme)].filter(Boolean).join("; ");
     const r = await runActionForUser<{ tags: string[] }>("event_tagging", { idempotencyKey: `event-tagging:${e.id}`, vars: { taxonomy: TAXONOMY.join(", "), theme_text: themeText || e.name, past_titles: "none provided" } });
-    if (!r.ok) continue;
+    if (!r.ok) { failed++; continue; }
     const rows = (r.result.output.tags ?? []).slice(0, 8).map((t) => ({ event_id: e.id, tag: t.toLowerCase().slice(0, 40), suggested_by: "haiku", accepted: false }));
-    if (rows.length) { await db.from("event_topics").upsert(rows, { onConflict: "event_id,tag", ignoreDuplicates: true }); n++; }
+    if (!rows.length) continue;
+    const { error } = await db.from("event_topics").upsert(rows, { onConflict: "event_id,tag", ignoreDuplicates: true });
+    if (error) failed++; else n++;
   }
+  // A run where nothing could be suggested is a failure, not "tags for 0 events".
+  if (todo.length > 0 && n === 0 && failed > 0) return { ok: false, code: "AI_FAILED", message: tagFailureText(failed) };
   revalidatePath("/curate");
-  return { ok: true, data: { tagged: n } };
+  return { ok: true, data: { tagged: n, tried: todo.length, failed } };
 }
 
 export async function acceptTags(eventId: string, tags: string[]): Promise<ActionResult> {
   await assertCurator();
   const db = supabaseAdmin();
-  await db.from("event_topics").update({ accepted: true }).eq("event_id", eventId).in("tag", tags);
-  await db.from("event_topics").delete().eq("event_id", eventId).eq("accepted", false);
+  const { error: acceptError } = await db.from("event_topics").update({ accepted: true }).eq("event_id", eventId).in("tag", tags);
+  if (acceptError) return { ok: false, code: "SAVE_FAILED", message: "Could not save the tags. Try again." };
+  const { error: clearError } = await db.from("event_topics").delete().eq("event_id", eventId).eq("accepted", false);
+  if (clearError) return { ok: false, code: "SAVE_FAILED", message: "The tags were accepted, but the ones you left out could not be cleared. Try again." };
   revalidatePath("/curate");
   return { ok: true };
 }
