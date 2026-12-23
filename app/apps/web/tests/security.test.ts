@@ -210,6 +210,15 @@ describe("where login may send someone", () => {
   it("refuses other sites however they are spelled", () => {
     for (const bad of ["https://evil.example", "//evil.example", "/\\evil.example", "javascript:alert(1)", "evil.example/path", "/ok\n/evil", "http:/evil.example"]) expect(safeNextPath(bad), bad).toBe("/today");
   });
+  it("refuses paths that only become another site once dot segments are resolved", () => {
+    for (const bad of ["/.//evil.example", "/today/..//evil.example", "/%2e%2e//evil.example", "/%2E//evil.example", "/..//evil.example?x=1#y", "/a/b/../..//evil.example"]) {
+      const out = safeNextPath(bad);
+      expect(out, bad).toBe("/today");
+      expect(new URL(out, "https://onebigtalk.com").origin, bad).toBe("https://onebigtalk.com");
+    }
+    // Every accepted value must still resolve to this site.
+    for (const ok of ["/today//x", "/find/../today", "/%2fevil.example", "/me/plan?next=//evil.example"]) expect(new URL(safeNextPath(ok), "https://onebigtalk.com").origin, ok).toBe("https://onebigtalk.com");
+  });
 });
 
 describe("rate limit helpers", () => {

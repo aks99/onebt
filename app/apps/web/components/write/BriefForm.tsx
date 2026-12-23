@@ -24,9 +24,10 @@ export function BriefForm(p: BriefProps) {
   const strength = (k: string) => p.completeness?.answers.find((a) => a.key === k)?.strength as "thin" | "adequate" | "strong" | undefined;
 
   const unsaved = useRef<Record<string, string> | null>(null);
+  const edited = useRef(false);   // typed since the last full save
   const saveDraft = (next: Record<string, string>) => { timer.current = null; unsaved.current = null; start(async () => { const r = await saveBrief(p.talkId, next, false); setSavedAt(r.ok ? "draft saved" : "draft not saved; check your connection"); }); };
   function onChange(key: string, v: string) {
-    const next = { ...answers, [key]: v }; setAnswers(next);
+    const next = { ...answers, [key]: v }; setAnswers(next); edited.current = true;
     if (timer.current) clearTimeout(timer.current);
     unsaved.current = next;
     timer.current = setTimeout(() => saveDraft(next), 1500);
@@ -63,10 +64,21 @@ export function BriefForm(p: BriefProps) {
         )}
         {msg && (gateFor(msg.code, msg.message, "Idea Brief") ? <Gate {...gateFor(msg.code, msg.message, "Idea Brief")!} onNotNow={() => setMsg(null)} /> : <p role="alert" className="t-compact text-[var(--danger-text)]">{msg.message}</p>)}
         <div className="flex flex-wrap items-center gap-3">
-          <Button disabled={!can} loading={pending} onClick={() => start(async () => { const r = await saveBrief(p.talkId, answers, true); if (!r.ok) setMsg(r); else { setSavedAt("saved"); setMsg(null); router.refresh(); } })}>Save brief</Button>
-          <span className={`t-compact tabular ${can ? "text-[var(--text-secondary)]" : "text-[var(--warning-text)]"}`} aria-live="polite">{chars.toLocaleString()} / {BRIEF_MIN} characters{can ? "" : `; ${BRIEF_MIN - chars} more before Save opens`}{savedAt ? ` · ${savedAt}` : ""}</span>
-          {p.briefId && !p.isDraft && <Button variant="ghost" size="sm" loading={pending} onClick={() => start(async () => { const r = await briefCompleteness(p.briefId!); if (!r.ok) setMsg(r); else router.refresh(); })}>Check completeness</Button>}
+          <Button disabled={!can} loading={pending} onClick={() => start(async () => { const r = await saveBrief(p.talkId, answers, true); if (!r.ok) setMsg(r); else { edited.current = false; setSavedAt("saved"); setMsg(null); router.refresh(); } })}>Save brief</Button>
+          {p.briefId && can && <Button variant="ghost" size="sm" loading={pending} onClick={() => start(async () => {
+            // An edit turns the saved brief back into a draft (often a moment before this click lands). The check
+            // reads the saved brief, so save what is in the form first; the button then always does what it says.
+            let id = p.briefId!;
+            if (p.isDraft || edited.current) {
+              const s = await saveBrief(p.talkId, answers, true);
+              if (!s.ok) { setMsg(s); return; }
+              edited.current = false; setSavedAt("saved"); if (s.data?.briefId) id = s.data.briefId;
+            }
+            const r = await briefCompleteness(id); if (!r.ok) { setMsg(r); router.refresh(); } else { setMsg(null); router.refresh(); }
+          })}>Check completeness</Button>}
           {p.briefId && !p.isDraft && <Link href="/write/outline" className="inline-flex min-h-11 items-center t-compact underline">Next: build the outline</Link>}
+          {/* The counter and save note come last: their text changes as a save lands, and must never push a button out from under a click. */}
+          <span className={`t-compact tabular ${can ? "text-[var(--text-secondary)]" : "text-[var(--warning-text)]"}`} aria-live="polite">{chars.toLocaleString()} / {BRIEF_MIN} characters{can ? "" : `; ${BRIEF_MIN - chars} more before Save opens`}{savedAt ? ` · ${savedAt}` : ""}</span>
         </div>
       </div>
       <aside className="flex flex-col gap-4">

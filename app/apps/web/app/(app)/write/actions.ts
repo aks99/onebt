@@ -21,23 +21,24 @@ function bump() { for (const p of ["/write/brief", "/write/outline", "/write/scr
 
 // --- Idea Brief (F2.0) ------------------------------------------------------------------------
 // Autosave keeps a draft row (may be short). Save makes it a real brief (500+ characters, database rule).
-export async function saveBrief(talkId: string, answers: Record<string, string>, finalSave: boolean): Promise<ActionResult<{ chars: number; saved: boolean }>> {
+export async function saveBrief(talkId: string, answers: Record<string, string>, finalSave: boolean): Promise<ActionResult<{ chars: number; saved: boolean; briefId: string | null }>> {
   const { user, sb } = await me();
   const clean = Object.fromEntries(Object.entries(answers).map(([k, v]) => [k, String(v ?? "").slice(0, 12000)]));
   const chars = briefChars(clean);
   if (finalSave && chars < BRIEF_MIN) return { ok: false, code: "BRIEF_TOO_SHORT", message: `${chars} of ${BRIEF_MIN} characters. The brief is what the outline is written from; a little more, please.` };
   const { data: latest } = await sb.from("idea_briefs").select("id, version, is_draft").eq("talk_id", talkId).eq("user_id", user.id).order("version", { ascending: false }).limit(1).maybeSingle();
-  let error;
+  let error; let briefId: string | null = latest?.id ?? null;
   if (latest && (latest.is_draft || !finalSave)) {
     // keep editing the latest row; a saved brief that is edited again becomes a draft until saved again
     ({ error } = await sb.from("idea_briefs").update({ answers: clean, is_draft: !finalSave }).eq("id", latest.id));
   } else {
-    ({ error } = await sb.from("idea_briefs").insert({ user_id: user.id, talk_id: talkId, version: (latest?.version ?? 0) + 1, answers: clean, is_draft: !finalSave }));
+    const ins = await sb.from("idea_briefs").insert({ user_id: user.id, talk_id: talkId, version: (latest?.version ?? 0) + 1, answers: clean, is_draft: !finalSave }).select("id").maybeSingle();
+    error = ins.error; briefId = ins.data?.id ?? null;
   }
   if (error) return { ok: false, code: "SAVE_FAILED", message: /idea_brief_minimum/.test(error.message) ? `${chars} of ${BRIEF_MIN} characters.` : "Could not save. Your text is still in the form." };
   if (finalSave) { await sb.rpc("log_activity", { p_kind: "brief_saved", p_talk: talkId }); trackLater("brief_saved", user.id, { chars }); }
   bump();
-  return { ok: true, data: { chars, saved: finalSave } };
+  return { ok: true, data: { chars, saved: finalSave, briefId } };
 }
 
 export async function briefCompleteness(briefId: string): Promise<ActionResult<{ answers: { key: string; present: boolean; strength: string; ask: string }[]; ready_for_outline: boolean; note: string }>> {

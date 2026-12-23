@@ -252,6 +252,21 @@ describe("UX retest 4 fixes", () => {
     expect(staffLanding("member", "/today")).toBeNull();
     expect(staffLanding(null, "/admin")).toBeNull();
   });
+  it("Check completeness stays available after an edit and saves the brief before checking", () => {
+    const form = read("components/write/BriefForm.tsx");
+    expect(form).toContain("{p.briefId && can && <Button");
+    expect(form).not.toContain("!p.isDraft && <Button");
+    expect(form).toMatch(/if \(p\.isDraft \|\| edited\.current\) \{\s+const s = await saveBrief\(p\.talkId, answers, true\);/);
+    expect(read("app/(app)/write/actions.ts")).toContain("data: { chars, saved: finalSave, briefId }");
+    // The save note sits after the buttons, so "draft saved" appearing cannot move a button mid-click.
+    expect(form.indexOf("Check completeness</Button>")).toBeLessThan(form.indexOf("more before Save opens"));
+  });
+  it("the interview save note sits below the buttons, so it cannot move Next prompt mid-click", () => {
+    const form = read("components/idea-lab/InterviewForm.tsx");
+    expect(form.indexOf("Next prompt</Button>")).toBeLessThan(form.indexOf("Saved {Math.max"));
+    expect(form.indexOf("Next prompt</Button>")).toBeLessThan(form.indexOf('{saveError && <p role="alert"'));
+    expect(form).not.toContain("answered{savedAt");
+  });
   it("autosaved text is saved when the member leaves the field, not only after the delay", () => {
     expect(read("components/write/BriefForm.tsx")).toContain("onBlur={flushDraft}");
     expect(read("components/idea-lab/InterviewForm.tsx")).toContain("<div onBlur={flush}>");

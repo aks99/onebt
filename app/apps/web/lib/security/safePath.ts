@@ -8,6 +8,9 @@ export function safeNextPath(next: string | null | undefined, fallback = "/today
   try {
     const u = new URL(next, "https://site.invalid");
     if (u.origin !== "https://site.invalid") return fallback;
+    // Resolving "." and ".." can leave a path that itself starts with two slashes ("/.//other.site" becomes
+    // "//other.site"), which a browser reads as another site. Refuse those too.
+    if (!u.pathname.startsWith("/") || u.pathname.startsWith("//")) return fallback;
     return u.pathname + u.search + u.hash;
   } catch { return fallback; }
 }

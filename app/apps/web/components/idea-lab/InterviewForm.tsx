@@ -47,13 +47,12 @@ export function InterviewForm({ talkId, initial }: { talkId: string; initial: An
     <Card className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="t-title">Idea Interview</h1>
-        <p className="t-compact tabular text-[var(--text-secondary)]" aria-live="polite">{progress.answered} of {progress.total} answered{savedAt ? ` · saved ${Math.max(0, Math.round((Date.now() - savedAt.getTime()) / 1000))} s ago` : ""}</p>
+        <p className="t-compact tabular text-[var(--text-secondary)]" aria-live="polite">{progress.answered} of {progress.total} answered</p>
       </div>
       <ol className="flex gap-1" aria-label="Progress">
         {INTERVIEW_PROMPTS.map((q, k) => <li key={q.key} aria-current={k === i ? "step" : undefined} className={`h-1.5 flex-1 rounded-full ${(answers[q.key] ?? "").trim().length >= q.minChars ? "bg-[var(--accent-solid)]" : k === i ? "bg-[var(--text)]" : "bg-[var(--surface-2)]"}`} />)}
       </ol>
       <div onBlur={flush}><CharCountField id={`q-${p.key}`} label={`${i + 1}. ${p.question}`} hint={p.help} value={value} onChange={onChange} minChars={p.minChars} maxChars={4000} rows={7} /></div>
-      {saveError && <p role="alert" className="t-compact text-[var(--danger-text)]">{saveError}</p>}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Button variant="ghost" onClick={back} disabled={i === 0}>Back</Button>
         {i < INTERVIEW_PROMPTS.length - 1
@@ -62,6 +61,10 @@ export function InterviewForm({ talkId, initial }: { talkId: string; initial: An
               onClick={() => { if (generating.current) return; generating.current = true; if (timer.current) { clearTimeout(timer.current); } const attempt = crypto.randomUUID(); start(async () => { await save(p.key, value); const r = await generateIdeas(talkId, undefined, attempt); generating.current = false; if (!r.ok) setGenError(r); else router.push("/find/idea-lab"); }); }}>
               Generate ideas from this interview</Button>}
       </div>
+      {/* The save note and any save error sit below the buttons: a save often lands between pressing and releasing
+          a button, and text appearing above would move the button out from under the click. */}
+      {saveError && <p role="alert" className="t-compact text-[var(--danger-text)]">{saveError}</p>}
+      {savedAt && !saveError && <p role="status" className="t-metadata tabular text-[var(--text-muted)]">Saved {Math.max(0, Math.round((Date.now() - savedAt.getTime()) / 1000))} s ago</p>}
       {!ok && <p className="t-metadata text-[var(--text-muted)]">Next opens at {p.minChars} characters. Specifics make better ideas.</p>}
       {genError && (gateFor(genError.code, genError.message, "Idea batches") ? <Gate {...gateFor(genError.code, genError.message, "Idea batches")!} onNotNow={() => setGenError(null)} /> : <p role="alert" className="t-compact text-[var(--danger-text)]">{genError.message}</p>)}
     </Card>
