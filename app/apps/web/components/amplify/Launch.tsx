@@ -5,8 +5,8 @@ import { useRouter } from "next/navigation";
 import { Button, Card, cx } from "@onebigtalk/ui";
 import { useServerState } from "@/components/ui/useServerState";
 import { fingerprint } from "@/lib/ui/serverState";
-import { datePlanFromLaunch, generateCopyKit, generatePlan, generateUploadPack, saveCopyKit, savePlan, saveUploadPack, setItemDone, setPublication, updateBio, useStandardPlan } from "@/app/(app)/amplify/actions";
-import { KIT_BLOCKS, PHASE_LABEL, PUBLICATION, SECOND_TALK_GUARD, bioLine, complianceFlags, dueNow, isDatedWhen, isOfficialUrl, isRelative, kitText, nextMondayOrTuesday, planProgress, uploadPackChecks, uploadPackText, whenLabel, type CopyKit, type PlanItem, type PublicationState, type UploadPack } from "@/lib/amplify/rules";
+import { datePlanFromLaunch, generateCopyKit, generatePlan, generateUploadPack, saveCopyKit, savePlanText, saveUploadPack, setItemDoneById, setPublication, updateBio, useStandardPlan } from "@/app/(app)/amplify/actions";
+import { KIT_BLOCKS, PHASE_LABEL, PUBLICATION, SECOND_TALK_GUARD, bioLine, complianceFlags, dueNow, hasKitCopy, isDatedWhen, isOfficialUrl, isRelative, kitText, nextMondayOrTuesday, planProgress, uploadPackChecks, uploadPackText, whenLabel, type CopyKit, type PlanItem, type PublicationState, type UploadPack } from "@/lib/amplify/rules";
 import { Gate, gateFor } from "@/components/Gate";
 
 // S6.1 Launch plan and copy kit, with the publication tracker on top and the bio updater at #bio.
@@ -29,7 +29,29 @@ export function Launch(p: LaunchProps) {
   const [pending, start] = useTransition();
   const router = useRouter();
   const [pubSaved, setPubSaved] = useState(false);
-  const run = (fn: () => Promise<{ ok: boolean; code?: string; message?: string }>, after?: () => void) => { setMsg(null); setPubSaved(false); start(async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work." }); else { after?.(); router.refresh(); } }); };
+  // Set when the content guidelines check could not run on generated copy; shown until the next action.
+  const [notice, setNotice] = useState<string | null>(null);
+  // A generation the TEDx rules check turned down comes back with its id. The next click for the same block sends
+  // that id, so "try again" asks for new copy instead of getting the refused copy back. The server makes the id.
+  const [refused, setRefused] = useState<Record<string, string>>({});
+  const run = (fn: () => Promise<{ ok: boolean; code?: string; message?: string; detail?: unknown; data?: unknown }>, after?: () => void, block?: "pack" | "kit" | "bio") => {
+    setMsg(null); setPubSaved(false); setNotice(null);
+    start(async () => {
+      const r = await fn();
+      if (!r.ok) {
+        const id = (r.detail as { refused?: unknown } | undefined)?.refused;
+        if (block && typeof id === "string") setRefused((x) => ({ ...x, [block]: id }));
+        setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work." });
+        // Part of a save may have gone through (the publication is saved even when the copy is not): show what is stored.
+        if (r.code === "PARTIAL_SAVE") router.refresh();
+        return;
+      }
+      if (block) setRefused((x) => { const { [block]: _done, ...rest } = x; return rest; });
+      const n = (r.data as { notice?: unknown } | undefined)?.notice;
+      if (typeof n === "string") setNotice(n);
+      after?.(); router.refresh();
+    });
+  };
   const gate = msg ? gateFor(msg.code, msg.message, "Launch tools") : null;
 
   // --- Publication tracker ---
@@ -42,8 +64,11 @@ export function Launch(p: LaunchProps) {
   const published = p.publication === "published";
 
   // --- Plan ---
-  const [plan, setPlan] = useState<PlanItem[]>(p.plan);
+  // Wording being edited, by item id. Only the wording is kept here: the ticks always come from the server (p.plan),
+  // so saving the wording cannot undo an item ticked while editing (ASTRA-35).
+  const [planText, setPlanText] = useState<Record<string, string>>({});
   const [editingPlan, setEditingPlan] = useState(false);
+  const planEdits = p.plan.flatMap((item) => (item.id && planText[item.id] !== undefined && planText[item.id] !== item.text ? [{ id: item.id, text: planText[item.id] }] : []));
   const progress = planProgress(p.plan);
   const due = dueNow(p.plan, p.todayIso);
   const relative = p.plan.some((i) => isRelative(i.when));
@@ -77,6 +102,7 @@ export function Launch(p: LaunchProps) {
         <p className="t-compact text-[var(--text-secondary)]">The video is a credibility asset, not a view-count game. Compliance is the feature: official link only, no re-uploads, no logo, and always "an independently organized TEDx event".</p>
       </div>
       {gate ? <Gate {...gate} onNotNow={() => setMsg(null)} /> : msg && <p role="alert" className="t-compact text-[var(--danger-text)]">{msg.message}</p>}
+      {notice && <p role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] p-3 t-compact">{notice}</p>}
 
       {/* F4.1 Publication tracker */}
       <Card className="flex flex-col gap-3">
@@ -127,11 +153,11 @@ export function Launch(p: LaunchProps) {
                   <h3 className="t-label text-[var(--text-muted)]">{PHASE_LABEL[phase as keyof typeof PHASE_LABEL] ?? phase}</h3>
                   <ul className="flex flex-col gap-1">
                     {rows.map(({ item, index }) => (
-                      <li key={index} className={cx("flex items-start gap-2 py-1", item.done && "opacity-70")}>
-                        <input type="checkbox" className="mt-0.5 h-6 w-6 shrink-0" checked={!!item.done} onChange={(e) => run(() => setItemDone(p.talkId, index, e.target.checked))} aria-label={`Done: ${item.text}`} />
+                      <li key={item.id ?? index} className={cx("flex items-start gap-2 py-1", item.done && "opacity-70")}>
+                        <input type="checkbox" className="mt-0.5 h-6 w-6 shrink-0" checked={!!item.done} onChange={(e) => run(() => setItemDoneById(p.talkId, item.id ?? "", e.target.checked))} aria-label={`Done: ${item.text}`} />
                         <div className="min-w-0">
                           <span className={cx("t-metadata tabular", !item.done && isDatedWhen(item.when) && item.when.trim() <= p.todayIso ? "text-[var(--accent-text)]" : "text-[var(--text-muted)]")}>{whenLabel(item.when)}</span>
-                          {editingPlan ? <textarea value={plan[index]?.text ?? item.text} onChange={(e) => setPlan((pl) => pl.map((x, k) => k === index ? { ...x, text: e.target.value } : x))} rows={2} className={ta} aria-label="Plan item" /> : <p className={cx("t-compact", item.done && "line-through")}>{item.text}</p>}
+                          {editingPlan && item.id ? <textarea value={planText[item.id] ?? item.text} onChange={(e) => setPlanText((t) => ({ ...t, [item.id!]: e.target.value }))} rows={2} className={ta} aria-label="Plan item" /> : <p className={cx("t-compact", item.done && "line-through")}>{item.text}</p>}
                         </div>
                       </li>
                     ))}
@@ -139,7 +165,7 @@ export function Launch(p: LaunchProps) {
                 </section>
               ))}
               <div className="flex flex-wrap gap-2">
-                {!editingPlan ? <Button size="sm" variant="ghost" onClick={() => { setPlan(p.plan); setEditingPlan(true); }}>Edit the wording</Button> : <><Button size="sm" loading={pending} onClick={() => run(() => savePlan(p.talkId, plan), () => setEditingPlan(false))}>Save plan</Button><Button size="sm" variant="ghost" onClick={() => setEditingPlan(false)}>Cancel</Button></>}
+                {!editingPlan ? <Button size="sm" variant="ghost" onClick={() => { setPlanText({}); setEditingPlan(true); }}>Edit the wording</Button> : <><Button size="sm" loading={pending} onClick={() => { if (!planEdits.length) { setEditingPlan(false); return; } run(() => savePlanText(p.talkId, planEdits), () => { setEditingPlan(false); setPlanText({}); }); }}>Save plan</Button><Button size="sm" variant="ghost" onClick={() => { setEditingPlan(false); setPlanText({}); }}>Cancel</Button></>}
               </div>
             </>
           )}
@@ -150,9 +176,9 @@ export function Launch(p: LaunchProps) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="t-section">Copy kit</h2>
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant={Object.keys(p.kit).filter((k) => k !== "bio_updates").length ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={() => { if (kitDirty && !confirm("Regenerate and lose unsaved edits?")) return; setKitDirty(false); run(() => generateCopyKit(p.talkId, Object.keys(p.kit).filter((k) => k !== "bio_updates").length ? crypto.randomUUID() : undefined), () => setKitDirty(false)); }}>{Object.keys(p.kit).filter((k) => k !== "bio_updates").length ? "Regenerate (15 credits)" : "Write the kit (15 credits)"}</Button>
+              <Button size="sm" variant={hasKitCopy(p.kit) ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={() => { if (kitDirty && !confirm("Regenerate and lose unsaved edits?")) return; setKitDirty(false); run(() => generateCopyKit(p.talkId, refused.kit), () => setKitDirty(false), "kit"); }}>{hasKitCopy(p.kit) ? "Regenerate (15 credits)" : "Write the kit (15 credits)"}</Button>
               {kitDirty && <Button size="sm" loading={pending} disabled={kitFlags.some((f) => f.blocking)} onClick={() => run(() => saveCopyKit(p.talkId, kit), () => setKitDirty(false))}>Save edits</Button>}
-              {Object.keys(kit).length > 0 && <Copy text={kitText(kit)} label="Copy all" />}
+              {hasKitCopy(kit) && <Copy text={kitText(kit)} label="Copy all" />}
             </div>
           </div>
           {!p.ideaLocked && <p className="t-compact text-[var(--text-secondary)]">The kit is written from your locked idea. <Link href="/find/idea-lab" className="underline">Lock an idea</Link> first.</p>}
@@ -171,7 +197,7 @@ export function Launch(p: LaunchProps) {
               </div>
             );
           })}
-          {Object.keys(kit).filter((k) => k !== "bio_updates").length === 0 && p.ideaLocked && <p className="t-compact text-[var(--text-secondary)]">Email, LinkedIn post, newsletter block, signature line, ten angles, three outreach notes and a bio line, each with the right phrasing and the official link once it exists.</p>}
+          {!hasKitCopy(kit) && p.ideaLocked && <p className="t-compact text-[var(--text-secondary)]">Email, LinkedIn post, newsletter block, signature line, ten angles, three outreach notes and a bio line, each with the right phrasing and the official link once it exists.</p>}
         </Card>
       </div>
 
@@ -181,7 +207,7 @@ export function Launch(p: LaunchProps) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="t-section">Upload pack for the organizer</h2>
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant={pack.titles?.length ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={() => run(() => generateUploadPack(p.talkId, pack.titles?.length ? crypto.randomUUID() : undefined), () => setPackDirty(false))}>{pack.titles?.length ? "Regenerate (5 credits)" : "Write the pack (5 credits)"}</Button>
+              <Button size="sm" variant={pack.titles?.length ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={() => run(() => generateUploadPack(p.talkId, refused.pack), () => setPackDirty(false), "pack")}>{pack.titles?.length ? "Regenerate (5 credits)" : "Write the pack (5 credits)"}</Button>
               {packDirty && <Button size="sm" loading={pending} onClick={() => run(() => saveUploadPack(p.talkId, pack), () => setPackDirty(false))}>Save edits</Button>}
               {pack.titles?.length ? <Copy text={uploadPackText(pack)} label="Copy all" /> : null}
             </div>
@@ -205,7 +231,7 @@ export function Launch(p: LaunchProps) {
           <label className="flex flex-col gap-1 t-compact">LinkedIn About (current)<textarea value={bioIn.linkedin_about} rows={4} onChange={(e) => setBioIn((b) => ({ ...b, linkedin_about: e.target.value }))} className={ta} /></label>
           <label className="flex flex-col gap-1 t-compact">Website bio (current)<textarea value={bioIn.website_bio} rows={3} onChange={(e) => setBioIn((b) => ({ ...b, website_bio: e.target.value }))} className={ta} /></label>
           <label className="flex flex-col gap-1 t-compact">Email signature line (current)<input value={bioIn.signature_line} onChange={(e) => setBioIn((b) => ({ ...b, signature_line: e.target.value }))} className={input} /></label>
-          <div><Button size="sm" variant="secondary" loading={pending} disabled={!bioIn.linkedin_about && !bioIn.website_bio && !bioIn.signature_line} onClick={() => run(async () => { const r = await updateBio(p.talkId, bioIn, crypto.randomUUID()); if (r.ok) setBioOut(r.data!); return r; })}>Rewrite with the talk (3 credits{p.hasMemberAccess ? "" : ", one use on the free plan"})</Button></div>
+          <div><Button size="sm" variant="secondary" loading={pending} disabled={!bioIn.linkedin_about && !bioIn.website_bio && !bioIn.signature_line} onClick={() => run(async () => { const r = await updateBio(p.talkId, bioIn, refused.bio); if (r.ok && r.data) setBioOut({ linkedin_about: r.data.linkedin_about, website_bio: r.data.website_bio, signature_line: r.data.signature_line }); return r; }, undefined, "bio")}>Rewrite with the talk (3 credits{p.hasMemberAccess ? "" : ", one use on the free plan"})</Button></div>
           {bioOut && (["linkedin_about", "website_bio", "signature_line"] as const).map((k) => (
             <div key={k} className="flex flex-col gap-1">
               <div className="flex items-center justify-between"><span className="t-compact font-medium">{k === "linkedin_about" ? "LinkedIn About" : k === "website_bio" ? "Website bio" : "Signature line"}</span><Copy text={bioOut[k] ?? ""} /></div>

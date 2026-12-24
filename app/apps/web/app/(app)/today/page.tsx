@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { Card, DeadlineChip, StatusBadge, type PipelineStatus } from "@onebigtalk/ui";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk, loadJourneyInput, mondayIso } from "@/lib/talks";
-import { nextBestAction, weekMessage } from "@/lib/journey/recommender";
+import { briefReady, nextBestAction, weekMessage } from "@/lib/journey/recommender";
 import { WeekControls } from "@/components/today/WeekControls";
 import { CelebrationBanner } from "@/components/celebrations/CelebrationBanner";
 import { GuidedHint } from "@/components/ui/GuidedHint";
@@ -113,10 +113,10 @@ export default async function TodayPage() {
           <Card>
             <h2 className="t-label mb-3 text-[var(--text-muted)]">READINESS</h2>
             <ul className="grid grid-cols-1 gap-1 t-compact sm:grid-cols-2">
-              <Ready ok={input.briefChars >= 500} label={`brief ${Math.min(input.briefChars, 500)}/500`} />
+              <Ready ok={briefReady(input)} label={input.briefChars >= 500 && !input.briefSaved ? "brief not saved yet" : `brief ${Math.min(input.briefChars, 500)}/500`} />
               <Ready ok={input.outlineFinal} label="outline final" />
               <Ready ok={input.scriptLocked} label="script locked" />
-              <Ready ok={input.fitToTime === true} label={input.fitToTime === null ? "fit to time: no run yet" : input.fitToTime ? "last run under the slot" : "last run over the slot"} />
+              <Ready ok={input.fitToTime === true} label={input.fitToTime === null ? (input.scriptLocked ? "fit to time: locked script not timed yet" : "fit to time: no run yet") : input.fitToTime ? "last run under the slot" : "last run over the slot"} />
               <Ready ok={input.beatsTotal > 0 && input.beatsMastered >= input.beatsTotal} label={`beats mastered ${input.beatsMastered}/${input.beatsTotal}`} />
             </ul>
           </Card>

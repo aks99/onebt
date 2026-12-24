@@ -69,17 +69,28 @@ export function overLimit(text: string, f: FormField) {
 }
 
 // Pre-fills every form field from the pack. Fields with no source stay empty for the member.
-export function prefill(fields: FormField[], pack: PitchFields): { answers: Record<string, string>; sources: Record<string, "llm" | "user" | "empty">; mapping: Record<string, Source> } {
-  const answers: Record<string, string> = {}, sources: Record<string, "llm" | "user" | "empty"> = {}, mapping: Record<string, Source> = {};
+// Each answer keeps the authorship of the pack field it came from (ASTRA-18): a field the member wrote in Pitch
+// Studio (packSources says "user") is the member's own words and has no AI original; anything else is an AI draft
+// whose original is the pack's AI text, cut to the same limit, so the authorship meter measures against what the AI
+// actually wrote. A field marked "user" whose text is still exactly the AI text is the AI's text.
+export function prefill(fields: FormField[], pack: PitchFields, packSources?: Record<string, string> | null, aiFields?: PitchFields | null): { answers: Record<string, string>; sources: Record<string, "llm" | "user" | "empty">; originals: Record<string, string>; mapping: Record<string, Source> } {
+  const answers: Record<string, string> = {}, sources: Record<string, "llm" | "user" | "empty"> = {}, originals: Record<string, string> = {}, mapping: Record<string, Source> = {};
+  const read = (from: PitchFields | null | undefined, src: Source): string => {
+    if (!from || src === "member" || src === "video_link") return "";
+    const value = src === "titles" ? (from.titles ?? [])[0] : from[src];
+    return typeof value === "string" ? value : "";
+  };
   for (const f of fields) {
     const src = sourceFor(f); mapping[f.key] = src;
-    let text = "";
-    if (src === "titles") text = (pack.titles ?? [])[0] ?? "";
-    else if (src !== "member" && src !== "video_link") text = (pack[src] as string | undefined) ?? "";
-    answers[f.key] = trimToLimit(text, f);
-    sources[f.key] = answers[f.key] ? "llm" : "empty";
+    const text = trimToLimit(read(pack, src), f);
+    answers[f.key] = text;
+    if (!text) { sources[f.key] = "empty"; continue; }
+    const ai = trimToLimit(read(aiFields, src), f);
+    if (packSources?.[src] === "user" && text !== ai) { sources[f.key] = "user"; continue; }
+    sources[f.key] = "llm";
+    originals[f.key] = ai || text;
   }
-  return { answers, sources, mapping };
+  return { answers, sources, originals, mapping };
 }
 
 export function fieldsForEvent(formFields: unknown, savedAnswers?: Record<string, unknown> | null): FormField[] {

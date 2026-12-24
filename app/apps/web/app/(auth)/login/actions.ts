@@ -16,9 +16,16 @@ export async function sendMagicLink(form: FormData) {
   redirect(`/login?sent=${encodeURIComponent(email)}&next=${encodeURIComponent(next)}`);
 }
 
-// Ends the session on this device and returns to the login page, which says so.
+// Ends the session on this device only and returns to the login page, which says so. The scope is stated: without
+// it Supabase signs the member out everywhere, which would end their sessions on other devices (ASTRA-37). If the
+// sign-out is refused the page says that instead of claiming it worked.
 export async function signOut() {
   const sb = await supabaseServer();
-  await sb.auth.signOut();
-  redirect("/login?out=1");
+  let failed = false;
+  try {
+    failed = !!(await sb.auth.signOut({ scope: "local" })).error;
+    // Success is reported only once this device really holds no session any more.
+    if (!failed) failed = !!(await sb.auth.getSession()).data.session;
+  } catch { failed = true; }
+  redirect(failed ? "/login?out=error" : "/login?out=1");
 }

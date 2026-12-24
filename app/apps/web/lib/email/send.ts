@@ -34,3 +34,26 @@ export function deadlineReminderText(eventName: string, deadline: string, days: 
     text: `The application deadline for ${eventName} is ${when}, on ${date}.\n\nIf your application is ready, submit it on the organizer's form and mark it as applied in your pipeline. If it is not ready, the Readiness Review will show you what is missing.\n\nOpen your applications: ${siteUrl}/find/applications\n\nWe show the deadline as the organizer published it. Check the organizer's page for the time of day and the timezone.`,
   };
 }
+
+const longDate = (iso: string) => new Date(iso + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+
+// Re-apply reminder (F1.3.9): the member ticked "Remind me to re-apply next cycle" when logging a decline. One message
+// per application and date. We do not know the organizer's new dates, and the copy says so.
+export function reapplyReminderText(eventName: string, siteUrl: string) {
+  return {
+    subject: `${eventName}: time to look at applying again`,
+    text: `When you logged the decision from ${eventName}, you asked for a reminder before their next cycle. This is it.\n\nOrganizers usually open applications about a year apart, so now is a good time to check their page for new dates. If applications are open, track the new event and start a fresh application. Your earlier answers and research notes are still in your pipeline to work from.\n\nOpen your applications: ${siteUrl}/find/applications\n\nWe do not know the new dates until the organizer publishes them. Check their page for the deadline.`,
+  };
+}
+
+// Script deadline reminder (Script Studio): sent once, from one week before the date the organizer asked for the
+// script. `today` is only passed by tests.
+export function scriptDeadlineReminderText(talkTitle: string | null, deadline: string, siteUrl: string, today: string = new Date().toISOString().slice(0, 10)) {
+  const days = Math.round((new Date(deadline + "T00:00:00Z").getTime() - new Date(today + "T00:00:00Z").getTime()) / 86400000);
+  const when = days <= 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`;
+  const talk = talkTitle?.trim() ? `"${talkTitle.trim()}"` : "your talk";
+  return {
+    subject: `Your script is due to the organizer ${when}`,
+    text: `The organizer asked for the script of ${talk} by ${longDate(deadline)}. That is ${when}.\n\nIf the script is locked, export it from Script Studio and send it to them yourself. If it is not locked yet, Script Studio shows what is left to do.\n\nOpen Script Studio: ${siteUrl}/write/script\n\nThis is the date you entered. Check the organizer's message for the time of day and the timezone.`,
+  };
+}

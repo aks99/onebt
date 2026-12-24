@@ -27,7 +27,7 @@ vi.mock("@/lib/supabase/admin", () => ({ supabaseAdmin: mocks.admin }));
 vi.mock("@/lib/security/rateLimit", () => ({ LIMITS: {}, underLimit: async () => true }));
 vi.mock("@/lib/phase2-gate", () => ({ phase2Gate: async () => ({ ok: true }), phase2MasterFlag: () => "enabled" }));
 vi.mock("@/lib/phase2b-server", () => ({ cohortRows: async () => [] }));
-vi.mock("@/lib/ai/server", () => ({ runActionForUser: mocks.runAction, profileText: () => "profile" }));
+vi.mock("@/lib/ai/server", () => ({ runActionForUser: mocks.runAction, profileText: () => "profile", complianceNotice: () => null, attemptToken: (parts: unknown[]) => JSON.stringify(parts) }));
 vi.mock("@/lib/ai/deps", () => ({ realAiDeps: () => ({}) }));
 vi.mock("@/lib/ai/runAiAction", () => ({ runAiAction: mocks.runAI }));
 vi.mock("@/lib/billing/checkout", () => ({ CheckoutError: class extends Error {}, createPlanCheckout: mocks.checkout }));
@@ -159,7 +159,7 @@ it("BUG-13 editing passes and scoring use the current budget and scope retries t
   const version = { id: "version", word_count: 1200, doc: draft, scripts: script };
   mocks.from.mockImplementation((table: string) => query(table === "scripts" ? script : table === "script_versions" ? version : null));
   mocks.runAction.mockResolvedValue({ ok: false, code: "TEST", message: "Prompt captured" });
-  await runPass("script", "cut_to_time");
+  await runPass("script", "cut_to_time", "version");
   await scoreScript("version");
   expect(mocks.runAction).toHaveBeenCalledWith("editing_pass", expect.objectContaining({
     idempotencyKey: expect.stringContaining(":5:160:"),

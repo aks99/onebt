@@ -39,6 +39,8 @@ insert into public.script_versions (id, user_id, script_id, version, doc, rubric
   ('33000000-0000-0000-0006-000000000012', '33000000-0000-0000-0000-000000000001', '33000000-0000-0000-0005-000000000001', 12, '{"sections":[]}', '{"scores":[]}', now() - interval '1 hour');
 set local client_min_messages = warning;
 \ir ../supabase/migrations/0032_codex_recheck_fixes.sql
+-- 0032 puts back its own versions of functions that 0033 replaces, so 0033 follows it here as it does in a real apply.
+\ir ../supabase/migrations/0033_astra_audit_fixes.sql
 select tests.check('BUG-23: a stats address leaves the official link and stays with the latest reading',
   (select published_url is null from public.talks where title = 'stats only')
   and (select array_agg(r.source_url order by r.on_date) = array[null, 'https://example.test/dashboard']
@@ -59,13 +61,13 @@ do $$
 declare
   script_version uuid := '33000000-0000-0000-0006-000000000001';
   talk uuid := '33000000-0000-0000-0001-000000000001';
-  good jsonb := '{"scores":[{"criterion":1,"level":3},{"criterion":3,"level":3},{"criterion":9,"level":3},{"criterion":11,"level":3}]}';
+  good jsonb := '{"scores":[{"criterion":1,"level":3},{"criterion":2,"level":3},{"criterion":3,"level":3},{"criterion":4,"level":3},{"criterion":5,"level":3},{"criterion":6,"level":3},{"criterion":7,"level":3},{"criterion":8,"level":3},{"criterion":9,"level":3},{"criterion":10,"level":3},{"criterion":11,"level":3}]}';
   verdict text;
 begin
   verdict := public.save_script_rubric(script_version, good, 10, 150, now());
   perform tests.check('BUG-13: a score for the current settings is saved with them', verdict = 'saved'
     and (select rubric_slot_minutes = 10 and rubric_wpm = 150 from public.script_versions where id = script_version));
-  verdict := public.save_script_rubric(script_version, '{"scores":[]}', 10, 150, now() - interval '1 minute');
+  verdict := public.save_script_rubric(script_version, jsonb_set(good, '{scores,0,level}', '4'), 10, 150, now() - interval '1 minute');
   perform tests.check('BUG-13: an older request cannot replace a newer score', verdict = 'superseded'
     and (select rubric = good from public.script_versions where id = script_version));
   update public.talks set slot_minutes = 5 where id = talk;

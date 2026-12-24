@@ -16,8 +16,8 @@ const empty: StageInput = { month: null, year: null, city: "", countryCode: null
 export function PriorStages({ talkId, stages, lockedIdeaText, hasMemberAccess, overlaps, failedChecks = [] }: { talkId: string; stages: StageRow[]; lockedIdeaText: string | null; hasMemberAccess: boolean; overlaps: Record<string, { score: number; isOverlap: boolean; sharedWords: string[] }>; failedChecks?: string[] }) {
   const [editing, setEditing] = useState<StageRow | "new" | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
-  const [framing, setFraming] = useState<{ experience: string; firstTime: string; overlap: { entry_id: string; why: string }[]; violations: string[] } | null>(null);
-  const [summary, setSummary] = useState<{ paragraph: string; wordCount: number; violations: string[] } | null>(null);
+  const [framing, setFraming] = useState<{ experience: string; firstTime: string; overlap: { entry_id: string; why: string }[]; violations: string[]; generation: string; notice?: string | null } | null>(null);
+  const [summary, setSummary] = useState<{ paragraph: string; wordCount: number; violations: string[]; generation: string; notice?: string | null } | null>(null);
   const [msg, setMsg] = useState<{ code: string; message: string; what: string } | null>(null);
   const [checkFailed, setCheckFailed] = useState<Record<string, boolean>>(() => Object.fromEntries(failedChecks.map((id) => [id, true])));
   const [pending, start] = useTransition();
@@ -79,10 +79,11 @@ export function PriorStages({ talkId, stages, lockedIdeaText, hasMemberAccess, o
           <h2 className="t-section">Strong-candidate framing</h2>
           <p className="t-compact text-[var(--text-secondary)]">One or two sentences for applications: specific, measurable, and clear that the TEDx idea would be shared for the first time.</p>
           {framing && (
-            <AIDraftBlock label="ai_draft" title="Framing" onRegenerate={() => run("Framing", async () => { const r = await generateFraming(talkId, crypto.randomUUID()); if (r.ok && r.data) setFraming(r.data); return r; })}
+            <AIDraftBlock label="ai_draft" title="Framing" onRegenerate={() => run("Framing", async () => { const r = await generateFraming(talkId, framing.generation); if (r.ok && r.data) setFraming(r.data); return r; })}
               whyThis="Written only from the stages you logged and your locked idea. Prior talks are described as other topics (rule R10).">
               <p className="t-body">{framing.experience} {framing.firstTime}</p>
               {framing.violations.length > 0 && <p role="alert" className="mt-2 t-compact text-[var(--danger-text)]">This draft ties a prior stage to the idea, which breaks the fresh-idea rule. Regenerate or edit before using it. Sentence: "{framing.violations[0]}"</p>}
+              {framing.notice && <p role="status" className="mt-2 t-compact text-[var(--warning-text)]">{framing.notice}</p>}
               {framing.overlap.length > 0 && <p className="mt-2 t-compact text-[var(--warning-text)]">Left out as overlapping: {framing.overlap.map((o) => o.why).join("; ")}</p>}
               <div className="mt-2"><CopyButton compact variant="secondary" text={`${framing.experience} ${framing.firstTime}`} /></div>
             </AIDraftBlock>
@@ -95,8 +96,9 @@ export function PriorStages({ talkId, stages, lockedIdeaText, hasMemberAccess, o
           <h2 className="t-section">Experience summary for forms</h2>
           <p className="t-compact text-[var(--text-secondary)]">About 60 words for a "speaking experience" field. Works with no stages too.</p>
           {summary && (
-            <AIDraftBlock label="ai_draft" title={`${summary.wordCount} words`} onRegenerate={() => run("Summary", async () => { const r = await generateExperienceSummary(talkId, crypto.randomUUID()); if (r.ok && r.data) setSummary(r.data); return r; })}>
+            <AIDraftBlock label="ai_draft" title={`${summary.wordCount} words`} onRegenerate={() => run("Summary", async () => { const r = await generateExperienceSummary(talkId, summary.generation); if (r.ok && r.data) setSummary(r.data); return r; })}>
               <p className="t-body">{summary.paragraph}</p>
+              {summary.notice && <p role="status" className="mt-2 t-compact text-[var(--warning-text)]">{summary.notice}</p>}
               {summary.violations.length > 0 && <p role="alert" className="mt-2 t-compact text-[var(--danger-text)]">This draft breaks the fresh-idea rule. Regenerate before using it.</p>}
               <div className="mt-2"><CopyButton compact variant="secondary" text={summary.paragraph} /></div>
             </AIDraftBlock>

@@ -6,13 +6,18 @@ import { draftProgress } from "@/lib/write/draft";
 import { useRouter } from "next/navigation";
 import { Button, Card, RubricChip, cx } from "@onebigtalk/ui";
 import { lockScript, restoreVersion, runPass, saveScriptEdit, scoreScript, setScriptDeadline, startScript, unlockScript, writeNextSection } from "@/app/(app)/write/actions";
-import { LOCK_CRITERIA, SCRIPT_RUBRIC, coverage, cutPercent, formatClock, jargon, lockCheck, paceLine, quirks, readability, scriptWords, wordBudget, wordsIn, type OutlineDoc, type ScriptDoc, type ScriptRubric } from "@/lib/write/rules";
+import { LOCK_CRITERIA, SCRIPT_RUBRIC, coverage, cutPercent, effectiveWpm, formatClock, jargon, lockCheck, paceLine, quirks, readability, scriptWords, wordBudget, wordsIn, type OutlineDoc, type ScriptDoc, type ScriptRubric } from "@/lib/write/rules";
 import { Gate, gateFor } from "@/components/Gate";
 import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
-import { useServerState } from "@/components/ui/useServerState";
+import { useOnVersionChange, useServerState } from "@/components/ui/useServerState";
 
 export interface VersionRow { id: string; version: number; source: string; pass_key: string | null; word_count: number; est_seconds: number; post_lock: boolean; created_at: string; rubric: ScriptRubric | null }
 export interface StudioProps { talkId: string; scriptId: string | null; outline: OutlineDoc | null; outlineFinal: boolean; outlineChangedAfterScript: boolean; doc: ScriptDoc | null; draft: ScriptDoc | null; versionId: string | null; versions: VersionRow[]; lockedVersionId: string | null; slotMinutes: number; targetWpm: number; measuredWpm: number | null; rubric: ScriptRubric | null; rubricStale?: boolean; deadline: string | null; hasMemberAccess: boolean; draftsLeft: number | null; passesLeft: number | null }
+
+type PassNote = { pass: string; notes: string[]; removed: string[]; changed: string[]; prevVersionId: string | null };
+// What the last action wants shown: "Edits saved", what a pass changed, a notice that the content check could not
+// run. `for` is the version it is about (null: the draft in progress); it is shown only while that version is on screen.
+type Shown = { for: string | null; passNote?: PassNote | null; saved?: boolean; notice?: string | null };
 
 const PASSES: { key: string; label: string; hint: string }[] = [
   { key: "cut_to_time", label: "Cut to time", hint: "Removes the lowest-value content, whole beats first; never the idea, the strongest story or the ask." },
@@ -30,10 +35,13 @@ const PASSES: { key: string; label: string; hint: string }[] = [
 export function ScriptStudio(p: StudioProps) {
   // A saved version if there is one; otherwise the draft in progress, which the server keeps section by section.
   // It follows the server, so an editing pass, a restore or another version shows without a reload.
-  const [doc, setDoc] = useServerState<ScriptDoc | null>(p.doc ?? p.draft);
+  // The text belongs to the version on screen (ASTRA-7): another version starts from its own saved text.
+  const [doc, setDoc] = useServerState<ScriptDoc | null>(p.doc ?? p.draft, p.versionId);
   const [dirty, setDirty] = useState(false);
   const [writing, setWriting] = useState<string | null>(null);
-  const [passNote, setPassNote] = useState<{ pass: string; notes: string[]; removed: string[]; changed: string[]; prevVersionId: string | null } | null>(null);
+  const [shown, setShown] = useState<Shown>({ for: p.versionId });
+  const note = shown.for === p.versionId ? shown : null;
+  const passNote = note?.passNote ?? null, savedNote = !!note?.saved, notice = note?.notice ?? null;
   const [override, setOverride] = useState("");
   const [msg, setMsg] = useState<{ code: string; message: string; what: string } | null>(null);
   const progress = draftProgress(doc);
@@ -46,7 +54,7 @@ export function ScriptStudio(p: StudioProps) {
   const writingIndex = writing && doc ? doc.sections.findIndex((s) => s.id === writing) : -1;
   const writingName = writingIndex >= 0 ? `section ${writingIndex + 1}${doc!.sections[writingIndex].title ? `: ${doc!.sections[writingIndex].title}` : ""}` : writing ? "the next section" : null;
   const isLockedVersion = locked && p.lockedVersionId === p.versionId;
-  const wpm = p.measuredWpm ?? p.targetWpm;
+  const wpm = effectiveWpm(p.measuredWpm, p.targetWpm);
   const words = doc ? scriptWords(doc) : 0;
   const budget = wordBudget(p.slotMinutes, wpm);
   const pace = paceLine(words, p.slotMinutes, wpm, p.measuredWpm != null);
@@ -57,15 +65,33 @@ export function ScriptStudio(p: StudioProps) {
   const qk = text ? quirks(text) : [];
   const lock = lockCheck(p.rubric, override, p.rubricStale);
 
-  const [savedNote, setSavedNote] = useState(false);
+  // What belonged to the version left behind does not follow to the next one. A note stays only if it is about the
+  // version now shown (the page has just moved to the version an action made).
+  useOnVersionChange(p.versionId, () => { setDirty(false); setOverride(""); setShown((s) => (s.for === p.versionId ? s : { for: p.versionId })); });
   // The deadline saves when its field loses focus; that save must not make the buttons busy, or the click that caused the blur is lost.
   const blurSave = useBlurSave();
-  const run = (what: string, fn: () => Promise<{ ok: boolean; code?: string; message?: string; data?: any }>, after?: (d: any) => void) => { setMsg(null); setSavedNote(false); const work = async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work.", what }); else { after?.(r.data); router.refresh(); } }; if (what === "Deadline") blurSave.save(work); else start(work); };
+  // An action that makes a new version returns its id and the page moves to it (ASTRA-7): the text on screen, the
+  // version "Save edits" and the passes build on, and the version Score, Lock and the downloads name are then one
+  // and the same. `after` says what to show when the action is done.
+  const run = (what: string, fn: () => Promise<{ ok: boolean; code?: string; message?: string; data?: any }>, after?: (d: any) => Omit<Shown, "for"> | void) => {
+    const quiet = what === "Deadline";   // saving the deadline says nothing and clears nothing
+    setMsg(null); if (!quiet) setShown({ for: p.versionId });
+    const work = async () => {
+      const r = await fn();
+      if (!r.ok) { setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work.", what }); return; }
+      const made = typeof r.data?.versionId === "string" ? (r.data.versionId as string) : null;
+      const said = after?.(r.data) ?? {};
+      if (!quiet) setShown({ for: made ?? p.versionId, ...said, ...(typeof r.data?.notice === "string" ? { notice: r.data.notice } : {}) });
+      if (made && made !== p.versionId) router.replace(`/write/script?v=${made}`); else router.refresh();
+    };
+    if (quiet) blurSave.save(work); else start(work);
+  };
 
   // Section-by-section writing: each call writes one section and returns; the UI shows which one is being written.
   function writeAll() {
-    setMsg(null);
+    setMsg(null); setShown({ for: p.versionId });
     start(async () => {
+      let unchecked: string | null = null;
       const s = await startScript(p.talkId);
       if (!s.ok) { setMsg({ code: s.code, message: s.message, what: "Script draft" }); return; }
       if (!s.data) { setMsg({ code: "ERROR", message: "Could not start.", what: "Script draft" }); return; }
@@ -77,9 +103,11 @@ export function ScriptStudio(p: StudioProps) {
           break;
         }
         setDoc(r.data!.doc); setWriting(r.data!.sectionId);
+        // While it is being written the draft has no version id; the finished draft is a version, shown by id.
+        if (r.data!.notice) unchecked = r.data!.notice;
+        setShown({ for: r.data!.done ? r.data!.versionId ?? null : null, notice: unchecked });
         if (r.data!.done) {
-          setPassNote(null);
-          if (locked && r.data!.versionId) router.replace(`/write/script?v=${r.data!.versionId}`);
+          if (r.data!.versionId) router.replace(`/write/script?v=${r.data!.versionId}`);
           else router.replace("/write/script");
           break;
         }
@@ -96,7 +124,7 @@ export function ScriptStudio(p: StudioProps) {
           {!doc && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Starting"} onClick={() => writeAll()}>Write the script from my finalized outline{p.draftsLeft !== null ? ` (${p.draftsLeft} left)` : ""}</Button>}
           {doc && p.outlineChangedAfterScript && <Button variant="milestone" disabled={dirty || !p.hasMemberAccess} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Starting"} onClick={writeAll}>Write a fresh draft from the finalized outline</Button>}
           {unfinished && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Continuing"} onClick={() => writeAll()}>Continue writing ({progress.written} of {progress.total} sections written)</Button>}
-          {doc && !locked && !unfinished && <Button disabled={!dirty} loading={pending} onClick={() => run("Save", () => saveScriptEdit(p.scriptId!, doc), () => { setDirty(false); setSavedNote(true); })}>Save edits</Button>}
+          {doc && p.versionId && !locked && !unfinished && <Button disabled={!dirty} loading={pending} onClick={() => run("Save", () => saveScriptEdit(p.scriptId!, doc, p.versionId!), () => { setDirty(false); return { saved: true }; })}>Save edits</Button>}
           {doc && p.versionId && <a href={dirty ? undefined : `/api/export/script/${p.versionId}.pdf`} aria-disabled={dirty || undefined} title={dirty ? "Save your edits first. The file is made from the saved version." : undefined} className={`inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact${dirty ? " cursor-not-allowed opacity-50" : ""}`}>PDF</a>}
           {doc && p.versionId && <a href={dirty ? undefined : `/api/export/script/${p.versionId}.docx`} aria-disabled={dirty || undefined} title={dirty ? "Save your edits first. The file is made from the saved version." : undefined} className={`inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact${dirty ? " cursor-not-allowed opacity-50" : ""}`}>DOCX</a>}
           {doc && p.versionId && <a href={dirty ? undefined : `/api/export/script/${p.versionId}.txt`} aria-disabled={dirty || undefined} title={dirty ? "Save your edits first. The file is made from the saved version." : undefined} className={`inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact${dirty ? " cursor-not-allowed opacity-50" : ""}`}>Prompter text</a>}
@@ -107,6 +135,7 @@ export function ScriptStudio(p: StudioProps) {
       {p.outlineChangedAfterScript && <div role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">The outline was finalized again after this script was written. Re-read the sections or write a fresh draft.</div>}
       {locked && <div role="status" className="rounded-[var(--radius)] border border-[var(--accent-outline)] bg-[var(--surface-2)] p-3 t-compact">Script locked{isLockedVersion ? "" : ` (version ${p.versions.find((v) => v.id === p.lockedVersionId)?.version ?? ""} is the locked one; you are viewing another)`}. This is the rehearsal baseline. Edits need an unlock and are marked post-lock. <Link href="/deliver/memorize" className="underline">Next: build your beat map in Memorize</Link></div>}
       {msg && (gateFor(msg.code, msg.message, msg.what) ? <Gate {...gateFor(msg.code, msg.message, msg.what)!} onNotNow={() => setMsg(null)} /> : <p role="alert" className="rounded-[var(--radius)] border border-[var(--danger-text)] p-3 t-compact">{msg.message}</p>)}
+      {notice && <p role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] p-3 t-compact">{notice}</p>}
       {savedNote && !dirty && <p role="status" className="t-compact text-[var(--accent-text)]">Edits saved as a new version.</p>}
       {dirty && <p role="status" className="t-compact text-[var(--warning-text)]">Unsaved edits. Save before running a pass, scoring, locking, downloading or leaving this page.</p>}
       {unfinished && !pending && <div role="status" className="rounded-[var(--radius)] border border-[var(--border-strong)] bg-[var(--surface-2)] p-3 t-compact">This draft is saved as it is written: {progress.written} of {progress.total} sections so far. Continue writing picks up at the next section and uses nothing more from your allowance. You can edit every section once the draft is complete.</div>}
@@ -118,7 +147,7 @@ export function ScriptStudio(p: StudioProps) {
             <div className={cx("flex flex-wrap items-center gap-3 rounded-[var(--radius)] border p-3 t-compact", pace.over ? "border-[var(--warning-text)]" : "border-[var(--border-subtle)]")}>
               <span className="tabular"><strong>{words.toLocaleString()}</strong> words · target {budget.target.toLocaleString()}</span>
               <span>{pace.text}</span>
-              {pace.over && !locked && !unfinished && <Button size="sm" variant="secondary" disabled={dirty} loading={pending} onClick={() => run("Cut to time", () => runPass(p.scriptId!, "cut_to_time"), (d) => setPassNote({ pass: "cut_to_time", ...d, prevVersionId: p.versionId }))}>Cut {cutPercent(words, p.slotMinutes, wpm)}% to time</Button>}
+              {pace.over && p.versionId && !locked && !unfinished && <Button size="sm" variant="secondary" disabled={dirty} loading={pending} onClick={() => run("Cut to time", () => runPass(p.scriptId!, "cut_to_time", p.versionId!), (d) => ({ passNote: { pass: "cut_to_time", notes: d.notes, removed: d.removed, changed: d.changed, prevVersionId: p.versionId } }))}>Cut {cutPercent(words, p.slotMinutes, wpm)}% to time</Button>}
             </div>
             {doc.sections.map((s, i) => {
               const os = p.outline?.sections.find((x) => x.id === s.id);
@@ -143,7 +172,7 @@ export function ScriptStudio(p: StudioProps) {
                 <p>Changed sections: {passNote.changed.join(", ") || "none"}. This is a new version; the previous one is in history.</p>
                 {passNote.notes.length > 0 && <ul className="list-disc pl-5">{passNote.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
                 {passNote.removed.length > 0 && <p><strong>Removed:</strong> {passNote.removed.join("; ")}</p>}
-                <div className="flex gap-2"><Button size="sm" onClick={() => setPassNote(null)}>Keep this version</Button>{passNote.prevVersionId && <Button size="sm" variant="ghost" onClick={() => run("Restore", () => restoreVersion(p.scriptId!, passNote.prevVersionId!), () => setPassNote(null))}>Go back to the previous version</Button>}</div>
+                <div className="flex gap-2"><Button size="sm" onClick={() => setShown((s) => ({ ...s, passNote: null }))}>Keep this version</Button>{passNote.prevVersionId && <Button size="sm" variant="ghost" onClick={() => run("Restore", () => restoreVersion(p.scriptId!, passNote.prevVersionId!), () => ({ passNote: null }))}>Go back to the previous version</Button>}</div>
               </Card>
             )}
           </div>
@@ -151,7 +180,7 @@ export function ScriptStudio(p: StudioProps) {
           <aside className="flex flex-col gap-4">
             <Card className="flex flex-col gap-2">
               <h2 className="t-section">Editing passes</h2>
-              <div className="flex flex-wrap gap-1">{PASSES.map((ps) => <Button key={ps.key} size="sm" variant="secondary" disabled={locked || dirty || unfinished} loading={pending} title={ps.hint} onClick={() => run(ps.label, () => runPass(p.scriptId!, ps.key), (d) => setPassNote({ pass: ps.key, ...d, prevVersionId: p.versionId }))}>{ps.label}</Button>)}</div>
+              <div className="flex flex-wrap gap-1">{PASSES.map((ps) => <Button key={ps.key} size="sm" variant="secondary" disabled={locked || dirty || unfinished || !p.versionId} loading={pending} title={ps.hint} onClick={() => run(ps.label, () => runPass(p.scriptId!, ps.key, p.versionId!), (d) => ({ passNote: { pass: ps.key, notes: d.notes, removed: d.removed, changed: d.changed, prevVersionId: p.versionId } }))}>{ps.label}</Button>)}</div>
               <p className="t-metadata text-[var(--text-muted)]">{p.passesLeft !== null ? `${p.passesLeft} passes left this month. ` : ""}Each pass is a new version with what changed listed; nothing is rewritten silently.{dirty ? " Save your edits first." : ""}</p>
             </Card>
 

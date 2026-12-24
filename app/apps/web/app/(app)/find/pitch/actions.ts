@@ -1,9 +1,9 @@
 "use server";
-import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
-import { runActionForUser, profileText } from "@/lib/ai/server";
+import { attemptToken, complianceNotice, runActionForUser, profileText } from "@/lib/ai/server";
+import { SPARK_PACK_LIMIT_MESSAGE } from "@/lib/ai/runAiAction";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
 import { normalizePackFields } from "@/lib/pipeline/formMapper";
 
@@ -21,23 +21,31 @@ function bump() { revalidatePath("/find/pitch"); revalidatePath("/today"); }
 
 export interface PackFields { titles?: string[]; one_sentence?: string; idea_statement?: string; why_now?: string; why_you?: string; accomplishment?: string; bio_150?: string; bio_250?: string; youtube_bio?: string; pitch_video_script_90s?: string; links?: string; experience_summary?: string; needs_source?: string[] }
 
-export async function generatePack(steer?: string, attempt?: string): Promise<ActionResult<{ version: number; flags: number }>> {
+// The attempt is the pack this one would replace (ASTRA-11): if the pack is generated but cannot be saved, a retry
+// sees the same latest pack, gets the saved result back and is not charged again; once the new pack is saved, the
+// next click is a new generation. The free plan includes one pack (ASTRA-14): refused here before any model work,
+// and again in the database when the usage is reserved.
+export async function generatePack(steer?: string): Promise<ActionResult<{ version: number; flags: number; notice: string | null }>> {
   const { user, sb } = await me();
   const talk = await currentTalk(user.id);
   if (!talk) return { ok: false, code: "NO_TALK", message: "Finish onboarding first." };
-  const [{ data: idea }, { data: profile }, { data: stages }, { data: sample }, { data: prev }] = await Promise.all([
+  const [{ data: idea }, { data: profile }, { data: stages }, { data: sample }, { data: prev }, { data: access, error: accessError }, { count: packs, error: packsError }] = await Promise.all([
     sb.from("ideas").select("*").eq("talk_id", talk.id).eq("status", "locked").maybeSingle(),
     sb.from("profiles").select("display_name, expertise_line, city, country_code, segment").eq("user_id", user.id).maybeSingle(),
     sb.from("prior_stages").select("*").eq("user_id", user.id).order("year", { ascending: false }),
     sb.from("writing_samples").select("text").eq("user_id", user.id).order("created_at", { ascending: false }).limit(1).maybeSingle(),
-    sb.from("pitch_packs").select("fields").eq("talk_id", talk.id).order("version", { ascending: false }).limit(1).maybeSingle(),
+    sb.from("pitch_packs").select("id, fields").eq("talk_id", talk.id).order("version", { ascending: false }).limit(1).maybeSingle(),
+    sb.rpc("has_member_access", { p_user: user.id }),
+    sb.from("pitch_packs").select("id", { count: "exact", head: true }).eq("user_id", user.id),
   ]);
+  if (accessError || packsError) return { ok: false, code: "TRY_AGAIN", message: "We could not check your plan. Nothing was sent or charged. Try again." };
+  if (!access && (prev || (packs ?? 0) > 0)) return { ok: false, code: "SPARK_PACK_LIMIT", message: SPARK_PACK_LIMIT_MESSAGE };
   if (!idea) return { ok: false, code: "IDEA_NOT_LOCKED", message: "Lock your idea first. The Pitch Pack is written from it." };
   const { data: expansion } = await sb.from("idea_expansions").select("*").eq("idea_id", idea.id).order("created_at", { ascending: false }).limit(1).maybeSingle();
   const stagesText = (stages ?? []).length ? (stages ?? []).map((r: any) => `${r.month ? `${r.month}/` : ""}${r.year ?? ""}, ${r.city ?? ""}, ${r.organization}, audience ${r.audience_size ?? "unknown"}, topic: ${r.topic}${r.result_line ? `, result: ${r.result_line}` : ""}`).join("\n") : "none";
   const ideaJson = JSON.stringify({ title_working: idea.title_working, throughline: idea.throughline, belief_challenged: idea.belief_challenged, antagonist: idea.antagonist, evidence_notes: idea.evidence_notes, audience_action: idea.audience_action, why_this_speaker: idea.why_this_speaker, talk_type: idea.talk_type });
   const r = await runActionForUser<PackFields>("pitch_pack", {
-    talkId: talk.id, attempt, idempotencyKey: `pitch-pack:${talk.id}`,
+    talkId: talk.id, attempt: attemptToken([prev?.id]), idempotencyKey: `pitch-pack:${talk.id}`,
     vars: { idea_json: ideaJson, expansion_json: expansion ? JSON.stringify({ thesis: expansion.thesis, why_it_matters: expansion.why_it_matters, key_points: expansion.key_points, story_candidates: expansion.story_candidates, contrast: expansion.contrast }) : "none", profile: profileText(profile) + (steer ? `\nSteer from the speaker: ${steer.slice(0, 300)}` : ""), prior_stages: stagesText, voice_sample: sample?.text?.slice(0, 3000) ?? "none provided" },
   });
   if (!r.ok) return r;
@@ -53,7 +61,7 @@ export async function generatePack(steer?: string, attempt?: string): Promise<Ac
   const { error } = await sb.from("pitch_packs").insert({ user_id: user.id, talk_id: talk.id, version, fields, ai_fields: aiFields, field_sources: sources, stale: false });
   if (error) return { ok: false, code: "SAVE_FAILED", message: "Generated but not saved. Try again; you were charged once." };
   bump();
-  return { ok: true, data: { version, flags: r.result.flags.length } };
+  return { ok: true, data: { version, flags: r.result.flags.length, notice: complianceNotice(r.result) } };
 }
 
 export async function updatePackField(packId: string, key: keyof PackFields, value: string | string[]): Promise<ActionResult> {

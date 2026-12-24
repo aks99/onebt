@@ -30,6 +30,12 @@ export function wordBudget(slotMinutes: number, wpm = WPM_DEFAULT) {
   return { low, high, target, bufferSeconds: Math.round(slotMinutes * 60 * BUFFER) };
 }
 export function estimateSeconds(words: number, wpm = WPM_DEFAULT) { return Math.round((words / wpm) * 60); }
+// The pace every estimate uses: the member's measured pace once the timer has one, else the target they set.
+// Script Studio, the saved version metrics and the script PDF all read it from here, so they show the same times.
+export function effectiveWpm(measured: number | null | undefined, target: number | null | undefined) {
+  const usable = (n: number | null | undefined): n is number => typeof n === "number" && Number.isFinite(n) && n > 0;
+  return usable(measured) ? measured : usable(target) ? target : WPM_DEFAULT;
+}
 export function formatClock(seconds: number) { const m = Math.floor(seconds / 60), s = seconds % 60; return `${m}:${String(s).padStart(2, "0")}`; }
 export function wordsIn(text: string) { return (text ?? "").trim() ? (text.trim().match(/[A-Za-z0-9'’]+/g) ?? []).length : 0; }
 
@@ -152,11 +158,30 @@ export const SCRIPT_RUBRIC = [
 ] as const;
 export const LOCK_CRITERIA = [1, 3, 9, 11];
 export interface ScriptRubric { scores: { criterion: number; level: 1 | 2 | 3 | 4; reason: string }[]; lock_gate_passed: boolean; quirks: { quirk: string; quote: string; fix: string }[]; strongest_line: string; weakest_line: string; next_step: string }
+// Criteria 1 to 11, each scored once, from Level 1 to 4. The database refuses to save anything else
+// (script_rubric_complete), so a rubric the editor shows is always one the lock gate can read.
+export function rubricComplete(r: { scores?: unknown } | null | undefined): boolean {
+  const scores = r?.scores;
+  if (!Array.isArray(scores) || scores.length !== SCRIPT_RUBRIC.length) return false;
+  const seen = new Set<number>();
+  for (const s of scores as { criterion?: unknown; level?: unknown }[]) {
+    if (typeof s?.criterion !== "number" || !Number.isInteger(s.criterion) || s.criterion < 1 || s.criterion > SCRIPT_RUBRIC.length || seen.has(s.criterion)) return false;
+    if (typeof s.level !== "number" || !Number.isInteger(s.level) || s.level < 1 || s.level > 4) return false;
+    seen.add(s.criterion);
+  }
+  return seen.size === SCRIPT_RUBRIC.length;
+}
 // stale: the score was made for another talk length or pace. lock_script refuses it, with or without a reason.
+// The same rule as script_lock_check in the database: a locking criterion that is missing fails, and when one is
+// scored more than once the lowest level counts.
 export function lockCheck(r: ScriptRubric | null | undefined, overrideReason?: string, stale = false): { ok: boolean; failing: number[]; reason: string; overridable: boolean } {
-  if (!r?.scores?.length) return { ok: false, failing: LOCK_CRITERIA, reason: "Score the script before locking it.", overridable: false };
+  const scores = r?.scores;
+  if (!Array.isArray(scores) || !scores.length) return { ok: false, failing: LOCK_CRITERIA, reason: "Score the script before locking it.", overridable: false };
   if (stale) return { ok: false, failing: [], reason: "The talk length or pace changed after this score. Score this version again before locking.", overridable: false };
-  const level = (n: number) => r.scores.find((s) => s.criterion === n)?.level ?? 1;
+  const level = (n: number) => {
+    const levels = scores.filter((s) => s?.criterion === n && typeof s.level === "number").map((s) => s.level as number);
+    return levels.length ? Math.min(...levels) : 0;
+  };
   const failing = LOCK_CRITERIA.filter((n) => level(n) < 3);
   if (!failing.length) return { ok: true, failing, reason: "Passes the lock gate.", overridable: false };
   if ((overrideReason ?? "").trim().length >= 20) return { ok: true, failing, reason: "Locked with a written reason.", overridable: true };

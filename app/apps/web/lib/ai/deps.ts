@@ -42,24 +42,27 @@ export function realAiDeps(): AiDeps {
   const publicCache = new Map<string, AiResult>();   // visitors only, per process; member results are kept in the database
   return {
     async flagEnabled(key) { const { data } = await db.from("feature_flags").select("enabled").eq("key", key).maybeSingle(); return !!data?.enabled; },
-    async consumeAllowance(userId, key) { const { error } = await db.rpc("consume_allowance", { p_user: userId, p_key: key }); if (error) throw new Error(error.message); },
-    async consumeFairUse(userId, key, cap) { const { error } = await db.rpc("consume_fair_use", { p_user: userId, p_key: key, p_cap: cap }); if (error) throw new Error(error.message); },
-    async consumeAllowanceOnce(userId, key, scope) {
-      const { data, error } = await db.rpc("consume_allowance_once", { p_user: userId, p_key: key, p_scope: scope });
+    // One reservation for the request (migration 33): allowance, the piece of work it is used once for, fair use,
+    // the monthly cap and the credits are taken in one transaction, and recorded on one ledger row.
+    async reserveUsage(r) {
+      const { data, error } = await db.rpc("reserve_ai_usage", {
+        p_user: r.userId, p_action: r.action, p_credits: r.credits, p_idempotency_key: r.idempotencyKey, p_talk: r.talkId ?? null,
+        p_allowance_key: r.allowanceKey ?? null, p_allowance_scope: r.allowanceScope ?? null,
+        p_fair_use_key: r.fairUseKey ?? null, p_fair_use_cap: r.fairUseCap ?? null,
+      });
       if (error) throw new Error(error.message);
-      return data === true;
+      const row = (Array.isArray(data) ? data[0] : data) as { ledger_id?: number | string | null; credits?: number; allowance_taken?: boolean; fair_use_taken?: boolean } | null;
+      if (!row || typeof row !== "object") throw new Error("The database did not return a usage reservation.");
+      return { ledgerId: row.ledger_id == null ? null : Number(row.ledger_id), credits: Number(row.credits ?? 0), allowanceTaken: !!row.allowance_taken, fairUseTaken: !!row.fair_use_taken };
     },
-    async refundAllowance(userId, key, scope) { await db.rpc("refund_allowance", { p_user: userId, p_key: key, p_scope: scope ?? null }); },
-    async refundFairUse(userId, key) { await db.rpc("refund_fair_use", { p_user: userId, p_key: key }); },
-    async reserveCredits(userId, action, credits, idempotencyKey, talkId) {
-      const { data, error } = await db.rpc("reserve_credits", { p_user: userId, p_action: action, p_credits: credits, p_idempotency_key: idempotencyKey, p_talk: talkId ?? null });
+    // Gives back the credits, the allowance and the fair use of one reservation, in the month they were taken.
+    async releaseUsage(ledgerId, note) { const { error } = await db.rpc("release_ai_usage", { p_ledger_id: ledgerId, p_note: note }); if (error) throw new Error(error.message); },
+    // The charge and the saved result are written together, so a retry always finds the result it was charged for.
+    async finishUsage({ userId, ledgerId, llmCallId, cacheKey, result }) {
+      if (userId === "public") { if (cacheKey && result) publicCache.set(cacheKey, result); return; }
+      const { error } = await db.rpc("finish_ai_generation", { p_user: userId, p_ledger_id: ledgerId, p_llm_call: llmCallId || null, p_cache_key: cacheKey, p_result: cacheKey ? result : null });
       if (error) throw new Error(error.message);
-      const reservation = Array.isArray(data) ? data[0] : data;
-      if (!reservation?.id) throw new Error("The database did not return a credit reservation.");
-      return reservation as { id: number; status: string };
     },
-    async settleCredits(id, llmCallId) { const { error } = await db.rpc("settle_credits", { p_ledger_id: id, p_llm_call: llmCallId || null }); if (error) throw new Error(error.message); },
-    async releaseCredits(id, note) { const { error } = await db.rpc("release_credits", { p_ledger_id: id, p_note: note }); if (error) throw new Error(error.message); },
     reportIssue: reportError,
     async activePromptVersion(actionKey) {
       const { data, error } = await db.from("prompt_versions").select("version")
@@ -77,15 +80,13 @@ export function realAiDeps(): AiDeps {
       if (error) reportError(new Error(error.message), "ai_call_log", { action: row.actionKey });
       return data?.id ?? "";
     },
-    // Saved results (migration 18): a retry with the same key gets the finished result back for two days.
+    // Saved results (migration 18): a retry with the same key gets the finished result back for two days. A read
+    // that fails is an error, not "nothing saved": the caller stops before anything is reserved or sent.
     async getCachedResult(userId, key) {
       if (userId === "public") return publicCache.get(key) ?? null;
-      const { data } = await db.rpc("ai_result_get", { p_user: userId, p_key: key });
+      const { data, error } = await db.rpc("ai_result_get", { p_user: userId, p_key: key });
+      if (error) throw new Error(error.message);
       return (data as AiResult | null) ?? null;
-    },
-    async putCachedResult(userId, key, result) {
-      if (userId === "public") { publicCache.set(key, result); return; }
-      await db.rpc("ai_result_put", { p_user: userId, p_key: key, p_result: result });
     },
     async claimAction(userId, key) {
       const { data, error } = await db.rpc("ai_action_claim", { p_user: userId, p_key: key });

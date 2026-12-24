@@ -21,8 +21,8 @@ const member: Member = { id: "u1", role: "member", plan: "founding", hasMemberAc
 const free: Member = { id: "u2", role: "member", plan: "spark", hasMemberAccess: false, aiEnabled: true };
 
 // A fake world: counts every call so the tests can assert the credit flow precisely.
-function fake(opts: { flags?: Record<string, boolean>; allowanceFails?: boolean; modelFails?: boolean; badOutput?: boolean; lintBlocking?: boolean; settled?: number } = {}) {
-  const state = { reserved: [] as any[], settled: [] as any[], released: [] as any[], logs: [] as any[], allowances: [] as string[], fairUse: [] as string[], calls: 0, cache: new Map<string, any>(), scopes: new Set<string>(), refunds: [] as string[], fairUseRefunds: [] as string[] };
+function fake(opts: { flags?: Record<string, boolean>; allowanceFails?: boolean; modelFails?: boolean; badOutput?: boolean; lintBlocking?: boolean; lintReply?: unknown; settled?: number; sparkPackUsed?: boolean; outputs?: Record<string, unknown> } = {}) {
+  const state = { reserved: [] as any[], settled: [] as any[], released: [] as any[], finished: [] as any[], logs: [] as any[], allowances: [] as string[], fairUse: [] as string[], calls: 0, cache: new Map<string, any>(), scopes: new Set<string>() };
   const okOutputs: Record<string, unknown> = {
     outline: { sections: [{ id: "s1", kind: "hook", purpose: "care", talking_points: [{ id: "p1", kind: "story", text: "the 3 am shift", source: "brief", consent: "pseudonymized" }], story_slot: true, target_seconds: 90, target_words: 220, ending_point: false, claims_needing_sources: [] }], total_words: 220, notes: [] },
     script_section: { text: "It is three in the morning and the checklist has just been read aloud.", word_count: 14, covered_point_ids: ["p1"], uncovered: [], claims: [] },
@@ -30,29 +30,37 @@ function fake(opts: { flags?: Record<string, boolean>; allowanceFails?: boolean;
     idea_scorecard: { scores: [{ criterion: 1, level: 1, reason: "be your authentic self is a platitude" }], gate_passed: false, fixes: ["name the belief it challenges"], similar_talks_to_check: [] },
     idea_test: { idea_or_topic: "topic", idea_or_pitch: "no", who_disagrees: "nobody yet", evidence_needed: "a number", open_questions: ["what changes", "for whom"] },
     beat_map: { beats: [{ order: 1, section_id: "s1", text: "It is three", first_words: "It is three", purpose: "care", target_seconds: 28 }] },
-    linter: opts.lintBlocking
+    linter: opts.lintReply !== undefined ? opts.lintReply : opts.lintBlocking
       ? { flags: [{ rule: "R2", quote: "my book", why: "selling", fix: "the research" }], self_promotion_score: 2, blocking: true }
       : { flags: [], self_promotion_score: 0, blocking: false },
+    ...opts.outputs,
   };
   const deps: AiDeps = {
     flagEnabled: async (k) => opts.flags?.[k] ?? false,
-    consumeAllowance: async (_u, key) => { if (opts.allowanceFails) throw new Error("ALLOWANCE_EXHAUSTED: you have used this month's 3 script drafts. Resets 01 Dec."); state.allowances.push(key); },
-    consumeFairUse: async (_u, key) => { state.fairUse.push(key); },
-    consumeAllowanceOnce: async (_u, key, scope) => {
-      if (state.scopes.has(scope)) return false;
-      if (opts.allowanceFails) throw new Error("ALLOWANCE_EXHAUSTED: you have used this month's 3 script drafts. Resets 01 Dec.");
-      state.scopes.add(scope); state.allowances.push(key); return true;
+    // The database side of one reservation (reserve_ai_usage): everything is taken together, or nothing is.
+    reserveUsage: async (r) => {
+      if (opts.sparkPackUsed && r.action === "pitch_pack") throw new Error("SPARK_PACK_LIMIT: the free plan includes one Pitch Pack");
+      let credits = r.credits; let allowanceTaken = !!r.allowanceKey;
+      if (r.allowanceKey && r.allowanceScope && state.scopes.has(r.allowanceScope)) { allowanceTaken = false; credits = 0; }   // this piece of work is already paid for
+      if (allowanceTaken && opts.allowanceFails) throw new Error("ALLOWANCE_EXHAUSTED: you have used this month's 3 script drafts. Resets 01 Dec.");
+      if (credits > 0 && (opts.settled ?? 0) + credits > 1200) throw new Error("COST_CAP_REACHED");
+      if (!(credits > 0 || allowanceTaken || r.fairUseKey)) return { ledgerId: null, credits: 0, allowanceTaken: false, fairUseTaken: false };
+      if (allowanceTaken) { state.allowances.push(r.allowanceKey ?? ""); if (r.allowanceScope) state.scopes.add(r.allowanceScope); }
+      if (r.fairUseKey) state.fairUse.push(r.fairUseKey);
+      const row = { id: state.reserved.length + 1, status: "reserved", u: r.userId, a: r.action, c: credits, k: r.idempotencyKey, request: r, allowanceTaken };
+      state.reserved.push(row);
+      return { ledgerId: row.id, credits, allowanceTaken, fairUseTaken: !!r.fairUseKey };
     },
-    refundAllowance: async (_u, key, scope) => { state.refunds.push(key); if (scope) state.scopes.delete(scope); },
-    refundFairUse: async (_u, key) => { state.fairUseRefunds.push(key); },
-    reserveCredits: async (u, a, c, k) => {
-      if ((opts.settled ?? 0) + c > 1200) throw new Error("COST_CAP_REACHED");
-      const r = { id: state.reserved.length + 1, status: "reserved", u, a, c, k };
-      state.reserved.push(r);
-      return r;
+    releaseUsage: async (id, note) => {
+      state.released.push({ id, note });
+      const row = state.reserved.find((x) => x.id === id);
+      if (row?.allowanceTaken && row.request.allowanceScope) state.scopes.delete(row.request.allowanceScope);
     },
-    settleCredits: async (id, llm) => { state.settled.push({ id, llm }); },
-    releaseCredits: async (id, note) => { state.released.push({ id, note }); },
+    finishUsage: async (done) => {
+      state.finished.push(done);
+      if (done.ledgerId !== null) state.settled.push({ id: done.ledgerId, llm: done.llmCallId });
+      if (done.cacheKey) state.cache.set(`${done.userId}:${done.cacheKey}`, done.result);
+    },
     callModel: async (model, _system, _user, schema) => {
       state.calls++;
       if (opts.modelFails && state.calls === 1) throw new Error("boom");
@@ -62,7 +70,6 @@ function fake(opts: { flags?: Record<string, boolean>; allowanceFails?: boolean;
     },
     logCall: async (row) => { state.logs.push(row); return `llm_${state.logs.length}`; },
     getCachedResult: async (u, k) => state.cache.get(`${u}:${k}`) ?? null,
-    putCachedResult: async (u, k, r) => { state.cache.set(`${u}:${k}`, r); },
   };
   return { deps, state };
 }
@@ -89,13 +96,16 @@ describe("runAiAction gates", () => {
     const { deps } = fake();
     await expect(runAiAction("personalization", { pitch_pack: {}, event_json: {}, form_fields: [], profile: {} }, member, { researchComplete: false }, "k4", deps)).rejects.toMatchObject({ code: "RESEARCH_STEP_INCOMPLETE" });
   });
-  it("respects an organizer AI prohibition only when the flag is on (deferred feature)", async () => {
+  it("ASTRA-17 respects an organizer AI prohibition whether or not the feature flag is on", async () => {
     const vars = { pitch_pack: {}, event_json: {}, form_fields: [], profile: {} };
-    const off = fake();
-    const r = await runAiAction("personalization", vars, member, { researchComplete: true, eventAiPolicy: "prohibited" }, "k5", off.deps);
-    expect(r.output).toBeTruthy();
-    const on = fake({ flags: { organizer_ai_policy_gate: true } });
-    await expect(runAiAction("personalization", vars, member, { researchComplete: true, eventAiPolicy: "prohibited" }, "k6", on.deps)).rejects.toMatchObject({ code: "AI_PROHIBITED_BY_ORGANIZER" });
+    const settings: Record<string, boolean>[] = [{}, { organizer_ai_policy_gate: false }, { organizer_ai_policy_gate: true }];
+    for (const flags of settings) {
+      const { deps, state } = fake({ flags });
+      await expect(runAiAction("personalization", vars, member, { researchComplete: true, eventAiPolicy: "prohibited" }, "k5", deps)).rejects.toMatchObject({ code: "AI_PROHIBITED_BY_ORGANIZER" });
+      expect(state.calls).toBe(0); expect(state.reserved).toHaveLength(0);
+    }
+    const allowed = fake();
+    expect((await runAiAction("personalization", vars, member, { researchComplete: true, eventAiPolicy: "restricted" }, "k6", allowed.deps)).output).toBeTruthy();
   });
   it("requires a member plan for member actions and lets a free member score an idea", async () => {
     const { deps } = fake();
@@ -207,10 +217,10 @@ describe("runAiAction credits and allowances", () => {
     const original = await runAiAction(...args);
 
     const read = deps.getCachedResult!;
-    const write = deps.putCachedResult!;
+    const finish = deps.finishUsage;
     let expired = true;
     deps.getCachedResult = (userId, key) => expired ? Promise.resolve(null) : read(userId, key);
-    deps.putCachedResult = async (userId, key, result) => { await write(userId, key, result); expired = false; };
+    deps.finishUsage = async (done) => { await finish(done); expired = false; };
 
     const refreshed = await runAiAction(...args);
     const replay = await runAiAction(...args);
@@ -278,43 +288,48 @@ describe("runAiAction credits and allowances", () => {
     await expect(runAiAction("script_section", { section_id: "s1", kind: "hook", target_words: "200", writing_sample: "", outline_json: "{}", prior_text: "", profile: "" }, member, { outlineStatus: "final" }, "k15b", deps)).rejects.toThrow(/SCOPE_REQUIRED/);
     expect(state.calls).toBe(0); expect(state.allowances).toHaveLength(0);
   });
-  it("gives the allowance back when the model fails or the output is unusable", async () => {
+  it("ASTRA-15 one release gives back everything the reservation took when the model fails or the output is unusable", async () => {
     const failed = fake({ modelFails: true });
     await expect(runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true }, "k15c", failed.deps)).rejects.toMatchObject({ code: "MODEL_FAILED" });
-    expect(failed.state.allowances).toEqual(["outline"]); expect(failed.state.refunds).toEqual(["outline"]);
+    // The allowance and the credits ride on one ledger row, so one release (by that row's id) returns both.
+    expect(failed.state.reserved).toHaveLength(1); expect(failed.state.reserved[0].request).toMatchObject({ allowanceKey: "outline", credits: 20 });
+    expect(failed.state.released).toEqual([{ id: failed.state.reserved[0].id, note: "model failed" }]); expect(failed.state.finished).toHaveLength(0);
     const bad = fake({ badOutput: true });
     await expect(runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true }, "k15d", bad.deps)).rejects.toMatchObject({ code: "BAD_OUTPUT" });
-    expect(bad.state.refunds).toEqual(["outline"]);
+    expect(bad.state.released).toEqual([{ id: 1, note: "bad output" }]);
+    // Fair use with no credits still gets a ledger row, so it is released the same way.
     const fair = fake({ modelFails: true });
     await expect(runAiAction("idea_scorecard", { idea_json: {} }, member, {}, "k15e", fair.deps)).rejects.toMatchObject({ code: "MODEL_FAILED" });
-    expect(fair.state.fairUseRefunds).toEqual(["scorecards"]);
+    expect(fair.state.reserved[0].request).toMatchObject({ fairUseKey: "scorecards" }); expect(fair.state.released).toHaveLength(1);
+  });
+  it("ASTRA-15 and ASTRA-16 the reservation is one database call, and the old separate consume, refund and settle steps are gone", async () => {
+    const { deps, state } = fake();
+    const reserve = vi.fn(deps.reserveUsage); deps.reserveUsage = reserve;
+    await runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true, talkId: "t1" }, "k15one", deps);
+    expect(reserve).toHaveBeenCalledOnce();
+    expect(reserve.mock.calls[0][0]).toMatchObject({ userId: "u1", action: "outline", credits: 20, talkId: "t1", allowanceKey: "outline", allowanceScope: undefined });
+    expect(state.finished).toEqual([{ userId: "u1", ledgerId: 1, llmCallId: expect.any(String), cacheKey: null, result: null }]);
+    for (const gone of ["consumeAllowance", "consumeAllowanceOnce", "consumeFairUse", "refundAllowance", "refundFairUse", "reserveCredits", "settleCredits", "releaseCredits", "putCachedResult"]) expect(deps).not.toHaveProperty(gone);
   });
   it("a failed first section frees the draft, so the retry is still the same one draft", async () => {
     const { deps, state } = fake({ modelFails: true });   // the fake fails the first model call only
     const vars = { section_id: "s1", kind: "hook", target_words: "200", writing_sample: "", outline_json: "{}", prior_text: "", profile: "" };
     const ctx = { outlineStatus: "final" as const, allowanceScopeId: "draft-9", cacheResult: true };
     await expect(runAiAction("script_section", vars, member, ctx, "script:draft-9:s1", deps)).rejects.toMatchObject({ code: "MODEL_FAILED" });
-    expect(state.refunds).toEqual(["script_draft"]); expect(state.scopes.size).toBe(0);
+    expect(state.released).toEqual([{ id: 1, note: "model failed" }]); expect(state.scopes.size).toBe(0);
     const r = await runAiAction("script_section", vars, member, ctx, "script:draft-9:s1", deps);
-    expect(r.creditsCharged).toBe(60); expect(state.allowances).toEqual(["script_draft", "script_draft"]); expect(state.refunds).toHaveLength(1);
+    expect(r.creditsCharged).toBe(60); expect(state.allowances).toEqual(["script_draft", "script_draft"]); expect(state.released).toHaveLength(1);
   });
-  it("gives the allowance back when the monthly cap stops the action", async () => {
+  it("a reservation the monthly cap refuses takes nothing, so there is nothing to give back and no model call", async () => {
     const { deps, state } = fake({ settled: 1190 });
-    await expect(runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true }, "k15f", deps)).rejects.toMatchObject({ code: "COST_CAP_REACHED" });
-    expect(state.refunds).toEqual(["outline"]);
-  });
-  it("BUG-14 refunds fair use and skips the model when the database refuses the reservation", async () => {
-    const { deps, state } = fake({ settled: 1200 });
-    await expect(runAiAction("idea_scorecard", { idea_json: {} }, member, {}, "k16", deps)).rejects.toMatchObject({ code: "COST_CAP_REACHED" });
-    expect(state.fairUseRefunds).toEqual(["scorecards"]);
-    expect(state.calls).toBe(0);
-    expect(state.reserved).toHaveLength(0);
+    await expect(runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true }, "k15f", deps)).rejects.toMatchObject({ code: "COST_CAP_REACHED", message: "You have reached this month's limit. It resets on the first of next month." });
+    expect(state.allowances).toHaveLength(0); expect(state.reserved).toHaveLength(0); expect(state.released).toHaveLength(0); expect(state.calls).toBe(0);
   });
   it("BUG-14 retries a failed ledger write and links the logged call to its reservation", async () => {
     const { deps, state } = fake();
     let failures = 1;
-    const settle = deps.settleCredits;
-    deps.settleCredits = async (id, call) => { if (failures-- > 0) throw new Error("ledger down"); return settle(id, call); };
+    const finish = deps.finishUsage;
+    deps.finishUsage = async (done) => { if (failures-- > 0) throw new Error("ledger down"); return finish(done); };
     deps.reportIssue = vi.fn();
     await runAiAction("outline", outlineVars, member, { briefCharCount: 800, ideaLocked: true }, "retry-settle", deps);
     expect(state.settled).toHaveLength(1);
@@ -325,17 +340,19 @@ describe("runAiAction credits and allowances", () => {
   it("BUG-14 a ledger that stays down is reported and never costs the member their result, refund or real error", async () => {
     const { deps } = fake();
     deps.reportIssue = vi.fn();
-    deps.settleCredits = async () => { throw new Error("ledger down"); };
+    const finish = vi.fn(async () => { throw new Error("ledger down"); }); deps.finishUsage = finish;
     const done = await runAiAction("outline", outlineVars, member, { briefCharCount: 800, ideaLocked: true }, "settle-down", deps);
     expect(done.output).toBeTruthy();
+    expect(finish).toHaveBeenCalledTimes(3);
     expect(deps.reportIssue).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: "ledger down" }), "ai_ledger", { action: "outline" });
 
+    // ASTRA-15: a release that fails is tried three times, then reported; the member still sees the real error.
     const failed = fake({ modelFails: true });
     failed.deps.reportIssue = vi.fn();
-    failed.deps.releaseCredits = async () => { throw new Error("ledger down"); };
+    const release = vi.fn(async () => { throw new Error("ledger down"); }); failed.deps.releaseUsage = release;
     await expect(runAiAction("outline", outlineVars, member, { briefCharCount: 800, ideaLocked: true }, "release-down", failed.deps)).rejects.toMatchObject({ code: "MODEL_FAILED" });
-    expect(failed.state.refunds).toEqual(["outline"]);
-    expect(failed.deps.reportIssue).toHaveBeenCalledOnce();
+    expect(release).toHaveBeenCalledTimes(3); expect(release).toHaveBeenCalledWith(1, "model failed");
+    expect(failed.deps.reportIssue).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: "ledger down" }), "ai_ledger", { action: "outline" });
   });
 
   it("logs cost from token counts including cache reads", async () => {
@@ -349,12 +366,32 @@ describe("runAiAction credits and allowances", () => {
 });
 
 describe("runAiAction linter", () => {
-  it("returns blocking flags with the output and marks the call blocked_by_linter", async () => {
+  it("ASTRA-12 a draft the linter blocks is never returned: it is released, not saved, not charged, and logged blocked_by_linter", async () => {
     const { deps, state } = fake({ lintBlocking: true });
-    const r = await runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true }, "k18", deps);
-    expect(r.blocking).toBe(true); expect(r.flags[0].rule).toBe("R2");
-    expect(state.logs.find((l) => l.actionKey === "outline").status).toBe("blocked_by_linter");
+    const error = await runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true, cacheResult: true }, "k18", deps).catch((e) => e);
+    expect(error).toBeInstanceOf(AiActionError);
+    expect(error).toMatchObject({ code: "COMPLIANCE_BLOCKED", detail: { flags: [{ rule: "R2", quote: "my book", why: "selling", fix: "the research" }] } });
+    expect(error.message).toContain("R2: the research"); expect(error.message).toContain("you were not charged");
+    expect(state.released).toEqual([{ id: 1, note: "blocked by linter" }]);
+    expect(state.finished).toHaveLength(0); expect(state.settled).toHaveLength(0); expect(state.cache.size).toBe(0);
+    expect(state.logs.find((l) => l.actionKey === "outline")).toMatchObject({ status: "blocked_by_linter", creditsCharged: 0 });
     expect(state.logs.some((l) => l.actionKey === "linter")).toBe(true);
+    // Nothing was saved, so the retry is a new generation, not the blocked draft handed back.
+    await runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true, cacheResult: true }, "k18", deps).catch(() => null);
+    expect(state.reserved).toHaveLength(2);
+  });
+  it.each([["an empty object", {}], ["flags without a verdict", { flags: [] }], ["a verdict of the wrong type", { flags: [], self_promotion_score: 0, blocking: "no" }]])("ASTRA-12 a linter reply that is %s counts as the check not having run", async (_name, lintReply) => {
+    const { deps, state } = fake({ lintReply });
+    const r = await runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true }, "k18b", deps);
+    expect(r.linterRan).toBe(false); expect(r.blocking).toBe(false); expect(r.flags).toEqual([]);
+    expect(state.logs.find((l) => l.actionKey === "linter")).toMatchObject({ status: "error", errorCode: "BAD_OUTPUT" });
+    expect(state.settled).toHaveLength(1);   // the member's own draft is still delivered and charged
+  });
+  it("ASTRA-12 a clean verdict is a completed check, and flags that do not block come back with the result", async () => {
+    const flags = [{ rule: "R4", quote: "everyone knows", why: "unsupported", fix: "name the source" }];
+    const { deps } = fake({ lintReply: { flags, self_promotion_score: 1, blocking: false } });
+    const r = await runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true }, "k18c", deps);
+    expect(r).toMatchObject({ linterRan: true, blocking: false, flags });
   });
   it("does not lint scoring actions", async () => {
     const { deps, state } = fake();

@@ -1,15 +1,43 @@
 import { NextResponse } from "next/server";
 import { cronAuthorized } from "@/lib/security/cron";
 import { supabaseAdmin } from "@/lib/supabase/admin";
-import { deadlineReminderText, sendMail } from "@/lib/email/send";
+import { deadlineReminderText, reapplyReminderText, scriptDeadlineReminderText, sendMail } from "@/lib/email/send";
+import { reportError } from "@/lib/errors/report";
 import { memberEmail } from "@/lib/email/recipient";
 import { notifyMember } from "@/lib/email/notify";
 
 // Daily deadline reminders at 14, 7, 3 and 1 days (F1.2.4, 5.6). Once per interval per member per event,
 // never when the member switched them off. The database decides who is due; this route sends and logs.
-// The same daily run sends the one trial-ending notice.
+// The same daily run sends the one trial-ending notice, and the two reminders a member asks for themselves
+// (ASTRA-21): to re-apply after a decline, and one week before the date an organizer asked for the script.
 export const runtime = "nodejs";
 export const maxDuration = 120;
+
+type Db = ReturnType<typeof supabaseAdmin>;
+interface Tally { due: number; sent: number; failed: number; noAddress: number }
+
+// Sends one kind of member reminder. A row in member_reminder_log is one reminder sent for one date: it is written
+// only after the send succeeded, so a failed send is tried again on the next run, and a date the member changes is
+// due again. `error` is set when the database could not say who is due.
+async function sendMemberReminders<Row extends { user_id: string }>(db: Db, rpc: string, kind: "reapply" | "script_deadline", describe: (row: Row) => { subjectId: string; dueOn: string; copy: { subject: string; text: string } }): Promise<{ tally: Tally; error: string | null }> {
+  const tally: Tally = { due: 0, sent: 0, failed: 0, noAddress: 0 };
+  const { data, error } = await db.rpc(rpc);
+  if (error) return { tally, error: error.message };
+  const rows = (data ?? []) as Row[];
+  tally.due = rows.length;
+  for (const row of rows) {
+    const email = await memberEmail(db, row.user_id);
+    if (!email) { tally.noAddress++; continue; }
+    const { subjectId, dueOn, copy } = describe(row);
+    const r = await sendMail(db, { to: email, subject: copy.subject, text: copy.text, kind: `${kind}_reminder`, userId: row.user_id });
+    if (!r.ok) { tally.failed++; continue; }
+    tally.sent++;
+    const { error: logError } = await db.from("member_reminder_log").insert({ kind, subject_id: subjectId, due_on: dueOn, user_id: row.user_id });
+    // Sent but not recorded would be sent again tomorrow: the team must see it. A row that is already there is fine.
+    if (logError && logError.code !== "23505") reportError(new Error(logError.message), "member_reminder_log", { kind });
+  }
+  return { tally, error: null };
+}
 
 export async function GET(req: Request) {
   if (!cronAuthorized(req)) return NextResponse.json({ error: "NOT_AUTHORIZED" }, { status: 401 });
@@ -28,6 +56,11 @@ export async function GET(req: Request) {
     if (r.ok) { sent++; await db.from("reminder_log").insert({ user_id: d.user_id, event_id: d.event_id, days_before: d.days_before, deadline: d.deadline }); } else failed++;
   }
 
+  const reapply = await sendMemberReminders<{ user_id: string; application_id: string; event_name: string | null; reapply_at: string }>(db, "reapply_reminders_due", "reapply",
+    (d) => ({ subjectId: d.application_id, dueOn: d.reapply_at, copy: reapplyReminderText(d.event_name ?? "the event", site) }));
+  const scriptDeadlines = await sendMemberReminders<{ user_id: string; script_id: string; talk_title: string | null; deadline: string }>(db, "script_deadline_reminders_due", "script_deadline",
+    (d) => ({ subjectId: d.script_id, dueOn: d.deadline, copy: scriptDeadlineReminderText(d.talk_title, d.deadline, site) }));
+
   // Trial ending (once per member): everyone on the free plan whose trial ends within the next 24 hours.
   const now = new Date(); const soon = new Date(now.getTime() + 24 * 3600 * 1000);
   const { data: ending } = await db.from("memberships").select("user_id, trial_ends_at").eq("plan", "spark").gt("trial_ends_at", now.toISOString()).lte("trial_ends_at", soon.toISOString()).limit(500);
@@ -37,5 +70,9 @@ export async function GET(req: Request) {
     const r = await notifyMember(db, m.user_id, { kind: "trial_ending", trialEndsAt: m.trial_ends_at, seatsRemaining: Number(counts?.founding_seats_remaining ?? 0) });
     if (r.sent) trialNotices++;
   }
-  return NextResponse.json({ followUpsPromoted, due: (due ?? []).length, sent, failed, noAddress, trialNotices });
+  const summary = { followUpsPromoted, due: (due ?? []).length, sent, failed, noAddress, trialNotices, reapply: reapply.tally, scriptDeadlines: scriptDeadlines.tally };
+  // A reminder query that failed is a failed run, reported after the rest of the run has been done.
+  const reminderError = reapply.error ?? scriptDeadlines.error;
+  if (reminderError) return NextResponse.json({ error: reminderError, ...summary }, { status: 500 });
+  return NextResponse.json(summary);
 }

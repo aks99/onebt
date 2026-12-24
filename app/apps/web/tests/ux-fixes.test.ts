@@ -26,8 +26,8 @@ describe("editors follow the server (lib/ui/serverState)", () => {
     expect(fingerprint(null)).toBe(fingerprint(undefined));
   });
   it("the editors that showed stale text after an AI action now use the server-following state", () => {
-    expect(read("components/write/OutlineEditor.tsx")).toContain("useServerState<OutlineDoc | null>(initial)");
-    expect(read("components/write/ScriptStudio.tsx")).toContain("useServerState<ScriptDoc | null>(p.doc ?? p.draft)");
+    expect(read("components/write/OutlineEditor.tsx")).toContain("useServerState<OutlineDoc | null>(initial, versionId)");
+    expect(read("components/write/ScriptStudio.tsx")).toContain("useServerState<ScriptDoc | null>(p.doc ?? p.draft, p.versionId)");
     expect(read("components/pipeline/PitchStudio.tsx")).toContain("useServerFields(serverFields)");
     expect(read("components/pipeline/ApplicationDetail.tsx")).toContain("useServerFields(app.answers ?? EMPTY)");
   });
@@ -57,7 +57,7 @@ describe("navigation and account", () => {
     expect(shell).not.toMatch(/ITEMS\.slice\(0, 5\)/);
   });
   it("there is a way to log out, on the Me page and in onboarding", () => {
-    expect(read("app/(auth)/login/actions.ts")).toMatch(/export async function signOut\(\)[\s\S]*auth\.signOut\(\)[\s\S]*redirect\("\/login\?out=1"\)/);
+    expect(read("app/(auth)/login/actions.ts")).toMatch(/export async function signOut\(\)[\s\S]*auth\.signOut\(\{ scope: "local" \}\)[\s\S]*redirect\(failed \? "\/login\?out=error" : "\/login\?out=1"\)/);
     expect(read("app/(app)/me/plan/page.tsx")).toContain("<form action={signOut}>");
     expect(read("app/onboarding/page.tsx")).toContain("<form action={signOut}>");
   });
@@ -201,7 +201,7 @@ describe("UX retest 4 fixes", () => {
     expect(weekMessage({ weekCompleted: 9, weekTarget: 3, weekPaused: false }, false)).toBe("Week done: you met your target of 3 and did 6 extra.");
     expect(weekMessage({ weekCompleted: 3, weekTarget: 3, weekPaused: false }, false)).toMatch(/^Week done: 3 of 3/);
     expect(read("../../packages/ui/src/primitives.tsx")).toContain("blocks, plus ${extra} extra");
-    const base = { path: "published" as const, stage: "amplify" as const, ideaCount: 0, ideaLocked: false, dossierChars: 0, trackedEvents: 0, applications: [], priorStages: 0, briefChars: 0, outlineFinal: false, scriptLocked: false, fitToTime: null, beatsMastered: 0, beatsTotal: 0, eventDate: null, published: true, launchSteps: 0, weekCompleted: 0, weekTarget: 3, weekPaused: false, now: new Date("2026-12-23T12:00:00Z") };
+    const base = { path: "published" as const, stage: "amplify" as const, ideaCount: 0, ideaLocked: false, dossierChars: 0, trackedEvents: 0, applications: [], priorStages: 0, briefChars: 0, briefSaved: false, outlineFinal: false, scriptLocked: false, fitToTime: null, beatsMastered: 0, beatsTotal: 0, eventDate: null, published: true, launchSteps: 0, weekCompleted: 0, weekTarget: 3, weekPaused: false, now: new Date("2026-12-23T12:00:00Z") };
     const j = computeJourney(base);
     expect(j[1].note).toBe("skipped (talk published)");
     expect(j.slice(0, 6).every((s) => s.state === "done" && !/not started|no idea yet|brief 0/.test(s.note))).toBe(true);

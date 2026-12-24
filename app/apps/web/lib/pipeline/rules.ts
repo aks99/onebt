@@ -32,6 +32,25 @@ export function readinessPassed(r: Readiness | null | undefined): { ok: boolean;
   return { ok: true, failing: [], reason: "Passes the gate." };
 }
 
+// What the readiness panel may say (ASTRA-19). The database drops the pass (and, before sending, the scores) when an
+// answer or the event's requirements change, so a pass is shown only when the stored flag says so. Scores that would
+// pass but no longer carry the flag are from an earlier version of the answers: they are never shown as a pass.
+export type ReadinessPanel = { state: "not_checked" | "passed" | "not_ready" | "out_of_date"; reason: string };
+export function readinessPanel(readiness: Readiness | null | undefined, passedFlag: boolean | null | undefined): ReadinessPanel {
+  if (!readiness || !readiness.scores?.length) return { state: "not_checked", reason: "Run the Readiness Review first." };
+  const verdict = readinessPassed(readiness);
+  if (!verdict.ok) return { state: "not_ready", reason: verdict.reason };
+  if (!passedFlag) return { state: "out_of_date", reason: "These scores are from an earlier version of your answers. Run the Readiness Review again." };
+  return { state: "passed", reason: verdict.reason };
+}
+
+// One decision about an organizer's AI restriction (ASTRA-17), used by the screen and by every action that could put
+// AI-written text into an application: prefill, personalization and accepting a suggestion. The database checks again.
+export function aiDraftingProhibited(event: { ai_policy?: string | null } | null | undefined): boolean {
+  return event?.ai_policy === "prohibited";
+}
+export const AI_PROHIBITED_MESSAGE = "This organizer asks for applications written without AI. The answers must be written by you; the linter and the readiness review still work.";
+
 export interface TransitionContext { activeDrafts: number; readinessPassed: boolean; isThisActive: boolean }
 // Which moves the board allows (6.3 quality gates; S3.6). "Mark applied anyway" is a confirmed move that does
 // not count toward the 100 (the database sets counts_toward_100 from readiness_passed).

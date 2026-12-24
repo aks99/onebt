@@ -4,13 +4,27 @@ import { fingerprint, mergeServerFields } from "@/lib/ui/serverState";
 
 // Local editing state that follows the server. See lib/ui/serverState.ts for the why.
 
-/** Whole-document editors with an explicit Save (outline, script, launch kit): when the server's document changes, show it. */
-export function useServerState<T>(server: T): [T, Dispatch<SetStateAction<T>>] {
+/**
+ * Whole-document editors with an explicit Save (outline, script, launch kit): when the server's document changes, show it.
+ * `version` is for editors that show one saved version at a time: the text belongs to that version, so when the page
+ * shows another version the text starts again from that version's saved text, even if the two versions hold the same text.
+ */
+export function useServerState<T>(server: T, version?: string | null): [T, Dispatch<SetStateAction<T>>] {
   const [value, setValue] = useState<T>(server);
-  const print = fingerprint(server);
+  const print = fingerprint([version ?? null, server]);
   const [seen, setSeen] = useState(print);
   if (print !== seen) { setSeen(print); setValue(server); }
   return [value, setValue];
+}
+
+/**
+ * Runs `reset` when the version an editor shows changes (never on the first render). The editor stays the same
+ * component: a draft being written section by section moves through several versions, and its progress must survive.
+ * What must not survive is what belonged to the version left behind: the unsaved flag, a typed reason, old notes.
+ */
+export function useOnVersionChange(version: string | null, reset: () => void): void {
+  const [seen, setSeen] = useState(version);
+  if (seen !== version) { setSeen(version); reset(); }
 }
 
 /** Field-by-field editors that save on blur: only the fields the server changed are replaced. */

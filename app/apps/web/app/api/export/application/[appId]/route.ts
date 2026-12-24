@@ -3,6 +3,7 @@ import { fieldsForEvent } from "@/lib/pipeline/formMapper";
 import { authorship, authorshipNote } from "@/lib/pipeline/rules";
 import { DISCLAIMER, PRODUCT_NAME } from "@/lib/product";
 import { recordDocx, recordPdf } from "@/lib/write/exporters";
+import { exportUnavailable } from "@/lib/errors/unavailable";
 
 // F1.3.12 one application record as text, PDF or DOCX (shared exporter).
 export async function GET(_req: Request, { params }: { params: Promise<{ appId: string }> }) {
@@ -12,7 +13,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ appId: 
   const user = await currentUser();
   if (!user) return new Response("Log in first.", { status: 401 });
   const sb = await supabaseServer();
-  const { data: app } = await sb.from("applications").select("*, events:tracked_catalogue_events(name, city, country_code, theme, form_fields, application_deadline)").eq("id", id).maybeSingle();
+  const { data: app, error } = await sb.from("applications").select("*, events:tracked_catalogue_events(name, city, country_code, theme, form_fields, application_deadline)").eq("id", id).eq("user_id", user.id).maybeSingle();
+  if (error) return exportUnavailable();
   if (!app) return new Response("Not found.", { status: 404 });
   const e = (app as any).events ?? {};
   const fields = fieldsForEvent(e.form_fields, app.answers);

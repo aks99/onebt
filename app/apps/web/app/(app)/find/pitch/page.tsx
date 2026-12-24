@@ -12,12 +12,14 @@ export default async function PitchPage() {
   const talk = await currentTalk(user.id);
   if (!talk) redirect("/onboarding");
   const sb = await supabaseServer();
-  const [{ data: pack }, { data: idea }, { count: samples }, { data: access }] = await Promise.all([
+  const [{ data: pack }, { data: idea }, { count: samples }, { data: access }, { count: packs }] = await Promise.all([
     sb.from("pitch_packs").select("*").eq("talk_id", talk.id).order("version", { ascending: false }).limit(1).maybeSingle(),
     sb.from("ideas").select("id").eq("talk_id", talk.id).eq("status", "locked").maybeSingle(),
     sb.from("writing_samples").select("id", { count: "exact", head: true }).eq("user_id", user.id),
     sb.rpc("has_member_access", { p_user: user.id }),
+    sb.from("pitch_packs").select("id", { count: "exact", head: true }).eq("user_id", user.id),
   ]);
+  // The free plan includes one Pitch Pack, counted across the member's talks, as the database counts it.
   const row = pack ? ({ ...pack, fields: normalizePackFields(pack.fields), ai_fields: normalizePackFields(pack.ai_fields) } as PackRow) : null;
-  return <PitchStudio pack={row} hasLockedIdea={!!idea} hasSample={(samples ?? 0) > 0} packsLeft={access ? null : pack ? 0 : 1} />;
+  return <PitchStudio pack={row} hasLockedIdea={!!idea} hasSample={(samples ?? 0) > 0} packsLeft={access ? null : pack || (packs ?? 0) > 0 ? 0 : 1} />;
 }

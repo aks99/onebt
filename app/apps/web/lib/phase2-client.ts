@@ -173,7 +173,7 @@ export function shortDate(iso: string): string {
 const AMPLIFY_CODE_TEXT: Record<string, string> = {
   MEMBERSHIP_REQUIRED: "This is a member tool. Choose a plan on the Me page to save and draft here.",
   FEATURE_OFF: "This tool is not switched on yet.",
-  CLIP_PLAN_CHANGED: "This clip plan was changed in another tab. Reload the page to see it before clearing it.",
+  CLIP_PLAN_CHANGED: "This clip plan was changed in another tab. Reload the page to see the latest plan, then make your change again.",
   GATE_CHECK_FAILED: "We could not check your plan just now. Nothing was lost; try again in a moment.",
 };
 const failText = (j: any) => j.message ?? AMPLIFY_CODE_TEXT[String(j.error ?? j.code ?? "")] ?? "That didn't work. Try again.";

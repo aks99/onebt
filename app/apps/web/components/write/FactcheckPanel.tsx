@@ -16,7 +16,8 @@ export function FactcheckPanel({ versionId, version, claims, sections, numbersIn
   const router = useRouter();
   const blurSave = useBlurSave();
   // quiet = a save fired by leaving a field; it must not make the buttons busy, or the click that caused the blur is lost.
-  const run = (fn: () => Promise<{ ok: boolean; code?: string; message?: string }>, quiet = false) => { setMsg(null); const work = async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work." }); else router.refresh(); }; if (quiet) blurSave.save(work); else start(work); };
+  const [notice, setNotice] = useState<string | null>(null);
+  const run = (fn: () => Promise<{ ok: boolean; code?: string; message?: string; data?: { notice?: string | null } }>, quiet = false) => { setMsg(null); const work = async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work." }); else { if (r.data && "notice" in r.data) setNotice(r.data.notice ?? null); router.refresh(); } }; if (quiet) blurSave.save(work); else start(work); };
   const title = (id: string | null) => sections.find((s) => s.id === id)?.title ?? "Other";
   const covered = numbersInScript.filter((n) => claims.some((c) => c.text.includes(n)));
   const input = "h-10 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 t-compact";
@@ -30,6 +31,7 @@ export function FactcheckPanel({ versionId, version, claims, sections, numbersIn
         </div>
       </div>
       {msg && (gateFor(msg.code, msg.message, "Fact-check") ? <Gate {...gateFor(msg.code, msg.message, "Fact-check")!} onNotNow={() => setMsg(null)} /> : <p role="alert" className="t-compact text-[var(--danger-text)]">{msg.message}</p>)}
+      {notice && <p role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] p-3 t-compact">{notice}</p>}
       {numbersInScript.length > 0 && <p className="t-compact text-[var(--text-secondary)]">{numbersInScript.length} number{numbersInScript.length === 1 ? "" : "s"} in the script, {covered.length} in the claim list{covered.length < numbersInScript.length ? `; check: ${numbersInScript.filter((n) => !covered.includes(n)).slice(0, 8).join(", ")}` : ""}.</p>}
       {claims.length === 0 ? <Card><p className="t-body text-[var(--text-secondary)]">No claims listed yet.</p></Card> : (
         <ul className="flex flex-col gap-2">

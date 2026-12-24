@@ -1,4 +1,6 @@
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { reportError } from "@/lib/errors/report";
+import { LIMITS, underLimit } from "@/lib/security/rateLimit";
 import { priceIdFor, stripe } from "./deps";
 import type { Period, Tier } from "./webhook";
 
@@ -19,6 +21,14 @@ import type { Period, Tier } from "./webhook";
 //    or refuses to expire it, the request stops and the earlier checkout stays on record;
 //  * the checkout address is handed out only after the new session is recorded against the claim. If the
 //    claim was lost in the meantime the new session is expired and its address is never returned.
+//
+// ASTRA audit 1 (migration 0033):
+//  * a payment that is still being confirmed blocks a second purchase: the database refuses the claim and
+//    the member is told their payment is being confirmed (ASTRA-3);
+//  * a founding seat held by a checkout is no longer freed by age alone. Before a seat is claimed, checkouts
+//    whose time has run out are checked with Stripe, and a hold is given back only when Stripe confirms the
+//    checkout can no longer be paid (ASTRA-4);
+//  * every way of starting a checkout, plan or review, counts against one hourly limit per member (ASTRA-31).
 // The work is a pure function over injected dependencies so every rule is unit-tested without Stripe or a database.
 
 export class CheckoutError extends Error {
@@ -27,6 +37,12 @@ export class CheckoutError extends Error {
 
 // A claim with no Stripe session after this long belongs to a request that died. The same limit is in claim_plan_checkout.
 export const PENDING_CLAIM_STALE_MS = 2 * 60_000;
+
+// A recorded checkout is looked at again once its Stripe expiry is this far in the past. Stripe sends its own
+// expiry event first; this only catches the ones whose event is late or lost.
+export const STALE_CHECKOUT_GRACE_MS = 2 * 60_000;
+// How many of them one request checks with Stripe.
+export const STALE_CHECKOUTS_PER_REQUEST = 5;
 
 // Stripe requires 30 minutes from its receipt of the request. This leaves room for clock skew
 // and request latency. The reservation records the returned expiry before exposing the URL.
@@ -51,8 +67,17 @@ export interface CheckoutDeps {
   createSession(args: { userId: string; email: string; priceId: string; tier: Tier; period: Period; origin: string; idempotencyKey: string }): Promise<{ id: string; url: string; expiresAt: number }>;
   // Swaps the session id into the claim. False when the claim is gone.
   recordReservation(token: string, sessionId: string, userId: string, tier: Tier, seatHeld: boolean, expiresAt: number): Promise<boolean>;
+  // Checkouts of any member that are still on record as open after their Stripe expiry has passed.
+  staleReservations?(): Promise<StaleReservation[]>;
+  // Gives back the hold of that one checkout (never a newer checkout's) and records it as expired.
+  expireReservation?(userId: string, sessionId: string): Promise<void>;
+  // A failure in the best-effort clean-up. It never stops a checkout, and it must not go unseen.
+  reportProblem?(error: unknown, where: string): void;
 }
 
+export interface StaleReservation { userId: string; sessionId: string }
+
+const beingConfirmed = () => new CheckoutError("ALREADY_MEMBER", "Your payment is being confirmed. Your plan will show under Me, Plan in a moment.");
 const inProgress = () => new CheckoutError("CHECKOUT_IN_PROGRESS", "A checkout is already being opened for you. Wait a moment, then try again. Nothing was charged.");
 const unconfirmed = () => new CheckoutError("CHECKOUT_UNCONFIRMED", "We could not confirm that your earlier checkout is closed, so we did not open a second one. Nothing was charged. Try again in a moment.");
 
@@ -68,8 +93,35 @@ async function closeEarlierCheckout(d: CheckoutDeps, sessionId: string): Promise
       if (status === "open") throw unconfirmed();
     }
   }
-  if (status === "complete") throw new CheckoutError("ALREADY_MEMBER", "Your payment is being confirmed. Your plan will show under Me, Plan in a moment.");
+  if (status === "complete") throw beingConfirmed();
   if (status !== "expired") throw unconfirmed();
+}
+
+// ASTRA-4. The database no longer frees a seat because its checkout is old: a late payment on that checkout
+// would then be for a seat someone else has bought. Here each overdue checkout is checked with Stripe and
+// its hold is given back only on a definite answer that it can no longer be paid:
+//   expired   -> released;
+//   open      -> expired at Stripe first, then released. If Stripe refuses, it stays held;
+//   complete  -> never released. It was paid, or is being paid, and the webhook settles it;
+//   no answer -> never released.
+// Best effort: nothing here can fail the member's request. Returns the sessions it released.
+export async function reconcileStaleCheckouts(d: Pick<CheckoutDeps, "staleReservations" | "expireReservation" | "sessionStatus" | "expireSession" | "reportProblem">, exceptUserId?: string): Promise<string[]> {
+  const released: string[] = [];
+  if (!d.staleReservations || !d.expireReservation) return released;
+  let stale: StaleReservation[];
+  try { stale = await d.staleReservations(); }
+  catch (e) { d.reportProblem?.(e, "stale_checkouts_read"); return released; }
+  // The member's own earlier checkout is closed and replaced by the request itself, and keeps its hold.
+  for (const r of stale.filter((x) => x.userId !== exceptUserId).slice(0, STALE_CHECKOUTS_PER_REQUEST)) {
+    try {
+      let status = await d.sessionStatus(r.sessionId);
+      if (status === "open") { await d.expireSession(r.sessionId); status = "expired"; }
+      if (status !== "expired") continue;
+      await d.expireReservation(r.userId, r.sessionId);
+      released.push(r.sessionId);
+    } catch (e) { d.reportProblem?.(e, "stale_checkout_release"); }
+  }
+  return released;
 }
 
 export async function createPlanCheckoutWith(d: CheckoutDeps, userId: string, email: string, period: Period, origin: string) {
@@ -82,6 +134,10 @@ export async function createPlanCheckoutWith(d: CheckoutDeps, userId: string, em
   const open = await d.openReservation(userId);
   if (open?.pending && open.ageMs < PENDING_CLAIM_STALE_MS) throw inProgress();
   if (open && !open.pending) await closeEarlierCheckout(d, open.id);
+  // Before the claim, so the Stripe calls it makes do not use up the claim's two minutes. A returning
+  // founder inside their 30 days needs no seat, so nothing is looked up for them.
+  if (!foundingGrace) await reconcileStaleCheckouts(d, userId);
+  // Throws ALREADY_MEMBER when the database finds a plan, or a payment still being confirmed (ASTRA-3).
   const token = await d.claimCheckout(userId, open?.id ?? null);
   if (!token) throw inProgress();
   const claim = token;
@@ -120,7 +176,10 @@ export async function createPlanCheckoutWith(d: CheckoutDeps, userId: string, em
     // that fails it still expires on its own, and a payment on it is caught by the webhook.
     await d.expireSession(session.id).catch(() => {});
     await giveBack(seatHeld);
-    throw recordError ?? inProgress();
+    if (recordError) throw recordError;
+    // The database also refuses the record when the member's plan arrived while Stripe was being called.
+    if (await d.hasPaidPlan(userId).catch(() => false)) throw new CheckoutError("ALREADY_MEMBER", "You already have a plan. Change or cancel it under Me, Plan.");
+    throw inProgress();
   }
   return { url: session.url, tier, period: effectivePeriod };
 }
@@ -155,6 +214,8 @@ export function realCheckoutDeps(): CheckoutDeps {
     async expireSession(sessionId) { await stripe().checkout.sessions.expire(sessionId); },
     async claimCheckout(userId, replace) {
       const { data, error } = await db.rpc("claim_plan_checkout", { p_user: userId, p_replace: replace });
+      // Raised inside the lock: the member has a plan, or a paid checkout whose plan is not applied yet.
+      if (error && String(error.message ?? "").startsWith("ALREADY_MEMBER")) throw beingConfirmed();
       if (error) throw new Error(`Could not claim checkout: ${error.message}`);
       return (data as string | null) ?? null;
     },
@@ -192,14 +253,42 @@ export function realCheckoutDeps(): CheckoutDeps {
       if (error) throw new Error(`Could not record checkout reservation: ${error.message}`);
       return !!data;
     },
+    async staleReservations() {
+      // Every recorded checkout carries the expiry Stripe gave it (record_plan_checkout refuses one without).
+      // A claim with no session yet has none, and is left to the database, which frees those by age.
+      const overdue = new Date(Date.now() - STALE_CHECKOUT_GRACE_MS).toISOString();
+      const { data, error } = await db.from("founding_seat_reservations").select("checkout_session_id, user_id")
+        .is("resolution", null).not("checkout_session_id", "like", "pending:%").lt("expires_at", overdue)
+        // Those holding a seat first: they are the ones that keep a seat from the next member.
+        .order("seat_held", { ascending: false }).order("created_at", { ascending: true }).limit(STALE_CHECKOUTS_PER_REQUEST * 2);
+      if (error) throw new Error(`Could not read overdue checkouts: ${error.message}`);
+      return (data ?? []).map((r) => ({ userId: r.user_id as string, sessionId: r.checkout_session_id as string }));
+    },
+    async expireReservation(userId, sessionId) {
+      const released = await db.rpc("release_founding_hold", { p_user: userId, p_session: sessionId });
+      if (released.error) throw new Error(`Could not release the hold of ${sessionId}: ${released.error.message}`);
+      const { error } = await db.from("founding_seat_reservations").update({ resolution: "expired", resolved_at: new Date().toISOString() })
+        .eq("checkout_session_id", sessionId).eq("user_id", userId).is("resolution", null);
+      if (error) throw new Error(`Could not close reservation ${sessionId}: ${error.message}`);
+    },
+    reportProblem(error, where) { reportError(error, "checkout", { step: where }); },
   };
 }
 
-export function createPlanCheckout(userId: string, email: string, period: Period, origin: string) {
+// ASTRA-31. One limit for every checkout a member starts, whichever route or kind it comes through. If the
+// limiter cannot be reached the request is refused (see underLimit), so an outage never opens spending.
+export async function enforceCheckoutLimit(userId: string): Promise<void> {
+  if (!(await underLimit(supabaseAdmin(), "checkout", userId, LIMITS.checkoutPerMember)))
+    throw new CheckoutError("RATE_LIMITED", "That is a lot of checkouts in one hour. Try again later. Nothing was charged.");
+}
+
+export async function createPlanCheckout(userId: string, email: string, period: Period, origin: string) {
+  await enforceCheckoutLimit(userId);
   return createPlanCheckoutWith(realCheckoutDeps(), userId, email, period, origin);
 }
 
 export async function createAddonCheckout(userId: string, email: string, kind: "application_review" | "script_review", origin: string) {
+  await enforceCheckoutLimit(userId);
   const priceId = process.env[kind === "application_review" ? "STRIPE_PRICE_ADDON_APPLICATION_REVIEW" : "STRIPE_PRICE_ADDON_SCRIPT_REVIEW"];
   if (!priceId) throw new Error("add-on price not configured");
   const session = await stripe().checkout.sessions.create({

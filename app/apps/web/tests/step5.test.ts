@@ -11,7 +11,7 @@ import { mondayIso } from "@/lib/talks";
 
 const base: JourneyInput = {
   path: "apply", stage: "position", ideaCount: 0, ideaLocked: false, dossierChars: 0, trackedEvents: 0, applications: [], priorStages: 0,
-  briefChars: 0, outlineFinal: false, scriptLocked: false, fitToTime: null, beatsMastered: 0, beatsTotal: 0, eventDate: null, published: false,
+  briefChars: 0, briefSaved: false, outlineFinal: false, scriptLocked: false, fitToTime: null, beatsMastered: 0, beatsTotal: 0, eventDate: null, published: false,
   launchSteps: 0, weekCompleted: 0, weekTarget: 3, weekPaused: false, now: new Date("2026-11-01T12:00:00Z"),
 };
 
@@ -61,7 +61,7 @@ describe("next best action (5.3)", () => {
     expect(a.href).toBe("/write/brief"); expect(a.reason).toContain("0 of 500");
   });
   it("accepted with a brief: outline, then script, then drills, then timing", () => {
-    const acc = { ...base, ideaLocked: true, trackedEvents: 2, applications: [{ status: "accepted", eventName: "TEDxPune" }], briefChars: 800 };
+    const acc = { ...base, ideaLocked: true, trackedEvents: 2, applications: [{ status: "accepted", eventName: "TEDxPune" }], briefChars: 800, briefSaved: true };
     expect(nextBestAction(acc).href).toBe("/write/outline");
     expect(nextBestAction({ ...acc, outlineFinal: true }).href).toBe("/write/script");
     expect(nextBestAction({ ...acc, outlineFinal: true, scriptLocked: true, beatsTotal: 12, beatsMastered: 3 }).href).toBe("/deliver/memorize");

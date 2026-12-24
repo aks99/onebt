@@ -41,20 +41,26 @@ export async function POST(req: Request) {
   switch (resource) {
     case "clip_plan": {
       if (!validateClipPlan(payload.clips)) return fail("INVALID_CLIPS_OR_DURATION_OVER_60");
-      if (!payload.clips.length) {
-        const latest = await db.from("clip_plans").select("id, revision, clips").eq("talk_id", talkId).eq("user_id", user.id)
-          .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle();
-        if (latest.error) return fail("SAVE_FAILED");
-        if (!latest.data?.clips?.length) return NextResponse.json({ ok: true, id: latest.data?.id ?? null, revision: latest.data?.revision ?? null, clips: [] });
-        // Only the plan this editor loaded may be cleared, at the revision it showed. Another tab may have saved since.
-        if (latest.data.id !== payload.plan_id || latest.data.revision !== payload.revision) return fail("CLIP_PLAN_CHANGED", 409);
-        // Clearing in place also works for members who have reached the saved-plan limit.
-        ({ data: result, error } = await db.from("clip_plans").update({ clips: [] }).eq("id", latest.data.id).eq("revision", latest.data.revision)
-          .eq("user_id", user.id).select("id,revision,clips").maybeSingle());
-        if (!error && !result) return fail("CLIP_PLAN_CHANGED", 409);
+      // A talk has one clip plan, edited in place (ASTRA-33). Every save used to add a row, and the 50-row limit then
+      // refused any further edit, even after clearing. Only the first save for a talk inserts.
+      const latest = await db.from("clip_plans").select("id, revision, clips").eq("talk_id", talkId).eq("user_id", user.id)
+        .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle();
+      if (latest.error) return fail("SAVE_FAILED");
+      if (!latest.data) {
+        if (!payload.clips.length) return NextResponse.json({ ok: true, id: null, revision: null, clips: [] });
+        // The editor believed it was changing a saved plan, and that plan is gone.
+        if (payload.plan_id != null) return fail("CLIP_PLAN_CHANGED", 409);
+        ({ data: result, error } = await db.from("clip_plans").insert({ user_id: user.id, talk_id: talkId, clips: payload.clips }).select("id,revision,clips").single());
         break;
       }
-      ({ data: result, error } = await db.from("clip_plans").insert({ user_id: user.id, talk_id: talkId, clips: payload.clips }).select("id,revision,clips").single()); break;
+      // Clearing a plan that is already empty changes nothing, whichever revision the editor holds.
+      if (!payload.clips.length && !latest.data.clips?.length) return NextResponse.json({ ok: true, id: latest.data.id, revision: latest.data.revision, clips: [] });
+      // Only the plan this editor loaded may be changed, at the revision it showed. Another tab may have saved since.
+      if (latest.data.id !== payload.plan_id || latest.data.revision !== payload.revision) return fail("CLIP_PLAN_CHANGED", 409);
+      ({ data: result, error } = await db.from("clip_plans").update({ clips: payload.clips }).eq("id", latest.data.id).eq("revision", latest.data.revision)
+        .eq("user_id", user.id).select("id,revision,clips").maybeSingle());
+      if (!error && !result) return fail("CLIP_PLAN_CHANGED", 409);
+      break;
     }
     case "quote_kit": ({ error } = await db.from("quote_kits").upsert({ user_id: user.id, talk_id: talkId, quotes: Array.isArray(payload.quotes) ? payload.quotes : [], carousel: Array.isArray(payload.carousel) ? payload.carousel : [] })); break;
     case "press_kit": { const content = normalizePressKit(payload.content); if (content) content.official_video_url = officialVideoUrl(talk) ?? ""; if (!content || (content.contact_website && !isAllowedHttpsUrl(content.contact_website, true))) return fail("INVALID_PRESS_KIT"); ({ error } = await db.from("press_kits").upsert({ user_id: user.id, talk_id: talkId, content })); break; }

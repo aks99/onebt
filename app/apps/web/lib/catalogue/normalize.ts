@@ -90,6 +90,26 @@ export function countryCode(v: string | undefined): string | null {
   return map[s] ?? null;
 }
 
+// A blank cell means "the sheet says nothing about this": the stored value stays (ASTRA-8). To empty a stored value
+// on purpose the curator writes this word in the cell. It never applies on its own; it waits in the Diff tab.
+export const CLEAR = "__clear__";
+// Sheet column to record field, where the two differ. Columns that identify the row cannot be cleared.
+const CLEAR_FIELD: Record<string, string | null> = {
+  tedx_event_id: null, event_name: null, name_key: null, organizer_id: null, organizer_name: null, call_id: null, start_date: "event_date",
+  public_contact_email: null, public_contact_role: null, public_contact_name: null, contact_form_url: null, contact_source_url: null, contact_seen_at: null, removal_requested_at: null,
+};
+/** The row with every "__clear__" cell blanked, and the record fields those cells ask to empty. */
+export function takeCleared(r: Record<string, string>): { row: Record<string, string>; cleared: string[] } {
+  const row: Record<string, string> = {}; const cleared: string[] = [];
+  for (const [column, value] of Object.entries(r)) {
+    if (String(value ?? "").trim().toLowerCase() !== CLEAR) { row[column] = value; continue; }
+    row[column] = "";
+    const field = column in CLEAR_FIELD ? CLEAR_FIELD[column] : column;
+    if (field) cleared.push(field);
+  }
+  return { row, cleared };
+}
+
 export const EVENT_TYPES = ["standard", "university", "youth", "salon", "women", "business", "ed", "play", "live", "internal", "library", "countdown", "studio", "other"] as const;
 export function eventType(v: string | undefined): typeof EVENT_TYPES[number] {
   const s = (v ?? "").trim().toLowerCase();
@@ -117,16 +137,19 @@ export function tzStatus(tz: string | null, raw: string | null): "stated" | "inf
 export function clip(v: string | undefined, n: number) { const s = (v ?? "").trim(); return s ? s.slice(0, n) : null; }
 
 // --- typed records ---------------------------------------------------------
+// A null field is a blank cell: nothing is known, nothing changes. Defaults ("other", {}, [], false) are given only
+// when a new row is inserted (see import.ts), never to a row that already holds a value.
 export interface EventRecord {
-  tedx_event_id: string; name: string; name_key: string; event_url: string | null; event_type: typeof EVENT_TYPES[number]; status_label: string | null;
+  tedx_event_id: string; name: string; name_key: string; event_url: string | null; event_type: typeof EVENT_TYPES[number] | null; status_label: string | null;
   event_date: string | null; end_date: string | null; raw_date: string | null; timezone: string | null; city: string | null; region: string | null; country_code: string | null; venue: string | null;
   lat: number | null; lng: number | null; theme: string | null; organizer_external_id: string | null; organizer_website_url: string | null; social_links: unknown; source_urls: unknown;
-  confidence: number | null; needs_review: boolean; expired: boolean; curator_verified: boolean;
+  confidence: number | null; needs_review: boolean | null; expired: boolean | null; curator_verified: boolean | null;
+  cleared?: string[];
 }
 export interface OrganizerRecord {
   external_id: string; name: string; name_key: string; website_domain: string | null; website_url: string | null; city: string | null; country_code: string | null;
   instagram: string | null; linkedin_page: string | null; facebook_page: string | null; x_handle: string | null; youtube_channel: string | null; licensee_name: string | null;
-  confidence: number | null; needs_review: boolean;
+  confidence: number | null; needs_review: boolean | null; cleared?: string[];
   contact: { email: string | null; role: string | null; name: string | null; form_url: string | null; source_url: string | null; seen_at: string | null } | null;
 }
 export interface CallRecord {
@@ -138,7 +161,8 @@ export interface CallRecord {
 
 export interface RowProblem { row: number; key: string; problem: string }
 
-export function toEvent(r: Record<string, string>, i: number, problems: RowProblem[]): EventRecord | null {
+export function toEvent(raw: Record<string, string>, i: number, problems: RowProblem[]): EventRecord | null {
+  const { row: r, cleared } = takeCleared(raw);
   const id = (r.tedx_event_id ?? "").trim(); const name = (r.event_name ?? "").trim();
   if (!id || !name) { problems.push({ row: i, key: id || name || "(blank)", problem: "tedx_event_id and event_name are required" }); return null; }
   const date = isoDate(r.start_date);
@@ -146,15 +170,17 @@ export function toEvent(r: Record<string, string>, i: number, problems: RowProbl
   const cc = countryCode(r.country_code);
   if (r.country_code && !cc) problems.push({ row: i, key: id, problem: `country_code "${r.country_code}" is not a two-letter code; left empty` });
   return {
-    tedx_event_id: id, name, name_key: (r.name_key ?? "").trim() || nameKey(name), event_url: clip(r.event_url, 500), event_type: eventType(r.event_type), status_label: clip(r.status_label, 80),
+    tedx_event_id: id, name, name_key: (r.name_key ?? "").trim() || nameKey(name), event_url: clip(r.event_url, 500), event_type: r.event_type?.trim() ? eventType(r.event_type) : null, status_label: clip(r.status_label, 80),
     event_date: date, end_date: isoDate(r.end_date), raw_date: clip(r.raw_date, 120), timezone: clip(r.timezone, 64), city: clip(r.city, 120), region: clip(r.region, 120), country_code: cc, venue: clip(r.venue, 200),
     lat: num(r.lat), lng: num(r.lng), theme: clip(r.theme, 200), organizer_external_id: clip(r.organizer_id, 200), organizer_website_url: clip(r.organizer_website_url, 500),
-    social_links: json(r.social_links, {}), source_urls: json(r.source_urls, []),
-    confidence: num(r.confidence), needs_review: bool(r.needs_review) ?? false, expired: bool(r.expired) ?? false, curator_verified: bool(r.curator_verified) ?? false,
+    social_links: json(r.social_links, null), source_urls: json(r.source_urls, null),
+    confidence: num(r.confidence), needs_review: bool(r.needs_review), expired: bool(r.expired), curator_verified: bool(r.curator_verified),
+    ...(cleared.length ? { cleared } : {}),
   };
 }
 
-export function toOrganizer(r: Record<string, string>, i: number, problems: RowProblem[]): OrganizerRecord | null {
+export function toOrganizer(raw: Record<string, string>, i: number, problems: RowProblem[]): OrganizerRecord | null {
+  const { row: r, cleared } = takeCleared(raw);
   const id = (r.organizer_id ?? "").trim(); const name = (r.organizer_name ?? "").trim();
   if (!id || !name) { problems.push({ row: i, key: id || name || "(blank)", problem: "organizer_id and organizer_name are required" }); return null; }
   const hasContact = !!(r.public_contact_email || r.public_contact_name || r.contact_form_url);
@@ -166,13 +192,18 @@ export function toOrganizer(r: Record<string, string>, i: number, problems: RowP
   return {
     external_id: id, name, name_key: nameKey(name), website_domain: clip(r.website_domain, 200)?.toLowerCase() ?? null, website_url: clip(r.website_url, 500), city: clip(r.city, 120), country_code: countryCode(r.country_code),
     instagram: clip(r.instagram, 200), linkedin_page: clip(r.linkedin_page, 300), facebook_page: clip(r.facebook_page, 300), x_handle: clip(r.x_handle, 100), youtube_channel: clip(r.youtube_channel, 300), licensee_name: clip(r.licensee_name, 200),
-    confidence: num(r.confidence), needs_review: bool(r.needs_review) ?? false, contact,
+    confidence: num(r.confidence), needs_review: bool(r.needs_review), contact,
+    ...(cleared.length ? { cleared } : {}),
   };
 }
 
-export function toCall(r: Record<string, string>, i: number, problems: RowProblem[]): CallRecord | null {
+export function toCall(raw: Record<string, string>, i: number, problems: RowProblem[]): CallRecord | null {
+  // A call's status, deadline and form are what members see on the event. They are changed by a new value, never
+  // emptied from the sheet, so the word is read as a blank cell and the curator is told.
+  const { row: r, cleared } = takeCleared(raw);
   const ev = (r.tedx_event_id ?? "").trim();
   if (!ev) { problems.push({ row: i, key: "(blank)", problem: "tedx_event_id is required" }); return null; }
+  if (cleared.length) problems.push({ row: i, key: ev, problem: `${CLEAR} is not used on call columns (${cleared.join(", ")}); left unchanged` });
   const year = num(r.edition_year);
   const deadline = isoDate(r.deadline);
   if (r.deadline && !deadline) problems.push({ row: i, key: ev, problem: `deadline "${r.deadline}" not understood; left empty` });

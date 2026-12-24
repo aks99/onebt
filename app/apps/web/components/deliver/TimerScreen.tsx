@@ -6,6 +6,7 @@ import { Button, Card, PracticeTimer, cx } from "@onebigtalk/ui";
 import { saveRun, setTargetWpm } from "@/app/(app)/deliver/actions";
 import { MIN_RUN_THROUGH_SECONDS, TOO_SHORT_RUN_NOTE, checkpoints, cumulative, isRunThrough, runPace, runPaceNote, runVerdict, type Beat } from "@/lib/deliver/rules";
 import { formatClock, paceLine, type ScriptDoc } from "@/lib/write/rules";
+import { Gate, gateFor } from "@/components/Gate";
 
 // S5.3 Practice timer: count-up to learn the real length, count-down to the slot with 6-minute checkpoints and the
 // ending points, the beat the speaker should be on, space to pause, Esc to leave. Finish saves the duration to
@@ -18,6 +19,8 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState<{ text: string; under: boolean; wpm: number | null } | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  // A save the database refused because the plan has ended: shown as the upgrade notice, not as a fault.
+  const [gate, setGate] = useState<ReturnType<typeof gateFor>>(null);
   const [reduced, setReduced] = useState(false);
   const [pending, start] = useTransition();
   const router = useRouter();
@@ -36,12 +39,12 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
   const real = runs.filter((r) => isRunThrough(r.duration_s));
 
   const finish = (r: { durationSeconds: number; beatReached: number | null }) => {
-    setOpen(false); setErr(null);
+    setOpen(false); setErr(null); setGate(null);
     const v = runVerdict(r.durationSeconds, slotMinutes);
     if (sample) { setSaved({ text: `${v.text}. Sample runs are not saved${hasMemberAccess ? "; your own runs will be" : ""}.`, under: v.under, wpm: null }); return; }
     start(async () => {
       const res = await saveRun(talkId, r.durationSeconds, r.beatReached);
-      if (!res.ok) { setErr(res.message); return; }
+      if (!res.ok) { const g = gateFor(res.code, res.message, "Saved runs"); if (g) setGate(g); else setErr(res.message); return; }
       // Three cases: a run of a few seconds (saved, but not a run-through), a real run whose pace cannot be
       // measured against the locked script, and a normal run.
       if (!isRunThrough(r.durationSeconds)) setSaved({ text: `${formatClock(r.durationSeconds)} saved. A run under ${MIN_RUN_THROUGH_SECONDS} seconds is ${TOO_SHORT_RUN_NOTE}, so it does not count toward your pace or your readiness`, under: true, wpm: null });
@@ -84,6 +87,7 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
         )}
       </Card>
       {saved && <div role="status" className={cx("rounded-[var(--radius)] border p-3 t-compact", saved.under ? "border-[var(--accent-outline)] bg-[var(--surface-2)]" : "border-[var(--warning-text)]")}>{saved.text}{/[.!?]$/.test(saved.text) ? "" : "."}{saved.wpm !== null ? ` Measured pace now ${saved.wpm} wpm.` : ""}</div>}
+      {gate && <Gate {...gate} onNotNow={() => setGate(null)} />}
       {err && <p role="alert" className="t-compact text-[var(--danger-text)]">{err}</p>}
 
       {runs.length > 0 && (

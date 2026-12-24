@@ -212,7 +212,7 @@ begin
     then raise exception 'BUG-7: refund before invoice was not linked'; end if;
 
   perform public.record_payment_dispute('dp_32', null, 'pi_32b', 600, 'withdrawn', now(), null);
-  if (select refunded_cents <> 400 or disputed_cents <> 600 or status <> 'refunded' from public.invoices where id = 'in_32')
+  if (select refunded_cents <> 400 or disputed_cents <> 600 or status <> 'disputed' from public.invoices where id = 'in_32')
     then raise exception 'NEW-1: withdrawal should be tracked separately'; end if;
   perform public.record_payment_dispute('dp_32', null, 'pi_32b', 600, 'restored', now() + interval '1 second', 0);
   perform public.record_payment_dispute('dp_32', null, 'pi_32b', 600, 'withdrawn', now(), null);

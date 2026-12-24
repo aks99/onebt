@@ -154,6 +154,10 @@ function drawRuns(page: PDFPage, runs: FontRun[], y: number, size: number, color
 }
 
 async function pdfFrom(blocks: { kind: "title" | "h" | "p" | "text" | "cue" | "small"; text: string }[], footer: string) {
+  return (await renderPdf(blocks, footer)).bytes;
+}
+// scale: every type size and gap is multiplied by it (1 is the normal layout).
+async function renderPdf(blocks: { kind: "title" | "h" | "p" | "text" | "cue" | "small"; text: string }[], footer: string, scale = 1) {
   const pdf = await PDFDocument.create();
   pdf.registerFontkit(safeFontkit);
   const fonts = new Map<FontName, { font: PDFFont; characters: Set<number> }>();
@@ -212,11 +216,11 @@ async function pdfFrom(blocks: { kind: "title" | "h" | "p" | "text" | "cue" | "s
   const maxW = PAGE.w - PAGE.margin * 2;
   const newPage = () => { page = pdf.addPage([PAGE.w, PAGE.h]); y = PAGE.h - PAGE.margin; };
   for (const b of blocks) {
-    const size = b.kind === "title" ? 22 : b.kind === "h" ? 15 : b.kind === "small" ? 9 : b.kind === "text" ? 11 : b.kind === "cue" ? 12 : 16;   // large type for the speaker script
+    const size = (b.kind === "title" ? 22 : b.kind === "h" ? 15 : b.kind === "small" ? 9 : b.kind === "text" ? 11 : b.kind === "cue" ? 12 : 16) * scale;   // large type for the speaker script
     const primary = b.kind === "title" || b.kind === "h" ? "bold" : "body";
     const lead = size * 1.45;
     const color = b.kind === "cue" || b.kind === "small" ? rgb(0.42, 0.4, 0.38) : rgb(0.1, 0.1, 0.12);
-    if (b.kind === "h") y -= 10;
+    if (b.kind === "h") y -= 10 * scale;
     for (const paragraph of b.text.split(/\r\n?|\n|[\u2028\u2029]/)) {
       const { glyphs, rtl } = glyphsFor(paragraph, primary);
       for (const line of wrapGlyphs(glyphs, size, maxW)) {
@@ -230,19 +234,27 @@ async function pdfFrom(blocks: { kind: "title" | "h" | "p" | "text" | "cue" | "s
   const footerGlyphs = glyphsFor(footer, "body");
   const footerRuns = lineRuns(footerGlyphs.glyphs);
   for (const p of pdf.getPages()) drawRuns(p, footerRuns, 28, 8, rgb(0.5, 0.5, 0.5), footerGlyphs.rtl);
-  return Buffer.from(await pdf.save());
+  return { bytes: Buffer.from(await pdf.save()), pages: pdf.getPageCount() };
 }
 
-export async function scriptPdf(title: string, doc: ScriptDoc, meta: { slotMinutes: number; wpm: number; version: number; locked: boolean }, footer: string) {
-  const blocks: Parameters<typeof pdfFrom>[0] = [{ kind: "title", text: title }, { kind: "small", text: `Version ${meta.version}${meta.locked ? ", locked" : ""} · ${meta.slotMinutes}-minute slot · ${wordsIn(doc.sections.map((s) => s.text).join(" "))} words at ${meta.wpm} wpm` }];
+type Block = Parameters<typeof pdfFrom>[0][number];
+
+// The script PDF as blocks. meta.wpm is the pace Script Studio shows (effectiveWpm: measured, else target), so the
+// word count line and every cue time match the editor.
+export function scriptPdfBlocks(title: string, doc: ScriptDoc, meta: { slotMinutes: number; wpm: number; version: number; locked: boolean }): Block[] {
+  const seconds = (text: string) => Math.round((wordsIn(text) / meta.wpm) * 60);
+  const blocks: Block[] = [{ kind: "title", text: title }, { kind: "small", text: `Version ${meta.version}${meta.locked ? ", locked" : ""} · ${meta.slotMinutes}-minute slot · ${wordsIn(doc.sections.map((s) => s.text).join(" "))} words at ${meta.wpm} wpm` }];
   let t = 0;
   for (const s of doc.sections) {
-    blocks.push({ kind: "h", text: `${s.title}` }, { kind: "cue", text: `cue ${formatClock(t)} · ${wordsIn(s.text)} words · about ${formatClock(Math.round((wordsIn(s.text) / meta.wpm) * 60))}` });
-    t += Math.round((wordsIn(s.text) / meta.wpm) * 60);
+    blocks.push({ kind: "h", text: `${s.title}` }, { kind: "cue", text: `cue ${formatClock(t)} · ${wordsIn(s.text)} words · about ${formatClock(seconds(s.text))}` });
+    t += seconds(s.text);
     blocks.push({ kind: "p", text: s.text.trim() });
     if (s.ending_point) blocks.push({ kind: "cue", text: "ENDING POINT: you can stop here if you are running long." });
   }
-  return pdfFrom(blocks, footer);
+  return blocks;
+}
+export async function scriptPdf(title: string, doc: ScriptDoc, meta: { slotMinutes: number; wpm: number; version: number; locked: boolean }, footer: string) {
+  return pdfFrom(scriptPdfBlocks(title, doc, meta), footer);
 }
 
 export async function outlinePdf(title: string, outline: OutlineDoc, footer: string) {
@@ -254,14 +266,27 @@ export async function outlinePdf(title: string, outline: OutlineDoc, footer: str
   return pdfFrom(blocks, footer);
 }
 
-export async function factcheckPdf(title: string, doc: ScriptDoc, claims: ClaimRow[], footer: string) {
-  const blocks: Parameters<typeof pdfFrom>[0] = [{ kind: "title", text: `${title}: fact-check sheet` }, { kind: "small", text: `${claims.length} checkable claims. Fact-checking takes 2 to 12 hours; start early. "Cure" and "heal" must become "reduce the risk of".` }];
-  for (const s of doc.sections) {
-    const mine = claims.filter((c) => c.section_id === s.id); if (!mine.length) continue;
-    blocks.push({ kind: "h", text: s.title });
+// The fact-check sheet as blocks: every claim the count names is in the document. A claim whose section is not in
+// this version (or that has none) is listed under "Other", as in the text export.
+export function factcheckBlocks(title: string, doc: ScriptDoc, claims: ClaimRow[]): Block[] {
+  const blocks: Block[] = [{ kind: "title", text: `${title}: fact-check sheet` }, { kind: "small", text: `${claims.length} checkable claims. Fact-checking takes 2 to 12 hours; start early. "Cure" and "heal" must become "reduce the risk of".` }];
+  const list = (heading: string, mine: ClaimRow[]) => {
+    if (!mine.length) return;
+    blocks.push({ kind: "h", text: heading });
     for (const c of mine) blocks.push({ kind: "p", text: `${c.text}` }, { kind: "cue", text: `${CLAIM_STATUS_LABEL[c.status] ?? c.status}${c.risk ? ` · ${c.risk} risk` : ""}${c.r5_flag ? " · R5 health wording" : ""}${c.overclaim_flag ? " · overclaim word" : ""}${c.source_url ? ` · ${c.source_url}` : ""}${c.note ? ` · ${c.note}` : ""}` });
+  };
+  // Each claim is listed once, under the first section that carries its id.
+  const placed = new Set<ClaimRow>();
+  for (const s of doc.sections) {
+    const mine = claims.filter((c) => c.section_id === s.id && !placed.has(c));
+    mine.forEach((c) => placed.add(c));
+    list(s.title, mine);
   }
-  return pdfFrom(blocks, footer);
+  list("Other", claims.filter((c) => !placed.has(c)));
+  return blocks;
+}
+export async function factcheckPdf(title: string, doc: ScriptDoc, claims: ClaimRow[], footer: string) {
+  return pdfFrom(factcheckBlocks(title, doc, claims), footer);
 }
 
 export async function scriptDocx(title: string, doc: ScriptDoc, meta: { version: number; locked: boolean }) {
@@ -274,10 +299,21 @@ export async function scriptDocx(title: string, doc: ScriptDoc, meta: { version:
   return Buffer.from(await Packer.toBuffer(new Document({ sections: [{ children }] })));
 }
 
-export async function recordPdf(title: string, lines: { label: string; text: string }[], footer: string) {
+// compact: for a record meant to be one page (the Speaker One-Sheet). The body is set at reading size (11 pt) instead
+// of the large speaker type. When that runs a little over one page, the type steps down, no further than about 8 pt,
+// until the record fits. A record too long to fit that way keeps the reading size and runs on to more pages.
+const COMPACT_SCALES = [0.92, 0.84, 0.76];
+export async function recordPdf(title: string, lines: { label: string; text: string }[], footer: string, opts: { compact?: boolean } = {}) {
   const blocks: Parameters<typeof pdfFrom>[0] = [{ kind: "title", text: title }];
-  for (const l of lines) blocks.push({ kind: "h", text: l.label }, { kind: "p", text: l.text });
-  return pdfFrom(blocks, footer);
+  for (const l of lines) blocks.push({ kind: "h", text: l.label }, { kind: opts.compact ? "text" : "p", text: l.text });
+  const normal = await renderPdf(blocks, footer);
+  // The smallest size holds about 1.7 times as much as the normal one: only a two-page record can come down to one.
+  if (!opts.compact || normal.pages !== 2) return normal.bytes;
+  for (const scale of COMPACT_SCALES) {
+    const smaller = await renderPdf(blocks, footer, scale);
+    if (smaller.pages === 1) return smaller.bytes;
+  }
+  return normal.bytes;
 }
 export async function pressKitPdf(c: PressKit) {
   const parts: [string, string | undefined][] = [["One sentence idea", c.one_sentence_idea], ["Bio", c.bio], ["Abstract", c.abstract], ["Pull quotes", c.pull_quotes.join("\n")],

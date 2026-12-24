@@ -14,7 +14,7 @@ function useRun() {
   const [msg, setMsg] = useState<Msg>(null);
   const router = useRouter();
   const run = (fn: () => Promise<{ ok: boolean; message?: string; data?: unknown }>, okText: (d: any) => string) =>
-    start(async () => { const r = await fn(); setMsg(r.ok ? { ok: true, text: okText(r.data) } : { ok: false, text: r.message ?? "That didn't work." }); if (r.ok) router.refresh(); });
+    start(async () => { const r = await fn(); setMsg(r.ok ? { ok: true, text: okText(r.data) } : { ok: false, text: r.message ?? "That didn't work." }); if (r.ok || (r as { code?: string }).code === "CONFLICT") router.refresh(); });
   return { pending, msg, run };
 }
 function Note({ msg }: { msg: Msg }) { return msg ? <p role={msg.ok ? "status" : "alert"} className={`t-compact ${msg.ok ? "text-[var(--success-text)]" : "text-[var(--danger-text)]"}`}>{msg.text}</p> : null; }
@@ -141,7 +141,7 @@ export function DedupPanel({ rows }: { rows: DedupRow[] }) {
             <div className="flex shrink-0 flex-wrap gap-2">
               <Button size="sm" loading={pending} onClick={() => run(() => mergeEvents(r.id, r.candidate_id), () => "Merged.")}>Keep first, merge second</Button>
               <Button size="sm" variant="secondary" loading={pending} onClick={() => run(() => mergeEvents(r.candidate_id, r.id), () => "Merged.")}>Keep second</Button>
-              <Button size="sm" variant="ghost" loading={pending} onClick={() => run(() => keepBoth(r.candidate_id), () => "Kept both.")}>Keep both</Button>
+              <Button size="sm" variant="ghost" loading={pending} onClick={() => run(() => keepBoth(r.id, r.candidate_id), () => "Kept both.")}>Keep both</Button>
             </div>
           </li>
         ))}

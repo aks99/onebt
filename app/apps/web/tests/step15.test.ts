@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { addonPurchasedEmail, paymentFailedEmail, planEndedEmail, planPurchasedEmail, trialEndingEmail, welcomeEmail } from "@/lib/email/templates";
+import { addonPurchasedEmail, foundingSeatUnavailableEmail, paymentFailedEmail, planEndedEmail, planPurchasedEmail, reviewSubmittedEmail, trialEndingEmail, welcomeEmail } from "@/lib/email/templates";
 import { NOTICE_RULES, noticeCopy, notifyMember, type Notice } from "@/lib/email/notify";
 import { safePath, safeProps } from "@/lib/analytics/events";
 import { scrub } from "@/lib/errors/report";
@@ -25,7 +25,9 @@ const all = [
   planPurchasedEmail(site, { founding: false, period: "monthly", periodEnd: "2026-12-16T00:00:00Z" }),
   paymentFailedEmail(site),
   planEndedEmail(site, { wasFounding: true, keepsFoundingPrice: true }), planEndedEmail(site, { wasFounding: true, keepsFoundingPrice: false }), planEndedEmail(site, { wasFounding: false, keepsFoundingPrice: false }),
-  addonPurchasedEmail(site, { kind: "application_review", dueOn: "2026-11-23T00:00:00Z" }), addonPurchasedEmail(site, { kind: "script_review", dueOn: "2026-11-23T00:00:00Z" }),
+  addonPurchasedEmail(site, { kind: "application_review" }), addonPurchasedEmail(site, { kind: "script_review" }),
+  reviewSubmittedEmail(site, { kind: "application_review", dueOn: "2026-11-23" }), reviewSubmittedEmail(site, { kind: "script_review", dueOn: "2026-11-23" }),
+  foundingSeatUnavailableEmail(site),
 ];
 
 describe("onboarding and payment emails", () => {
@@ -61,8 +63,8 @@ describe("onboarding and payment emails", () => {
     expect(planEndedEmail(site, { wasFounding: false, keepsFoundingPrice: false }).text).not.toContain("founding price");
   });
   it("a paid application review is described as a review of the writing, never of the member's chances", () => {
-    const m = addonPurchasedEmail(site, { kind: "application_review", dueOn: "2026-11-23T00:00:00Z" });
-    expect(m.text).toContain("23 November 2026"); expect(m.text).toContain("5 business days"); expect(m.text).toContain("not a view on whether an organizer will choose you");
+    const m = addonPurchasedEmail(site, { kind: "application_review" });
+    expect(m.text).toContain("5 business days"); expect(m.text).toContain("not a view on whether an organizer will choose you");
   });
 });
 
@@ -121,7 +123,7 @@ describe("sending rules", () => {
     expect((await notifyMember(broken, "u1", { kind: "welcome", trialEndsAt: null })).sent).toBe(false);
   });
   it("every notice has a rule and copy", () => {
-    const notices: Notice[] = [{ kind: "welcome", trialEndsAt: null }, { kind: "trial_ending", trialEndsAt: "2026-11-19T10:00:00Z", seatsRemaining: 3 }, { kind: "plan_purchased", founding: true, period: "monthly", periodEnd: "2026-12-16T00:00:00Z" }, { kind: "payment_failed" }, { kind: "plan_ended", wasFounding: false, keepsFoundingPrice: false }, { kind: "addon_purchased", addon: "script_review", dueOn: "2026-11-23T00:00:00Z" }];
+    const notices: Notice[] = [{ kind: "welcome", trialEndsAt: null }, { kind: "trial_ending", trialEndsAt: "2026-11-19T10:00:00Z", seatsRemaining: 3 }, { kind: "plan_purchased", founding: true, period: "monthly", periodEnd: "2026-12-16T00:00:00Z" }, { kind: "payment_failed" }, { kind: "plan_ended", wasFounding: false, keepsFoundingPrice: false }, { kind: "addon_purchased", addon: "script_review" }, { kind: "review_submitted", addon: "script_review", dueOn: "2026-11-23" }, { kind: "founding_seat_unavailable" }];
     for (const n of notices) { expect(NOTICE_RULES[n.kind]).toBeDefined(); expect(noticeCopy(n, site).subject.length).toBeGreaterThan(10); }
   });
 });
@@ -154,13 +156,13 @@ describe("the billing webhook tells the member what happened", () => {
     await handleStripeEvent(e, d); await handleStripeEvent(e, d);
     expect(state.notices).toEqual([{ userId: "u1", kind: "plan_purchased", founding: true, period: "six_month", periodEnd: "2026-07-01T00:00:00.000Z" }]);
   });
-  it("review booked with its due date, payment failed, and plan ended with the founding price held", async () => {
+  it("review booked with no date (the clock starts at submission), payment failed, and plan ended with the founding price held", async () => {
     const { d, state } = deps();
     await handleStripeEvent(ev("e2", "checkout.session.completed", { id: "cs_2", mode: "payment", payment_intent: "pi_1", metadata: { user_id: "u1", price_id: "price_addon_app" } }), d);
     await handleStripeEvent(ev("e3", "invoice.payment_failed", { id: "in_1", subscription: "sub_1", status: "open" }), d);
     await handleStripeEvent(ev("e4", "customer.subscription.deleted", { id: "sub_1", customer: "cus_1", status: "canceled", items: { data: [{ price: { id: "price_f_6" } }] }, current_period_end: t0 }), d);
     expect(state.notices.map((n) => n.kind)).toEqual(["addon_purchased", "payment_failed", "plan_ended"]);
-    expect(state.notices[0]).toMatchObject({ addon: "application_review", dueOn: "2026-01-08T00:00:00.000Z" });
+    expect(state.notices[0]).toEqual({ userId: "u1", kind: "addon_purchased", addon: "application_review" });
     expect(state.notices[2]).toMatchObject({ wasFounding: true, keepsFoundingPrice: true });
   });
 });

@@ -35,13 +35,15 @@ export async function loadJourneyInput(userId: string, talk: Talk): Promise<Jour
     sb.from("target_list").select("event_id").eq("talk_id", talk.id),
     sb.from("applications").select("id, status, applied_at, follow_up_at, follow_up_sent_at, decision_date, no_enquiries, event_id, event_name_manual, events:tracked_catalogue_events(name, application_deadline, form_url)").eq("talk_id", talk.id),
     sb.from("prior_stages").select("id", { count: "exact", head: true }).eq("user_id", userId),
-    sb.from("idea_briefs").select("char_count, is_draft").eq("talk_id", talk.id).order("updated_at", { ascending: false }).limit(1).maybeSingle(),
+    // The latest brief row, as the Outline Builder reads it: editing a saved brief turns it back into a draft until it is saved again.
+    sb.from("idea_briefs").select("char_count, is_draft").eq("talk_id", talk.id).order("version", { ascending: false }).limit(1).maybeSingle(),
     // outline_versions has no talk_id of its own; the talk is reached through its outline.
     sb.from("outline_versions").select("id, outlines!inner(talk_id)").eq("status", "final").eq("outlines.talk_id", talk.id).limit(1).maybeSingle(),
     sb.from("scripts").select("locked_version_id").eq("talk_id", talk.id).limit(1).maybeSingle(),
     sb.rpc("beat_summary", { p_talk: talk.id }).maybeSingle(),
-    // The last run-through: a run of a few seconds (under 30 s) is saved but does not say the talk fits the slot.
-    sb.from("timed_runs").select("duration_s").eq("talk_id", talk.id).gte("duration_s", MIN_RUN_THROUGH_SECONDS).order("started_at", { ascending: false }).limit(1).maybeSingle(),
+    // The latest run-throughs with the script version each one timed. A run of a few seconds (under 30 s) is saved
+    // but does not say the talk fits the slot.
+    sb.from("timed_runs").select("duration_s, script_version_id").eq("talk_id", talk.id).gte("duration_s", MIN_RUN_THROUGH_SECONDS).order("started_at", { ascending: false }).limit(20),
     sb.from("launch_plans").select("plan").eq("talk_id", talk.id).limit(1).maybeSingle(),
     sb.from("week_commitments").select("target, completed, paused").eq("user_id", userId).eq("week_start", weekStart).maybeSingle(),
     sb.from("activity_log").select("created_at").eq("user_id", userId).order("created_at", { ascending: false }).limit(1).maybeSingle(),
@@ -55,7 +57,7 @@ export async function loadJourneyInput(userId: string, talk: Talk): Promise<Jour
   }));
   const trackedIds = new Set<string>([...((targets.data ?? []) as any[]).map((t) => t.event_id), ...((apps.data ?? []) as any[]).map((a) => a.event_id).filter(Boolean)]);
   const beatSum = (beats.data as { mastered: number; total: number; due: number } | null) ?? { mastered: 0, total: 0, due: 0 };
-  const run = runs.data as { duration_s: number } | null;
+  const lockedVersionId = (script.data?.locked_version_id as string | null | undefined) ?? null;
   const slotSeconds = talk.slot_minutes * 60;
   const planSteps = ((launch.data?.plan as { done?: boolean }[] | undefined) ?? []).filter((x) => x.done).length;
   return {
@@ -66,10 +68,11 @@ export async function loadJourneyInput(userId: string, talk: Talk): Promise<Jour
     trackedEvents: trackedIds.size,
     applications: appRows,
     priorStages: prior.count ?? 0,
-    briefChars: brief.data && !brief.data.is_draft ? brief.data.char_count : (brief.data?.char_count ?? 0),
+    briefChars: brief.data?.char_count ?? 0,
+    briefSaved: !!brief.data && !brief.data.is_draft,
     outlineFinal: !!outline.data,
-    scriptLocked: !!script.data?.locked_version_id,
-    fitToTime: run ? run.duration_s <= slotSeconds : null,
+    scriptLocked: !!lockedVersionId,
+    fitToTime: fitToTime((runs.data ?? []) as TimedRunRef[], lockedVersionId, slotSeconds),
     beatsMastered: beatSum.mastered,
     beatsTotal: beatSum.total,
     beatsDue: beatSum.due,
@@ -81,6 +84,16 @@ export async function loadJourneyInput(userId: string, talk: Talk): Promise<Jour
     weekPaused: week.data?.paused ?? false,
     lastActivityAt: lastAct.data?.created_at ?? null,
   };
+}
+
+// Whether the talk fits its slot is answered only by a run of the script that is locked now (ASTRA-32). A run timed
+// from notes before any script was locked, or a run of a version that has since been replaced, says nothing about
+// the current script: the answer is then "not timed yet" (null), and Today asks for a timed run.
+export interface TimedRunRef { duration_s: number; script_version_id: string | null }
+export function fitToTime(runsNewestFirst: TimedRunRef[], lockedVersionId: string | null, slotSeconds: number): boolean | null {
+  if (!lockedVersionId) return null;
+  const run = runsNewestFirst.find((r) => r.script_version_id === lockedVersionId);
+  return run ? run.duration_s <= slotSeconds : null;
 }
 
 export function mondayIso(d: Date) {

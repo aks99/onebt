@@ -19,7 +19,7 @@ vi.mock("@/lib/supabase/server", () => ({
   supabaseServer: async () => ({ from: mocked.from, rpc: mocked.rpc }),
 }));
 vi.mock("@/lib/supabase/admin", () => ({ supabaseAdmin: () => ({ from: mocked.from, rpc: mocked.rpc }) }));
-vi.mock("@/lib/ai/server", () => ({ runActionForUser: mocked.ai, profileText: () => "profile" }));
+vi.mock("@/lib/ai/server", () => ({ runActionForUser: mocked.ai, profileText: () => "profile", complianceNotice: () => null, attemptToken: (parts: unknown[]) => JSON.stringify(parts) }));
 vi.mock("@/lib/roles", () => ({ assertCurator: async () => ({ userId: "curator" }), currentRole: async () => ({ role: "admin" }) }));
 vi.mock("@/lib/billing/deps", () => ({
   stripe: () => ({ checkout: { sessions: { create: mocked.stripeCreate } } }),
@@ -30,7 +30,7 @@ function query(data: unknown, error: { message: string; code?: string } | null =
   const result = { data, error };
   return {
     select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), in: vi.fn().mockReturnThis(),
-    gte: vi.fn().mockReturnThis(), neq: vi.fn().mockReturnThis(),
+    gte: vi.fn().mockReturnThis(), lt: vi.fn().mockReturnThis(), neq: vi.fn().mockReturnThis(),
     not: vi.fn().mockReturnThis(), is: vi.fn().mockReturnThis(), or: vi.fn().mockReturnThis(),
     order: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(),
     update: vi.fn().mockReturnThis(), insert: vi.fn().mockReturnThis(), upsert: vi.fn().mockReturnThis(),
@@ -140,21 +140,31 @@ describe("BUG-9 curator call fields", () => {
 
   it("queues a low-confidence new call’s change to an already published event", async () => {
     const { calls, events, diffs, run } = mockCallImport([]);
+    mocked.rpc.mockImplementation(async (name: string) => ({ data: name === "apply_call_import" ? "ok" : null, error: null }));
     await run({ application_form_url: "https://example.com/new" });
+    // The new call is seeded from what the event already publishes, in the one database step that writes calls
+    // (ASTRA-26). The unapproved form link is not in it, and the event is not patched.
     expect(events.update).not.toHaveBeenCalled();
-    expect(calls.insert).toHaveBeenCalledWith(expect.objectContaining({ application_form_url: originalCall.application_form_url }));
+    expect(calls.insert).not.toHaveBeenCalled();
+    expect(mocked.rpc).toHaveBeenCalledWith("apply_call_import", expect.objectContaining({
+      p_call_id: "call", p_event: "event", p_insert: true, p_event_patch: {},
+      p_call_patch: expect.objectContaining({ application_form_url: originalCall.application_form_url }),
+    }));
     expect(diffs.insert).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ field: "application_form_url", status: "pending" })]));
   });
 });
 
 it("BUG-10 organizer re-import never sends a removal timestamp and removal uses one database call", async () => {
-  const organizers = query([{ external_id: "org-1", removal_requested_at: "2026-12-19" }]);
+  const organizers = query([{ id: "organizer", external_id: "org-1", name: "Old name", removal_requested_at: "2026-12-19" }]);
   organizers.single.mockResolvedValue({ data: { id: "organizer" }, error: null });
   const contacts = query(null); // The database trigger skips contact writes for this organizer.
   mocked.from.mockImplementation((table: string) => ({ organizers, organizer_contacts: contacts }[table] ?? query({ id: "run" })));
   const row = { organizer_id: "org-1", organizer_name: "Organizer", removal_requested_at: "2025-01-01", public_contact_email: "contact@example.com" };
   await runImport(db, { events: null, calls: null, organizers: { headers: Object.keys(row), rows: [row] } }, opts);
-  expect(organizers.upsert.mock.calls[0][0]).not.toHaveProperty("removal_requested_at");
+  // A known organizer is changed only in the columns the file supplies (ASTRA-8); the removal date is never one of them.
+  expect(organizers.upsert).not.toHaveBeenCalled();
+  expect(organizers.update.mock.calls[0][0]).toMatchObject({ name: "Organizer" });
+  expect(organizers.update.mock.calls[0][0]).not.toHaveProperty("removal_requested_at");
   mocked.rpc.mockResolvedValue({ data: true, error: null });
   expect(await requestRemoval("organizer", true)).toEqual({ ok: true });
   expect(mocked.rpc).toHaveBeenCalledWith("set_organizer_removal", { p_organizer: "organizer", p_requested: true });

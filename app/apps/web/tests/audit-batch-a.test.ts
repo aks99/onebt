@@ -189,9 +189,10 @@ describe("Batch A server entry points", () => {
   it("BUG-14 the ledger adapters raise database errors instead of dropping them", async () => {
     mocked.rpc.mockResolvedValue({ data: null, error: { message: "ledger down" } });
     const deps = realAiDeps();
-    await expect(deps.settleCredits(1, "")).rejects.toThrow("ledger down");
-    await expect(deps.releaseCredits(1, "note")).rejects.toThrow("ledger down");
-    expect(mocked.rpc).toHaveBeenCalledWith("settle_credits", { p_ledger_id: 1, p_llm_call: null });
+    await expect(deps.finishUsage({ userId: "member-1", ledgerId: 1, llmCallId: "", cacheKey: null, result: null })).rejects.toThrow("ledger down");
+    await expect(deps.releaseUsage(1, "note")).rejects.toThrow("ledger down");
+    expect(mocked.rpc).toHaveBeenCalledWith("finish_ai_generation", { p_user: "member-1", p_ledger_id: 1, p_llm_call: null, p_cache_key: null, p_result: null });
+    expect(mocked.rpc).toHaveBeenCalledWith("release_ai_usage", { p_ledger_id: 1, p_note: "note" });
   });
 
   it("BUG-26 and NEW-4 create the Talk Record only through the validated onboarding transition", async () => {

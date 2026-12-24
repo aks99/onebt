@@ -2,7 +2,8 @@ import { track } from "@/lib/analytics/server";
 import Stripe from "stripe";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { notifyMember } from "@/lib/email/notify";
-import { idOf, businessDaysFrom, HELD_SUBSCRIPTION_STATUSES, type BillingDeps, type SubscriptionMirror, type Period, type Tier } from "./webhook";
+import { reportError } from "@/lib/errors/report";
+import { idOf, businessDaysFrom, isHeldSubscriptionStatus, HELD_SUBSCRIPTION_STATUSES, OVERLAP_REFUND_PENDING, type BillingDeps, type OverlappingSubscription, type SubscriptionMirror, type Period, type Tier } from "./webhook";
 
 // Real implementations of BillingDeps against Supabase (service role) and the Stripe price map in env.
 
@@ -92,6 +93,14 @@ export function realDeps(): BillingDeps {
       : paymentIntentId ? { payment: { type: "payment_intent" as const, payment_intent: paymentIntentId } } : null;
     if (params) await checked(db.rpc("record_invoice_payment_links", { p_links: await loadInvoicePayments(params) }));
   }
+  // The member's stored subscriptions that still hold a plan, newest period first, leaving out `except` and
+  // every subscription retired as a duplicate.
+  async function otherHeldSubscriptions(userId: string, except: string) {
+    const duplicates = await checked(db.from("founding_seat_reservations").select("subscription_id").eq("user_id", userId).eq("resolution", "duplicate").not("subscription_id", "is", null));
+    const skip = new Set([except, ...(duplicates ?? []).map((r) => r.subscription_id as string)]);
+    const mirrors = await checked(db.from("subscriptions").select("id, founding_price").eq("user_id", userId).in("status", [...HELD_SUBSCRIPTION_STATUSES]).order("current_period_end", { ascending: false }));
+    return (mirrors ?? []).filter((m) => !skip.has(m.id as string));
+  }
   return {
     async claimEvent(id, type, created) {
       return !!await checked(db.rpc("claim_stripe_event", { p_id: id, p_type: type, p_created: created.toISOString() }));
@@ -104,7 +113,7 @@ export function realDeps(): BillingDeps {
     async resolveReservation(id, resolution) { await checked(db.from("founding_seat_reservations").update({ resolution, resolved_at: new Date().toISOString() }).eq("checkout_session_id", id)); },
     async settlePlanCheckout(c) {
       const verdict = await checked(db.rpc("settle_plan_checkout", { p_user: c.userId, p_session: c.sessionId, p_created: c.sessionCreated.toISOString(), p_tier: c.tier, p_subscription: c.subscriptionId }));
-      if (verdict !== "paid" && verdict !== "duplicate") throw new Error(`Billing database error: unexpected checkout verdict for ${c.sessionId}`);
+      if (verdict !== "paid" && verdict !== "duplicate" && verdict !== "over_capacity") throw new Error(`Billing database error: unexpected checkout verdict for ${c.sessionId}`);
       return verdict;
     },
     async refundDuplicateCheckout(c) {
@@ -143,16 +152,51 @@ export function realDeps(): BillingDeps {
       let id = (paid?.[0]?.subscription_id as string | undefined) ?? null;
       let founding: boolean | null = paid?.[0] ? paid[0].claimed_tier === "founding" : null;
       if (!id) {
-        const duplicates = await checked(db.from("founding_seat_reservations").select("subscription_id").eq("user_id", userId).eq("resolution", "duplicate").not("subscription_id", "is", null));
-        const skip = new Set([duplicateSubscriptionId, ...(duplicates ?? []).map((r) => r.subscription_id as string)]);
-        const mirrors = await checked(db.from("subscriptions").select("id, founding_price").eq("user_id", userId).in("status", [...HELD_SUBSCRIPTION_STATUSES]).order("current_period_end", { ascending: false }));
-        const mirror = (mirrors ?? []).find((m) => !skip.has(m.id as string));
+        const mirror = (await otherHeldSubscriptions(userId, duplicateSubscriptionId))[0];
         if (!mirror) return null;
         id = mirror.id as string; founding = !!mirror.founding_price;
       }
       const kept = await readStripeSubscription(id, userId, founding);
       if (!kept) throw new Error(`Could not read kept subscription ${id}`);
       return kept;
+    },
+    async endRefundedPlan(userId, refundedSubscriptionId, now) {
+      // Only for a founding payment refunded because its seat was gone. A duplicate always has a kept plan.
+      const refunded = await checked(db.from("founding_seat_reservations").select("checkout_session_id").eq("user_id", userId)
+        .eq("subscription_id", refundedSubscriptionId).eq("resolution", "duplicate").eq("refund_reason", "founding_over_capacity").limit(1));
+      if (!refunded?.length) return null;
+      const membership = await checked(db.from("memberships").select("plan").eq("user_id", userId).maybeSingle());
+      if (membership?.plan !== "founding" && membership?.plan !== "regular") return false;
+      // Another running subscription of the member holds the plan: it stays.
+      if ((await otherHeldSubscriptions(userId, refundedSubscriptionId)).length) return false;
+      // The seat was never theirs, so the founding price does not stay with the account.
+      await checked(db.rpc("end_plan_as_of", { p_user: userId, p_founding: false, p_ended_at: now.toISOString() }));
+      return true;
+    },
+    async overlappingSubscriptions(userId) {
+      const rows = await checked(db.rpc("overlapping_plan_subscriptions", { p_user: userId })) as unknown;
+      const running = (Array.isArray(rows) ? rows : []).map((r) => typeof r === "string" ? r : String((r as { overlapping_plan_subscriptions?: unknown })?.overlapping_plan_subscriptions ?? ""))
+        .filter(Boolean);
+      // Retired on an earlier delivery of an event, with the refund still to confirm.
+      const owed = await checked(db.from("founding_seat_reservations").select("subscription_id").eq("user_id", userId)
+        .eq("resolution", "duplicate").eq("refund_reason", OVERLAP_REFUND_PENDING).not("subscription_id", "is", null));
+      const pending = new Set((owed ?? []).map((r) => r.subscription_id as string));
+      const found: OverlappingSubscription[] = [];
+      for (const id of new Set([...pending, ...running])) {
+        const sub = await stripe().subscriptions.retrieve(id, { expand: ["latest_invoice"] });
+        const refundPending = pending.has(id);
+        // The stored copy can be behind Stripe. One that Stripe has already ended is not being charged.
+        if (!refundPending && !isHeldSubscriptionStatus(sub.status)) continue;
+        const invoice = sub.latest_invoice;
+        found.push({
+          id, created: sub.created ? new Date(sub.created * 1000) : null, metadataUserId: sub.metadata?.user_id ?? null,
+          latestInvoiceId: idOf(invoice), amountPaidCents: invoice && typeof invoice === "object" ? Number(invoice.amount_paid ?? 0) : 0, refundPending,
+        });
+      }
+      return found;
+    },
+    async markSubscriptionDuplicate(userId, subscriptionId, reason) {
+      return !!await checked(db.rpc("mark_subscription_duplicate", { p_user: userId, p_subscription: subscriptionId, p_reason: reason }));
     },
     async closeOtherCheckouts(userId, paidSessionId) {
       const rows = await checked(db.from("founding_seat_reservations").select("checkout_session_id").eq("user_id", userId).is("resolution", null).neq("checkout_session_id", paidSessionId));
@@ -225,6 +269,9 @@ export function realDeps(): BillingDeps {
     },
     async log(action, details) {
       await checked(db.from("audit_log").insert({ action, resource_type: "billing", details }));
+      // Money that needs a person: a member charged for two plans, where refunding one automatically was not safe.
+      if (action === "overlapping_subscriptions_detected")
+        reportError(new Error("A member has more than one running subscription"), "billing", { action, userId: String(details.userId ?? "") });
       if (action === "plan_purchased") await track("plan_upgraded", String(details.userId ?? "") || null, { tier: details.tier, period: details.period, founding: details.founding });
     },
   };

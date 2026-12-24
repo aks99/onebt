@@ -18,9 +18,10 @@ export interface JourneyInput {
   applications: { id?: string; status: string; appliedAt?: string | null; followUpAt?: string | null; followUpSentAt?: string | null; decisionDate?: string | null; noEnquiries?: boolean; hasPublicForm?: boolean; eventName: string; deadline?: string | null }[];
   priorStages: number;
   briefChars: number;                // 0 if none; 500 is the minimum
+  briefSaved: boolean;               // the latest brief was saved with "Save brief" (an autosaved draft is not; the outline is written only from a saved brief)
   outlineFinal: boolean;
   scriptLocked: boolean;
-  fitToTime: boolean | null;         // last timed run under the slot; null when no run yet
+  fitToTime: boolean | null;         // last timed run of the locked script under the slot; null when that script has not been timed
   beatsMastered: number;
   beatsTotal: number;
   beatsDue?: number;                 // beats whose review is today or overdue (F3.6)
@@ -51,6 +52,9 @@ function daysBetween(a: Date, isoDate: string) {
   const b = new Date(isoDate + (isoDate.length === 10 ? "T00:00:00Z" : ""));
   return Math.ceil((b.getTime() - a.getTime()) / 86400000);
 }
+
+// The Idea Brief step is done only when the outline can be built from it: 500 characters and saved (ASTRA-39).
+export function briefReady(s: Pick<JourneyInput, "briefChars" | "briefSaved">) { return s.briefChars >= 500 && s.briefSaved; }
 
 export function nextBestAction(s: JourneyInput): NextAction {
   const now = s.now ?? new Date();
@@ -90,21 +94,27 @@ export function nextBestAction(s: JourneyInput): NextAction {
     return { title: "Pick and lock one idea", minutes: 6, reason: `because you have ${plural(s.ideaCount, "candidate idea")} and later stages read only the locked one`, href: "/find/idea-lab", alt: { title: "Compare two ideas", minutes: 4, href: "/find/idea-lab?compare=1" } };
   }
 
+  // A brief long enough but only autosaved cannot build an outline yet: the next step is to save it, not to finalize.
+  const saveBrief: NextAction = { title: "Save your Idea Brief", minutes: 2, reason: "because the outline is written only from the saved brief", href: "/write/brief" };
   // Invited path skips Discover and Apply.
   if (s.path === "invited") {
     if (s.briefChars < 500) return { title: "Write your Idea Brief", minutes: 15, reason: `because the outline is written only from your brief (${s.briefChars} of 500 characters so far)`, href: "/write/brief" };
+    if (!s.briefSaved && !s.outlineFinal) return saveBrief;
   } else {
+    // An acceptance logged by hand has no catalogue event, so it is not a tracked event. It is still an acceptance:
+    // the member is past Discover and Apply (ASTRA-38).
+    const accepted = s.applications.some((a) => a.status === "accepted");
     // Stage 2: Discover.
-    if (s.trackedEvents === 0) return { title: "Find three events that fit your idea", minutes: 8, reason: "because your idea is locked and deadlines are what move this forward", href: "/find/events", alt: s.priorStages === 0 ? { title: "Add a prior stage (optional)", minutes: 3, href: "/find/prior-stages" } : undefined };
+    if (!accepted && s.trackedEvents === 0) return { title: "Find three events that fit your idea", minutes: 8, reason: "because your idea is locked and deadlines are what move this forward", href: "/find/events", alt: s.priorStages === 0 ? { title: "Add a prior stage (optional)", minutes: 3, href: "/find/prior-stages" } : undefined };
     // Stage 3: Apply.
     const sent = s.applications.filter((a) => ["applied", "follow_up_due", "interview", "accepted", "declined", "reapply"].includes(a.status)).length;
     const drafting = s.applications.filter((a) => ["planned", "researching", "drafting", "ready"].includes(a.status)).length;
-    const accepted = s.applications.some((a) => a.status === "accepted");
     if (!accepted) {
       if (drafting > 0) return { title: "Work on your next application", minutes: 25, reason: `because ${plural(drafting, "application")} are in progress and ${sent} ${sent === 1 ? "has" : "have"} been sent`, href: "/find/applications", alt: { title: "Track another event", minutes: 5, href: "/find/events" } };
       return { title: "Start an application for a tracked event", minutes: 20, reason: `because you track ${plural(s.trackedEvents, "event")} and have sent ${plural(sent, "application")}`, href: "/find/targets", alt: { title: "Build your Pitch Pack", minutes: 15, href: "/find/pitch" } };
     }
     if (s.briefChars < 500) return { title: "Write your Idea Brief", minutes: 15, reason: `because you have been accepted and the outline is written only from your brief (${s.briefChars} of 500 characters so far)`, href: "/write/brief" };
+    if (!s.briefSaved && !s.outlineFinal) return saveBrief;
   }
 
   // Stage 4: Write.
@@ -120,6 +130,8 @@ export function nextBestAction(s: JourneyInput): NextAction {
     return { title: "Drill your next beats", minutes: 12, reason: `because ${s.beatsMastered} of ${s.beatsTotal} beats are mastered${eventDays !== null ? ` and the event is in ${plural(eventDays, "day")}` : ""}`, href: "/deliver/memorize", alt: { title: "Do a timed run", minutes: Math.max(5, Math.round(s.beatsTotal / 2)), href: "/deliver/timer" } };
   }
   if (s.fitToTime !== true) return { title: "Do a timed run", minutes: 12, reason: s.fitToTime === null ? "because your script is locked and you have not timed it yet" : "because your last timed run went over the slot", href: "/deliver/timer" };
+  // No beat map yet: nothing below may say the beats are mastered when there are none (ASTRA-32).
+  if (s.beatsTotal === 0) return { title: "Build your beat map", minutes: 10, reason: "because your locked script fits the slot and the beat map is how you learn it", href: "/deliver/memorize", alt: { title: "Do a timed run", minutes: 10, href: "/deliver/timer" } };
 
   // Stage 6: Perform.
   // The event-day kit is not built yet (it arrives after launch), so the last two weeks point at what exists:
@@ -142,7 +154,7 @@ export function computeJourney(s: JourneyInput): JourneyStage[] {
   const skipsFind = s.path !== "apply";
   const done: Record<Stage, boolean> = {
     position: s.ideaLocked,
-    discover: skipsFind || s.trackedEvents > 0,
+    discover: skipsFind || s.trackedEvents > 0 || accepted,
     apply: skipsFind || accepted,
     write: s.scriptLocked,
     rehearse: s.fitToTime === true && s.beatsTotal > 0 && s.beatsMastered >= s.beatsTotal,
@@ -152,9 +164,9 @@ export function computeJourney(s: JourneyInput): JourneyStage[] {
   const skipNote = s.path === "published" ? "skipped (talk published)" : "skipped (invited)";
   const notes: Record<Stage, string> = {
     position: s.ideaLocked ? "idea locked" : s.ideaCount > 0 ? `${s.ideaCount} candidates` : "no idea yet",
-    discover: skipsFind ? skipNote : `${s.trackedEvents} tracked`,
+    discover: skipsFind ? skipNote : s.trackedEvents === 0 && accepted ? "accepted" : `${s.trackedEvents} tracked`,
     apply: skipsFind ? skipNote : `${sent} sent${accepted ? ", accepted" : ""}`,
-    write: s.scriptLocked ? "script locked" : s.outlineFinal ? "outline final" : `brief ${Math.min(s.briefChars, 500)}/500`,
+    write: s.scriptLocked ? "script locked" : s.outlineFinal ? "outline final" : s.briefChars >= 500 && !s.briefSaved ? "brief not saved yet" : `brief ${Math.min(s.briefChars, 500)}/500`,
     rehearse: s.beatsTotal > 0 ? `${s.beatsMastered}/${s.beatsTotal} beats` : "not started",
     perform: s.eventDate ? `event ${shortEventDate(s.eventDate)}` : "no date yet",
     amplify: s.published ? `${s.launchSteps} launch steps` : "not published",

@@ -79,9 +79,15 @@ export async function POST(req: Request, { params }: { params: Promise<{ action:
       vars = built.vars;
     }
     const outcome = await runActionForUser(action, { talkId: body.talkId, vars });
-    if (!outcome.ok) { const status: Record<string, number> = { NOT_AUTHENTICATED: 401, PLAN_REQUIRED: 403, FORBIDDEN: 403, ALLOWANCE_EXHAUSTED: 402, COST_CAP_REACHED: 402, IN_PROGRESS: 409, RATE_LIMITED: 429 }; return NextResponse.json({ error: outcome.code, message: outcome.message }, { status: status[outcome.code] ?? 400 }); }
+    if (!outcome.ok) {
+      // A draft the content guidelines check blocked is never returned: 422 with the flags, and nothing was charged.
+      const status: Record<string, number> = { NOT_AUTHENTICATED: 401, PLAN_REQUIRED: 403, FORBIDDEN: 403, ALLOWANCE_EXHAUSTED: 402, COST_CAP_REACHED: 402, IN_PROGRESS: 409, RATE_LIMITED: 429, COMPLIANCE_BLOCKED: 422, TRY_AGAIN: 503 };
+      const flags = outcome.code === "COMPLIANCE_BLOCKED" ? (outcome.detail as { flags?: unknown } | undefined)?.flags ?? [] : undefined;
+      return NextResponse.json({ error: outcome.code, message: outcome.message, ...(flags ? { flags } : {}) }, { status: status[outcome.code] ?? 400 });
+    }
     if (action === "clip_plan" && !validateClipPlan((outcome.result.output as any)?.clips)) return NextResponse.json({ error: "INVALID_CLIP_PLAN", message: "Clip durations must be 60 seconds or less." }, { status: 502 });
-    return NextResponse.json({ output: outcome.result.output });
+    // linterRan false means the check could not run: the screen says so instead of showing the draft as checked.
+    return NextResponse.json({ output: outcome.result.output, flags: outcome.result.flags, linterRan: outcome.result.linterRan });
   }
 
   const raw = await req.text().catch(() => "");
@@ -100,7 +106,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ action:
     return NextResponse.json({ output: result.output });
   } catch (e) {
     if (e instanceof AiActionError) {
-      const status = e.code === "FEATURE_OFF" ? 404 : e.code === "INPUT_TOO_LARGE" ? 413 : e.code === "RATE_LIMITED" ? 429 : 502;
+      const status = e.code === "FEATURE_OFF" ? 404 : e.code === "INPUT_TOO_LARGE" ? 413 : e.code === "RATE_LIMITED" ? 429 : e.code === "COMPLIANCE_BLOCKED" ? 422 : e.code === "TRY_AGAIN" ? 503 : 502;
       return NextResponse.json({ error: e.code, message: e.message }, { status });
     }
     return NextResponse.json({ error: "MODEL_FAILED", message: "That did not work. Try again." }, { status: 502 });

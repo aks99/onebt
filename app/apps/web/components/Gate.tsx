@@ -34,5 +34,10 @@ export function gateFor(code: string, message: string, what: string) {
   if (code === "PLAN_REQUIRED") return { what, reason: message || "This is a member tool." };
   if (code === "TRIAL_LIMIT") return { what, reason: message || "Your trial covers one idea and three events." };
   if (code === "FAIR_USE_REACHED" || code === "COST_CAP_REACHED") return { what, reason: message };
+  // The free plan's one Pitch Pack, and a paid feature the database refused to a member whose plan has ended.
+  if (code === "SPARK_PACK_LIMIT" || code === "MEMBERSHIP_REQUIRED") return { what, reason: message || "This is part of membership." };
+  // Not plan limits: a draft the content guidelines check refused, or something we could not read. Nothing was
+  // charged, a plan would not change it, so the screen shows the message and never the upgrade sheet.
+  if (code === "COMPLIANCE_BLOCKED" || code === "TRY_AGAIN") return null;
   return null;
 }

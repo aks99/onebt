@@ -1,11 +1,12 @@
 "use client";
 import { useBlurSave } from "@/components/ui/useBlurSave";
 import Link from "next/link";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AIDraftBlock, Button, Card, LinterFlag, RubricChip, StatusBadge, type PipelineStatus } from "@onebigtalk/ui";
 import { acceptVariantField, dismissVariantField, authorshipNoteFor, checkReadiness, draftFollowUp, logOutcome, markFeedbackRequested, markFollowUpSent, moveStatus, personalize, prefillFromPack, saveAnswer, saveResearch, updateDates } from "@/app/(app)/find/applications/actions";
-import { APPLICATION_RUBRIC, FOLLOW_UP_REASONS, RESEARCH_MIN, RESEARCH_QUESTIONS, followUpAllowed, readinessPassed, researchComplete, type FollowUpVerdict, type Readiness } from "@/lib/pipeline/rules";
+import { APPLICATION_RUBRIC, FOLLOW_UP_REASONS, RESEARCH_MIN, RESEARCH_QUESTIONS, aiDraftingProhibited, authorship, followUpAllowed, readinessPanel, researchComplete, type FollowUpVerdict, type Readiness } from "@/lib/pipeline/rules";
+import { expectedAnswer, knownAnswers, noteSaved, noteServer } from "@/lib/pipeline/answerSync";
 import { countFor, overLimit, type FormField } from "@/lib/pipeline/formMapper";
 import { Gate, gateFor } from "@/components/Gate";
 import { CopyButton } from "@/components/amplify/shared";
@@ -28,7 +29,7 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
   // Follows the server field by field: answers filled from the Pitch Pack show at once, and typing elsewhere is kept.
   const [drafts, setDrafts] = useServerFields(app.answers ?? EMPTY);
   // Starts from the saved personalization, if any of its suggestions still differs from the member's answer.
-  const [variant, setVariant] = useState<{ fields: { key: string; text: string }[]; what_changed: string[]; cautions: string[] } | null>(() => savedVariant && savedVariant.fields.some((x) => fields.some((f) => f.key === x.key) && x.text.trim() !== String(app.answers?.[x.key] ?? "").trim()) ? savedVariant : null);
+  const [variant, setVariant] = useState<{ fields: { key: string; text: string }[]; what_changed: string[]; cautions: string[]; notice?: string | null } | null>(() => savedVariant && savedVariant.fields.some((x) => fields.some((f) => f.key === x.key) && x.text.trim() !== String(app.answers?.[x.key] ?? "").trim()) ? savedVariant : null);
   const [msg, setMsg] = useState<Msg>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [followUp, setFollowUp] = useState<{ subject: string; body: string } | null>(app.follow_up_draft ? { subject: app.follow_up_draft.split("\n\n")[0], body: app.follow_up_draft.split("\n\n").slice(1).join("\n\n") } : null);
@@ -42,14 +43,22 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
   const router = useRouter();
 
   const researchDone = researchComplete(research);
-  const aiOff = ev.ai_policy === "prohibited";
-  const verdict = readinessPassed(app.readiness);
+  const aiOff = aiDraftingProhibited(ev);
+  // Never a pass unless the stored flag says so: scores kept from an earlier version of the answers are out of date.
+  const panel = readinessPanel(app.readiness, app.readiness_passed);
+  // Worked out from the answers as they are now, so it is right for answers copied from the Pitch Pack too.
+  const answered = Object.values(app.answers ?? EMPTY).some((t) => String(t ?? "").trim() !== "");
+  const yourWords = authorship(app.answers ?? EMPTY, app.answer_sources ?? EMPTY, app.ai_originals ?? EMPTY).your_words_pct;
+  // What this tab last knew the server to hold for each answer; sent with every save so a stale tab cannot overwrite newer work.
+  const known = useRef(knownAnswers(app.answers));
+  noteServer(known.current, app.answers);
+  const saveField = (key: string, text: string) => { const expected = expectedAnswer(known.current, key); return async () => { const r = await saveAnswer(app.id, key, text, expected); if (r.ok) noteSaved(known.current, key, text); return r; }; };
   const fu: FollowUpVerdict = followUpAllowed({ status: app.status, appliedAt: app.applied_at, followUpSentAt: app.follow_up_sent_at, decisionDate: app.decision_date, noEnquiries: app.no_enquiries, hasPublicForm: !!ev.form_url?.trim() });
   const sent = ["applied", "follow_up_due", "interview", "accepted", "declined", "reapply"].includes(app.status);
 
   function run(what: string, fn: () => Promise<{ ok: boolean; code?: string; message?: string; data?: any }>, after?: (d: any) => void) {
     setMsg(null); setSavedNote(null);
-    const work = async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work.", what }); else { if (AUTOSAVED.includes(what)) setSavedNote(what === "Dates" ? "Dates and notes saved" : what === "Research" ? "Research notes saved" : "Answer saved"); after?.(r.data); router.refresh(); } };
+    const work = async () => { const r = await fn(); if (!r.ok) { setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work.", what }); if (r.code === "MOVE_CONFLICT") router.refresh(); } else { if (AUTOSAVED.includes(what)) setSavedNote(what === "Dates" ? "Dates and notes saved" : what === "Research" ? "Research notes saved" : "Answer saved"); after?.(r.data); router.refresh(); } };
     // Autosaves fire when a field loses focus, often because a button is being pressed: they must not make the buttons busy.
     if (AUTOSAVED.includes(what)) blurSave.save(work); else start(work);
   }
@@ -60,7 +69,7 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
       <Link href="/find/applications" className="inline-flex min-h-11 items-center self-start t-compact text-[var(--text-secondary)] hover:text-[var(--text)]">← Applications</Link>
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div><h1 className="t-page-title">{ev.name}</h1><p className="t-compact text-[var(--text-secondary)]">{[ev.city, ev.country_code].filter(Boolean).join(", ")}{ev.theme ? ` · theme "${ev.theme}"` : ""}{ev.application_deadline ? ` · deadline ${fmtDate(ev.application_deadline)}` : ""}{ev.expired ? " · event cancelled or past" : ""}</p></div>
-        <div className="flex flex-wrap items-center gap-2"><span role="status" className="t-metadata text-[var(--text-muted)]">{pending || blurSave.saving ? "Saving…" : savedNote ?? ""}</span><StatusBadge status={app.status} />{app.authorship?.your_words_pct != null && <span className="t-compact tabular">Your words: {app.authorship.your_words_pct}%</span>}</div>
+        <div className="flex flex-wrap items-center gap-2"><span role="status" className="t-metadata text-[var(--text-muted)]">{pending || blurSave.saving ? "Saving…" : savedNote ?? ""}</span><StatusBadge status={app.status} />{answered && <span className="t-compact tabular">Your words: {yourWords}%</span>}</div>
       </header>
       {app.stale && <div role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">Your idea or Prior Stages changed after this was written. Re-read the fields before sending.</div>}
       {aiOff && <div role="status" className="rounded-[var(--radius)] border border-[var(--border-strong)] bg-[var(--surface-2)] p-3 t-compact">This organizer asks for applications written without AI{ev.ai_policy_snippet ? `: "${ev.ai_policy_snippet}"` : ""}. Drafting tools are off inside this application. Scoring, the linter and the completeness check stay on.</div>}
@@ -85,8 +94,8 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="t-section">Step 2. The organizer's fields</h2>
               <div className="flex flex-wrap gap-2">
-                {hasPack ? <Button size="sm" variant="secondary" loading={pending} onClick={() => run("Pitch Pack", () => prefillFromPack(app.id))}>Fill empty fields from my Pitch Pack</Button> : <Link href="/find/pitch" className="inline-flex h-9 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact">Build your Pitch Pack first (8 min)</Link>}
-                {!aiOff && <Button size="sm" variant="milestone" disabled={!researchDone || !hasPack || pending || sent} loading={pending} onClick={() => run("Personalize for this event", () => personalize(app.id, crypto.randomUUID()), (d) => setVariant(d))}>Personalize for this event{tailoredLeft !== null ? ` (${tailoredLeft} left)` : ""}</Button>}
+                {hasPack ? <Button size="sm" variant="secondary" loading={pending} onClick={() => run("Pitch Pack", () => prefillFromPack(app.id))}>{aiOff ? "Fill empty fields from the parts of my Pitch Pack I wrote" : "Fill empty fields from my Pitch Pack"}</Button> : <Link href="/find/pitch" className="inline-flex h-9 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact">Build your Pitch Pack first (8 min)</Link>}
+                {!aiOff && <Button size="sm" variant="milestone" disabled={!researchDone || !hasPack || pending || sent} loading={pending} onClick={() => run("Personalize for this event", () => personalize(app.id), (d) => setVariant(d))}>Personalize for this event{tailoredLeft !== null ? ` (${tailoredLeft} left)` : ""}</Button>}
               </div>
             </div>
             {!aiOff && sent && researchDone && hasPack && <p className="t-metadata text-[var(--text-muted)]">This application has been sent, so personalizing is closed: it would use one of your tailored applications on answers the organizer already has.</p>}
@@ -95,6 +104,7 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
               <div className="flex flex-col gap-2 rounded-[var(--radius)] bg-[var(--ai-bg)] p-3 t-compact">
                 <p><strong>What changed:</strong> {variant.what_changed.join("; ") || "nothing material"}</p>
                 {variant.cautions.length > 0 && <p className="text-[var(--warning-text)]"><strong>Cautions:</strong> {variant.cautions.join("; ")}</p>}
+                {variant.notice && <p role="status" className="text-[var(--warning-text)]">{variant.notice}</p>}
                 <p className="text-[var(--text-secondary)]">Accept a field to replace your current answer with the personalized one. Nothing is changed until you do.</p>
               </div>
             )}
@@ -104,13 +114,13 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
               const n = countFor(v, f); const over = overLimit(v, f);
               return (
                 <AIDraftBlock key={f.key} label={label(f.key)} title={`${f.label}${f.required || /\(optional\)\s*$/i.test(f.label) ? "" : " (optional)"}`}>
-                  <textarea rows={f.key === "links" || f.key === "video_link" ? 2 : 5} value={v} onChange={(e) => setDrafts({ ...drafts, [f.key]: e.target.value })} onBlur={() => { if (v !== (app.answers?.[f.key] ?? "")) run("Edit", () => saveAnswer(app.id, f.key, v)); }} className={input} aria-label={f.label} placeholder={f.key === "video_link" ? "Paste an unlisted YouTube or Vimeo link if the form asks for one" : ""} />
+                  <textarea rows={f.key === "links" || f.key === "video_link" ? 2 : 5} value={v} onChange={(e) => setDrafts({ ...drafts, [f.key]: e.target.value })} onBlur={() => { if (v !== expectedAnswer(known.current, f.key)) run("Edit", saveField(f.key, v)); }} className={input} aria-label={f.label} placeholder={f.key === "video_link" ? "Paste an unlisted YouTube or Vimeo link if the form asks for one" : ""} />
                   <p className={`t-metadata tabular ${over ? "text-[var(--danger-text)]" : "text-[var(--text-muted)]"}`}>{f.limit ? `${n} / ${f.limit} ${f.limit_type}${over ? ", over the limit" : ""}` : `${n} characters`}</p>
-                  {pv && pv.text.trim() !== v.trim() && (
+                  {pv && !aiOff && pv.text.trim() !== v.trim() && (
                     <div className="mt-2 rounded-[var(--radius)] border border-[var(--accent-outline)] bg-[var(--surface)] p-2">
                       <p className="t-metadata text-[var(--ai-text)]">Personalized for {ev.name}</p>
                       <p className="t-compact whitespace-pre-wrap">{pv.text}</p>
-                      <div className="mt-1 flex gap-2"><Button size="sm" onClick={() => run("Accept", () => acceptVariantField(app.id, f.key, pv.text), () => setDrafts((d) => ({ ...d, [f.key]: pv.text })))}>Accept</Button><Button size="sm" variant="ghost" onClick={() => { setVariant((x) => x ? { ...x, fields: x.fields.filter((y) => y.key !== f.key) } : x); run("Keep mine", () => dismissVariantField(app.id, f.key)); }}>Keep mine</Button></div>
+                      <div className="mt-1 flex gap-2"><Button size="sm" onClick={() => run("Accept", async () => { const r = await acceptVariantField(app.id, f.key, pv.text); if (r.ok) noteSaved(known.current, f.key, pv.text); return r; }, () => setDrafts((d) => ({ ...d, [f.key]: pv.text })))}>Accept</Button><Button size="sm" variant="ghost" onClick={() => { setVariant((x) => x ? { ...x, fields: x.fields.filter((y) => y.key !== f.key) } : x); run("Keep mine", () => dismissVariantField(app.id, f.key)); }}>Keep mine</Button></div>
                     </div>
                   )}
                 </AIDraftBlock>
@@ -128,7 +138,7 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
             </div>
             {!sent && (
               <div className="flex flex-col gap-2">
-                {!verdict.ok && <p className="t-compact text-[var(--warning-text)]">{verdict.reason} You can still mark it applied; it will not count toward your 100.</p>}
+                {panel.state !== "passed" && <p className="t-compact text-[var(--warning-text)]">{panel.reason} You can still mark it applied; it will not count toward your 100.</p>}
                 {confirm ? <div className="flex flex-wrap items-center gap-2 t-compact"><span>{confirm}</span><Button size="sm" onClick={() => { const d = new Date(); const appliedAt = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; run("Applied", () => moveStatus(app.id, "applied", { confirmed: true, appliedAt }), () => setConfirm(null)); }}>Yes, I submitted it</Button><Button size="sm" variant="ghost" onClick={() => setConfirm(null)}>Not yet</Button></div>
                   : <div><Button variant="milestone" loading={pending} onClick={() => { const d = new Date(); const appliedAt = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; run("Applied", () => moveStatus(app.id, "applied", { appliedAt }), (d) => { if (d?.confirm) setConfirm(d.confirm); }); }}>Mark as applied</Button></div>}
               </div>
@@ -138,15 +148,16 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
 
         <aside className="flex flex-col gap-4">
           <Card className="flex flex-col gap-3">
-            <div className="flex items-center justify-between"><h2 className="t-section">Readiness</h2>{app.readiness && <span className={`t-compact ${verdict.ok ? "text-[var(--success-text)]" : "text-[var(--warning-text)]"}`}>{verdict.ok ? "passes" : "not ready yet"}</span>}</div>
-            {app.readiness ? (
+            <div className="flex items-center justify-between"><h2 className="t-section">Readiness</h2>{panel.state !== "not_checked" && <span className={`t-compact ${panel.state === "passed" ? "text-[var(--success-text)]" : "text-[var(--warning-text)]"}`}>{panel.state === "passed" ? "passes" : panel.state === "out_of_date" ? "check again" : "not ready yet"}</span>}</div>
+            {app.readiness && panel.state !== "not_checked" ? (
               <>
+                {panel.state === "out_of_date" && <p role="status" className="t-compact text-[var(--warning-text)]">{panel.reason}</p>}
                 <ul className="flex flex-wrap gap-1.5">{APPLICATION_RUBRIC.map((c) => { const s = app.readiness!.scores.find((x) => x.criterion === c.n); return s ? <li key={c.n}><RubricChip criterion={c.name} level={s.level} standard={c.standard} gated={[1, 4, 8].includes(c.n)} /></li> : null; })}</ul>
                 {app.readiness.organizer_eyes && <p className="t-compact text-[var(--text-secondary)]"><strong>Through an organizer's eyes:</strong> {app.readiness.organizer_eyes}</p>}
-                {app.readiness.linter?.flags?.map((fl, i) => <LinterFlag key={i} flag={fl} onApplyFix={(fix) => { const key = fields.find((f) => (drafts[f.key] ?? "").includes(fl.quote))?.key; if (key) { const nv = drafts[key].replace(fl.quote, fix); setDrafts({ ...drafts, [key]: nv }); run("Edit", () => saveAnswer(app.id, key, nv)); } }} />)}
+                {app.readiness.linter?.flags?.map((fl, i) => <LinterFlag key={i} flag={fl} onApplyFix={(fix) => { const key = fields.find((f) => (drafts[f.key] ?? "").includes(fl.quote))?.key; if (key) { const nv = drafts[key].replace(fl.quote, fix); setDrafts({ ...drafts, [key]: nv }); run("Edit", saveField(key, nv)); } }} />)}
                 {app.readiness.rewrites?.length > 0 && !aiOff && (
                   <details className="t-compact"><summary className="cursor-pointer py-3">Suggested rewrites ({app.readiness.rewrites.length})</summary>
-                    <ul className="mt-2 flex flex-col gap-2">{app.readiness.rewrites.map((rw, i) => <li key={i} className="rounded-[var(--radius)] bg-[var(--ai-bg)] p-2"><span className="t-metadata text-[var(--ai-text)]">{rw.field}</span><p className="whitespace-pre-wrap">{rw.text}</p><Button size="sm" variant="ghost" onClick={() => run("Accept", () => acceptVariantField(app.id, rw.field, rw.text), () => setDrafts((d) => ({ ...d, [rw.field]: rw.text })))}>Use this</Button></li>)}</ul></details>
+                    <ul className="mt-2 flex flex-col gap-2">{app.readiness.rewrites.map((rw, i) => <li key={i} className="rounded-[var(--radius)] bg-[var(--ai-bg)] p-2"><span className="t-metadata text-[var(--ai-text)]">{rw.field}</span><p className="whitespace-pre-wrap">{rw.text}</p><Button size="sm" variant="ghost" onClick={() => run("Accept", async () => { const r = await acceptVariantField(app.id, rw.field, rw.text); if (r.ok) noteSaved(known.current, rw.field, rw.text); return r; }, () => setDrafts((d) => ({ ...d, [rw.field]: rw.text })))}>Use this</Button></li>)}</ul></details>
                 )}
                 <details className="t-compact"><summary className="cursor-pointer py-3">Why these scores</summary><ul className="mt-1 flex flex-col gap-1">{app.readiness.scores.map((s) => <li key={s.criterion}><strong>{APPLICATION_RUBRIC[s.criterion - 1]?.name}</strong> L{s.level}: {s.reason}</li>)}</ul></details>
               </>

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
-import { handleStripeEvent, businessDaysFrom, HELD_SUBSCRIPTION_STATUSES, isHeldSubscriptionStatus, type BillingDeps, type SubscriptionMirror, type StripeEventLike } from "@/lib/billing/webhook";
+import { handleStripeEvent, businessDaysFrom, invoiceTaxCents, HELD_SUBSCRIPTION_STATUSES, isHeldSubscriptionStatus, OVERLAP_REFUND_PENDING, OVERLAP_REFUNDED, type BillingDeps, type SubscriptionMirror, type StripeEventLike } from "@/lib/billing/webhook";
 
 // A fake data layer that records everything the handler does.
 function fakeDeps(seed: Partial<{ seatsRemaining: number; reservations: Record<string, any>; subs: Record<string, any> }> = {}) {
@@ -25,6 +25,7 @@ function fakeDeps(seed: Partial<{ seatsRemaining: number; reservations: Record<s
     refundFails: false,
     lapsedSubs: new Set<string>(),
     clock: 1000,
+    overCapacity: new Set<string>(),   // founding checkouts whose seat was sold to someone else before the payment arrived
   };
   const prices: Record<string, any> = {
     price_f_m: { tier: "founding", period: "monthly", amountCents: 1700 },
@@ -54,8 +55,13 @@ function fakeDeps(seed: Partial<{ seatsRemaining: number; reservations: Record<s
     settlePlanCheckout: async ({ userId, sessionId, tier, subscriptionId }) => {
       const now = ++state.clock;
       let r = state.reservations[sessionId];
-      if (r && (r.resolution === "paid" || r.resolution === "duplicate")) return r.resolution;
+      if (r && (r.resolution === "paid" || r.resolution === "duplicate")) return r.refund_reason === "founding_over_capacity" ? "over_capacity" : r.resolution;
       if (!r) r = state.reservations[sessionId] = { user_id: userId, claimed_tier: tier, resolution: null, created: now };
+      // Mirrors migration 0033: stored as a duplicate with its reason, and the same answer on every retry.
+      if (state.overCapacity.has(sessionId)) {
+        Object.assign(r, { resolution: "duplicate", refund_reason: "founding_over_capacity", resolvedAt: now, subscription_id: subscriptionId });
+        return "over_capacity";
+      }
       const since = r.created ?? 0;
       const dup = Object.entries(state.reservations).some(([id, o]: [string, any]) => id !== sessionId && o.user_id === userId && o.resolution === "paid" && (o.resolvedAt ?? 0) >= since);
       Object.assign(r, { resolution: dup ? "duplicate" : "paid", resolvedAt: now, subscription_id: subscriptionId });
@@ -615,6 +621,224 @@ describe("Stripe webhook handler", () => {
     const r = await handleStripeEvent(ev("evt_nou", "checkout.session.completed", { id: "cs_nou", mode: "subscription", metadata: { price_id: "price_f_m" } }), deps);
     expect(r.note).toBe("no user on session");
     expect(Object.keys(state.plans)).toHaveLength(0);
+  });
+});
+
+// ASTRA audit 1, Batch 2.
+describe("ASTRA-4: a founding payment that arrives after its seat was sold", () => {
+  const late = (extra: Record<string, unknown> = {}) => ev("evt_late", "checkout.session.completed", { id: "cs_late", mode: "subscription", subscription: "sub_late", invoice: "in_late", amount_total: 1700, metadata: { user_id: "u1", price_id: "price_f_m" }, ...extra });
+  const seed = () => {
+    const f = fakeDeps({ reservations: { cs_late: { user_id: "u1", claimed_tier: "founding", resolution: "expired", created: 1 } } });
+    f.state.overCapacity.add("cs_late");
+    return f;
+  };
+
+  it("is refunded and canceled, applies no plan, counts no seat and tells the member once", async () => {
+    const { deps, state } = seed();
+    const first = await handleStripeEvent(late(), deps);
+    const again = await handleStripeEvent(late(), deps);
+    expect(first.note).toBe("founding seat no longer available: subscription canceled and payment refunded");
+    expect(again.note).toBe("duplicate event ignored");
+    expect(state.duplicateRefunds).toEqual([{ sessionId: "cs_late", subscriptionId: "sub_late", invoiceId: "in_late", paymentIntentId: null, amountTotal: 1700 }]);
+    expect(state.plans.u1).toBeUndefined();   // applyCheckoutPlan was never reached
+    expect(state.sold).toEqual([]);           // and no seat was counted
+    expect(state.notices).toEqual([{ userId: "u1", notice: { kind: "founding_seat_unavailable" } }]);
+    expect(state.logs.map((l) => l.a)).toEqual(["founding_seat_over_capacity"]);
+    expect(state.reservations.cs_late).toMatchObject({ resolution: "duplicate", refund_reason: "founding_over_capacity" });
+  });
+
+  it("does not tell the member about a refund until Stripe has confirmed it, and gets the same verdict on the retry", async () => {
+    const { deps, state } = seed();
+    state.refundFails = true;
+    await expect(handleStripeEvent(late(), deps)).rejects.toThrow("stripe refund failed");
+    expect(state.notices).toHaveLength(0); expect(state.logs).toHaveLength(0); expect(state.processed.has("evt_late")).toBe(false);
+    state.refundFails = false;
+    const retried = await handleStripeEvent(late(), deps);
+    expect(retried.note).toContain("founding seat no longer available");
+    expect(state.duplicateRefunds).toHaveLength(1); expect(state.notices.map((n) => n.notice.kind)).toEqual(["founding_seat_unavailable"]);
+    expect(state.plans.u1).toBeUndefined();
+  });
+
+  it("its subscription events never grant or end a plan afterwards", async () => {
+    const { deps, state } = seed();
+    await handleStripeEvent(late(), deps);
+    const sub = (type: string, status: string) => ev(`evt_${type}`, type, { id: "sub_late", customer: "cus_1", status, metadata: { user_id: "u1" }, items: { data: [{ price: { id: "price_f_m" }, current_period_end: t0 + 30 * 86400 }] } });
+    for (const e of [sub("customer.subscription.created", "active"), sub("customer.subscription.deleted", "canceled")])
+      expect((await handleStripeEvent(e, deps)).note).toBe("duplicate checkout subscription ignored");
+    expect(state.plans.u1).toBeUndefined(); expect(state.lapses).toHaveLength(0);
+  });
+
+  // The subscription's own event can be applied before the checkout is settled. There is no other subscription to
+  // go back to, so the plan it granted has to end with the refund.
+  it("ends the plan its own subscription event granted before the checkout was settled", async () => {
+    const { deps, state } = seed();
+    const ended: any[] = [];
+    const d: BillingDeps = { ...deps, endRefundedPlan: async (userId, subscriptionId, now) => {
+      const refund = Object.values(state.reservations).find((r: any) => r.subscription_id === subscriptionId && r.refund_reason === "founding_over_capacity");
+      if (!refund) return null;
+      if (!state.plans[userId]) return false;
+      delete state.plans[userId]; ended.push({ userId, subscriptionId, now });
+      return true;
+    } };
+    await handleStripeEvent(ev("evt_sub_first", "customer.subscription.created", { id: "sub_late", customer: "cus_1", status: "active", metadata: { user_id: "u1" }, items: { data: [{ price: { id: "price_f_m" }, current_period_end: t0 + 30 * 86400 }] } }), d);
+    expect(state.plans.u1).toMatchObject({ founding: true });   // granted early, as today
+    await handleStripeEvent(late(), d);
+    expect(state.plans.u1).toBeUndefined();
+    expect(ended).toHaveLength(1); expect(ended[0]).toMatchObject({ userId: "u1", subscriptionId: "sub_late" });
+    expect(state.subs.sub_late.status).toBe("canceled");
+    expect(state.logs.map((l) => l.a)).toEqual(["refunded_checkout_plan_ended", "founding_seat_over_capacity"]);
+  });
+
+  it("an ordinary duplicate with nothing to go back to is still only reported, never ended", async () => {
+    const { deps, state } = fakeDeps({ reservations: { cs_b: { user_id: "u1", claimed_tier: "regular", resolution: "duplicate", subscription_id: "sub_b" } }, subs: { sub_b: { id: "sub_b", user_id: "u1", status: "active" } } });
+    const endRefundedPlan = async () => null;
+    await handleStripeEvent(ev("evt_dup", "checkout.session.completed", { id: "cs_b", mode: "subscription", subscription: "sub_b", invoice: "in_b", amount_total: 9700, metadata: { user_id: "u1", price_id: "price_r_m" } }), { ...deps, endRefundedPlan });
+    expect(state.logs.map((l) => l.a)).toEqual(["duplicate_checkout_plan_unreconciled", "duplicate_checkout_refunded"]);
+    expect(state.notices).toHaveLength(0);
+  });
+
+  it("a seat that is still there settles as paid and is applied as before", async () => {
+    const { deps, state } = fakeDeps({ reservations: { cs_ok: { user_id: "u1", claimed_tier: "founding", resolution: null } } });
+    const r = await handleStripeEvent(ev("evt_ok", "checkout.session.completed", { id: "cs_ok", mode: "subscription", subscription: "sub_ok", metadata: { user_id: "u1", price_id: "price_f_m" } }), deps);
+    expect(r.note).toBe("plan applied: founding monthly"); expect(state.sold).toEqual(["u1"]); expect(state.duplicateRefunds).toHaveLength(0);
+  });
+});
+
+describe("ASTRA-3: two running subscriptions for one member", () => {
+  const day = 86400;
+  // What the payment provider says about each subscription.
+  type Live = { created: number; metadataUserId: string | null; latestInvoiceId: string | null; amountPaidCents: number };
+  function overlapDeps(live: Record<string, Live>) {
+    const base = fakeDeps({
+      reservations: { cs_a: { user_id: "u1", claimed_tier: "regular", resolution: "paid", subscription_id: "sub_a", created: 1, resolvedAt: 2, appliedAt: 3 } },
+      subs: { sub_a: { id: "sub_a", user_id: "u1", stripe_customer_id: "cus_1", status: "active", plan: "regular", billing_period: "monthly", founding_price: false, price_id: "price_r_m", amount_cents: 9700, current_period_end: new Date((t0 + 20 * day) * 1000).toISOString(), cancel_at: null, canceled_at: null, last_event_created: new Date((t0 - 10 * day) * 1000).toISOString() } },
+    });
+    const { deps, state } = base;
+    state.stripeSubs.sub_a = { status: "active", period: "monthly", periodEnd: new Date((t0 + 20 * day) * 1000) };
+    const marks: { id: string; reason: string }[] = [];
+    const duplicate = (id: string) => Object.values(state.reservations).some((r: any) => r.subscription_id === id && r.resolution === "duplicate");
+    const appliedAt = (id: string) => Math.max(-1, ...Object.values(state.reservations).filter((r: any) => r.resolution === "paid" && r.subscription_id === id).map((r: any) => r.appliedAt ?? -1));
+    const d: BillingDeps = { ...deps,
+      // Mirrors overlapping_plan_subscriptions (0033): held, not retired, beyond the one the latest applied checkout names.
+      overlappingSubscriptions: async (userId) => {
+        const held = Object.values(state.subs).filter((x: any) => x.user_id === userId && isHeldSubscriptionStatus(x.status) && !duplicate(x.id))
+          .sort((a: any, b: any) => appliedAt(b.id) - appliedAt(a.id) || live[a.id].created - live[b.id].created);
+        const owed = Object.values(state.reservations).filter((r: any) => r.user_id === userId && r.resolution === "duplicate" && r.refund_reason === OVERLAP_REFUND_PENDING).map((r: any) => r.subscription_id as string);
+        return [...new Set([...owed, ...held.slice(1).map((x: any) => x.id as string)])]
+          .map((id) => ({ id, created: new Date(live[id].created * 1000), metadataUserId: live[id].metadataUserId, latestInvoiceId: live[id].latestInvoiceId, amountPaidCents: live[id].amountPaidCents, refundPending: owed.includes(id) }));
+      },
+      markSubscriptionDuplicate: async (userId, id, reason) => {
+        if (state.subs[id]?.user_id !== userId) return false;
+        state.reservations[`sub:${id}`] = { user_id: userId, claimed_tier: "regular", resolution: "duplicate", subscription_id: id, refund_reason: reason };
+        marks.push({ id, reason });
+        return true;
+      },
+    };
+    return { d, state, marks };
+  }
+  const subEvent = (id: string, type: string, status: string, created = t0, metadata: Record<string, string> = { user_id: "u1" }) =>
+    ev(`evt_${type}_${id}_${created}`, type, { id, customer: "cus_1", status, metadata, items: { data: [{ price: { id: "price_r_m" }, current_period_end: t0 + 30 * day }] } }, created);
+  const liveA: Live = { created: t0 - 10 * day, metadataUserId: "u1", latestInvoiceId: "in_a", amountPaidCents: 9700 };
+
+  it("cancels and refunds only the newer one, and the plan stays with the older", async () => {
+    const { d, state, marks } = overlapDeps({ sub_a: liveA, sub_b: { created: t0 - 60, metadataUserId: "u1", latestInvoiceId: "in_b", amountPaidCents: 9700 } });
+    const r = await handleStripeEvent(subEvent("sub_b", "customer.subscription.created", "active"), d);
+    expect(r.note).toBe("overlapping subscription canceled and refunded");
+    expect(state.duplicateRefunds).toEqual([{ sessionId: "sub:sub_b", subscriptionId: "sub_b", invoiceId: "in_b", paymentIntentId: null, amountTotal: 9700 }]);
+    expect(marks).toEqual([{ id: "sub_b", reason: OVERLAP_REFUND_PENDING }, { id: "sub_b", reason: OVERLAP_REFUNDED }]);
+    expect(state.subs.sub_a.status).toBe("active"); expect(state.subs.sub_b.status).toBe("canceled");
+    expect(state.plans.u1.end).toEqual(new Date((t0 + 20 * day) * 1000));   // sub_a's period, not sub_b's
+    expect(state.logs.map((l) => l.a)).toEqual(["duplicate_checkout_plan_restored", "overlapping_subscription_refunded"]);
+    // The canceled subscription's own events change nothing afterwards, and nothing is refunded twice.
+    const deleted = await handleStripeEvent(subEvent("sub_b", "customer.subscription.deleted", "canceled", t0 + 5), d);
+    expect(deleted.note).toBe("duplicate checkout subscription ignored");
+    expect(state.duplicateRefunds).toHaveLength(1); expect(state.lapses).toHaveLength(0); expect(state.plans.u1).toBeDefined();
+  });
+
+  it("only reports an overlap that is more than a day old, and cancels nothing", async () => {
+    const { d, state, marks } = overlapDeps({ sub_a: liveA, sub_b: { created: t0 - 3 * day, metadataUserId: "u1", latestInvoiceId: "in_b", amountPaidCents: 9700 } });
+    const r = await handleStripeEvent(subEvent("sub_b", "customer.subscription.updated", "active"), d);
+    expect(r.note).toBe("subscription active mirrored");
+    expect(state.duplicateRefunds).toHaveLength(0); expect(marks).toHaveLength(0);
+    expect(state.subs.sub_b.status).toBe("active"); expect(state.reservations["sub:sub_b"]).toBeUndefined();
+    expect(state.logs).toEqual([{ a: "overlapping_subscriptions_detected", d: { userId: "u1", subscriptionIds: ["sub_b"] } }]);
+  });
+
+  it("only reports a new subscription that our checkout did not make for this member", async () => {
+    for (const metadataUserId of [null, "someone-else"]) {
+      const { d, state, marks } = overlapDeps({ sub_a: liveA, sub_b: { created: t0 - 60, metadataUserId, latestInvoiceId: "in_b", amountPaidCents: 9700 } });
+      await handleStripeEvent(subEvent("sub_b", "customer.subscription.created", "active"), d);
+      expect(state.duplicateRefunds).toHaveLength(0); expect(marks).toHaveLength(0);
+      expect(state.logs.map((l) => l.a)).toEqual(["overlapping_subscriptions_detected"]);
+    }
+  });
+
+  it("only reports when Stripe says the older subscription is no longer running, so the member is not left with no plan", async () => {
+    const { d, state, marks } = overlapDeps({ sub_a: liveA, sub_b: { created: t0 - 60, metadataUserId: "u1", latestInvoiceId: "in_b", amountPaidCents: 9700 } });
+    state.stripeSubs.sub_a = { status: "canceled", period: "monthly", periodEnd: new Date((t0 - day) * 1000) };   // the stored copy is behind
+    await handleStripeEvent(subEvent("sub_b", "customer.subscription.created", "active"), d);
+    expect(state.duplicateRefunds).toHaveLength(0); expect(marks).toHaveLength(0); expect(state.subs.sub_b.status).toBe("active");
+    expect(state.logs.map((l) => l.a)).toEqual(["overlapping_subscriptions_detected"]);
+  });
+
+  it("finishes a refund that failed when Stripe sends the event again", async () => {
+    const { d, state, marks } = overlapDeps({ sub_a: liveA, sub_b: { created: t0 - 60, metadataUserId: "u1", latestInvoiceId: "in_b", amountPaidCents: 9700 } });
+    const event = subEvent("sub_b", "customer.subscription.created", "active");
+    state.refundFails = true;
+    await expect(handleStripeEvent(event, d)).rejects.toThrow("stripe refund failed");
+    expect(state.reservations["sub:sub_b"].refund_reason).toBe(OVERLAP_REFUND_PENDING);   // retired, refund still owed
+    expect(state.plans.u1.end).toEqual(new Date((t0 + 20 * day) * 1000));                 // the plan was put right before the refund
+    expect(state.processed.has(event.id)).toBe(false);
+    state.refundFails = false;
+    const retried = await handleStripeEvent(event, d);
+    expect(retried.note).toBe("duplicate checkout subscription ignored");
+    expect(state.duplicateRefunds).toEqual([{ sessionId: "sub:sub_b", subscriptionId: "sub_b", invoiceId: "in_b", paymentIntentId: null, amountTotal: 9700 }]);
+    expect(state.reservations["sub:sub_b"].refund_reason).toBe(OVERLAP_REFUNDED);
+    expect(marks.map((m) => m.reason)).toEqual([OVERLAP_REFUND_PENDING, OVERLAP_REFUNDED]);
+    // Nothing is owed any more, so a third delivery refunds nothing.
+    await handleStripeEvent(subEvent("sub_b", "customer.subscription.deleted", "canceled", t0 + 9), d);
+    expect(state.duplicateRefunds).toHaveLength(1);
+  });
+
+  it("an event of the kept subscription also catches the overlap", async () => {
+    const { d, state } = overlapDeps({ sub_a: liveA, sub_b: { created: t0 - 60, metadataUserId: "u1", latestInvoiceId: "in_b", amountPaidCents: 9700 } });
+    state.subs.sub_b = { ...state.subs.sub_a, id: "sub_b", last_event_created: new Date((t0 - 60) * 1000).toISOString() };
+    const r = await handleStripeEvent(subEvent("sub_a", "customer.subscription.updated", "active"), d);
+    expect(r.note).toBe("subscription active mirrored");
+    expect(state.duplicateRefunds.map((x) => x.subscriptionId)).toEqual(["sub_b"]); expect(state.subs.sub_a.status).toBe("active");
+  });
+
+  it("a member with one subscription is left alone", async () => {
+    const { d, state, marks } = overlapDeps({ sub_a: liveA });
+    await handleStripeEvent(subEvent("sub_a", "customer.subscription.updated", "active"), d);
+    expect(state.duplicateRefunds).toHaveLength(0); expect(marks).toHaveLength(0); expect(state.logs).toHaveLength(0);
+  });
+});
+
+describe("ASTRA-28: invoice tax", () => {
+  it("adds up every tax amount on the invoice", async () => {
+    const { deps, state } = fakeDeps({ subs: { sub_9: { user_id: "u9" } } });
+    await handleStripeEvent(ev("evt_tax", "invoice.paid", { id: "in_tax", subscription: "sub_9", amount_paid: 10400, total_taxes: [{ amount: 500 }, { amount: 200 }], tax: 500, status: "paid" }), deps);
+    expect(state.invoices[0]).toMatchObject({ amount_paid_cents: 10400, tax_cents: 700 });
+  });
+  it("uses the single tax field only when the list is absent or empty", () => {
+    expect(invoiceTaxCents({ tax: 85 })).toBe(85);
+    expect(invoiceTaxCents({ total_taxes: [], tax: 85 })).toBe(85);
+    expect(invoiceTaxCents({ total_taxes: null, tax: 85 })).toBe(85);
+    expect(invoiceTaxCents({ total_taxes: [{ amount: 500 }, { amount: 200 }, { amount: 37 }] })).toBe(737);
+    expect(invoiceTaxCents({ total_taxes: [{ amount: 500 }], tax: 9999 })).toBe(500);   // the list wins when it has entries
+    expect(invoiceTaxCents({ total_taxes: [{ amount: 500 }, null, {}, { amount: "200" }] })).toBe(700);
+    expect(invoiceTaxCents({})).toBe(0);
+    expect(invoiceTaxCents({ total_taxes: [{ amount: "not a number" }] })).toBe(0);
+  });
+});
+
+describe("ASTRA-29: the paid review clock starts at submission", () => {
+  it("books the review and tells the member without a date", async () => {
+    const { deps, state } = fakeDeps();
+    await handleStripeEvent(ev("evt_add2", "checkout.session.completed", { id: "cs_add2", mode: "payment", payment_intent: "pi_2", metadata: { user_id: "u5", price_id: "price_addon_app" } }), deps);
+    expect(state.addons).toHaveLength(1);
+    expect(state.notices).toEqual([{ userId: "u5", notice: { kind: "addon_purchased", addon: "application_review" } }]);
   });
 });
 

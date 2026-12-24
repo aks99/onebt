@@ -46,7 +46,9 @@ export function complianceFlags(text: string, opts: { requirePhrase?: boolean } 
 
 // --- Launch plan (F4.3) ---------------------------------------------------------------------------
 export type Phase = "pre" | "launch" | "first_48h" | "weeks_1_8" | "ongoing";
-export interface PlanItem { when: string; text: string; phase: Phase; done?: boolean }
+// id: given by the database when the plan is saved (save_launch_plan). The checklist marks an item done and saves its
+// wording by id, never by position, so the two cannot overwrite each other (ASTRA-35).
+export interface PlanItem { id?: string; when: string; text: string; phase: Phase; done?: boolean }
 export const PHASE_LABEL: Record<Phase, string> = { pre: "Before the link", launch: "Launch day", first_48h: "First 48 hours", weeks_1_8: "Weeks 1 to 8", ongoing: "Ongoing" };
 
 // The standard plan from TED's own playbook (9.1 principle 3): relative until the link is confirmed. No credits.
@@ -107,7 +109,8 @@ export function planProgress(items: PlanItem[]) { const done = items.filter((i) 
 export function dueNow(items: PlanItem[], todayIso: string) { return items.filter((i) => !i.done && isDatedWhen(i.when) && i.when.trim() <= todayIso); }
 
 // --- Copy kit (F4.4) and upload pack (F4.2) --------------------------------------------------------
-export interface CopyKit { personal_email?: string; linkedin_post?: string; newsletter_block?: string; email_signature_line?: string; ten_second_angles?: string[]; blogger_outreach?: string[]; bio_line?: string; bio_updates?: { linkedin_about?: string; website_bio?: string; signature_line?: string } }
+// applied_url: the official link that insertLink last put into the copy. A corrected link replaces exactly this one.
+export interface CopyKit { applied_url?: string; personal_email?: string; linkedin_post?: string; newsletter_block?: string; email_signature_line?: string; ten_second_angles?: string[]; blogger_outreach?: string[]; bio_line?: string; bio_updates?: { linkedin_about?: string; website_bio?: string; signature_line?: string } }
 export const KIT_BLOCKS: { key: keyof CopyKit; label: string; hint: string }[] = [
   { key: "personal_email", label: "Personal email to your network", hint: "120 to 180 words, three asks: watch, like or comment, forward to one person." },
   { key: "linkedin_post", label: "LinkedIn post", hint: "Idea first, one story line, the link in the post. No hashtag stuffing." },
@@ -117,9 +120,31 @@ export const KIT_BLOCKS: { key: keyof CopyKit; label: string; hint: string }[] =
   { key: "blogger_outreach", label: "Outreach notes", hint: "Three short notes to topic writers or communities." },
   { key: "bio_line", label: "Bio line", hint: "\"spoke at <event>, an independently organized TEDx event\"." },
 ];
-export function insertLink(kit: CopyKit, url: string): CopyKit {
-  const put = (t?: string) => (t === undefined ? t : /\[link\]|\{\{\s*link\s*\}\}|<link>/i.test(t) ? t.replace(/\[link\]|\{\{\s*link\s*\}\}|<link>/gi, url) : t.includes(url) ? t : `${t.trimEnd()}\n${url}`);
-  return { ...kit, personal_email: put(kit.personal_email), linkedin_post: put(kit.linkedin_post), newsletter_block: put(kit.newsletter_block), email_signature_line: kit.email_signature_line ? (kit.email_signature_line.includes(url) ? kit.email_signature_line : `${kit.email_signature_line.replace(/\s*(\[link\]|\{\{\s*link\s*\}\}|<link>)\s*/gi, " ").trim()} ${url}`) : kit.email_signature_line };
+/** True when the kit holds any written block (the bio updater's lines and the applied link do not count). */
+export function hasKitCopy(kit: CopyKit | null | undefined): boolean {
+  return !!kit && KIT_BLOCKS.some((b) => { const v = kit[b.key]; return Array.isArray(v) ? v.length > 0 : typeof v === "string" && v.trim() !== ""; });
+}
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// Puts the official link into the copy. When the link is corrected (ASTRA-34), the link put in before (kept in
+// applied_url, or given as `previous` for a kit saved before applied_url existed) is replaced everywhere it stands,
+// so the old and the new link never sit side by side. Any other link the member wrote is left alone. Running it
+// again with the same link changes nothing.
+export function insertLink(kit: CopyKit, url: string, previous?: string | null): CopyKit {
+  const link = url.trim();
+  const olds = Array.from(new Set([kit.applied_url, previous].map((u) => (u ?? "").trim()).filter((u) => u && u !== link)));
+  // An old link is matched whole: ".../abc" is not touched inside ".../abcdef".
+  const swap = (t: string) => {
+    let out = t;
+    for (const old of olds) out = out.replace(new RegExp(`${escapeRe(old)}(?![A-Za-z0-9_-])`, "g"), link);
+    // Where both links stood next to each other, one is left.
+    return olds.length ? out.replace(new RegExp(`${escapeRe(link)}(?:\\s+${escapeRe(link)})+`, "g"), link) : out;
+  };
+  const swapAny = <T,>(v: T): T => (typeof v === "string" ? swap(v) : Array.isArray(v) ? v.map((x) => (typeof x === "string" ? swap(x) : x)) : v) as T;
+  const k: CopyKit = { ...kit };
+  for (const b of KIT_BLOCKS) if (k[b.key] !== undefined) (k as Record<string, unknown>)[b.key] = swapAny(k[b.key]);
+  if (k.bio_updates) k.bio_updates = Object.fromEntries(Object.entries(k.bio_updates).map(([key, v]) => [key, swapAny(v)]));
+  const put = (t?: string) => (t === undefined ? t : /\[link\]|\{\{\s*link\s*\}\}|<link>/i.test(t) ? t.replace(/\[link\]|\{\{\s*link\s*\}\}|<link>/gi, link) : t.includes(link) ? t : `${t.trimEnd()}\n${link}`);
+  return { ...k, applied_url: link, personal_email: put(k.personal_email), linkedin_post: put(k.linkedin_post), newsletter_block: put(k.newsletter_block), email_signature_line: k.email_signature_line ? (k.email_signature_line.includes(link) ? k.email_signature_line : `${k.email_signature_line.replace(/\s*(\[link\]|\{\{\s*link\s*\}\}|<link>)\s*/gi, " ").trim()} ${link}`) : k.email_signature_line };
 }
 export function kitText(kit: CopyKit) {
   return KIT_BLOCKS.map((b) => { const v = kit[b.key]; const text = Array.isArray(v) ? v.map((x, i) => `${i + 1}. ${x}`).join("\n") : typeof v === "string" ? v : ""; return text ? `${b.label.toUpperCase()}\n${text}` : ""; }).filter(Boolean).join("\n\n");

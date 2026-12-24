@@ -1,24 +1,41 @@
 import { supabaseServer } from "@/lib/supabase/server";
 import { planLabel } from "@/lib/admin/labels";
 import { Stat, Table, money, td, when } from "@/components/admin/ui";
+import { PRICING } from "@/lib/product";
 
 export const dynamic = "force-dynamic";
 
 // A7 Billing: subscriptions by period, founding flags and the seat counter, invoices with Stripe Tax, refunds,
-// dunning (past due), the $497 add-ons with their review SLA. Refunds themselves are issued in Stripe; the webhook
-// writes them back here.
+// disputes, dunning (past due), the $497 add-ons with their review SLA. Refunds themselves are issued in Stripe;
+// the webhook writes them back here.
+//
+// ASTRA-27 (admin_billing, migration 0033): refunds are counted in the month they were made, whatever month
+// the invoice is from; money lost to a dispute is shown apart from money refunded, and both come off revenue;
+// a member Stripe is charging for more than one plan is called out at the top.
+const invoiceStatus = (status: unknown) => String(status ?? "").replace(/_/g, " ");
 export default async function BillingPage() {
   const sb = await supabaseServer();
   const { data } = await sb.rpc("admin_billing");
   const b = (data ?? {}) as any;
   const subs = (b.subscriptions ?? []) as any[]; const inv = (b.invoices ?? []) as any[]; const addons = (b.addons ?? []) as any[];
+  const overlapping = (Array.isArray(b.overlapping_subscriptions) ? b.overlapping_subscriptions : []) as any[];
   return (
     <div className="flex flex-col gap-4">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Stat label="Founding seats left" value={`${b.founding_seats_remaining ?? 0} of 30`} note="the pricing page shows this same count" />
-        <Stat label="Revenue this month" value={money(b.revenue_this_month_cents)} note="paid invoices less refunds" />
+      {overlapping.length > 0 && (
+        <div role="alert" className="flex flex-col gap-2 rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--surface-2)] p-3 t-compact text-[var(--danger-text)]">
+          <p className="font-medium">{overlapping.length === 1 ? "One member is" : `${overlapping.length} members are`} being charged for more than one subscription.</p>
+          <ul className="flex flex-col gap-1">
+            {overlapping.map((o) => <li key={o.user_id}>{o.email}: {(Array.isArray(o.subscriptions) ? o.subscriptions : []).join(", ")}</li>)}
+          </ul>
+          <p className="text-[var(--text-secondary)]">A second subscription that is less than a day old is canceled and refunded automatically. Anything still listed here was left for you: cancel the extra one in Stripe and refund what it took.</p>
+        </div>
+      )}
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+        <Stat label="Founding seats left" value={`${b.founding_seats_remaining ?? 0} of ${PRICING.founding.seats}`} note="the pricing page shows this same count" />
+        <Stat label="Revenue this month" value={money(b.revenue_this_month_cents)} note="paid invoices less refunds and lost disputes" />
         <Stat label="Stripe Tax this month" value={money(b.tax_this_month_cents)} />
-        <Stat label="Refunds this month" value={money(b.refunds_this_month_cents)} />
+        <Stat label="Refunds this month" value={money(b.refunds_this_month_cents)} note="refunded this month, whatever month the invoice is from" />
+        <Stat label="Disputes this month" value={money(b.disputes_this_month_cents)} note="lost, or withdrawn while the dispute is open" />
       </div>
       <section className="flex flex-col gap-2">
         <h2 className="t-section">Subscriptions</h2>
@@ -30,15 +47,15 @@ export default async function BillingPage() {
       <section className="flex flex-col gap-2">
         <h2 className="t-section">Add-ons ($497 reviews) and their SLA</h2>
         <Table head={["Member", "Kind", "Amount", "Purchased", "Review status", "Due", "Refunded"]} label="Add-ons">
-          {addons.map((a) => <tr key={a.id}><td className={td}>{a.email}</td><td className={td}>{String(a.kind).replace(/_/g, " ")}</td><td className={`${td} tabular`}>{money(a.amount_cents)}</td><td className={td}>{when(a.purchased_at)}</td><td className={td}>{String(a.review_status ?? "").replace(/_/g, " ")}</td><td className={td}>{when(a.due_at)}</td><td className={td}>{when(a.refunded_at)}</td></tr>)}
+          {addons.map((a) => <tr key={a.id}><td className={td}>{a.email}</td><td className={td}>{String(a.kind).replace(/_/g, " ")}</td><td className={`${td} tabular`}>{money(a.amount_cents)}</td><td className={td}>{when(a.purchased_at)}</td><td className={td}>{String(a.review_status ?? "").replace(/_/g, " ")}</td><td className={td}>{a.review_status === "purchased" ? "after submission" : when(a.due_at)}</td><td className={td}>{when(a.refunded_at)}</td></tr>)}
           {addons.length === 0 && <tr><td className={td} colSpan={7}>No add-on purchases yet.</td></tr>}
         </Table>
       </section>
       <section className="flex flex-col gap-2">
         <h2 className="t-section">Invoices</h2>
-        <Table head={["Member", "Paid", "Tax", "Refunded", "Status", "Paid on", "Stripe"]} label="Invoices">
-          {inv.map((i) => <tr key={i.id}><td className={td}>{i.email}</td><td className={`${td} tabular`}>{money(i.amount_paid_cents)}</td><td className={`${td} tabular`}>{money(i.tax_cents)}</td><td className={`${td} tabular`}>{money(i.refunded_cents)}</td><td className={td}>{i.status}</td><td className={td}>{when(i.paid_at)}</td><td className={td}>{i.url ? <a href={i.url} className="underline" target="_blank" rel="noreferrer">invoice</a> : ""}</td></tr>)}
-          {inv.length === 0 && <tr><td className={td} colSpan={7}>No invoices yet.</td></tr>}
+        <Table head={["Member", "Paid", "Tax", "Refunded", "Disputed", "Status", "Paid on", "Stripe"]} label="Invoices">
+          {inv.map((i) => <tr key={i.id} className={i.status === "disputed" ? "bg-[var(--surface-2)]" : undefined}><td className={td}>{i.email}</td><td className={`${td} tabular`}>{money(i.amount_paid_cents)}</td><td className={`${td} tabular`}>{money(i.tax_cents)}</td><td className={`${td} tabular`}>{money(i.refunded_cents)}</td><td className={`${td} tabular`}>{money(i.disputed_cents)}</td><td className={td}>{invoiceStatus(i.status)}</td><td className={td}>{when(i.paid_at)}</td><td className={td}>{i.url ? <a href={i.url} className="underline" target="_blank" rel="noreferrer">invoice</a> : ""}</td></tr>)}
+          {inv.length === 0 && <tr><td className={td} colSpan={8}>No invoices yet.</td></tr>}
         </Table>
       </section>
     </div>

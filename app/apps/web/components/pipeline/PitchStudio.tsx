@@ -37,7 +37,10 @@ export function PitchStudio({ pack, hasLockedIdea, hasSample, packsLeft }: { pac
   const router = useRouter();
   const blurSave = useBlurSave();
   // "Edit" saves fire when a field loses focus, often because a button is being pressed: they must not make the buttons busy.
-  const run = (what: string, fn: () => Promise<{ ok: boolean; code?: string; message?: string }>) => { setMsg(null); const work = async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work.", what }); else router.refresh(); }; if (what === "Edit") blurSave.save(work); else start(work); };
+  const [notice, setNotice] = useState<string | null>(null);
+  const run = (what: string, fn: () => Promise<{ ok: boolean; code?: string; message?: string; data?: { notice?: string | null } }>) => { setMsg(null); const work = async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work.", what }); else { if (what === "Pitch Pack") setNotice(r.data?.notice ?? null); router.refresh(); } }; if (what === "Edit") blurSave.save(work); else start(work); };
+  // The free plan includes one Pitch Pack: with none left the existing pack stays, and the button does not run.
+  const noPacksLeft = packsLeft === 0;
   const label = (k: string) => pack?.field_sources?.[k] === "user" ? "your_words" : "ai_draft";
 
   return (
@@ -45,12 +48,13 @@ export function PitchStudio({ pack, hasLockedIdea, hasSample, packsLeft }: { pac
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div><h1 className="t-page-title">Pitch Pack</h1><p className="t-compact text-[var(--text-secondary)]">The reusable material every form asks for, written from your locked idea and your own words. Personalize it per event from each application.</p></div>
         <div className="flex w-full flex-col gap-1 sm:w-auto sm:items-end">
-          <div className="flex flex-wrap gap-2"><input value={steer} onChange={(e) => setSteer(e.target.value)} placeholder="Steer (optional): plainer, warmer, for a health audience" aria-label="Steer the pack (optional)" className="h-11 w-full min-w-0 sm:w-64 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-compact" /><Button variant={pack ? "secondary" : "milestone"} disabled={!hasLockedIdea} loading={pending} loadingLabel="Writing your pack" onClick={() => run("Pitch Pack", () => generatePack(steer, pack ? crypto.randomUUID() : undefined))}>{pack ? `Regenerate (v${pack.version + 1})` : "Generate from my idea"}</Button></div>
+          <div className="flex flex-wrap gap-2"><input value={steer} onChange={(e) => setSteer(e.target.value)} placeholder="Steer (optional): plainer, warmer, for a health audience" aria-label="Steer the pack (optional)" className="h-11 w-full min-w-0 sm:w-64 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-compact" /><Button variant={pack ? "secondary" : "milestone"} disabled={!hasLockedIdea || noPacksLeft} loading={pending} loadingLabel="Writing your pack" onClick={() => run("Pitch Pack", () => generatePack(steer))}>{pack ? `Regenerate (v${pack.version + 1})` : "Generate from my idea"}</Button></div>
           {packsLeft !== null && <span className="t-metadata text-[var(--text-muted)]">{packsLeft === 0 ? "Free plan: one generation. Members regenerate as they like." : ""}</span>}
         </div>
       </div>
       {!hasLockedIdea && <Card><p className="t-body text-[var(--text-secondary)]">Lock an idea in the Idea Lab first. The pack is written only from the locked idea, your interview and your Prior Stages.</p></Card>}
       {pack?.stale && <div role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">Your idea or Prior Stages changed after this pack was written. Regenerate the accomplishment and why-you blocks, or edit them.</div>}
+      {notice && <p role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">{notice}</p>}
       {msg && (gateFor(msg.code, msg.message, msg.what) ? <Gate {...gateFor(msg.code, msg.message, msg.what)!} onNotNow={() => setMsg(null)} /> : <p role="alert" className="rounded-[var(--radius)] border border-[var(--danger-text)] p-3 t-compact">{msg.message}</p>)}
 
       {!hasSample && (

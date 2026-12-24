@@ -620,7 +620,7 @@ select public.unlock_script('3a000000-0000-0000-0000-000000000001', 'Cutting nin
 select tests.check('step8: unlock clears the locked version', (select locked_version_id is null and unlocked_at is not null from public.scripts where id = '3a000000-0000-0000-0000-000000000001'));
 insert into public.script_versions (id, user_id, script_id, version, doc, word_count, est_seconds) values ('2a000000-0000-0000-0000-000000000002', 'aaaaaaaa-0000-0000-0000-000000000001', '3a000000-0000-0000-0000-000000000001', 0, '{"sections":[]}', 1400, 560);
 select tests.check('step8: a version after an unlock is flagged post-lock and numbered', (select post_lock and version = 2 from public.script_versions where id = '2a000000-0000-0000-0000-000000000002'));
-select public.save_script_rubric('2a000000-0000-0000-0000-000000000002', '{"lock_gate_passed":true,"scores":[{"criterion":1,"level":3},{"criterion":3,"level":3},{"criterion":9,"level":3},{"criterion":11,"level":4}]}', slot_minutes, coalesce(measured_wpm, target_wpm), clock_timestamp()) from public.talks where id = '7a000000-0000-0000-0000-000000000001';
+select public.save_script_rubric('2a000000-0000-0000-0000-000000000002', '{"lock_gate_passed":true,"scores":[{"criterion":1,"level":3},{"criterion":2,"level":3},{"criterion":3,"level":3},{"criterion":4,"level":3},{"criterion":5,"level":3},{"criterion":6,"level":3},{"criterion":7,"level":3},{"criterion":8,"level":3},{"criterion":9,"level":3},{"criterion":10,"level":3},{"criterion":11,"level":4}]}', slot_minutes, coalesce(measured_wpm, target_wpm), clock_timestamp()) from public.talks where id = '7a000000-0000-0000-0000-000000000001';
 select public.lock_script('2a000000-0000-0000-0000-000000000002');
 select tests.check('step8: a clean Level 3 script locks without a reason', (select locked_version_id = '2a000000-0000-0000-0000-000000000002' and lock_override_reason is null from public.scripts where id = '3a000000-0000-0000-0000-000000000001'));
 -- the other member cannot touch A's outline or script
@@ -1276,6 +1276,10 @@ begin
   update public.talks set target_wpm = 175 where id = talk;
   perform tests.check('BUG-13: member slot and pace edits sync an existing script',
     (select slot_minutes = 5 and target_wpm = 175 from public.scripts where id = script));
+  -- A talk has one script (0033), so the newly started one belongs to another talk with the same settings.
+  insert into public.talks (user_id, title, slot_minutes, target_wpm) values (u, 'Second talk', 5, 175) returning id into talk;
+  insert into public.outlines (user_id, talk_id) values (u, talk) returning id into outline;
+  insert into public.outline_versions (user_id, outline_id, version, doc, status) values (u, outline, 1, body, 'final') returning id into revised;
   insert into public.scripts (user_id, talk_id, outline_version_id, slot_minutes, target_wpm)
     values (u, talk, revised, 10, 150) returning id into new_script;
   perform tests.check('BUG-13: a newly started script derives its budget from the current talk',
@@ -1284,6 +1288,11 @@ begin
     (select est_seconds = 600 from public.script_versions where id = '2a000000-0000-0000-0000-000000000001'));
 end $$;
 select tests.logout();
+reset role;
+-- Saving stats is part of membership (0033), and this member's trial has ended.
+update public.memberships set plan = 'regular', billing_period = 'monthly', plan_ends_at = now() + interval '30 days'
+where user_id = 'bb003100-0000-0000-0000-000000000001';
+set role authenticated;
 select tests.login('bb003100-0000-0000-0000-000000000001');
 insert into public.talk_stats (talk_id, on_date, views, source_url)
 values ('bb003100-0000-0000-0000-000000000002', '2027-01-09', 25, 'https://example.com/stats');
@@ -1295,8 +1304,6 @@ select tests.check('BUG-23: a stat source persists without recording publication
 select tests.logout();
 reset role;
 
-update public.memberships set plan = 'regular', billing_period = 'monthly'
-where user_id = 'bb003100-0000-0000-0000-000000000001';
 insert into public.applications (id, user_id, talk_id, event_id, cycle_year, status, readiness_passed, readiness_checked_at)
 values
   ('cc003100-0000-0000-0000-000000000001', 'bb003100-0000-0000-0000-000000000001', 'bb003100-0000-0000-0000-000000000002',

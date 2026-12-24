@@ -34,15 +34,17 @@ export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft }: { i
   const [msg, setMsg] = useState<{ code: string; message: string; what: string } | null>(null);
   const [override, setOverride] = useState("");
   const [showOverride, setShowOverride] = useState(false);
-  const [tl, setTl] = useState<{ recommended: string; alternatives: string[] } | null>(null);
+  const [tl, setTl] = useState<{ recommended: string; alternatives: string[]; generation: string; notice?: string | null } | null>(null);
   const [pending, start] = useTransition();
   const router = useRouter();
   const verdict = lockCheck(idea.score, override);
   const total = totalScore(idea.score);
 
-  function run(what: string, fn: () => Promise<{ ok: boolean; code?: string; message?: string }>) {
+  // Set when a draft came back without its content guidelines check, so it is not read as checked.
+  const [notice, setNotice] = useState<string | null>(null);
+  function run(what: string, fn: () => Promise<{ ok: boolean; code?: string; message?: string; data?: unknown }>) {
     setMsg(null);
-    start(async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work.", what }); else router.refresh(); });
+    start(async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work.", what }); else { setNotice((r.data as { notice?: string | null } | undefined)?.notice ?? null); router.refresh(); } });
   }
 
   return (
@@ -54,6 +56,7 @@ export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft }: { i
           <p className="t-metadata text-[var(--text-muted)]">{idea.talk_type ? `${idea.talk_type} talk` : ""}{idea.risk_notes && idea.risk_notes !== "none" ? ` · note: ${idea.risk_notes}` : ""}</p>
         </header>
 
+        {notice && <p role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">{notice}</p>}
         {msg && (gateFor(msg.code, msg.message, msg.what) ? <Gate {...gateFor(msg.code, msg.message, msg.what)!} onNotNow={() => setMsg(null)} /> : <p role="alert" className="rounded-[var(--radius)] border border-[var(--danger-text)] p-3 t-compact">{msg.message}</p>)}
 
         {FIELDS.map((f) => {
@@ -62,7 +65,7 @@ export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft }: { i
           return (
             <AIDraftBlock key={f.key} label={idea.source === "user" ? "your_words" : "ai_draft"} title={f.title}
               steers={f.key === "throughline" ? ["shorter", "more personal", "sharper claim"] : undefined}
-              onRegenerate={f.key === "throughline" ? (steer) => run("Throughline builder", async () => { const r = await refineThroughline(idea.id, steer ?? "", crypto.randomUUID()); if (r.ok && r.data) setTl(r.data); return r; }) : undefined}
+              onRegenerate={f.key === "throughline" ? (steer) => run("Throughline builder", async () => { const r = await refineThroughline(idea.id, steer ?? "", tl?.generation); if (r.ok && r.data) setTl(r.data); return r; }) : undefined}
               whyThis={f.hint}>
               {isEditing ? (
                 <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); run("Edit", async () => { const r = await updateIdeaField(idea.id, f.key, draft); if (r.ok) setEditing(null); return r; }); }}>
@@ -94,7 +97,7 @@ export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft }: { i
         )}
 
         <Card className="flex flex-col gap-3">
-          <div className="flex items-center justify-between"><h2 className="t-section">Expansion</h2><Button size="sm" variant="secondary" loading={pending} onClick={() => run("Idea Expansion", () => expandIdea(idea.id, expansion ? crypto.randomUUID() : undefined))}>{expansion ? "Expand again" : "Expand"}</Button></div>
+          <div className="flex items-center justify-between"><h2 className="t-section">Expansion</h2><Button size="sm" variant="secondary" loading={pending} onClick={() => run("Idea Expansion", () => expandIdea(idea.id))}>{expansion ? "Expand again" : "Expand"}</Button></div>
           {expansion ? (
             <div className="flex flex-col gap-3 t-body">
               <p><span className="t-label text-[var(--text-muted)]">Thesis</span><br />{expansion.thesis}</p>

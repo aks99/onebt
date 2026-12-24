@@ -1,5 +1,4 @@
 "use server";
-import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { assertCurator } from "@/lib/roles";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -94,18 +93,29 @@ export async function mergeEvents(keepId: string, dupId: string): Promise<Action
   return { ok: true };
 }
 
-export async function keepBoth(eventId: string): Promise<ActionResult> {
+// A decision counts only when the database made the change (ASTRA-45). An error, or a row that was not there or was
+// already decided, is reported, and the item stays on the curator's list to try again.
+// "Keep both" settles a pair in the duplicates list: the flagged event and the event it resembles. The pair is listed
+// because the first is waiting for review, so the decision clears the flag on whichever of the two still carries it.
+export async function keepBoth(eventId: string, pairedEventId?: string): Promise<ActionResult> {
   await assertCurator();
   const db = supabaseAdmin();
-  await db.from("events").update({ needs_review: false }).eq("id", eventId);
+  const ids = Array.from(new Set([eventId, pairedEventId].filter((id): id is string => typeof id === "string" && !!id)));
+  if (!ids.length) return { ok: false, code: "CONFLICT", message: "Already decided or not found. The list has been refreshed." };
+  const { data, error } = await db.from("events").update({ needs_review: false }).in("id", ids).eq("needs_review", true).select("id");
+  if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save the decision. Try again." };
   revalidatePath("/curate");
+  if (!data?.length) return { ok: false, code: "CONFLICT", message: "Already decided or not found. The list has been refreshed." };
   return { ok: true };
 }
 
 export async function resolveReport(reportId: string, action: "resolved" | "dismissed"): Promise<ActionResult> {
   const { userId } = await assertCurator();
+  if (action !== "resolved" && action !== "dismissed") return { ok: false, code: "INVALID", message: "Choose resolve or dismiss." };
   const db = supabaseAdmin();
-  await db.from("event_reports").update({ status: action, resolved_by: userId, resolved_at: new Date().toISOString() }).eq("id", reportId);
+  const { data, error } = await db.from("event_reports").update({ status: action, resolved_by: userId, resolved_at: new Date().toISOString() }).eq("id", reportId).eq("status", "open").select("id").maybeSingle();
+  if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save the decision. Try again." };
+  if (!data) { revalidatePath("/curate"); return { ok: false, code: "CONFLICT", message: "Already decided or not found. The list has been refreshed." }; }
   revalidatePath("/curate");
   return { ok: true };
 }

@@ -30,7 +30,7 @@ export function Board({ cards }: { cards: BoardCard[] }) {
       return;
     }
     const d = new Date(); const appliedAt = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    start(async () => { const r = await moveStatus(id, to, { confirmed, appliedAt }); if (!r.ok) setMsg(r.message); else if (r.data?.confirm) setConfirm({ id, to, text: r.data.confirm }); else { setConfirm(null); router.refresh(); } });
+    start(async () => { const r = await moveStatus(id, to, { confirmed, appliedAt }); if (!r.ok) { setMsg(r.message); if (r.code === "MOVE_CONFLICT") { setConfirm(null); router.refresh(); } } else if (r.data?.confirm) setConfirm({ id, to, text: r.data.confirm }); else { setConfirm(null); router.refresh(); } });
   }
   const visible = COLUMNS.filter((c) => cards.some((k) => k.status === c.key) || ["planned", "drafting", "applied"].includes(c.key));
   return (

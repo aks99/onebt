@@ -7,7 +7,8 @@ import { DEFAULT_QUOTE_THEME, MAX_CLIP_SECONDS, QUOTE_THEMES, buildQuoteCardSvg,
 import { ComplianceNote, CopyButton, MsgBanner, Notice, PageHead, inputClass, taClass, type Msg } from "./shared";
 
 // F4.5 Clip Plan (cues and captions only; the member cuts with their own tools) and F4.6 Quote Cards + 7-slide carousel.
-// The saved plan this editor shows. A clear names it, so it can never remove a plan another tab saved.
+// The saved plan this editor shows. Every save and every clear names it and its revision, so the one plan is changed
+// in place and a change made in another tab is never overwritten.
 export interface ClipPlanRef { id: string | null; revision: number | null }
 export interface ClipsQuotesProps { talkId: string; initialClips: Clip[]; initialPlan: ClipPlanRef; initialQuotes: Quote[]; initialCarousel: CarouselSlide[]; scriptText: string; scriptLocked: boolean; speakerName: string }
 

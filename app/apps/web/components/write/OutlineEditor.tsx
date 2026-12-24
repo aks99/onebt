@@ -7,7 +7,7 @@ import { finalizeOutline, generateOutline, reopenOutline, saveOutline } from "@/
 import { formatClock, storyConsentProblems, type OutlineDoc, type OutlineSection, type TalkingPoint } from "@/lib/write/rules";
 import { Gate, gateFor } from "@/components/Gate";
 import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
-import { useServerState } from "@/components/ui/useServerState";
+import { useOnVersionChange, useServerState } from "@/components/ui/useServerState";
 
 export interface OutlineVersionRow { id: string; version: number; status: "draft" | "final"; source: string; created_at: string; finalized_at: string | null }
 
@@ -19,7 +19,8 @@ const CONSENT = [["not_a_story", "not a story"], ["named_with_permission", "name
 // story consent chips, Finalize. Editing saves a new user version; history is kept.
 export function OutlineEditor({ talkId, versionId, doc: initial, status, versions, slotMinutes, hasBrief, briefUnsaved = false, outlinesLeft, hasScript }: { talkId: string; versionId: string | null; doc: OutlineDoc | null; status: "draft" | "final" | null; versions: OutlineVersionRow[]; slotMinutes: number; hasBrief: boolean; briefUnsaved?: boolean; outlinesLeft: number | null; hasScript: boolean }) {
   // Follows the server: a generated outline, a saved edit or another version shows as soon as it exists.
-  const [doc, setDoc] = useServerState<OutlineDoc | null>(initial);
+  // The text belongs to the version on screen (ASTRA-7): another version starts from its own saved text.
+  const [doc, setDoc] = useServerState<OutlineDoc | null>(initial, versionId);
   const [dirty, setDirty] = useState(false);
   const [msg, setMsg] = useState<{ code: string; message: string } | null>(null);
   const [pending, start] = useTransition();
@@ -30,8 +31,25 @@ export function OutlineEditor({ talkId, versionId, doc: initial, status, version
   const slot = slotMinutes * 60;
   const consentIssues = doc ? storyConsentProblems(doc) : [];
 
-  const [savedNote, setSavedNote] = useState(false);
-  const run = (fn: () => Promise<{ ok: boolean; code?: string; message?: string }>, wasSave = false) => { setMsg(null); setSavedNote(false); start(async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work." }); else { setDirty(false); setSavedNote(wasSave); router.refresh(); } }); };
+  // Notes from the last action ("Edits saved", a notice that the content check could not run). Each is for one
+  // version and is shown only while that version is on screen.
+  const [shown, setShown] = useState<{ for: string | null; saved?: boolean; notice?: string | null }>({ for: versionId });
+  const savedNote = shown.for === versionId && !!shown.saved;
+  const notice = shown.for === versionId ? shown.notice ?? null : null;
+  useOnVersionChange(versionId, () => { setDirty(false); setShown((s) => (s.for === versionId ? s : { for: versionId })); });
+  // An action that makes a new version returns its id, and the page moves to it: the version on screen, the one
+  // "Save edits" builds on and the one "Finalize" names are then the same version (ASTRA-7).
+  const run = (fn: () => Promise<{ ok: boolean; code?: string; message?: string; data?: { versionId?: string; notice?: string | null } }>, wasSave = false) => {
+    setMsg(null); setShown({ for: versionId });
+    start(async () => {
+      const r = await fn();
+      if (!r.ok) { setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work." }); return; }
+      setDirty(false);
+      const made = r.data?.versionId;
+      setShown({ for: made ?? versionId, saved: wasSave, notice: r.data?.notice ?? null });
+      if (made && made !== versionId) router.replace(`/write/outline?v=${made}`); else router.refresh();
+    });
+  };
   const update = (fn: (d: OutlineDoc) => OutlineDoc) => { if (!doc || final) return; setDoc(fn(doc)); setDirty(true); };
   const setSection = (i: number, patch: Partial<OutlineSection>) => update((d) => ({ sections: d.sections.map((s, k) => k === i ? { ...s, ...patch } : s) }));
   const setPoint = (i: number, j: number, patch: Partial<TalkingPoint>) => update((d) => ({ sections: d.sections.map((s, k) => k === i ? { ...s, talking_points: s.talking_points.map((p, m) => m === j ? { ...p, ...patch } : p) } : s) }));
@@ -47,7 +65,7 @@ export function OutlineEditor({ talkId, versionId, doc: initial, status, version
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div><h1 className="t-page-title">Outline Builder</h1><p className="t-compact text-[var(--text-secondary)]">Talking points, not prose. Edit every line, then finalize. The script is written only from the finalized outline.</p></div>
         <div className="flex flex-wrap gap-2">
-          {!final && <Button variant={doc ? "secondary" : "milestone"} disabled={!hasBrief || dirty} title={dirty ? "Save your edits first" : undefined} loading={pending} loadingLabel="Building the outline" onClick={() => run(() => generateOutline(talkId, doc ? crypto.randomUUID() : undefined))}>{doc ? "Regenerate from the brief" : "Build the outline from my brief"}{outlinesLeft !== null ? ` (${outlinesLeft} left)` : ""}</Button>}
+          {!final && <Button variant={doc ? "secondary" : "milestone"} disabled={!hasBrief || dirty} title={dirty ? "Save your edits first" : undefined} loading={pending} loadingLabel="Building the outline" onClick={() => run(() => generateOutline(talkId))}>{doc ? "Regenerate from the brief" : "Build the outline from my brief"}{outlinesLeft !== null ? ` (${outlinesLeft} left)` : ""}</Button>}
           {doc && !final && <Button disabled={!dirty} loading={pending} onClick={() => run(() => saveOutline(versionId!, doc), true)}>Save edits</Button>}
           {doc && !final && versionId && <Button variant="milestone" disabled={dirty || consentIssues.length > 0} loading={pending} onClick={() => run(() => finalizeOutline(versionId))}>Finalize outline</Button>}
           {final && versionId && <Button variant="ghost" loading={pending} onClick={() => run(() => reopenOutline(versionId))}>Reopen to edit</Button>}
@@ -56,6 +74,7 @@ export function OutlineEditor({ talkId, versionId, doc: initial, status, version
       </div>
       {!hasBrief && !final && <Card><p className="t-body text-[var(--text-secondary)]">{briefUnsaved ? <>Your <Link href="/write/brief" className="underline">Idea Brief</Link> has edits that are not saved yet. Open it and press Save brief; the outline is written only from the saved brief.</> : <>Save your <Link href="/write/brief" className="underline">Idea Brief</Link> first (500 characters at least). The outline is written only from it.</>}</p></Card>}
       {final && <div role="status" className="rounded-[var(--radius)] border border-[var(--accent-outline)] bg-[var(--surface-2)] p-3 t-compact">Finalized. {hasScript ? "A script exists for this outline; reopening and changing it marks the script as written from an earlier outline." : "Write the script whenever you are ready."}</div>}
+      {notice && <p role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] p-3 t-compact">{notice}</p>}
       {savedNote && !dirty && !final && <p role="status" className="t-compact text-[var(--accent-text)]">Edits saved.</p>}
       {dirty && <p role="status" className="t-compact text-[var(--warning-text)]">Unsaved edits. Save before finalizing, regenerating or leaving this page.</p>}
       {consentIssues.length > 0 && <div role="alert" className="rounded-[var(--radius)] border border-[var(--warning-text)] p-3 t-compact">Each story needs a consent chip before finalizing: named with permission, pseudonymized, or composite (said so on stage). {consentIssues.length} to set.</div>}
