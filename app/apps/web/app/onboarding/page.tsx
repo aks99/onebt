@@ -55,19 +55,18 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
   let showDeadlines = false;
   if (step === "pick" && talk) {
     const today = new Date().toISOString().slice(0, 10);
-    const [{ data: events }, { data: tracked }, { data: access }] = await Promise.all([
-      sb.from("events").select("id, name, city, country_code, theme, application_deadline, event_date, application_status").eq("curator_verified", true).eq("expired", false)
-        .eq("application_status", "open").gte("application_deadline", today).order("application_deadline", { ascending: true }).limit(12),
+    const { data: member } = await sb.rpc("has_full_catalogue_access", { p_user: user.id });
+    const [{ data: events }, { data: tracked }] = await Promise.all([
+      member ? sb.from("catalogue_events").select("id, name, city, country_code, theme, application_deadline, event_date, application_status").eq("curator_verified", true).eq("expired", false)
+        .eq("application_status", "open").or(`application_deadline.is.null,application_deadline.gte.${today}`).order("application_deadline", { ascending: true, nullsFirst: false }).order("name").limit(12) : sb.rpc("spark_event_preview"),
       sb.from("target_list").select("event_id").eq("user_id", user.id),
-      sb.rpc("has_member_access", { p_user: user.id }),
     ]);
-    showDeadlines = !!access;
+    showDeadlines = (events ?? []).some((event: MatchRow) => event.application_deadline !== null);
     const trackedIds = new Set(((tracked ?? []) as { event_id: string }[]).map((t) => t.event_id));
     // Step 5 ranking: open call, soonest deadline, home country first. The matching engine with theme fit
     // and past-speaker topics replaces this in step 6 (Appendix C).
-    matches = ((events ?? []) as any[])
-      .map((e) => ({ ...e, home: e.country_code === profile?.country_code }))
-      .sort((a, b) => Number(b.home) - Number(a.home))
+    const candidates = ((events ?? []) as any[]).map((e) => ({ ...e, home: e.country_code === profile?.country_code }));
+    matches = (member ? candidates.sort((a, b) => Number(b.home) - Number(a.home)) : candidates)
       .slice(0, 3)
       .map((e) => ({
         id: e.id, name: e.name, city: e.city, country_code: e.country_code, theme: e.theme, application_deadline: e.application_deadline, event_date: e.event_date, tracked: trackedIds.has(e.id),

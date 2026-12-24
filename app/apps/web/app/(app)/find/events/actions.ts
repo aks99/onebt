@@ -62,12 +62,13 @@ export async function trackEvent(eventId: string): Promise<ActionResult<{ applic
   const { data: appAllowed } = await sb.rpc("trial_limit_check", { p_user: user.id, p_kind: "application" });
   if (appAllowed === false) return { ok: false, code: "TRIAL_LIMIT", message: "Your Spark plan includes one application record. Become a member to track more." };
   if (!(await trialAllows(sb, user.id, eventId))) return { ok: false, code: "TRIAL_LIMIT", message: "Your trial covers three events. Become a member to track more." };
-  const { data: ev } = await sb.from("events").select("application_status, event_date").eq("id", eventId).maybeSingle();
-  if (ev?.application_status === "invitation_only" || ev?.application_status === "nomination") return { ok: false, code: "NOT_OPEN_CALL", message: "This event does not take applications. You can watch it instead." };
-  const { data, error } = await sb.from("applications").insert({ user_id: user.id, talk_id: talk.id, event_id: eventId, status: "planned", event_date: ev?.event_date ?? null }).select("id").single();
+  const { data: ev } = await sb.rpc("finder_event_by_id", { p_event: eventId }).maybeSingle<{ application_status: string; event_date: string | null }>();
+  if (!ev) return { ok: false, code: "NOT_FOUND", message: "That event is not available." };
+  if (ev.application_status === "invitation_only" || ev.application_status === "nomination") return { ok: false, code: "NOT_OPEN_CALL", message: "This event does not take applications. You can watch it instead." };
+  const { data, error } = await sb.from("applications").insert({ user_id: user.id, talk_id: talk.id, event_id: eventId, status: "planned", event_date: ev.event_date }).select("id").single();
   if (error || !data) return { ok: false, code: "SAVE_FAILED", message: /one_per_cycle/.test(error?.message ?? "") ? "You already have an application for this event this year." : "Could not track it. Try again." };
   await sb.from("target_list").upsert({ user_id: user.id, event_id: eventId, talk_id: talk.id }, { onConflict: "user_id,event_id" });
-  trackLater("event_tracked", user.id, { call_status: ev?.application_status ?? "unknown" });
+  trackLater("event_tracked", user.id, { call_status: ev.application_status });
   bump();
   return { ok: true, data: { applicationId: data.id } };
 }

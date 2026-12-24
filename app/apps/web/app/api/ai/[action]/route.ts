@@ -1,3 +1,4 @@
+import { isJsonObject } from "@/lib/security/json";
 import { NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -66,8 +67,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ action:
     }
     const raw = await req.text().catch(() => "");
     if (new TextEncoder().encode(raw).byteLength > MEMBER_BODY_BYTES) return NextResponse.json({ error: "INPUT_TOO_LARGE", message: "That is more text than this step can take. Shorten it and try again." }, { status: 413 });
-    let body: { talkId?: string; vars?: Record<string, unknown> }; try { body = raw ? JSON.parse(raw) : {}; } catch { return NextResponse.json({ error: "INVALID" }, { status: 400 }); }
-    if (!body.talkId || !body.vars || typeof body.vars !== "object") return NextResponse.json({ error: "INVALID" }, { status: 400 });
+    let body: unknown;
+    try { body = raw ? JSON.parse(raw) : {}; } catch { return NextResponse.json({ error: "INVALID" }, { status: 400 }); }
+    if (!isJsonObject(body) || typeof body.talkId !== "string" || !body.talkId || !isJsonObject(body.vars)) return NextResponse.json({ error: "INVALID" }, { status: 400 });
     const db = await supabaseServer(); const { data: talk } = await db.from("talks").select("id").eq("id", body.talkId).eq("user_id", user.id).maybeSingle();
     if (!talk) return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 });
     let vars = body.vars;
@@ -84,8 +86,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ action:
 
   const raw = await req.text().catch(() => "");
   if (raw.length > MAX_BODY_BYTES) return NextResponse.json({ error: "INPUT_TOO_LARGE", message: "That is more text than this step can take. Shorten it and try again." }, { status: 413 });
-  let body: { vars?: Record<string, unknown> } = {};
+  let body: unknown;
   try { body = raw ? JSON.parse(raw) : {}; } catch { return NextResponse.json({ error: "INVALID" }, { status: 400 }); }
+  if (!isJsonObject(body) || (body.vars != null && !isJsonObject(body.vars))) return NextResponse.json({ error: "INVALID" }, { status: 400 });
   const vars: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(body.vars ?? {})) if (typeof v === "string") vars[k] = v;   // public input is plain text only
 

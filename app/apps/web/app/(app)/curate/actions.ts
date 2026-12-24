@@ -113,8 +113,8 @@ export async function resolveReport(reportId: string, action: "resolved" | "dism
 export async function requestRemoval(organizerId: string, requested: boolean): Promise<ActionResult> {
   await assertCurator();
   const db = supabaseAdmin();
-  await db.from("organizers").update({ removal_requested_at: requested ? new Date().toISOString() : null }).eq("id", organizerId);
-  if (!requested) { /* nothing else */ } else { await db.from("organizer_contacts").delete().eq("organizer_id", organizerId); }
+  const { data, error } = await db.rpc("set_organizer_removal", { p_organizer: organizerId, p_requested: requested });
+  if (error || !data) return { ok: false, code: "SAVE_FAILED", message: "Could not update the removal request." };
   revalidatePath("/curate");
   return { ok: true };
 }
@@ -122,25 +122,31 @@ export async function requestRemoval(organizerId: string, requested: boolean): P
 // Controlled vocabulary for theme tags (13.14). Curators can extend it in AI settings later.
 const TAXONOMY = ["health", "medicine", "mental health", "education", "science", "technology", "ai", "climate", "environment", "business", "leadership", "work", "creativity", "arts", "design", "community", "identity", "justice", "equity", "family", "ageing", "youth", "money", "cities", "food", "sport", "language", "history", "philosophy", "faith", "resilience", "disability", "migration", "democracy", "media"];
 
-// Theme tagging (13.14): Haiku suggests tags for events without accepted tags; a curator accepts them.
+// Theme tagging (13.14): Haiku suggests tags for events without tags; a curator accepts the suggestions.
 export async function suggestTags(limit = 20): Promise<ActionResult<{ tagged: number; tried: number; failed: number }>> {
   await assertCurator();
   const db = supabaseAdmin();
-  const { data: events, error: eventsError } = await db.from("events").select("id, name, theme, theme_history, city, country_code").eq("expired", false).not("theme", "is", null).limit(200);
-  const { data: tagged, error: taggedError } = await db.from("event_topics").select("event_id");
-  if (eventsError || taggedError) return { ok: false, code: "LOAD_FAILED", message: "Could not read the events to tag. Try again." };
-  const has = new Set((tagged ?? []).map((t) => t.event_id));
-  const todo = (events ?? []).filter((e) => !has.has(e.id)).slice(0, limit);
+  if (!Number.isInteger(limit) || limit <= 0) return { ok: true, data: { tagged: 0, tried: 0, failed: 0 } };
+  const { data: events, error } = await db.from("events").select("id, name, theme, theme_history, event_topics()")
+    .eq("expired", false).not("theme", "is", null).is("event_topics", null).is("tag_no_match_input", null).order("id").limit(limit);
+  if (error) return { ok: false, code: "LOAD_FAILED", message: "Could not read the events to tag. Try again." };
+  const todo = events ?? [];
   let n = 0;
   let failed = 0;
   for (const e of todo) {
     const themeText = [e.theme, ...((e.theme_history as { theme?: string }[] | null) ?? []).map((t) => t.theme)].filter(Boolean).join("; ");
-    const r = await runActionForUser<{ tags: string[] }>("event_tagging", { idempotencyKey: `event-tagging:${e.id}`, vars: { taxonomy: TAXONOMY.join(", "), theme_text: themeText || e.name, past_titles: "none provided" } });
+    const r = await runActionForUser<{ tags: string[] }>("event_tagging", { idempotencyKey: `event-tagging:${e.id}:${themeText || e.name}`, vars: { taxonomy: TAXONOMY.join(", "), theme_text: themeText || e.name, past_titles: "none provided" } });
     if (!r.ok) { failed++; continue; }
     // "A controlled vocabulary" is kept here, not left to the model: anything outside the list is dropped.
     const allowed = Array.from(new Set((r.result.output.tags ?? []).map((t) => String(t).trim().toLowerCase()).filter((t) => TAXONOMY.includes(t))));
     const rows = allowed.slice(0, 8).map((t) => ({ event_id: e.id, tag: t, suggested_by: "haiku", accepted: false }));
-    if (!rows.length) continue;
+    if (!rows.length) {
+      const { data: saved, error } = await db.rpc("record_event_tag_no_match", {
+        p_event: e.id, p_theme: e.theme, p_history: e.theme_history,
+      });
+      if (error || !saved) failed++;
+      continue;
+    }
     const { error } = await db.from("event_topics").upsert(rows, { onConflict: "event_id,tag", ignoreDuplicates: true });
     if (error) failed++; else n++;
   }

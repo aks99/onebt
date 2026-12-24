@@ -1,9 +1,21 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { inputChars, runAiAction, AiActionError, collectText, validate, type AiDeps, type Member } from "@/lib/ai/runAiAction";
 import { buildPrompt, registry, outputSchema } from "@onebigtalk/prompts";
 import { withOneRetry } from "@/lib/find/priorStages";
 import { friendlyDatabaseError } from "@/lib/errors/friendly";
 import { cachedSystemBlock } from "@/lib/ai/deps";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...fs,
+    readFileSync: (file: Parameters<typeof fs.readFileSync>[0], encoding?: BufferEncoding) => {
+      if (String(file).endsWith("/actions/idea_scorecard/v2-test.md")) return "Evaluated scorecard: {{idea_json}}";
+      if (String(file).endsWith("/actions/idea_scorecard/v3-test.md")) return "{{unsupported_input}}";
+      return fs.readFileSync(file, encoding);
+    },
+  };
+});
 
 const member: Member = { id: "u1", role: "member", plan: "founding", hasMemberAccess: true, aiEnabled: true };
 const free: Member = { id: "u2", role: "member", plan: "spark", hasMemberAccess: false, aiEnabled: true };
@@ -33,10 +45,14 @@ function fake(opts: { flags?: Record<string, boolean>; allowanceFails?: boolean;
     },
     refundAllowance: async (_u, key, scope) => { state.refunds.push(key); if (scope) state.scopes.delete(scope); },
     refundFairUse: async (_u, key) => { state.fairUseRefunds.push(key); },
-    reserveCredits: async (u, a, c, k) => { const r = { id: state.reserved.length + 1, status: "reserved", u, a, c, k }; state.reserved.push(r); return r; },
+    reserveCredits: async (u, a, c, k) => {
+      if ((opts.settled ?? 0) + c > 1200) throw new Error("COST_CAP_REACHED");
+      const r = { id: state.reserved.length + 1, status: "reserved", u, a, c, k };
+      state.reserved.push(r);
+      return r;
+    },
     settleCredits: async (id, llm) => { state.settled.push({ id, llm }); },
     releaseCredits: async (id, note) => { state.released.push({ id, note }); },
-    creditsSettledThisMonth: async () => opts.settled ?? 0,
     callModel: async (model, _system, _user, schema) => {
       state.calls++;
       if (opts.modelFails && state.calls === 1) throw new Error("boom");
@@ -184,6 +200,58 @@ describe("runAiAction credits and allowances", () => {
     const b = await runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true, cacheResult: true }, "k15", deps);
     expect(a.llmCallId).toBe(b.llmCallId); expect(state.reserved).toHaveLength(1); expect(state.allowances).toHaveLength(1);
   });
+  it("BUG-15 pays for a fresh generation after cache expiry and reuses its result immediately", async () => {
+    const { deps, state } = fake();
+    const ctx = { cacheResult: true };
+    const args = ["idea_scorecard", { idea_json: {} }, member, ctx, "cache-expiry", deps] as const;
+    const original = await runAiAction(...args);
+
+    const read = deps.getCachedResult!;
+    const write = deps.putCachedResult!;
+    let expired = true;
+    deps.getCachedResult = (userId, key) => expired ? Promise.resolve(null) : read(userId, key);
+    deps.putCachedResult = async (userId, key, result) => { await write(userId, key, result); expired = false; };
+
+    const refreshed = await runAiAction(...args);
+    const replay = await runAiAction(...args);
+    expect(refreshed.llmCallId).not.toBe(original.llmCallId);
+    expect(replay).toEqual(refreshed);
+    expect(state.reserved).toHaveLength(2);
+    expect(state.reserved[1].k).not.toBe(state.reserved[0].k);
+  });
+
+  it("BUG-25 runs the deployed active prompt and changes the cache key when it is activated", async () => {
+    const { deps, state } = fake();
+    const model = vi.fn(deps.callModel);
+    deps.callModel = model;
+    const args = ["idea_scorecard", { idea_json: "The idea" }, member, { cacheResult: true }, "same-input", deps] as const;
+    const bundled = await runAiAction(...args);
+    deps.activePromptVersion = async () => "v2-test";
+    const activated = await runAiAction(...args);
+
+    expect(bundled.promptVersion).toBe("idea_scorecard.v1");
+    expect(activated.promptVersion).toBe("idea_scorecard.v2-test");
+    expect(model.mock.calls[1][2]).toBe("Evaluated scorecard: The idea");
+    expect((await runAiAction(...args)).llmCallId).toBe(activated.llmCallId);
+    expect(state.reserved).toHaveLength(2);
+  });
+
+  it("BUG-25 falls back when the activation lookup or deployed candidate is unusable", async () => {
+    const { deps } = fake();
+    const reports: unknown[] = [];
+    deps.reportIssue = (_error, where, facts) => { reports.push([where, facts.active]); };
+    const args = ["idea_scorecard", { idea_json: {} }, member, { cacheResult: true }, "fallback", deps] as const;
+    deps.activePromptVersion = async () => { throw new Error("database unavailable"); };
+    const fallback = await runAiAction(...args);
+    expect(fallback.promptVersion).toBe("idea_scorecard.v1");
+    for (const version of ["missing-file", "v3-test", "../outside"]) {
+      deps.activePromptVersion = async () => version;
+      expect(await runAiAction(...args)).toEqual(fallback);
+    }
+    // Every fallback is reported with the version that was supposed to run.
+    expect(reports).toEqual(["unknown", "missing-file", "v3-test", "../outside"].map((active) => ["ai_prompt_fallback", active]));
+  });
+
   it("blocks an identical concurrent request before it can call or charge the model", async () => {
     const { deps, state } = fake();
     let held = false;
@@ -235,10 +303,41 @@ describe("runAiAction credits and allowances", () => {
     await expect(runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true }, "k15f", deps)).rejects.toMatchObject({ code: "COST_CAP_REACHED" });
     expect(state.refunds).toEqual(["outline"]);
   });
-  it("stops at the monthly credit cap", async () => {
-    const { deps } = fake({ settled: 1190 });
-    await expect(runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true }, "k16", deps)).rejects.toMatchObject({ code: "COST_CAP_REACHED" });
+  it("BUG-14 refunds fair use and skips the model when the database refuses the reservation", async () => {
+    const { deps, state } = fake({ settled: 1200 });
+    await expect(runAiAction("idea_scorecard", { idea_json: {} }, member, {}, "k16", deps)).rejects.toMatchObject({ code: "COST_CAP_REACHED" });
+    expect(state.fairUseRefunds).toEqual(["scorecards"]);
+    expect(state.calls).toBe(0);
+    expect(state.reserved).toHaveLength(0);
   });
+  it("BUG-14 retries a failed ledger write and links the logged call to its reservation", async () => {
+    const { deps, state } = fake();
+    let failures = 1;
+    const settle = deps.settleCredits;
+    deps.settleCredits = async (id, call) => { if (failures-- > 0) throw new Error("ledger down"); return settle(id, call); };
+    deps.reportIssue = vi.fn();
+    await runAiAction("outline", outlineVars, member, { briefCharCount: 800, ideaLocked: true }, "retry-settle", deps);
+    expect(state.settled).toHaveLength(1);
+    expect(state.logs.find((row) => row.actionKey === "outline").creditsLedgerId).toBe(state.reserved[0].id);
+    expect(deps.reportIssue).not.toHaveBeenCalled();
+  });
+
+  it("BUG-14 a ledger that stays down is reported and never costs the member their result, refund or real error", async () => {
+    const { deps } = fake();
+    deps.reportIssue = vi.fn();
+    deps.settleCredits = async () => { throw new Error("ledger down"); };
+    const done = await runAiAction("outline", outlineVars, member, { briefCharCount: 800, ideaLocked: true }, "settle-down", deps);
+    expect(done.output).toBeTruthy();
+    expect(deps.reportIssue).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: "ledger down" }), "ai_ledger", { action: "outline" });
+
+    const failed = fake({ modelFails: true });
+    failed.deps.reportIssue = vi.fn();
+    failed.deps.releaseCredits = async () => { throw new Error("ledger down"); };
+    await expect(runAiAction("outline", outlineVars, member, { briefCharCount: 800, ideaLocked: true }, "release-down", failed.deps)).rejects.toMatchObject({ code: "MODEL_FAILED" });
+    expect(failed.state.refunds).toEqual(["outline"]);
+    expect(failed.deps.reportIssue).toHaveBeenCalledOnce();
+  });
+
   it("logs cost from token counts including cache reads", async () => {
     const { deps, state } = fake();
     await runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true }, "k17", deps);

@@ -7,7 +7,9 @@ import { DEFAULT_QUOTE_THEME, MAX_CLIP_SECONDS, QUOTE_THEMES, buildQuoteCardSvg,
 import { ComplianceNote, CopyButton, MsgBanner, Notice, PageHead, inputClass, taClass, type Msg } from "./shared";
 
 // F4.5 Clip Plan (cues and captions only; the member cuts with their own tools) and F4.6 Quote Cards + 7-slide carousel.
-export interface ClipsQuotesProps { talkId: string; initialClips: Clip[]; initialQuotes: Quote[]; initialCarousel: CarouselSlide[]; scriptText: string; scriptLocked: boolean; speakerName: string }
+// The saved plan this editor shows. A clear names it, so it can never remove a plan another tab saved.
+export interface ClipPlanRef { id: string | null; revision: number | null }
+export interface ClipsQuotesProps { talkId: string; initialClips: Clip[]; initialPlan: ClipPlanRef; initialQuotes: Quote[]; initialCarousel: CarouselSlide[]; scriptText: string; scriptLocked: boolean; speakerName: string }
 
 export function ClipsQuotes(p: ClipsQuotesProps) {
   const [msg, setMsg] = useState<Msg>(null); const [ok, setOk] = useState<string | null>(null);
@@ -32,8 +34,10 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
   const [savedKit, setSavedKit] = useState(() => fingerprint({ quotes: p.initialQuotes, carousel: p.initialCarousel }));
   const clipsDirty = fingerprint(clips) !== savedClips, kitDirty = fingerprint({ quotes, carousel }) !== savedKit;
   useUnsavedWarning(clipsDirty || kitDirty);
+  const [plan, setPlan] = useState<ClipPlanRef>(p.initialPlan);
   const saveClips = () => run(async () => {
-    const r = await postAmplify("clip_plan", p.talkId, { clips }); if (!r.ok) return fail(r); setSavedClips(fingerprint(clips)); setOk("Clip plan saved.");
+    const r = await postAmplify("clip_plan", p.talkId, { clips, plan_id: plan.id, revision: plan.revision }); if (!r.ok) return fail(r);
+    setPlan({ id: r.data?.id ?? null, revision: r.data?.revision ?? null }); setSavedClips(fingerprint(clips)); setOk("Clip plan saved.");
   });
   const genQuotes = () => run(async () => {
     const r = await postAi("quote_carousel", p.talkId, { source: source === "script" ? "locked_script" : "transcript", transcript: source === "paste" ? pasted : "" });
@@ -112,7 +116,7 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
             );
           })}
         </ul>
-        <div><Button loading={pending} disabled={clips.length === 0 || !valid} onClick={saveClips}>Save clip plan</Button>{clipsDirty && valid && <span role="status" className="t-metadata ml-2 text-[var(--warning-text)]">Unsaved changes.</span>}{!valid && <span className="t-metadata ml-2 text-[var(--danger-text)]">Fix the clips marked above first.</span>}</div>
+        <div><Button loading={pending} disabled={!clipsDirty || !valid} onClick={saveClips}>Save clip plan</Button>{clipsDirty && valid && <span role="status" className="t-metadata ml-2 text-[var(--warning-text)]">Unsaved changes.</span>}{!valid && <span className="t-metadata ml-2 text-[var(--danger-text)]">Fix the clips marked above first.</span>}</div>
       </Card>
 
       {/* F4.6 */}
@@ -157,7 +161,9 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
         )}
 
         <h3 className="t-label mt-2 text-[var(--text-muted)]">LinkedIn carousel (7 slides)</h3>
-        {carousel.length === 0 && <div><Button variant="ghost" onClick={() => setCarousel(Array.from({ length: 7 }, (_, i) => ({ slide: i + 1, heading: "", body: "" })))}>Start a blank 7-slide carousel</Button></div>}
+        <div>{carousel.length === 0
+          ? <Button variant="ghost" onClick={() => setCarousel(Array.from({ length: 7 }, (_, i) => ({ slide: i + 1, heading: "", body: "" })))}>Start a blank 7-slide carousel</Button>
+          : <Button variant="ghost" disabled={pending} onClick={() => setCarousel([])}>Clear carousel</Button>}</div>
         <ol className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {carousel.map((s, i) => (
             <li key={i} className="flex flex-col gap-1 rounded-[var(--radius)] border border-[var(--border-subtle)] p-3">
@@ -168,7 +174,7 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
           ))}
         </ol>
         <div className="flex flex-wrap gap-2">
-          <Button loading={pending} disabled={quotes.length === 0 && carousel.length === 0} onClick={saveKit}>Save quote kit</Button>{kitDirty && <span role="status" className="t-metadata ml-2 text-[var(--warning-text)]">Unsaved changes.</span>}
+          <Button loading={pending} disabled={!kitDirty} onClick={saveKit}>Save quote kit</Button>{kitDirty && <span role="status" className="t-metadata ml-2 text-[var(--warning-text)]">Unsaved changes.</span>}
           {carousel.length > 0 && <CopyButton text={carouselText} label="Copy carousel text" />}
         </div>
       </Card>

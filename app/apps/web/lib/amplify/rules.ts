@@ -20,6 +20,11 @@ export const publicationLabel = (k: string) => PUBLICATION.find((p) => p.key ===
 export const OFFICIAL_URL = /^https:\/\/(www\.)?(youtube\.com\/watch\?v=[A-Za-z0-9_-]{6,}|youtu\.be\/[A-Za-z0-9_-]{6,}|youtube\.com\/shorts\/[A-Za-z0-9_-]{6,}|(www\.)?ted\.com\/talks\/[A-Za-z0-9_-]+)/i;
 export const isOfficialUrl = (u: string | null | undefined) => !!u && OFFICIAL_URL.test(u.trim());
 
+// The one source for "the official video": a talk recorded as published, with a link that passes the official check.
+// Anything else in published_url (an old stats address, a link logged before release) is not shown as the video.
+export const officialVideoUrl = (talk: { publication?: string | null; published_url?: string | null } | null | undefined): string | null =>
+  talk?.publication === "published" && isOfficialUrl(talk.published_url) ? talk.published_url!.trim() : null;
+
 // --- Compliance (9.1 principle 1) ---------------------------------------------------------------
 export interface ComplianceFlag { rule: string; quote: string; why: string; fix: string; blocking: boolean }
 const RULES: { rule: string; re: RegExp; why: string; fix: string; blocking: boolean }[] = [

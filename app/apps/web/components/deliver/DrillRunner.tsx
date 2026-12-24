@@ -35,6 +35,8 @@ export function DrillRunner({ kind, rows, onlyDue, sample, talkId }: { kind: Dri
   const [done, setDone] = useState(false);
   const [reduced, setReduced] = useState(false);
   const [unsaved, setUnsaved] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const submitting = useRef(false);
   const logged = useRef(false);
   useEffect(() => { try { setReduced(window.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch { /* fine */ } }, []);
 
@@ -45,6 +47,10 @@ export function DrillRunner({ kind, rows, onlyDue, sample, talkId }: { kind: Dri
   const masked = blanks ? blanks.tokens.map((t) => (t.blank ? "_".repeat(Math.max(3, Math.min(8, t.word.length))) : t.word)).join(" ") : undefined;
 
   useEffect(() => { if (done && !sample && !logged.current) { logged.current = true; void logDrillBlock(talkId); } }, [done, sample, talkId]);
+  useEffect(() => {
+    submitting.current = false;
+    setSaving(false);
+  }, [round, i, done]);
 
   const advance = () => {
     setTyped(""); setScore(null);
@@ -53,7 +59,9 @@ export function DrillRunner({ kind, rows, onlyDue, sample, talkId }: { kind: Dri
     setDone(true);   // blank-fill levels (10, 30, 60) are chosen per run; the summary names the next one
   };
   const mark = async (result: "hit" | "miss") => {
-    if (!beat || done) return;
+    if (!beat || done || submitting.current) return;
+    submitting.current = true;
+    setSaving(true);
     let next = "";
     if (sample) next = recordSampleResult(beat.id, result).next_review_at;
     else { const r = await drillResult(beat.id, result).catch(() => ({ ok: false as const })); if (r.ok) next = r.data!.next_review_at; else setUnsaved((n) => n + 1); }
@@ -109,11 +117,14 @@ export function DrillRunner({ kind, rows, onlyDue, sample, talkId }: { kind: Dri
         extra={kind === "blank_fill" && typedMode ? (
           <form className="flex w-full max-w-xl flex-col gap-2" onSubmit={(e) => { e.preventDefault(); checkTyped(); }}>
             <textarea value={typed} onChange={(e) => setTyped(e.target.value)} rows={2} placeholder="Type the missing words, in any order" className="w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-2 t-body" aria-label="Missing words" />
-            <div className="flex justify-center gap-2"><Button type="submit" variant="secondary" size="sm">Check</Button>{score && <Button type="button" size="sm" variant={score.hit ? "milestone" : "secondary"} onClick={() => mark(score.hit ? "hit" : "miss")}>Record {score.hit ? "got it" : "missed"}</Button>}</div>
+            <div className="flex justify-center gap-2"><Button type="submit" variant="secondary" size="sm">Check</Button>{score && <Button type="button" size="sm" disabled={saving} variant={score.hit ? "milestone" : "secondary"} onClick={() => mark(score.hit ? "hit" : "miss")}>Record {score.hit ? "got it" : "missed"}</Button>}</div>
           </form>
         ) : kind === "chaining" && i > 0 ? <p className="t-metadata text-[var(--text-muted)]">Carry straight on from the beat before.</p> : undefined}
         resultLabel={score ? `${score.correct} of ${score.total} missing words${score.hit ? ", that is a got it" : ", under 80 percent, so a miss"}` : undefined}
-        onResult={(r) => void mark(r)} onSkip={advance} onEnd={() => setDone(true)}
+        savingResult={saving}
+        onResult={(r) => void mark(r)}
+        onSkip={() => { if (!submitting.current) advance(); }}
+        onEnd={() => { if (!submitting.current) setDone(true); }}
       />
       {unsaved > 0 && <p role="alert" className="t-compact text-[var(--danger-text)]">That result could not be saved. Check your connection; you can keep going and repeat the beat later.</p>}
       {reduced && <p className="t-metadata text-[var(--text-muted)]">Reduced motion: cards swap without animation.</p>}

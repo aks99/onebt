@@ -21,13 +21,14 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
   const user = await currentUser();
   if (!user) redirect("/login?next=/me/plan");
   const sb = await supabaseServer();
-  const [{ data: m }, { data: subs }, { data: counts }, { data: ready }, { rows, resetsOn }, { data: inv }] = await Promise.all([
+  const [{ data: m }, { data: subs }, { data: counts }, { data: ready }, { rows, resetsOn }, { data: inv }, { data: hasPaidPlan }] = await Promise.all([
     sb.from("memberships").select("*").eq("user_id", user.id).single(),
     sb.from("subscriptions").select("*").eq("user_id", user.id).order("updated_at", { ascending: false }),
     sb.from("public_counts").select("*").maybeSingle(),
     sb.rpc("ready_applications_sent", { p_user: user.id }),
     readAllowances(user.id),
     sb.from("invoices").select("paid_at").eq("user_id", user.id).order("paid_at", { ascending: true }).limit(1).maybeSingle(),
+    sb.rpc("has_paid_plan", { p_user: user.id }),
   ]);
   // Phase 2A: profiles.ui_mode may not exist before the migration lands; default to guided.
   const prof = await safeSelect<any>(sb.from("profiles").select("ui_mode").eq("user_id", user.id).maybeSingle());
@@ -36,7 +37,7 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
   const seats = counts?.founding_seats_remaining == null ? null : Number(counts.founding_seats_remaining);
   const sub = preferredSubscription(subs ?? []);
   const grace = isFoundingGrace(!!m?.founding_price, m?.plan_ends_at ?? null);
-  const paid = (m?.plan === "founding" || m?.plan === "regular") && (!m.plan_ends_at || new Date(m.plan_ends_at) > new Date());
+  const paid = !!m && hasPaidPlan === true;
   const trialActive = m?.plan === "spark" && m?.trial_ends_at && new Date(m.trial_ends_at) > new Date();
   const periodLabel = { monthly: "a month", six_month: "for six months", twelve_month: "for twelve months" } as const;
   const price = m?.plan === "founding" ? { monthly: 17, six_month: 77, twelve_month: 147 }[m.billing_period as keyof typeof periodLabel] : PRICING.regular.monthly;
@@ -67,7 +68,7 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
           <>
             <h2 className="t-title">{m.plan === "founding" ? "Founding Member" : "Member"} <span className="t-compact text-[var(--text-secondary)]">${price} {periodLabel[m.billing_period as keyof typeof periodLabel]}</span></h2>
             {m.founding_price && <p className="t-compact text-[var(--accent-text)]">Price kept for life while active.</p>}
-            {m.plan_ends_at && <p className="t-compact text-[var(--text-secondary)]">Renews {new Date(m.plan_ends_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}.</p>}
+            {!dunning && m.plan_ends_at && <p className="t-compact text-[var(--text-secondary)]">Renews {new Date(m.plan_ends_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}.</p>}
             <div className="mt-4 flex flex-wrap gap-2">
               <PortalButton label="Change period" /><PortalButton label="Pause" /><PortalButton label="Cancel" variant="ghost" />
             </div>

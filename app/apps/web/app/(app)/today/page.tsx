@@ -28,7 +28,7 @@ export default async function TodayPage() {
   const sb = await supabaseServer();
   const [input, deadlines, lastWeek, access, sparkFree] = await Promise.all([
     loadJourneyInput(user.id, talk),
-    sb.from("applications").select("id, status, event_name_manual, events(name, application_deadline, deadline_time, deadline_timezone, deadline_timezone_status, last_verified_at, city)")
+    sb.from("applications").select("id, status, event_name_manual, events:tracked_catalogue_events(name, application_deadline, deadline_time, deadline_timezone, deadline_timezone_status, last_verified_at, city)")
       .eq("talk_id", talk.id).in("status", ["planned", "researching", "drafting", "ready"]).not("events.application_deadline", "is", null),
     sb.from("week_commitments").select("completed, target, paused").eq("user_id", user.id).eq("week_start", mondayIso(new Date(Date.now() - 7 * 86400000))).maybeSingle(),
     sb.rpc("has_member_access", { p_user: user.id }),

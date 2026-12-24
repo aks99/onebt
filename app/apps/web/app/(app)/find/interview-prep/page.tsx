@@ -20,5 +20,5 @@ export default async function InterviewPrepPage() {
     safeSelect<any[]>(sb.from("interview_preps").select("*").eq("talk_id", talk.id).order("created_at", { ascending: false })),
     lockedIdeaText(sb, talk.id),
   ]);
-  return <InterviewPrep talkId={talk.id} lockedIdea={idea} initial={(rows ?? []) as InterviewPrepRow[]} />;
+  return <InterviewPrep key={talk.id + ":" + idea} talkId={talk.id} lockedIdea={idea} initial={(rows ?? []) as InterviewPrepRow[]} />;
 }

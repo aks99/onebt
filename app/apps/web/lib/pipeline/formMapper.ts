@@ -82,7 +82,13 @@ export function prefill(fields: FormField[], pack: PitchFields): { answers: Reco
   return { answers, sources, mapping };
 }
 
-export function fieldsForEvent(formFields: unknown): FormField[] {
+export function fieldsForEvent(formFields: unknown, savedAnswers?: Record<string, unknown> | null): FormField[] {
   const arr = Array.isArray(formFields) ? (formFields as FormField[]).filter((f) => f && f.key) : [];
-  return arr.length ? arr.map((f) => ({ key: String(f.key), label: f.label ?? String(f.key), limit_type: f.limit_type ?? null, limit: f.limit ?? null, required: f.required ?? false })) : DEFAULT_FORM_FIELDS;
+  if (arr.length) return arr.map((f) => ({ key: String(f.key), label: f.label ?? String(f.key), limit_type: f.limit_type ?? null, limit: f.limit ?? null, required: f.required ?? false }));
+
+  // An expired trial can still display answers the member saved using a custom form.
+  const savedFields = Object.entries(savedAnswers ?? {})
+    .filter(([key, answer]) => typeof answer === "string" && !DEFAULT_FORM_FIELDS.some((field) => field.key === key))
+    .map(([key]) => ({ key, label: key.replace(/[_-]+/g, " ") }));
+  return [...DEFAULT_FORM_FIELDS, ...savedFields];
 }

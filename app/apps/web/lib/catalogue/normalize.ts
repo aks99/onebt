@@ -126,13 +126,13 @@ export interface EventRecord {
 export interface OrganizerRecord {
   external_id: string; name: string; name_key: string; website_domain: string | null; website_url: string | null; city: string | null; country_code: string | null;
   instagram: string | null; linkedin_page: string | null; facebook_page: string | null; x_handle: string | null; youtube_channel: string | null; licensee_name: string | null;
-  confidence: number | null; needs_review: boolean; removal_requested_at: string | null;
+  confidence: number | null; needs_review: boolean;
   contact: { email: string | null; role: string | null; name: string | null; form_url: string | null; source_url: string | null; seen_at: string | null } | null;
 }
 export interface CallRecord {
-  call_id: string; tedx_event_id: string; edition_year: number | null; call_status: CallStatus; call_opens_on: string | null; ai_policy: ReturnType<typeof aiPolicy>; ai_policy_snippet: string | null; ai_policy_source_url: string | null;
+  call_id: string; tedx_event_id: string; edition_year: number | null; call_status: CallStatus | null; call_opens_on: string | null; ai_policy: ReturnType<typeof aiPolicy> | null; ai_policy_snippet: string | null; ai_policy_source_url: string | null;
   status_evidence: string | null; status_source_url: string | null; status_seen_at: string | null; application_form_url: string | null; form_type: string | null;
-  deadline: string | null; deadline_timezone: string | null; deadline_timezone_status: ReturnType<typeof tzStatus>; deadline_raw: string | null; criteria_snippet: string | null; slot_lengths: string | null;
+  deadline: string | null; deadline_timezone: string | null; deadline_timezone_status: ReturnType<typeof tzStatus> | null; deadline_raw: string | null; criteria_snippet: string | null; slot_lengths: string | null;
   video_required: boolean | null; requirements_notes: string | null; past_speakers_url: string | null; confidence: number | null; needs_review: boolean; curator_verified: boolean;
 }
 
@@ -166,7 +166,7 @@ export function toOrganizer(r: Record<string, string>, i: number, problems: RowP
   return {
     external_id: id, name, name_key: nameKey(name), website_domain: clip(r.website_domain, 200)?.toLowerCase() ?? null, website_url: clip(r.website_url, 500), city: clip(r.city, 120), country_code: countryCode(r.country_code),
     instagram: clip(r.instagram, 200), linkedin_page: clip(r.linkedin_page, 300), facebook_page: clip(r.facebook_page, 300), x_handle: clip(r.x_handle, 100), youtube_channel: clip(r.youtube_channel, 300), licensee_name: clip(r.licensee_name, 200),
-    confidence: num(r.confidence), needs_review: bool(r.needs_review) ?? false, removal_requested_at: isoDateTime(r.removal_requested_at), contact,
+    confidence: num(r.confidence), needs_review: bool(r.needs_review) ?? false, contact,
   };
 }
 
@@ -180,10 +180,10 @@ export function toCall(r: Record<string, string>, i: number, problems: RowProble
   const status = callStatus(r.call_status);
   if (r.call_status && status === "unknown" && r.call_status.trim().toLowerCase() !== "unknown") problems.push({ row: i, key: ev, problem: `call_status "${r.call_status}" not understood; set to unknown` });
   return {
-    call_id: (r.call_id ?? "").trim() || `${ev}-${year ?? (deadline ?? "").slice(0, 4) ?? "na"}`, tedx_event_id: ev, edition_year: year, call_status: status, call_opens_on: isoDate(r.call_opens_on),
-    ai_policy: aiPolicy(r.ai_policy), ai_policy_snippet: clip(r.ai_policy_snippet, 200), ai_policy_source_url: clip(r.ai_policy_source_url, 500),
+    call_id: (r.call_id ?? "").trim() || `${ev}-${year ?? (deadline ?? "").slice(0, 4) ?? "na"}`, tedx_event_id: ev, edition_year: year, call_status: r.call_status?.trim() ? status : null, call_opens_on: isoDate(r.call_opens_on),
+    ai_policy: r.ai_policy?.trim() ? aiPolicy(r.ai_policy) : null, ai_policy_snippet: clip(r.ai_policy_snippet, 200), ai_policy_source_url: clip(r.ai_policy_source_url, 500),
     status_evidence: clip(r.status_evidence, 200), status_source_url: clip(r.status_source_url, 500), status_seen_at: isoDateTime(r.status_seen_at), application_form_url: clip(r.application_form_url, 500), form_type: clip(r.form_type, 40),
-    deadline, deadline_timezone: tz, deadline_timezone_status: tzStatus(tz, r.deadline_raw ?? null), deadline_raw: clip(r.deadline_raw, 120), criteria_snippet: clip(r.criteria_snippet, 200), slot_lengths: clip(r.slot_lengths, 60),
+    deadline, deadline_timezone: tz, deadline_timezone_status: tz || r.deadline_raw?.trim() ? tzStatus(tz, r.deadline_raw ?? null) : null, deadline_raw: clip(r.deadline_raw, 120), criteria_snippet: clip(r.criteria_snippet, 200), slot_lengths: clip(r.slot_lengths, 60),
     video_required: bool(r.video_required), requirements_notes: clip(r.requirements_notes, 500), past_speakers_url: clip(r.past_speakers_url, 500), confidence: num(r.confidence), needs_review: bool(r.needs_review) ?? false, curator_verified: bool(r.curator_verified) ?? false,
   };
 }

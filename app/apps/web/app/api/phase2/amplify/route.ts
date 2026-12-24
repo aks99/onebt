@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
+import { officialVideoUrl } from "@/lib/amplify/rules";
 import { isAllowedHttpsUrl, normalizePressKit, validateClipPlan } from "@/lib/amplify/phase2";
 import { phase2Gate } from "@/lib/phase2-gate";
 
@@ -19,7 +20,7 @@ export async function GET(req: Request) {
   if (resource === "talk_stat") { const { data, error } = await db.from("talk_stats").select("*").eq("talk_id", talkId).order("on_date"); return error ? fail("LOAD_FAILED") : NextResponse.json({ data }); }
   const t = table[resource ?? ""]; if (!t) return fail("UNKNOWN_RESOURCE");
   let query = db.from(t).select("*").eq("talk_id", talkId);
-  if (resource === "clip_plan") query = query.order("created_at", { ascending: false }).limit(1);
+  if (resource === "clip_plan") query = query.order("created_at", { ascending: false }).order("id", { ascending: false }).limit(1);
   const { data, error } = await query.maybeSingle(); return error ? fail("LOAD_FAILED") : NextResponse.json({ data });
 }
 export async function POST(req: Request) {
@@ -35,19 +36,37 @@ export async function POST(req: Request) {
   if (feature) { const { data } = await db.from("feature_flags").select("enabled").eq("key", feature).maybeSingle(); if (!data?.enabled) return fail("FEATURE_OFF", 404); }
   if (resource === "ui_mode") { if (!["guided", "expert"].includes(payload.mode)) return fail("INVALID_MODE"); const { data, error } = await db.from("profiles").update({ ui_mode: payload.mode }).eq("user_id", user.id).select("user_id").maybeSingle(); return error || !data ? fail("SAVE_FAILED") : NextResponse.json({ ok: true, mode: payload.mode }); }
   if (!talkId) return fail("TALK_REQUIRED");
-  const { data: talk } = await db.from("talks").select("id").eq("id", talkId).eq("user_id", user.id).maybeSingle(); if (!talk) return fail("NOT_FOUND", 404);
+  const { data: talk } = await db.from("talks").select("id, publication, published_url").eq("id", talkId).eq("user_id", user.id).maybeSingle(); if (!talk) return fail("NOT_FOUND", 404);
   let result: any, error: any;
   switch (resource) {
     case "clip_plan": {
       if (!validateClipPlan(payload.clips)) return fail("INVALID_CLIPS_OR_DURATION_OVER_60");
-      ({ data: result, error } = await db.from("clip_plans").insert({ user_id: user.id, talk_id: talkId, clips: payload.clips }).select("id,clips").single()); break;
+      if (!payload.clips.length) {
+        const latest = await db.from("clip_plans").select("id, revision, clips").eq("talk_id", talkId).eq("user_id", user.id)
+          .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle();
+        if (latest.error) return fail("SAVE_FAILED");
+        if (!latest.data?.clips?.length) return NextResponse.json({ ok: true, id: latest.data?.id ?? null, revision: latest.data?.revision ?? null, clips: [] });
+        // Only the plan this editor loaded may be cleared, at the revision it showed. Another tab may have saved since.
+        if (latest.data.id !== payload.plan_id || latest.data.revision !== payload.revision) return fail("CLIP_PLAN_CHANGED", 409);
+        // Clearing in place also works for members who have reached the saved-plan limit.
+        ({ data: result, error } = await db.from("clip_plans").update({ clips: [] }).eq("id", latest.data.id).eq("revision", latest.data.revision)
+          .eq("user_id", user.id).select("id,revision,clips").maybeSingle());
+        if (!error && !result) return fail("CLIP_PLAN_CHANGED", 409);
+        break;
+      }
+      ({ data: result, error } = await db.from("clip_plans").insert({ user_id: user.id, talk_id: talkId, clips: payload.clips }).select("id,revision,clips").single()); break;
     }
     case "quote_kit": ({ error } = await db.from("quote_kits").upsert({ user_id: user.id, talk_id: talkId, quotes: Array.isArray(payload.quotes) ? payload.quotes : [], carousel: Array.isArray(payload.carousel) ? payload.carousel : [] })); break;
-    case "press_kit": { const content = normalizePressKit(payload.content); if (!content || !isAllowedHttpsUrl(content.official_video_url, true) || (content.contact_website && !isAllowedHttpsUrl(content.contact_website, true))) return fail("INVALID_PRESS_KIT"); ({ error } = await db.from("press_kits").upsert({ user_id: user.id, talk_id: talkId, content })); break; }
+    case "press_kit": { const content = normalizePressKit(payload.content); if (content) content.official_video_url = officialVideoUrl(talk) ?? ""; if (!content || (content.contact_website && !isAllowedHttpsUrl(content.contact_website, true))) return fail("INVALID_PRESS_KIT"); ({ error } = await db.from("press_kits").upsert({ user_id: user.id, talk_id: talkId, content })); break; }
     case "talk_stat": {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(payload.on_date) || ![payload.views, payload.likes, payload.comments].every(v => v == null || (Number.isInteger(v) && v >= 0)) || (payload.published_url !== undefined && !isAllowedHttpsUrl(payload.published_url, true))) return fail("INVALID_TALK_STAT");
-      ({ error } = await db.from("talk_stats").upsert({ talk_id: talkId, on_date: payload.on_date, views: payload.views ?? null, likes: payload.likes ?? null, comments: payload.comments ?? null }, { onConflict: "talk_id,on_date" }));
-      if (!error && payload.published_url !== undefined) ({ error } = await db.from("talks").update({ published_url: payload.published_url || null }).eq("id", talkId).eq("user_id", user.id)); break;
+      // Older clients sent the stats source as published_url.
+      const sourceUrl = payload.source_url === undefined ? payload.published_url : payload.source_url;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(payload.on_date) || ![payload.views, payload.likes, payload.comments].every(v => v == null || (Number.isInteger(v) && v >= 0)) || !isAllowedHttpsUrl(sourceUrl, true)) return fail("INVALID_TALK_STAT");
+      ({ error } = await db.from("talk_stats").upsert({
+        talk_id: talkId, on_date: payload.on_date, views: payload.views ?? null, likes: payload.likes ?? null, comments: payload.comments ?? null,
+        ...(sourceUrl === undefined ? {} : { source_url: sourceUrl || null }),
+      }, { onConflict: "talk_id,on_date" }));
+      break;
     }
     case "talk_stat_delete": if (typeof payload.on_date !== "string") return fail("INVALID"); ({ error } = await db.from("talk_stats").delete().eq("talk_id", talkId).eq("on_date", payload.on_date)); break;
     case "pitch_article": ({ error } = await db.from("pitch_articles").upsert({ user_id: user.id, talk_id: talkId, article_title: typeof payload.article_title === "string" ? payload.article_title : "", article_body: typeof payload.article_body === "string" ? payload.article_body : "", podcast_pitches: Array.isArray(payload.podcast_pitches) ? payload.podcast_pitches : [] })); break;

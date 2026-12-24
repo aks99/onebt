@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { actionSpec, buildPrompt, estimateCostUsd, outputSchema, registry, type ActionSpec, type ModelKey } from "@onebigtalk/prompts";
 
 // The one door every AI action goes through (blueprint 12.10, 12.4):
@@ -50,9 +50,11 @@ export interface AiDeps {
   reserveCredits(userId: string, action: string, credits: number, idempotencyKey: string, talkId?: string): Promise<{ id: number; status: string }>;
   settleCredits(id: number, llmCallId: string): Promise<void>;
   releaseCredits(id: number, note: string): Promise<void>;
-  creditsSettledThisMonth(userId: string): Promise<number>;
+  activePromptVersion?(actionKey: string): Promise<string | null>;
   callModel(modelId: string, system: string, user: string, schema: Record<string, unknown>, maxTokens: number): Promise<ModelResult>;
-  logCall(row: { userId: string; talkId?: string; actionKey: string; model: string; promptVersion: string; inputTokens: number; outputTokens: number; cacheReadTokens: number; costUsd: number; latencyMs: number; creditsCharged: number; status: string; errorCode?: string }): Promise<string>;
+  logCall(row: { userId: string; talkId?: string; actionKey: string; model: string; promptVersion: string; inputTokens: number; outputTokens: number; cacheReadTokens: number; costUsd: number; latencyMs: number; creditsCharged: number; status: string; errorCode?: string; creditsLedgerId?: number }): Promise<string>;
+  // Problems the member is not shown but the team must see: a ledger write that failed, a prompt version that did not run.
+  reportIssue?(error: unknown, where: "ai_ledger" | "ai_prompt_fallback", facts: Record<string, string | number>): void;
   // Public actions only: true when this caller is still under the limit. The route supplies it; without it a public action is refused.
   publicRateLimit?(actionKey: string): Promise<boolean>;
   getCachedResult?(userId: string, idempotencyKey: string): Promise<AiResult | null>;
@@ -72,7 +74,6 @@ export interface AiResult<T = unknown> {
   creditsCharged: number;
 }
 
-export const MONTHLY_CREDIT_CAP = 1200;   // per member; about $3.50 of AI at list prices (10.3)
 export const DEFAULT_MAX_INPUT_CHARS = 40_000;   // used when an action sets no maxInputChars in the registry
 
 // Counts every character an action would send to the model: all variables, nested values included.
@@ -146,11 +147,29 @@ async function runAiActionCore<T = unknown>(
     }
   }
 
-  // 3. Idempotency: a retry returns the finished result without a second charge
+  // Build before metering so prompt errors leave credits and allowances untouched.
+  const [activeVersion, activeLinterVersion] = await Promise.all([
+    resolveActiveVersion(deps, actionKey),
+    spec.lint ? resolveActiveVersion(deps, "linter") : null,
+  ]);
+  const { system, user, version, fallback } = buildPrompt(actionKey, vars, activeVersion);
+  const schema = outputSchema(actionKey);
+  const linterPrompt = spec.lint ? buildPrompt("linter", { text: "", context: "" }, activeLinterVersion) : null;
+  const linterVersion = linterPrompt?.version ?? null;
+  for (const [action, failed] of [[actionKey, fallback], ["linter", linterPrompt?.fallback]] as const)
+    if (failed) deps.reportIssue?.(failed.error, "ai_prompt_fallback", { action, active: failed.from });
+  const cacheKey = createHash("sha256").update(JSON.stringify([version, linterVersion, idempotencyKey])).digest("hex");
+
+  // 3. Idempotency: a retry with the same prompt versions returns the finished result.
   const userId = member?.id ?? "public";
   if (deps.getCachedResult && (ctx.cacheResult || !member)) {
-    const cached = await deps.getCachedResult(userId, idempotencyKey);
-    if (cached && !(cached as AiResult<T>).blocking) return cached as AiResult<T>;
+    const cached = await deps.getCachedResult(userId, cacheKey);
+    if (cached && !cached.blocking) return cached as AiResult<T>;
+    // Keep retries of pre-deployment results working for the same bundled prompts.
+    if (version === `${actionKey}.${spec.version}` && (!linterVersion || linterVersion === `linter.${actionSpec("linter").version}`)) {
+      const legacy = await deps.getCachedResult(userId, idempotencyKey);
+      if (legacy?.promptVersion === version && !legacy.blocking) return legacy as AiResult<T>;
+    }
   }
 
   // 4. Allowance, fair use, cost cap. An action marked allowanceOncePer (a script section) uses the allowance
@@ -173,24 +192,24 @@ async function runAiActionCore<T = unknown>(
       await translateDbError(() => deps.consumeAllowance(member.id, spec.allowance!)); allowanceUsed = true;
     }
     if (spec.fairUse) { try { await translateDbError(() => deps.consumeFairUse(member.id, spec.fairUse!.key, spec.fairUse!.cap)); fairUseUsed = true; } catch (e) { await giveBack(); throw e; } }
-    if (credits > 0 && (await deps.creditsSettledThisMonth(member.id)) + credits > MONTHLY_CREDIT_CAP) {
-      await giveBack();
-      throw new AiActionError("COST_CAP_REACHED", "You have reached this month's limit. It resets on the first of next month.");
-    }
   }
 
-  // 5. Reserve credits, then call the model
-  // The result cache uses the stable request key. Once it expires, every fresh attempt gets a
-  // new ledger key so an old settled row can never make a paid retry free.
-  const reservation = member && credits > 0 ? await deps.reserveCredits(member.id, actionKey, credits, `${idempotencyKey}:attempt:${randomUUID()}`, ctx.talkId) : null;
-  const { system, user, version } = buildPrompt(actionKey, vars);
-  const schema = outputSchema(actionKey);
+  // A fresh attempt needs a new ledger key even when its result cache key is unchanged.
+  let reservation: Awaited<ReturnType<AiDeps["reserveCredits"]>> | null = null;
+  if (member && credits > 0) {
+    try {
+      reservation = await translateDbError(() => deps.reserveCredits(member.id, actionKey, credits, `${idempotencyKey}:attempt:${randomUUID()}`, ctx.talkId));
+    } catch (error) {
+      await giveBack();
+      throw error;
+    }
+  }
   const model = registry.models[spec.model as ModelKey];
   let res: ModelResult;
   try {
     res = await deps.callModel(model.id, system, user, schema, spec.maxTokens);
   } catch (e) {
-    if (reservation) await deps.releaseCredits(reservation.id, "model failed");
+    if (reservation) await finishReservation(deps, actionKey, () => deps.releaseCredits(reservation.id, "model failed"));
     await giveBack();
     await deps.logCall({ userId, talkId: ctx.talkId, actionKey, model: model.id, promptVersion: version, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, costUsd: 0, latencyMs: 0, creditsCharged: 0, status: "error", errorCode: "MODEL_FAILED" });
     throw new AiActionError("MODEL_FAILED", "That didn't work. You weren't charged a credit. Try again.");
@@ -200,7 +219,7 @@ async function runAiActionCore<T = unknown>(
   let output: T;
   try { output = validate<T>(JSON.parse(res.text), schema); }
   catch (e) {
-    if (reservation) await deps.releaseCredits(reservation.id, "bad output");
+    if (reservation) await finishReservation(deps, actionKey, () => deps.releaseCredits(reservation.id, "bad output"));
     await giveBack();
     await deps.logCall({ userId, talkId: ctx.talkId, actionKey, model: model.id, promptVersion: version, inputTokens: res.inputTokens, outputTokens: res.outputTokens, cacheReadTokens: res.cacheReadTokens ?? 0, costUsd: estimateCostUsd(spec.model, res.inputTokens, res.outputTokens, res.cacheReadTokens), latencyMs: res.latencyMs, creditsCharged: 0, status: "error", errorCode: "BAD_OUTPUT" });
     throw new AiActionError("BAD_OUTPUT", "That didn't work. You weren't charged a credit. Try again.");
@@ -214,8 +233,8 @@ async function runAiActionCore<T = unknown>(
     const text = collectText(output).slice(0, actionSpec("linter").maxInputChars ?? DEFAULT_MAX_INPUT_CHARS);
     if (text.trim()) {
       const lintSpec = actionSpec("linter");
-      const lp = buildPrompt("linter", { text, context: lintContext(actionKey) });
       try {
+        const lp = buildPrompt("linter", { text, context: lintContext(actionKey) }, activeLinterVersion);
         const lr = await deps.callModel(registry.models[lintSpec.model].id, lp.system, lp.user, outputSchema("linter"), lintSpec.maxTokens);
         const parsed = JSON.parse(lr.text) as { flags: AiResult["flags"]; blocking: boolean };
         flags = parsed.flags ?? []; blocking = !!parsed.blocking; linterRan = true;
@@ -225,17 +244,35 @@ async function runAiActionCore<T = unknown>(
   }
 
   // 8. Log, settle, return
-  const llmCallId = await deps.logCall({ userId, talkId: ctx.talkId, actionKey, model: model.id, promptVersion: version, inputTokens: res.inputTokens, outputTokens: res.outputTokens, cacheReadTokens: res.cacheReadTokens ?? 0, costUsd: estimateCostUsd(spec.model, res.inputTokens, res.outputTokens, res.cacheReadTokens), latencyMs: res.latencyMs, creditsCharged: reservation ? credits : 0, status: blocking ? "blocked_by_linter" : "ok" });
-  if (reservation) await deps.settleCredits(reservation.id, llmCallId);
+  const llmCallId = await deps.logCall({ userId, talkId: ctx.talkId, actionKey, model: model.id, promptVersion: version, inputTokens: res.inputTokens, outputTokens: res.outputTokens, cacheReadTokens: res.cacheReadTokens ?? 0, costUsd: estimateCostUsd(spec.model, res.inputTokens, res.outputTokens, res.cacheReadTokens), latencyMs: res.latencyMs, creditsCharged: reservation ? credits : 0, status: blocking ? "blocked_by_linter" : "ok", creditsLedgerId: reservation?.id });
+  if (reservation) await finishReservation(deps, actionKey, () => deps.settleCredits(reservation.id, llmCallId));
   const result: AiResult<T> = { output, flags, blocking, linterRan, llmCallId, promptVersion: version, model: model.id, creditsCharged: reservation ? credits : 0 };
-  if (!blocking && deps.putCachedResult && (ctx.cacheResult || !member)) await deps.putCachedResult(userId, idempotencyKey, result);
+  if (!blocking && deps.putCachedResult && (ctx.cacheResult || !member)) await deps.putCachedResult(userId, cacheKey, result);
   return result;
+}
+
+async function resolveActiveVersion(deps: AiDeps, actionKey: string): Promise<string | null> {
+  try { return await deps.activePromptVersion?.(actionKey) ?? null; }
+  catch (error) { deps.reportIssue?.(error, "ai_prompt_fallback", { action: actionKey, active: "unknown" }); return null; }
+}
+
+// Settling and releasing are safe to repeat. If the ledger stays down, the member still gets the finished work (or
+// the real error): the failure is reported and the reservation's lease lets the database settle or release it later.
+async function finishReservation(deps: AiDeps, action: string, step: () => Promise<void>): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try { return await step(); }
+    catch (error) {
+      if (attempt === 3) { deps.reportIssue?.(error, "ai_ledger", { action }); return; }
+      await new Promise((resolve) => setTimeout(resolve, 100 * attempt));
+    }
+  }
 }
 
 async function translateDbError<R>(fn: () => Promise<R>): Promise<R> {
   try { return await fn(); }
   catch (e: any) {
     const msg = String(e?.message ?? e);
+    if (msg.startsWith("COST_CAP_REACHED")) throw new AiActionError("COST_CAP_REACHED", "You have reached this month's limit. It resets on the first of next month.");
     if (msg.startsWith("ALLOWANCE_EXHAUSTED")) throw new AiActionError("ALLOWANCE_EXHAUSTED", msg.replace(/^ALLOWANCE_EXHAUSTED:\s*/, "").replace(/^\w/, (c) => c.toUpperCase()));
     if (msg.startsWith("FAIR_USE_REACHED")) throw new AiActionError("FAIR_USE_REACHED", msg.replace(/^FAIR_USE_REACHED:\s*/, "").replace(/^\w/, (c) => c.toUpperCase()));
     throw e;

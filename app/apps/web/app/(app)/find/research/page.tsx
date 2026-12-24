@@ -18,7 +18,7 @@ export default async function ResearchPage() {
   const sb = await supabaseServer();
   const [rows, apps] = await Promise.all([
     safeSelect<any[]>(sb.from("organizer_research").select("*").eq("talk_id", talk.id).order("created_at", { ascending: false })),
-    safeSelect<any[]>(sb.from("applications").select("id, event_name_manual, events(name)").eq("talk_id", talk.id)),
+    safeSelect<any[]>(sb.from("applications").select("id, event_name_manual, events:tracked_catalogue_events(name)").eq("talk_id", talk.id)),
   ]);
   const options = (apps ?? []).map((a) => ({ id: a.id as string, name: (a.events?.name ?? a.event_name_manual ?? "Event") as string }));
   return <OrganizerResearch talkId={talk.id} initial={(rows ?? []) as OrganizerResearchRow[]} applications={options} />;

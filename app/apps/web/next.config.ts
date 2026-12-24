@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import type { NextConfig } from "next";
 
 // Headers sent with every page.
@@ -15,6 +16,11 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  outputFileTracingRoot: resolve(__dirname, "../.."),
+  outputFileTracingIncludes: {
+    "/*": ["../../packages/prompts/preamble.md", "../../packages/prompts/actions/**/*"],
+    "/api/export/**": ["./lib/write/fonts/*"],
+  },
   async headers() {
     return [{ source: "/(.*)", headers: securityHeaders }];
   },

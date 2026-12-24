@@ -6,11 +6,11 @@ import type { CallRecord, EventRecord, OrganizerRecord } from "./normalize";
 // is a fact with a source, never set by a model.
 
 export type Entity = "event" | "organizer" | "call";
-export interface DiffItem { entity: Entity; key: string; field: string; before: unknown; after: unknown; confidence: number | null; auto: boolean }
+export interface DiffItem { entity: Entity; key: string; field: string; before: unknown; after: unknown; callBefore?: [unknown]; confidence: number | null; auto: boolean }
 export interface RunSummary { total: number; new: number; changed: number; unchanged: number; expired: number; errors: number }
 
 export const EVENT_FIELDS: (keyof EventRecord)[] = ["name", "name_key", "event_url", "event_type", "status_label", "event_date", "end_date", "raw_date", "timezone", "city", "region", "country_code", "venue", "lat", "lng", "theme", "organizer_website_url", "social_links", "source_urls", "confidence", "needs_review", "expired", "curator_verified"];
-export const ORGANIZER_FIELDS: (keyof OrganizerRecord)[] = ["name", "website_domain", "website_url", "city", "country_code", "instagram", "linkedin_page", "facebook_page", "x_handle", "youtube_channel", "licensee_name", "confidence", "needs_review", "removal_requested_at"];
+export const ORGANIZER_FIELDS: (keyof OrganizerRecord)[] = ["name", "website_domain", "website_url", "city", "country_code", "instagram", "linkedin_page", "facebook_page", "x_handle", "youtube_channel", "licensee_name", "confidence", "needs_review"];
 export const CALL_FIELDS: (keyof CallRecord)[] = ["edition_year", "call_status", "call_opens_on", "ai_policy", "ai_policy_snippet", "ai_policy_source_url", "status_evidence", "status_source_url", "status_seen_at", "application_form_url", "form_type", "deadline", "deadline_timezone", "deadline_timezone_status", "deadline_raw", "criteria_snippet", "slot_lengths", "video_required", "requirements_notes", "past_speakers_url", "confidence", "needs_review"];
 
 export const AUTO_ACCEPT_CONFIDENCE = 0.8;

@@ -20,17 +20,16 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
   if (!talk) redirect("/onboarding");
   const sp = await searchParams;
   const sb = await supabaseServer();
-  const [{ data: apps }, { data: ready }, { data: access }, { data: sparkFree }] = await Promise.all([
-    sb.from("applications").select("id, status, applied_at, follow_up_at, follow_up_sent_at, outcome, outcome_at, event_date, readiness, readiness_passed, counts_toward_100, event_name_manual, stale, events(name, city, country_code, application_deadline, application_status, expired)").eq("talk_id", talk.id).order("updated_at", { ascending: false }),
+  const [{ data: apps }, { data: ready }, { data: access }] = await Promise.all([
+    sb.from("applications").select("id, status, applied_at, follow_up_at, follow_up_sent_at, outcome, outcome_at, event_date, readiness, readiness_passed, counts_toward_100, event_name_manual, stale, events:tracked_catalogue_events(name, city, country_code, application_deadline, application_status, expired)").eq("talk_id", talk.id).order("updated_at", { ascending: false }),
     sb.rpc("ready_applications_detail", { p_user: user.id }),
     sb.rpc("has_member_access", { p_user: user.id }),
-    sb.rpc("is_spark_free", { p_user: user.id }),
   ]);
   const role = await currentRole();
   const showCohort = !!access || role?.role === "admin";
   const cohort = showCohort ? await cohortRows(sb) : [];
   const cards: BoardCard[] = ((apps ?? []) as any[]).map((a) => ({
-    id: a.id, status: a.status as PipelineStatus, name: a.events?.name ?? a.event_name_manual ?? "Event", city: a.events?.city ?? null, deadline: sparkFree ? null : a.events?.application_deadline ?? null,
+    id: a.id, status: a.status as PipelineStatus, name: a.events?.name ?? a.event_name_manual ?? "Event", city: a.events?.city ?? null, deadline: a.events?.application_deadline ?? null,
     appliedAt: a.applied_at, followUpAt: a.follow_up_at, followUpSent: !!a.follow_up_sent_at, outcomeAt: a.outcome_at, eventDate: a.event_date, readinessLevel: readinessMin(a.readiness), readinessPassed: !!a.readiness_passed, counts: !!a.counts_toward_100, stale: !!a.stale, expired: !!a.events?.expired,
   }));
   const counter = Array.isArray(ready) ? ready[0] : ready;

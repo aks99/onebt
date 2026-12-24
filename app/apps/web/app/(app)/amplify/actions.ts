@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { runActionForUser, profileText } from "@/lib/ai/server";
-import { STANDARD_PLAN, complianceFlags, datePlan, insertLink, isOfficialUrl, nextMondayOrTuesday, normalizeWhen, type CopyKit, type PlanItem, type PublicationState, type UploadPack } from "@/lib/amplify/rules";
+import { STANDARD_PLAN, complianceFlags, datePlan, insertLink, isOfficialUrl, nextMondayOrTuesday, normalizeWhen, officialVideoUrl, type CopyKit, type PlanItem, type PublicationState, type UploadPack } from "@/lib/amplify/rules";
 import type { ScriptDoc } from "@/lib/write/rules";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
 
@@ -22,7 +22,7 @@ const codeOf = (msg: string) => msg.split(":")[0].trim();
 async function context(userId: string, talkId: string) {
   const sb = await supabaseServer();
   const [{ data: talk }, { data: idea }, { data: profile }, { data: script }] = await Promise.all([
-    sb.from("talks").select("id, event_id, event_name_manual, event_date, published_url, events(name)").eq("id", talkId).eq("user_id", userId).maybeSingle(),
+    sb.from("talks").select("id, event_id, event_name_manual, event_date, publication, published_url, events:tracked_catalogue_events(name)").eq("id", talkId).eq("user_id", userId).maybeSingle(),
     sb.from("ideas").select("title_working, throughline, belief_challenged, antagonist, evidence_notes, audience_action, why_this_speaker").eq("talk_id", talkId).eq("status", "locked").maybeSingle(),
     sb.from("profiles").select("display_name, expertise_line, city, country_code, segment").eq("user_id", userId).maybeSingle(),
     sb.from("scripts").select("locked_version_id").eq("talk_id", talkId).limit(1).maybeSingle(),
@@ -35,7 +35,7 @@ async function context(userId: string, talkId: string) {
   }
   const eventName = ((talk as any)?.events?.name as string | undefined) ?? (talk as any)?.event_name_manual ?? "the TEDx event";
   const year = talk?.event_date ? new Date(talk.event_date).getUTCFullYear() : new Date().getUTCFullYear();
-  return { ideaJson: idea ? JSON.stringify(idea) : "none", profile: profileText(profile), displayName: profile?.display_name ?? "", eventName, year, url: talk?.published_url ?? null, summary };
+  return { ideaJson: idea ? JSON.stringify(idea) : "none", profile: profileText(profile), displayName: profile?.display_name ?? "", eventName, year, url: officialVideoUrl(talk), summary };
 }
 
 // F4.1 Publication tracker

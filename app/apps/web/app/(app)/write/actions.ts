@@ -5,8 +5,8 @@ import { revalidatePath } from "next/cache";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
 import { runActionForUser, profileText } from "@/lib/ai/server";
-import { BRIEF_MIN, briefChars, coverage, cutPercent, defaultSections, estimateSeconds, jargon, quirks, readability, renderBrief, scriptWords, wordBudget, type OutlineDoc, type ScriptDoc, type ScriptRubric, type ScriptSection } from "@/lib/write/rules";
-import { draftMatchesOutline, draftProgress, nextEmptySection, sectionKey, skeletonFromOutline, withSection } from "@/lib/write/draft";
+import { BRIEF_MIN, briefChars, coverage, cutPercent, defaultSections, estimateSeconds, jargon, outlineForBudget, quirks, readability, renderBrief, scriptWords, wordBudget, type OutlineDoc, type ScriptDoc, type ScriptRubric, type ScriptSection } from "@/lib/write/rules";
+import { draftMatchesOutline, draftProgress, nextEmptySection, sectionKey, skeletonFromOutline } from "@/lib/write/draft";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
 
 // WRITE actions (Section 7). The two-step rule is enforced three times: here, in runAiAction's gates and in
@@ -58,6 +58,7 @@ export async function setTalkLength(talkId: string, slotMinutes: number, targetW
   const { error } = await sb.from("talks").update({ slot_minutes: Math.max(3, Math.min(18, Math.round(slotMinutes))), target_wpm: Math.max(110, Math.min(190, Math.round(targetWpm))) }).eq("id", talkId).eq("user_id", user.id);
   if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save." };
   bump();
+  revalidatePath("/deliver/timer");
   return { ok: true };
 }
 
@@ -152,38 +153,49 @@ async function scriptFor(sb: Awaited<ReturnType<typeof supabaseServer>>, userId:
 
 export async function startScript(talkId: string): Promise<ActionResult<{ scriptId: string }>> {
   const { user, sb } = await me();
-  const talk = await currentTalk(user.id, talkId);
   const { script, finalV } = await scriptFor(sb, user.id, talkId);
   if (!finalV) return { ok: false, code: "OUTLINE_NOT_FINAL", message: "Finalize your outline first. The script is written only from it." };
   if (script) {
-    if (script.outline_version_id !== finalV.id) await sb.from("scripts").update({ outline_version_id: finalV.id }).eq("id", script.id);
+    if (script.outline_version_id !== finalV.id) {
+      // A revised outline may reuse section IDs. Start a new draft and allowance scope even then.
+      const { data, error } = await sb.from("scripts").update({
+        outline_version_id: finalV.id,
+        draft_doc: skeletonFromOutline(finalV.doc as OutlineDoc),
+        draft_id: randomUUID(),
+        draft_started_at: new Date().toISOString(),
+      }).eq("id", script.id).eq("user_id", user.id).eq("outline_version_id", script.outline_version_id).select("id").maybeSingle();
+      if (error || !data) return { ok: false, code: "SAVE_FAILED", message: "Could not start from the revised outline. Refresh and try again." };
+    }
     return { ok: true, data: { scriptId: script.id } };
   }
-  const { data, error } = await sb.from("scripts").insert({ user_id: user.id, talk_id: talkId, outline_version_id: finalV.id, slot_minutes: talk?.slot_minutes ?? 10, target_wpm: (talk as any)?.target_wpm ?? 150 }).select("id").single();
+  const { data, error } = await sb.from("scripts").insert({ user_id: user.id, talk_id: talkId, outline_version_id: finalV.id }).select("id").single();
   if (error || !data) return { ok: false, code: "SAVE_FAILED", message: /OUTLINE_NOT_FINAL/.test(error?.message ?? "") ? "Finalize your outline first." : "Could not start the script." };
   bump();
   return { ok: true, data: { scriptId: data.id } };
 }
 
 // Writes the next unwritten section; the client calls this repeatedly to "stream" section by section.
-export async function writeNextSection(scriptId: string): Promise<ActionResult<{ doc: ScriptDoc; done: boolean; sectionId: string | null }>> {
+export async function writeNextSection(scriptId: string): Promise<ActionResult<{ doc: ScriptDoc; done: boolean; sectionId: string | null; versionId?: string }>> {
   const { user, sb } = await me();
-  const { data: script } = await sb.from("scripts").select("*, outline_versions(doc, status)").eq("id", scriptId).eq("user_id", user.id).maybeSingle();
+  const { data: script } = await sb.from("scripts").select("*, outline_versions(doc, status), talks(measured_wpm)").eq("id", scriptId).eq("user_id", user.id).maybeSingle();
   if (!script) return { ok: false, code: "NOT_FOUND", message: "Script not found." };
   const ov = (script as any).outline_versions;
   if (ov?.status !== "final") return { ok: false, code: "OUTLINE_NOT_FINAL", message: "The outline is no longer final. Finalize it again before writing." };
-  const outline = ov.doc as OutlineDoc;
+  // Section targets follow the talk's current length and pace, not the ones the outline was made for.
+  const outline = outlineForBudget(ov.doc as OutlineDoc, script.slot_minutes, script.talks?.measured_wpm ?? script.target_wpm);
 
   // The draft in progress is read from the script row, never from the browser, and saved after every section.
   let draft = (script.draft_doc as ScriptDoc | null) ?? null;
   let draftId = (script.draft_id as string | null) ?? null;
   if (!draft || !draftId || !draftMatchesOutline(draft, outline)) {
     draft = skeletonFromOutline(outline); draftId = randomUUID();
-    const { error } = await sb.from("scripts").update({ draft_doc: draft, draft_id: draftId, draft_started_at: new Date().toISOString() }).eq("id", scriptId).eq("user_id", user.id);
-    if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not start the draft. Nothing was used from your allowance." };
+    const query = sb.from("scripts").update({ draft_doc: draft, draft_id: draftId, draft_started_at: new Date().toISOString() })
+      .eq("id", scriptId).eq("user_id", user.id).eq("outline_version_id", script.outline_version_id);
+    const { data, error } = await (script.draft_id ? query.eq("draft_id", script.draft_id) : query.is("draft_id", null)).select("id").maybeSingle();
+    if (error || !data) return { ok: false, code: "SAVE_FAILED", message: "Could not start the draft. Nothing was used from your allowance." };
   }
   const next = nextEmptySection(draft);
-  if (!next) { await finishDraft(sb, user.id, script, draft); bump(); return { ok: true, data: { doc: draft, done: true, sectionId: null } }; }
+  if (!next) return finishDraft(sb, user.id, script, draft, { id: draftId, revision: Number(script.draft_revision) }, null);
 
   const os = outline.sections.find((s) => s.id === next.id)!;
   const [{ data: profile }, { data: sample }, { data: brief }] = await Promise.all([
@@ -201,30 +213,45 @@ export async function writeNextSection(scriptId: string): Promise<ActionResult<{
   });
   if (!r.ok) return r;
   const o = r.result.output;
-  const updated = withSection(draft, next.id, { text: o.text, covered_point_ids: o.covered_point_ids ?? [], uncovered: o.uncovered ?? [] });
-  const done = draftProgress(updated).done;
-  if (done) await finishDraft(sb, user.id, script, updated);
-  else {
-    const { error } = await sb.from("scripts").update({ draft_doc: updated }).eq("id", scriptId).eq("user_id", user.id);
-    if (error) return { ok: false, code: "SAVE_FAILED", message: "That section was written but could not be saved. Press Continue writing; it will not be charged again." };
-  }
+  // The database merges this one section into the current draft, which another tab may have moved on meanwhile.
+  const { data: saved, error } = await sb.rpc("save_script_section", {
+    p_script: scriptId, p_draft: draftId, p_section: next.id,
+    p_patch: { text: o.text, covered_point_ids: o.covered_point_ids ?? [], uncovered: o.uncovered ?? [] },
+  });
+  if (error || !saved) return { ok: false, code: "SAVE_FAILED", message: "That section was written but could not be saved. Refresh to continue from the current draft." };
+  const { doc: updated, revision } = saved as { doc: ScriptDoc; revision: number };
+  if (draftProgress(updated).done) return finishDraft(sb, user.id, script, updated, { id: draftId, revision }, next.id);
   bump();
-  return { ok: true, data: { doc: updated, done, sectionId: next.id } };
+  return { ok: true, data: { doc: updated, done: false, sectionId: next.id } };
 }
+
+// The exact draft a version is made from. The database refuses to finish it if anything changed since it was read.
+type DraftRef = { id: string; revision: number };
 
 // The last section is in: the draft becomes version 1 (or the next version) and the draft slot is cleared.
-async function finishDraft(sb: Awaited<ReturnType<typeof supabaseServer>>, userId: string, script: any, doc: ScriptDoc) {
-  await saveVersionInternal(sb, userId, script, doc, "llm", null);
-  await sb.from("scripts").update({ draft_doc: null, draft_id: null, draft_started_at: null }).eq("id", script.id).eq("user_id", userId);
-  trackLater("script_drafted", userId, { sections: doc.sections.length, words: scriptWords(doc) });
+async function finishDraft(sb: Awaited<ReturnType<typeof supabaseServer>>, userId: string, script: any, doc: ScriptDoc, draft: DraftRef, sectionId: string | null): ReturnType<typeof writeNextSection> {
+  try {
+    const version = await saveVersionInternal(sb, userId, script, doc, "llm", null, null, draft);
+    bump();
+    trackLater("script_drafted", userId, { sections: doc.sections.length, words: scriptWords(doc) });
+    return { ok: true, data: { doc, done: true, sectionId, versionId: version.id } };
+  } catch {
+    return { ok: false, code: "SAVE_FAILED", message: "Could not save the completed draft. Refresh to continue from the current draft." };
+  }
 }
 
-async function saveVersionInternal(sb: Awaited<ReturnType<typeof supabaseServer>>, userId: string, script: any, doc: ScriptDoc, source: "llm" | "user", passKey: string | null, parent?: string | null) {
+async function saveVersionInternal(sb: Awaited<ReturnType<typeof supabaseServer>>, userId: string, script: any, doc: ScriptDoc, source: "llm" | "user", passKey: string | null, parent?: string | null, draft?: DraftRef) {
   const words = scriptWords(doc);
   const text = doc.sections.map((s) => s.text).join("\n\n");
-  const { data: vnum } = await sb.rpc("next_script_version", { p_script: script.id });
   const cov = coverage(((script as any).outline_versions?.doc as OutlineDoc) ?? { sections: [] }, doc);
-  const { data, error } = await sb.from("script_versions").insert({ user_id: userId, script_id: script.id, version: Number(vnum ?? 1), doc, source, pass_key: passKey, parent_version_id: parent ?? null, word_count: words, est_seconds: estimateSeconds(words, script.target_wpm ?? 150), coverage: { covered_point_ids: doc.sections.flatMap((s) => s.covered_point_ids), uncovered: doc.sections.flatMap((s) => s.uncovered), missing: cov.missing }, readability: readability(text), quirks: quirks(text), created_by: userId }).select("id, version").single();
+  const metrics = { word_count: words, est_seconds: estimateSeconds(words, script.talks?.measured_wpm ?? script.target_wpm), coverage: { covered_point_ids: doc.sections.flatMap((s) => s.covered_point_ids), uncovered: doc.sections.flatMap((s) => s.uncovered), missing: cov.missing }, readability: readability(text), quirks: quirks(text) };
+  if (draft) {
+    const { data, error } = await sb.rpc("finish_script_draft", { p_script: script.id, p_draft: draft.id, p_revision: draft.revision, p_metrics: metrics });
+    if (error || !data) throw new Error(error?.message ?? "Draft changed");
+    return data as { id: string; version: number };
+  }
+  const { data: vnum } = await sb.rpc("next_script_version", { p_script: script.id });
+  const { data, error } = await sb.from("script_versions").insert({ user_id: userId, script_id: script.id, version: Number(vnum ?? 1), doc, source, pass_key: passKey, parent_version_id: parent ?? null, ...metrics, created_by: userId }).select("id, version").single();
   if (error) throw new Error(error.message);
   await sb.rpc("log_activity", { p_kind: "script_section", p_talk: script.talk_id });
   return data as { id: string; version: number };
@@ -232,7 +259,7 @@ async function saveVersionInternal(sb: Awaited<ReturnType<typeof supabaseServer>
 
 export async function saveScriptEdit(scriptId: string, doc: ScriptDoc): Promise<ActionResult<{ versionId: string; version: number }>> {
   const { user, sb } = await me();
-  const { data: script } = await sb.from("scripts").select("*, outline_versions(doc)").eq("id", scriptId).eq("user_id", user.id).maybeSingle();
+  const { data: script } = await sb.from("scripts").select("*, outline_versions(doc), talks(measured_wpm)").eq("id", scriptId).eq("user_id", user.id).maybeSingle();
   if (!script) return { ok: false, code: "NOT_FOUND", message: "Script not found." };
   const { data: latest } = await sb.from("script_versions").select("id, doc").eq("script_id", scriptId).order("version", { ascending: false }).limit(1).maybeSingle();
   if (latest && JSON.stringify(latest.doc) === JSON.stringify(doc)) return { ok: true, data: { versionId: latest.id, version: 0 } };
@@ -242,7 +269,7 @@ export async function saveScriptEdit(scriptId: string, doc: ScriptDoc): Promise<
 
 export async function restoreVersion(scriptId: string, versionId: string): Promise<ActionResult> {
   const { user, sb } = await me();
-  const [{ data: script }, { data: v }] = await Promise.all([sb.from("scripts").select("*, outline_versions(doc)").eq("id", scriptId).eq("user_id", user.id).maybeSingle(), sb.from("script_versions").select("doc").eq("id", versionId).eq("script_id", scriptId).maybeSingle()]);
+  const [{ data: script }, { data: v }] = await Promise.all([sb.from("scripts").select("*, outline_versions(doc), talks(measured_wpm)").eq("id", scriptId).eq("user_id", user.id).maybeSingle(), sb.from("script_versions").select("doc").eq("id", versionId).eq("script_id", scriptId).maybeSingle()]);
   if (!script || !v) return { ok: false, code: "NOT_FOUND", message: "Version not found." };
   try { await saveVersionInternal(sb, user.id, script, v.doc as ScriptDoc, "user", "restore", versionId); bump(); return { ok: true }; } catch { return { ok: false, code: "SAVE_FAILED", message: "Could not restore." }; }
 }
@@ -250,7 +277,7 @@ export async function restoreVersion(scriptId: string, versionId: string): Promi
 // --- Editing passes (F2.5): a new version with a diff; the member accepts or keeps the previous ---------------------
 export async function runPass(scriptId: string, passKey: string, percent?: number): Promise<ActionResult<{ versionId: string; version: number; notes: string[]; removed: string[]; changed: string[] }>> {
   const { user, sb } = await me();
-  const { data: script } = await sb.from("scripts").select("*, outline_versions(doc)").eq("id", scriptId).eq("user_id", user.id).maybeSingle();
+  const { data: script } = await sb.from("scripts").select("*, outline_versions(doc), talks(measured_wpm)").eq("id", scriptId).eq("user_id", user.id).maybeSingle();
   if (!script) return { ok: false, code: "NOT_FOUND", message: "Script not found." };
   const { data: latest } = await sb.from("script_versions").select("id, doc, word_count").eq("script_id", scriptId).order("version", { ascending: false }).limit(1).maybeSingle();
   if (!latest) return { ok: false, code: "NO_DRAFT", message: "Write the first draft before running a pass." };
@@ -259,10 +286,11 @@ export async function runPass(scriptId: string, passKey: string, percent?: numbe
     sb.from("idea_briefs").select("answers").eq("talk_id", script.talk_id).eq("is_draft", false).order("version", { ascending: false }).limit(1).maybeSingle(),
     sb.from("writing_samples").select("text").eq("user_id", user.id).order("created_at", { ascending: false }).limit(1).maybeSingle(),
   ]);
-  const pct = passKey === "cut_to_time" ? (percent ?? cutPercent(latest.word_count, script.slot_minutes, script.target_wpm)) : 0;
+  const wpm = script.talks?.measured_wpm ?? script.target_wpm;
+  const pct = passKey === "cut_to_time" ? (percent ?? cutPercent(latest.word_count, script.slot_minutes, wpm)) : 0;
   const r = await runActionForUser<{ sections: { id: string; text: string }[]; notes: string[]; removed: string[] }>("editing_pass", {
-    talkId: script.talk_id, scriptId, idempotencyKey: `editing:${scriptId}:${passKey}:${latest.id}`,
-    vars: { pass_key: passKey, percent: String(pct), sections_json: JSON.stringify(doc.sections.map((s) => ({ id: s.id, kind: s.kind, title: s.title, text: s.text }))), voice_material: [brief ? renderBrief(brief.answers as Record<string, string>) : "", sample?.text ?? ""].filter(Boolean).join("\n\n").slice(0, 6000) || "none", word_budget: String(wordBudget(script.slot_minutes, script.target_wpm).target) },
+    talkId: script.talk_id, scriptId, idempotencyKey: `editing:${scriptId}:${passKey}:${latest.id}:${script.slot_minutes}:${wpm}:${pct}`,
+    vars: { pass_key: passKey, percent: String(pct), sections_json: JSON.stringify(doc.sections.map((s) => ({ id: s.id, kind: s.kind, title: s.title, text: s.text }))), voice_material: [brief ? renderBrief(brief.answers as Record<string, string>) : "", sample?.text ?? ""].filter(Boolean).join("\n\n").slice(0, 6000) || "none", word_budget: String(wordBudget(script.slot_minutes, wpm).target) },
   });
   if (!r.ok) return r;
   const patch = new Map(r.result.output.sections.map((s) => [s.id, s.text]));
@@ -277,13 +305,16 @@ export async function runPass(scriptId: string, passKey: string, percent?: numbe
 // --- Script rubric (7.4) and lock (F2.10) --------------------------------------------------------------------
 export async function scoreScript(versionId: string): Promise<ActionResult<ScriptRubric>> {
   const { user, sb } = await me();
-  const { data: v } = await sb.from("script_versions").select("*, scripts!script_versions_script_id_fkey(talk_id, slot_minutes, target_wpm)").eq("id", versionId).eq("user_id", user.id).maybeSingle();
+  const { data: v } = await sb.from("script_versions").select("*, scripts!script_versions_script_id_fkey(talk_id, slot_minutes, target_wpm, talks(measured_wpm))").eq("id", versionId).eq("user_id", user.id).maybeSingle();
   if (!v) return { ok: false, code: "NOT_FOUND", message: "Version not found." };
   const s = (v as any).scripts;
-  const r = await runActionForUser<ScriptRubric>("script_rubric", { talkId: s.talk_id, idempotencyKey: `rubric:${versionId}`, vars: { slot_minutes: String(s.slot_minutes), target_wpm: String(s.target_wpm), word_count: String(v.word_count), script_json: JSON.stringify((v.doc as ScriptDoc).sections.map((x) => ({ id: x.id, title: x.title, text: x.text }))) } });
+  const wpm = s.talks?.measured_wpm ?? s.target_wpm;
+  const requestedAt = new Date().toISOString();
+  const r = await runActionForUser<ScriptRubric>("script_rubric", { talkId: s.talk_id, idempotencyKey: `rubric:${versionId}:${s.slot_minutes}:${wpm}`, vars: { slot_minutes: String(s.slot_minutes), target_wpm: String(wpm), word_count: String(v.word_count), script_json: JSON.stringify((v.doc as ScriptDoc).sections.map((x) => ({ id: x.id, title: x.title, text: x.text }))) } });
   if (!r.ok) return r;
-  const { error } = await sb.from("script_versions").update({ rubric: r.result.output }).eq("id", versionId).eq("user_id", user.id);
-  if (error) return { ok: false, code: "SAVE_FAILED", message: "The score was calculated but could not be saved." };
+  const { data: saved, error } = await sb.rpc("save_script_rubric", { p_version: versionId, p_rubric: r.result.output, p_slot: s.slot_minutes, p_wpm: wpm, p_requested_at: requestedAt });
+  if (error || !saved) return { ok: false, code: "SAVE_FAILED", message: "The score was calculated but could not be saved." };
+  if (saved === "settings_changed") return { ok: false, code: "SETTINGS_CHANGED", message: "The talk length or pace changed while this was being scored. Score it again." };
   bump();
   return { ok: true, data: r.result.output };
 }
@@ -291,7 +322,7 @@ export async function scoreScript(versionId: string): Promise<ActionResult<Scrip
 export async function lockScript(versionId: string, overrideReason?: string): Promise<ActionResult> {
   const { user, sb } = await me();
   const { error } = await sb.rpc("lock_script", { p_version: versionId, p_override: overrideReason?.trim() || null });
-  if (error) { const code = error.message.split(":")[0].trim(); return { ok: false, code, message: code === "SCRIPT_NOT_SCORED" ? "Score the script first." : code.startsWith("SCRIPT_NEEDS_WORK") ? "Below Level 3 on a locking criterion. Fix it, or write why you are locking anyway (20 characters at least)." : "Could not lock." }; }
+  if (error) { const code = error.message.split(":")[0].trim(); return { ok: false, code, message: code === "SCRIPT_NOT_SCORED" ? "Score the script first." : code === "SCRIPT_SCORE_OUTDATED" ? "The talk length or pace changed after this score. Score the script again, then lock it." : code.startsWith("SCRIPT_NEEDS_WORK") ? "Below Level 3 on a locking criterion. Fix it, or write why you are locking anyway (20 characters at least)." : "Could not lock." }; }
   trackLater("script_locked", user.id, { with_override: !!overrideReason?.trim() });
   bump();
   return { ok: true };

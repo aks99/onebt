@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { reportError } from "@/lib/errors/report";
 import type { AiDeps, AiResult, ModelResult } from "./runAiAction";
 
 // Real dependencies: Supabase (service role, after the caller has verified the member) and the Claude API
@@ -53,18 +54,27 @@ export function realAiDeps(): AiDeps {
     async reserveCredits(userId, action, credits, idempotencyKey, talkId) {
       const { data, error } = await db.rpc("reserve_credits", { p_user: userId, p_action: action, p_credits: credits, p_idempotency_key: idempotencyKey, p_talk: talkId ?? null });
       if (error) throw new Error(error.message);
-      return data as { id: number; status: string };
+      const reservation = Array.isArray(data) ? data[0] : data;
+      if (!reservation?.id) throw new Error("The database did not return a credit reservation.");
+      return reservation as { id: number; status: string };
     },
-    async settleCredits(id, llmCallId) { await db.rpc("settle_credits", { p_ledger_id: id, p_llm_call: llmCallId }); },
-    async releaseCredits(id, note) { await db.rpc("release_credits", { p_ledger_id: id, p_note: note }); },
-    async creditsSettledThisMonth(userId) { const { data } = await db.rpc("credits_settled_this_month", { p_user: userId }); return Number(data ?? 0); },
+    async settleCredits(id, llmCallId) { const { error } = await db.rpc("settle_credits", { p_ledger_id: id, p_llm_call: llmCallId || null }); if (error) throw new Error(error.message); },
+    async releaseCredits(id, note) { const { error } = await db.rpc("release_credits", { p_ledger_id: id, p_note: note }); if (error) throw new Error(error.message); },
+    reportIssue: reportError,
+    async activePromptVersion(actionKey) {
+      const { data, error } = await db.from("prompt_versions").select("version")
+        .eq("action_key", actionKey).eq("active", true).eq("eval_pass_rate", 100).maybeSingle();
+      if (error) throw new Error(error.message);
+      return data?.version ?? null;
+    },
     callModel: callClaude,
     async logCall(row) {
-      const { data } = await db.from("llm_calls").insert({
+      const { data, error } = await db.from("llm_calls").insert({
         user_id: row.userId === "public" ? null : row.userId, talk_id: row.talkId ?? null, action_key: row.actionKey, model: row.model, prompt_version: row.promptVersion,
         input_tokens: row.inputTokens, output_tokens: row.outputTokens, cache_read_tokens: row.cacheReadTokens, cost_usd: row.costUsd, latency_ms: row.latencyMs,
-        credits_charged: row.creditsCharged, status: row.status, error_code: row.errorCode ?? null,
+        credits_charged: row.creditsCharged, status: row.status, error_code: row.errorCode ?? null, credits_ledger_id: row.creditsLedgerId ?? null,
       }).select("id").single();
+      if (error) reportError(new Error(error.message), "ai_call_log", { action: row.actionKey });
       return data?.id ?? "";
     },
     // Saved results (migration 18): a retry with the same key gets the finished result back for two days.

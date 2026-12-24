@@ -21,7 +21,7 @@ export type Tier = "founding" | "regular";
 export interface SubscriptionMirror {
   id: string; user_id: string; stripe_customer_id: string; status: string; plan: Tier; billing_period: Period;
   founding_price: boolean; price_id: string; amount_cents: number; current_period_end: string | null;
-  cancel_at: string | null; canceled_at: string | null; last_event_created: string | null;
+  cancel_at: string | null; canceled_at: string | null; last_event_created: string | null; observed_at?: string;
 }
 
 export interface BillingDeps {
@@ -40,40 +40,28 @@ export interface BillingDeps {
   // Cancels the duplicate subscription and refunds its payment. Must throw if either is not confirmed, so the event is retried.
   refundDuplicateCheckout(c: { sessionId: string; subscriptionId: string | null; invoiceId: string | null; paymentIntentId: string | null; amountTotal: number }): Promise<void>;
   isDuplicateSubscription(subscriptionId: string): Promise<boolean>;
-  // Marks the stored copy of a duplicate subscription as canceled, so it never counts as an active one.
-  // True when a copy existed, which means its events were applied before the checkout was settled.
-  retireDuplicateSubscription(subscriptionId: string): Promise<boolean>;
-  // The subscription of the member's paid checkout (never the duplicate), as the payment provider has it now.
-  getPlanSubscription(userId: string, duplicateSubscriptionId: string): Promise<PlanSubscription | null>;
-  // Best effort: closes any other checkout the member still has open once a plan is paid.
+  // The kept checkout's subscription, as Stripe currently reports it.
+  getPlanSubscription(userId: string, duplicateSubscriptionId: string): Promise<SubscriptionMirror | null>;
+  restoreDuplicatePlan(userId: string, duplicateSubscriptionId: string, kept: SubscriptionMirror | null, now: Date): Promise<boolean | null>;
   closeOtherCheckouts?(userId: string, paidSessionId: string): Promise<void>;
   foundingSeatPaid(userId: string, checkoutSessionId: string): Promise<void>;
   releaseFoundingHold(userId: string, checkoutSessionId: string): Promise<void>;
   getSubscription(id: string): Promise<SubscriptionMirror | null>;
-  // True when the member has another subscription that still holds their plan (HELD_SUBSCRIPTION_STATUSES).
-  hasOtherActiveSubscription?(userId: string, exceptId: string): Promise<boolean>;
-  // Writes the stored copy unless a newer state is already stored: an older event, or an incomplete event
-  // that is not strictly newer than a held copy. Checked together with the write. True when written.
-  upsertSubscription(s: SubscriptionMirror): Promise<boolean>;
-  getMembership(userId: string): Promise<{ plan: string; founding_price: boolean; plan_ends_at: string | null } | null>;
-  applyPaidPlan(userId: string, tier: Tier, period: Period, founding: boolean, periodEnd: Date): Promise<void>;
-  // Ends the plan because this subscription ended, once per end of the subscription. False when that end was
-  // already applied (repeated events on a subscription that stays unpaid or canceled) or no paid plan is left to end.
-  lapsePlan(userId: string, keepFounding: boolean, subscriptionId: string): Promise<boolean>;
-  // Ends the plan as of a known moment and sets the founding price flag outright (not relative to what is stored).
-  endPlanAsOf(userId: string, founding: boolean, endedAt: Date): Promise<void>;
-  upsertInvoice(inv: { id: string; user_id: string; subscription_id: string | null; payment_intent_id: string | null; amount_paid_cents: number; tax_cents: number; status: string; hosted_invoice_url: string | null; paid_at: Date | null }): Promise<void>;
-  recordRefund(charge: { invoiceId: string | null; paymentIntentId: string | null; amountRefunded: number; refundedAt: Date }): Promise<void>;
-  recordDispute(charge: { invoiceId: string | null; paymentIntentId: string | null; status: string }): Promise<void>;
+  getCheckoutSubscription(id: string, userId: string, founding: boolean): Promise<SubscriptionMirror | null>;
+  refreshSubscription(event: SubscriptionMirror): Promise<SubscriptionMirror>;
+  projectSubscription(subscription: SubscriptionMirror): Promise<{ accepted: boolean; lapsed?: boolean; keepFounding?: boolean; anotherActive?: boolean }>;
+  applyCheckoutPlan(userId: string, sessionId: string, subscription: SubscriptionMirror): Promise<string | null>;
+  upsertInvoice(inv: { id: string; user_id: string; subscription_id: string | null; payment_intent_id: string | null; amount_paid_cents: number; tax_cents: number; status: string; hosted_invoice_url: string | null; paid_at: Date | null; event_created: Date }): Promise<boolean>;
+  recordRefund(charge: { chargeId?: string; invoiceId: string | null; paymentIntentId: string | null; amountRefunded: number; refundedAt: Date }): Promise<void>;
+  recordDispute(dispute: { id: string; chargeId: string | null; invoiceId: string | null; paymentIntentId: string | null;
+    amount: number; state: "opened" | "withdrawn" | "lost" | "restored"; created: Date }): Promise<void>;
   getCharge(id: string): Promise<{ invoiceId: string | null; paymentIntentId: string | null; amount: number } | null>;
-  recordAddon(userId: string, kind: "application_review" | "script_review", paymentIntentId: string, amountCents: number, dueOn: Date): Promise<void>;
+  recordAddon(userId: string, kind: "application_review" | "script_review", paymentIntentId: string, amountCents: number, dueOn: Date): Promise<boolean>;
   businessDaysFrom(start: Date, n: number): Date;
   // Tells the member by email what happened (plan bought, payment failed, plan ended, review booked). Never throws.
   notify(userId: string, notice: BillingNotice): Promise<void>;
   log(action: string, details: Record<string, unknown>): Promise<void>;
 }
-
-export interface PlanSubscription { id: string; status: string; tier: Tier; period: Period; founding: boolean; periodEnd: Date | null }
 
 export type BillingNotice =
   | { kind: "plan_purchased"; founding: boolean; period: Period; periodEnd: string }
@@ -89,7 +77,7 @@ export interface StripeEventLike {
   data: { object: Record<string, any> };
 }
 
-export const periodMonths: Record<Period, number> = { monthly: 1, six_month: 6, twelve_month: 12 };
+export const idOf = (v: string | { id?: string } | null | undefined): string | null => typeof v === "string" ? v : v?.id ?? null;
 
 export async function handleStripeEvent(ev: StripeEventLike, d: BillingDeps): Promise<{ handled: boolean; note: string }> {
   if (!(await d.claimEvent(ev.id, ev.type, new Date(ev.created * 1000)))) {
@@ -123,8 +111,10 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
         const info = priceId ? d.priceToPlan(priceId) : null;
         if (info && "addon" in info) {
           const dueOn = d.businessDaysFrom(created, 5);
-          await d.recordAddon(userId, info.addon, String(o.payment_intent), info.amountCents, dueOn);
-          await d.notify(userId, { kind: "addon_purchased", addon: info.addon, dueOn: dueOn.toISOString() });
+          const paymentIntentId = idOf(o.payment_intent);
+          if (!paymentIntentId) throw new Error(`Add-on checkout ${o.id} has no payment intent`);
+          const booked = await d.recordAddon(userId, info.addon, paymentIntentId, Number(o.amount_total ?? info.amountCents), dueOn);
+          if (booked) await d.notify(userId, { kind: "addon_purchased", addon: info.addon, dueOn: dueOn.toISOString() });
           note = `addon ${info.addon} recorded`;
         } else note = "payment without a known add-on price";
         break;
@@ -136,9 +126,6 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
       if (!info || "addon" in info) { note = "subscription checkout without a known price"; break; }
       const tier: Tier = res?.claimed_tier ?? info.tier;
       const founding = tier === "founding";
-      const months = periodMonths[info.period];
-      const periodEnd = new Date(created); periodEnd.setUTCMonth(periodEnd.getUTCMonth() + months);
-      const idOf = (v: any): string | null => (typeof v === "string" ? v : v?.id ?? null);
       const subscriptionId = idOf(o.subscription);
       const verdict = await d.settlePlanCheckout({ userId, sessionId: o.id, sessionCreated: new Date(Number(o.created ?? ev.created) * 1000), tier, subscriptionId });
       if (verdict === "duplicate") {
@@ -151,12 +138,18 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
         note = "duplicate checkout: subscription canceled and payment refunded";
         break;
       }
-      await d.applyPaidPlan(userId, tier, info.period, founding, periodEnd);
+      if (!subscriptionId) throw new Error(`Plan checkout ${o.id} has no subscription`);
+      const subscription = await d.getCheckoutSubscription(subscriptionId, userId, founding);
+      if (!subscription) throw new Error(`Could not read subscription ${subscriptionId} for checkout ${o.id}`);
+      if (isHeldSubscriptionStatus(subscription.status) && !subscription.current_period_end) {
+        throw new Error(`Subscription ${subscriptionId} has no current period end`);
+      }
+      const periodEnd = await d.applyCheckoutPlan(userId, o.id, subscription);
       if (founding && res) await d.foundingSeatPaid(userId, o.id);
       await d.closeOtherCheckouts?.(userId, o.id).catch(() => {});
       await d.log("plan_purchased", { userId, tier, period: info.period, founding });
-      await d.notify(userId, { kind: "plan_purchased", founding, period: info.period, periodEnd: periodEnd.toISOString() });
-      note = `plan applied: ${tier} ${info.period}`;
+      if (periodEnd) await d.notify(userId, { kind: "plan_purchased", founding, period: subscription.billing_period, periodEnd });
+      note = periodEnd ? `plan applied: ${tier} ${subscription.billing_period}` : "checkout settled without changing the current plan";
       break;
     }
     case "checkout.session.expired": {
@@ -175,11 +168,7 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
       if (o.metadata?.duplicate_checkout === "1" || await d.isDuplicateSubscription(o.id)) { note = "duplicate checkout subscription ignored"; break; }
       const existing = await d.getSubscription(o.id);
       if (existing?.last_event_created && new Date(existing.last_event_created) > created) { note = "older event ignored"; break; }
-      // A late created event (incomplete) carrying the same second as the stored held copy must not replace it.
-      // The write below repeats both ordering checks under the row lock, for events handled at the same time.
-      const incomingStatus = String(o.status);
-      const isIncomplete = incomingStatus === "incomplete" || incomingStatus === "incomplete_expired";
-      if (isIncomplete && isHeldSubscriptionStatus(existing?.status) && existing?.last_event_created && new Date(existing.last_event_created) >= created) { note = "incomplete event cannot replace a held subscription"; break; }
+      const incomingStatus = ev.type === "customer.subscription.deleted" ? "canceled" : String(o.status);
       const item = o.items?.data?.[0];
       const priceId: string = item?.price?.id ?? existing?.price_id ?? "";
       const info = d.priceToPlan(priceId);
@@ -188,32 +177,23 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
       if (!userId) { note = "subscription without user"; break; }
       const founding = existing?.founding_price ?? info.tier === "founding";
       const mirror: SubscriptionMirror = {
-        id: o.id, user_id: userId, stripe_customer_id: String(o.customer), status: incomingStatus, plan: founding ? "founding" : "regular",
+        id: o.id, user_id: userId, stripe_customer_id: idOf(o.customer) ?? existing?.stripe_customer_id ?? "", status: incomingStatus, plan: founding ? "founding" : "regular",
         billing_period: info.period, founding_price: founding, price_id: priceId, amount_cents: info.amountCents,
         current_period_end: item?.current_period_end ? new Date(item.current_period_end * 1000).toISOString() : o.current_period_end ? new Date(o.current_period_end * 1000).toISOString() : existing?.current_period_end ?? null,
         cancel_at: o.cancel_at ? new Date(o.cancel_at * 1000).toISOString() : null,
         canceled_at: o.canceled_at ? new Date(o.canceled_at * 1000).toISOString() : null,
         last_event_created: created.toISOString(),
       };
-      if (!(await d.upsertSubscription(mirror))) { note = "subscription event ignored; a newer state is already stored"; break; }
-      if (ev.type === "customer.subscription.deleted" || o.status === "canceled" || o.status === "unpaid") {
-        // Founding price survives a lapse of 30 days or less (10.10). The grace is judged from the period end.
-        const end = mirror.current_period_end ? new Date(mirror.current_period_end) : created;
-        const daysLapsed = Math.max(0, (created.getTime() - end.getTime()) / 86400000);
-        const anotherActive = await d.hasOtherActiveSubscription?.(userId, o.id) ?? false;
-        // One lapse and one email per end of a subscription: later events on a subscription that stays
-        // unpaid, and its final deletion, must not end the plan again or restart the 30-day grace.
-        const lapsed = !anotherActive && await d.lapsePlan(userId, daysLapsed <= 30, o.id);
-        if (lapsed) await d.notify(userId, { kind: "plan_ended", wasFounding: founding, keepsFoundingPrice: founding && daysLapsed <= 30 });
-        note = anotherActive ? "ended subscription ignored; another subscription still holds the plan" : !lapsed ? "subscription end already applied" : `lapsed; founding ${daysLapsed <= 30 ? "kept for 30 days" : "lost"}`;
-      } else if (o.status === "active" || o.status === "trialing") {
-        // Active subscriptions must never be granted only until the webhook event timestamp.
-        if (!mirror.current_period_end) throw new Error(`Active subscription ${o.id} has no current period end`);
-        await d.applyPaidPlan(userId, mirror.plan, info.period, founding, new Date(mirror.current_period_end));
-        note = `subscription ${o.status} mirrored`;
-      } else {
-        note = `subscription ${o.status} mirrored (dunning banner shows while past_due)`;
-      }
+      const current = await d.refreshSubscription(mirror);
+      const projection = await d.projectSubscription(current);
+      if (projection.lapsed) await d.notify(userId, {
+        kind: "plan_ended", wasFounding: current.founding_price,
+        keepsFoundingPrice: current.founding_price && !!projection.keepFounding,
+      });
+      note = !projection.accepted ? "subscription event ignored; a newer state is already stored"
+        : projection.lapsed ? "subscription lapsed"
+        : projection.anotherActive ? "ended subscription ignored; another subscription still holds the plan"
+        : `subscription ${current.status} mirrored`;
       // Checked again after the writes: the checkout of this subscription may have been settled as a
       // duplicate while this event was being applied. Whichever of the two finishes last puts the plan right.
       if (await d.isDuplicateSubscription(o.id)) {
@@ -225,34 +205,51 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
     case "invoice.paid":
     case "invoice.payment_failed": {
       const userId: string | undefined = o.metadata?.user_id ?? o.subscription_details?.metadata?.user_id ?? o.parent?.subscription_details?.metadata?.user_id;
-      const subId: string | null = typeof o.subscription === "string" ? o.subscription : o.parent?.subscription_details?.subscription ?? null;
+      const subId = idOf(o.subscription) ?? idOf(o.parent?.subscription_details?.subscription);
       const resolvedUser = userId ?? (subId ? (await d.getSubscription(subId))?.user_id : undefined);
       if (!resolvedUser) { note = "invoice without user"; break; }
       // Invoice delivery can precede subscription.created, and refunded duplicate checkouts are
       // intentionally never mirrored. Keep the invoice while leaving its optional FK unset.
       const storedSubscriptionId = subId && !(await d.isDuplicateSubscription(subId)) && await d.getSubscription(subId) ? subId : null;
-      await d.upsertInvoice({
-        id: o.id, user_id: resolvedUser, subscription_id: storedSubscriptionId, payment_intent_id: typeof o.payment_intent === "string" ? o.payment_intent : o.payments?.data?.[0]?.payment?.payment_intent ?? null, amount_paid_cents: Number(o.amount_paid ?? 0), tax_cents: Number(o.total_taxes?.[0]?.amount ?? o.tax ?? 0),
+      const failed = await d.upsertInvoice({
+        id: o.id, user_id: resolvedUser, subscription_id: storedSubscriptionId, payment_intent_id: idOf(o.payment_intent), amount_paid_cents: Number(o.amount_paid ?? 0), tax_cents: Number(o.total_taxes?.[0]?.amount ?? o.tax ?? 0),
         status: String(o.status ?? (ev.type === "invoice.paid" ? "paid" : "open")), hosted_invoice_url: o.hosted_invoice_url ?? null,
-        paid_at: ev.type === "invoice.paid" ? created : null,
+        paid_at: ev.type === "invoice.paid" ? created : null, event_created: created,
       });
-      if (ev.type === "invoice.payment_failed") await d.notify(resolvedUser, { kind: "payment_failed" });
+      if (failed) await d.notify(resolvedUser, { kind: "payment_failed" });
       note = ev.type === "invoice.paid" ? "invoice recorded" : "payment failed recorded";
       break;
     }
     case "charge.refunded": {
-      await d.recordRefund({ invoiceId: typeof o.invoice === "string" ? o.invoice : o.invoice?.id ?? null, paymentIntentId: typeof o.payment_intent === "string" ? o.payment_intent : o.payment_intent?.id ?? null, amountRefunded: Number(o.amount_refunded ?? 0), refundedAt: created });
+      await d.recordRefund({ ...(o.id ? { chargeId: String(o.id) } : {}), invoiceId: typeof o.invoice === "string" ? o.invoice : o.invoice?.id ?? null, paymentIntentId: typeof o.payment_intent === "string" ? o.payment_intent : o.payment_intent?.id ?? null, amountRefunded: Number(o.amount_refunded ?? 0), refundedAt: created });
       note = "refund recorded";
+      break;
+    }
+    case "refund.created":
+    case "refund.updated": {
+      if (o.status === "succeeded" && idOf(o.charge)) {
+        const chargeId = idOf(o.charge)!;
+        const charge = await d.getCharge(chargeId);
+        await d.recordRefund({ chargeId, invoiceId: charge?.invoiceId ?? null,
+          paymentIntentId: charge?.paymentIntentId ?? idOf(o.payment_intent), amountRefunded: Number(o.amount ?? 0), refundedAt: created });
+      }
+      note = "refund status recorded";
       break;
     }
     case "charge.dispute.created":
     case "charge.dispute.closed":
-    case "charge.dispute.funds_withdrawn": {
-      const charge = typeof o.charge === "object" ? { invoiceId: typeof o.charge.invoice === "string" ? o.charge.invoice : o.charge.invoice?.id ?? null, paymentIntentId: typeof o.charge.payment_intent === "string" ? o.charge.payment_intent : o.charge.payment_intent?.id ?? null, amount: Number(o.charge.amount ?? 0) } : typeof o.charge === "string" ? await d.getCharge(o.charge) : null;
-      const status = ev.type === "charge.dispute.created" ? "disputed" : String(o.status ?? ev.type);
-      await d.recordDispute({ invoiceId: charge?.invoiceId ?? null, paymentIntentId: charge?.paymentIntentId ?? null, status });
-      if (status === "lost" || ev.type === "charge.dispute.funds_withdrawn") await d.recordRefund({ invoiceId: charge?.invoiceId ?? null, paymentIntentId: charge?.paymentIntentId ?? null, amountRefunded: Number(o.amount ?? charge?.amount ?? 0), refundedAt: created });
-      note = `dispute ${status}`;
+    case "charge.dispute.funds_withdrawn":
+    case "charge.dispute.funds_reinstated": {
+      const chargeId = idOf(o.charge);
+      const charge = o.charge && typeof o.charge === "object" ? {
+        invoiceId: idOf(o.charge.invoice), paymentIntentId: idOf(o.charge.payment_intent), amount: Number(o.charge.amount ?? 0),
+      } : chargeId ? await d.getCharge(chargeId) : null;
+      const state = ev.type === "charge.dispute.funds_reinstated" || o.status === "won" || o.status === "warning_closed" ? "restored"
+        : o.status === "lost" ? "lost" : ev.type === "charge.dispute.funds_withdrawn" ? "withdrawn" : "opened";
+      await d.recordDispute({ id: o.id, chargeId, invoiceId: charge?.invoiceId ?? null,
+        paymentIntentId: idOf(o.payment_intent) ?? charge?.paymentIntentId ?? null,
+        amount: Number(o.amount ?? charge?.amount ?? 0), state, created });
+      note = `dispute ${state}`;
       break;
     }
     default:
@@ -269,38 +266,13 @@ export function isHeldSubscriptionStatus(status: string | null | undefined): boo
   return (HELD_SUBSCRIPTION_STATUSES as readonly string[]).includes(String(status));
 }
 
-// A duplicate subscription's events may have been applied before its checkout was settled as a duplicate.
-// This takes them back: the stored copy stops counting as active, and the member's plan (tier, period,
-// founding price, end date) is set again from the subscription of the checkout that was kept.
-//  * kept subscription active, trialing or past_due: its plan values are applied. Past due is still a
-//    plan the member holds; the dunning banner reads the kept subscription's own stored status, which
-//    is not touched here.
-//  * kept subscription ended: the plan ends as of that subscription's period end, and the founding price
-//    survives only if that is 30 days ago or less (10.10), the same rule as a normal subscription end.
-// Safe to run more than once. Does nothing when the duplicate never wrote anything.
+// The database retires the duplicate and restores the kept subscription under the same plan lock.
 async function restorePlanAfterDuplicate(d: BillingDeps, userId: string, duplicateSubscriptionId: string, now: Date): Promise<void> {
-  if (!(await d.retireDuplicateSubscription(duplicateSubscriptionId))) return;
   const kept = await d.getPlanSubscription(userId, duplicateSubscriptionId);
-  const details = { userId, duplicateSubscriptionId, subscriptionId: kept?.id ?? null, status: kept?.status ?? null };
-  if (kept && isHeldSubscriptionStatus(kept.status) && kept.periodEnd) {
-    await d.applyPaidPlan(userId, kept.tier, kept.period, kept.founding, kept.periodEnd);
-    await d.log("duplicate_checkout_plan_restored", { ...details, periodEnd: kept.periodEnd.toISOString() });
-  } else if (kept && ["canceled", "unpaid", "incomplete_expired"].includes(kept.status)) {
-    // The kept subscription has ended in the meantime, so the duplicate must not leave a paid plan behind.
-    if (await d.hasOtherActiveSubscription?.(userId, duplicateSubscriptionId) ?? false) {
-      await d.log("duplicate_checkout_plan_restored", { ...details, lapsed: false, anotherActive: true });
-      return;
-    }
-    const endedAt = kept.periodEnd && kept.periodEnd < now ? kept.periodEnd : now;
-    const daysLapsed = (now.getTime() - endedAt.getTime()) / 86400000;
-    const keepsFounding = kept.founding && daysLapsed <= 30;
-    await d.endPlanAsOf(userId, keepsFounding, endedAt);
-    await d.log("duplicate_checkout_plan_restored", { ...details, lapsed: true, endedAt: endedAt.toISOString(), keepsFounding });
-  } else {
-    // Nothing reliable to restore from: the kept subscription was not found, has no period end, or is in a
-    // state that is neither held nor ended (incomplete, paused). Left for an admin to look at.
-    await d.log("duplicate_checkout_plan_unreconciled", details);
-  }
+  const restored = await d.restoreDuplicatePlan(userId, duplicateSubscriptionId, kept, now);
+  if (restored === null) return;
+  await d.log(restored ? "duplicate_checkout_plan_restored" : "duplicate_checkout_plan_unreconciled",
+    { userId, duplicateSubscriptionId, subscriptionId: kept?.id ?? null, status: kept?.status ?? null });
 }
 
 // Business days helper shared with the SQL function business_days_from (0006).

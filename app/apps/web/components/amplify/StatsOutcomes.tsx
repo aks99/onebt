@@ -9,10 +9,10 @@ const n = (v: number | null | undefined) => (v == null ? "–" : v.toLocaleStrin
 const d = (v: number | null) => (v == null ? "–" : `${v >= 0 ? "+" : "−"}${Math.abs(v).toLocaleString("en-US")}`);
 const kindLabel = (k: string) => OUTCOME_KINDS.find((x) => x.key === k)?.label ?? k;
 
-export function StatsOutcomes({ talkId, publishedUrl, todayIso, initialStats, initialOutcomes }: { talkId: string; publishedUrl: string | null; todayIso: string; initialStats: StatRow[]; initialOutcomes: OutcomeRow[] }) {
+export function StatsOutcomes({ talkId, sourceUrl, todayIso, initialStats, initialOutcomes }: { talkId: string; sourceUrl: string | null; todayIso: string; initialStats: StatRow[]; initialOutcomes: OutcomeRow[] }) {
   const [msg, setMsg] = useState<Msg>(null); const [ok, setOk] = useState<string | null>(null); const [pending, start] = useTransition();
   const [stats, setStats] = useState<StatRow[]>(initialStats); const [outcomes, setOutcomes] = useState<OutcomeRow[]>(initialOutcomes);
-  const [url, setUrl] = useState(publishedUrl ?? "");
+  const [url, setUrl] = useState(sourceUrl ?? "");
   const [form, setForm] = useState({ on_date: todayIso, views: "", likes: "", comments: "" });
   const [of, setOf] = useState<{ kind: OutcomeKind; note: string; amount: string; consent: boolean; occurred_at: string }>({ kind: "inquiry", note: "", amount: "", consent: false, occurred_at: todayIso });
   useEffect(() => { const now = new Date(); const localDay = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`; setOf((current) => current.occurred_at === todayIso ? { ...current, occurred_at: localDay } : current); }, [todayIso]);
@@ -24,7 +24,7 @@ export function StatsOutcomes({ talkId, publishedUrl, todayIso, initialStats, in
 
   const logStat = () => run(async () => {
     if (num(form.views) == null && num(form.likes) == null && num(form.comments) == null) return fail({ message: "Enter at least one number (views, likes or comments) for this reading." });
-    const row = { on_date: form.on_date, views: num(form.views), likes: num(form.likes), comments: num(form.comments), published_url: url || null };
+    const row = { on_date: form.on_date, views: num(form.views), likes: num(form.likes), comments: num(form.comments), source_url: url.trim() || null };
     const r = await postAmplify("talk_stat", talkId, row); if (!r.ok) return fail(r);
     setStats((s) => [...s.filter((x) => x.on_date !== row.on_date), { on_date: row.on_date, views: row.views, likes: row.likes, comments: row.comments }]); setOk("Reading logged.");
   });
@@ -50,7 +50,7 @@ export function StatsOutcomes({ talkId, publishedUrl, todayIso, initialStats, in
       <Card className="flex flex-col gap-3">
         <h2 className="t-section">Talk stats</h2>
         <p className="t-compact text-[var(--text-secondary)]">{trend.framing}</p>
-        <label className="flex flex-col t-metadata">Official video URL (YouTube or TED)<input inputMode="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://www.youtube.com/watch?v=..." className={inputClass} /></label>
+        <label className="flex flex-col t-metadata">Stats source URL (optional)<input inputMode="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://www.youtube.com/watch?v=..." className={inputClass} /></label>
         <form className="grid grid-cols-2 gap-2 sm:grid-cols-5 sm:items-end" onSubmit={(e) => { e.preventDefault(); logStat(); }}>
           <label className="col-span-2 flex flex-col t-metadata sm:col-span-1">Date<input type="date" value={form.on_date} onChange={(e) => setForm({ ...form, on_date: e.target.value })} className={inputClass} required /></label>
           {(["views", "likes", "comments"] as const).map((k) => <label key={k} className="flex flex-col t-metadata capitalize">{k}<input type="number" min={0} inputMode="numeric" value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} className={inputClass} /></label>)}

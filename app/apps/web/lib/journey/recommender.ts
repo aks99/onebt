@@ -1,3 +1,5 @@
+import { followUpAllowed } from "@/lib/pipeline/rules";
+
 // Next best action and Journey state (blueprint 5.3, 5.7, S2.1, S2.2). Pure functions: given what the
 // database says, return what the member should do next and where each stage stands. Tested in
 // tests/recommender.test.ts. Nothing here promises selection; every reason states a fact.
@@ -13,7 +15,7 @@ export interface JourneyInput {
   ideaLocked: boolean;
   dossierChars: number;              // interview answers plus pasted material
   trackedEvents: number;             // target list + applications with an event
-  applications: { id?: string; status: string; appliedAt?: string | null; followUpAt?: string | null; eventName: string; deadline?: string | null }[];
+  applications: { id?: string; status: string; appliedAt?: string | null; followUpAt?: string | null; followUpSentAt?: string | null; decisionDate?: string | null; noEnquiries?: boolean; hasPublicForm?: boolean; eventName: string; deadline?: string | null }[];
   priorStages: number;
   briefChars: number;                // 0 if none; 500 is the minimum
   outlineFinal: boolean;
@@ -74,7 +76,11 @@ export function nextBestAction(s: JourneyInput): NextAction {
   }
 
   // Follow-ups that are due.
-  const dueFollowUp = s.applications.find((a) => a.status === "applied" && a.followUpAt && daysBetween(now, a.followUpAt) <= 0);
+  const today = now.toISOString().slice(0, 10);
+  const dueFollowUp = s.applications.find((a) => a.followUpAt && a.followUpAt <= today && followUpAllowed({
+    status: a.status, appliedAt: a.appliedAt ?? null, followUpSentAt: a.followUpSentAt ?? null,
+    decisionDate: a.decisionDate ?? null, noEnquiries: !!a.noEnquiries, hasPublicForm: !!a.hasPublicForm, today,
+  }) === "OK");
   if (dueFollowUp) return { title: `Send your follow-up to ${dueFollowUp.eventName}`, minutes: 8, reason: "because the follow-up date you set has arrived", href: appHref(dueFollowUp) };
 
   // Stage 1: Position.

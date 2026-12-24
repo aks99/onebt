@@ -1,5 +1,7 @@
 "use server";
 import { revalidatePath } from "next/cache";
+import { promptVersionProblem } from "@onebigtalk/prompts";
+import { supabaseAdmin } from "@/lib/supabase/admin";
 import { supabaseServer } from "@/lib/supabase/server";
 import { assertAdmin } from "@/lib/roles";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
@@ -19,4 +21,16 @@ export async function setRole(userId: string, role: "member" | "coach" | "curato
 export async function setPlan(userId: string, plan: "spark" | "founding" | "regular", period: "monthly" | "six_month" | "twelve_month" | null, founding: boolean | null, endsAt: string | null, note: string) { return call("admin_set_plan", { p_user: userId, p_plan: plan, p_period: period, p_founding: founding, p_ends_at: endsAt, p_note: note }); }
 export async function grantExtension(userId: string, until: string) { return call("admin_grant_extension", { p_user: userId, p_until: until }); }
 export async function setFlag(key: string, enabled: boolean) { return call("admin_set_flag", { p_key: key, p_enabled: enabled }); }
-export async function activatePrompt(action: string, version: string) { return call("admin_activate_prompt", { p_action: action, p_version: version }); }
+export async function activatePrompt(action: string, version: string): Promise<ActionResult> {
+  const { userId } = await assertAdmin();
+  // Checked with the production renderer: a version that would fall back on every request is never made active.
+  const problem = promptVersionProblem(action, version);
+  if (problem) return { ok: false, code: problem.code, message: `This prompt version cannot run: ${problem.message}.` };
+  const { error } = await supabaseAdmin().rpc("admin_activate_prompt", { p_action: action, p_version: version, p_actor: userId });
+  if (error) {
+    const code = codeOf(error.message);
+    return { ok: false, code, message: code === "PROMPT_EVAL_REQUIRED" ? "This prompt version must pass its evaluation before activation." : "Could not activate this prompt version." };
+  }
+  bump();
+  return { ok: true };
+}

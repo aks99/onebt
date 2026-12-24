@@ -22,7 +22,7 @@ async function me() {
 function bump(id?: string) { revalidatePath("/find/applications"); if (id) revalidatePath(`/find/applications/${id}`); revalidatePath("/today"); revalidatePath("/journey"); }
 
 async function loadApp(sb: Awaited<ReturnType<typeof supabaseServer>>, userId: string, id: string) {
-  const { data } = await sb.from("applications").select("*, events(*)").eq("id", id).eq("user_id", userId).maybeSingle();
+  const { data } = await sb.from("applications").select("*, events:tracked_catalogue_events(*)").eq("id", id).eq("user_id", userId).maybeSingle();
   return data as any | null;
 }
 
@@ -144,6 +144,9 @@ export async function dismissVariantField(appId: string, key: string): Promise<A
 // F1.3.4 Readiness Review (Haiku scores; rewrites are offered, never applied silently).
 export async function checkReadiness(appId: string): Promise<ActionResult<Readiness & { passed: boolean; reason: string }>> {
   const { user, sb } = await me();
+  // Read before the event itself, so a change between the two reads makes the save refuse the result.
+  const { data: context, error: contextError } = await supabaseAdmin().rpc("application_readiness_context", { p_application: appId, p_user: user.id });
+  if (contextError) return { ok: false, code: "CHECK_FAILED", message: "Could not read this event's requirements. Try again." };
   const app = await loadApp(sb, user.id, appId);
   if (!app) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
   const [{ data: profile }, { data: dossier }] = await Promise.all([
@@ -152,18 +155,21 @@ export async function checkReadiness(appId: string): Promise<ActionResult<Readin
   ]);
   const ev = app.events ?? {};
   const fields = fieldsForEvent(ev.form_fields);
+  const answers = app.answers ?? {};
   const r = await runActionForUser<Readiness>("readiness_review", {
     talkId: app.talk_id, applicationId: appId, idempotencyKey: `readiness:${appId}`,
     vars: { event_name: ev.name ?? app.event_name_manual ?? "the event", event_theme: ev.theme ?? "not announced", form_fields: fields.map((f) => `${f.key} (${f.label}${f.limit ? `, ${f.limit} ${f.limit_type}` : ""})`).join("; "),
       talk_length: ev.talk_length_target ?? "not stated", local_required: ev.local_connection_required == null ? "unknown" : String(ev.local_connection_required),
-      answers_json: JSON.stringify(app.answers ?? {}), profile: profileText(profile), dossier: dossier ? renderDossier((dossier.answers as Answers) ?? {}, dossier.pasted_material).slice(0, 6000) : "none" },
+      answers_json: JSON.stringify(answers), profile: profileText(profile), dossier: dossier ? renderDossier((dossier.answers as Answers) ?? {}, dossier.pasted_material).slice(0, 6000) : "none" },
   });
   if (!r.ok) return r;
   const out = r.result.output;
   const verdict = readinessPassed(out);
-  if (!await loadApp(sb, user.id, appId)) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
-  const { error } = await supabaseAdmin().rpc("save_application_readiness", { p_application: appId, p_readiness: out, p_passed: verdict.ok, p_checked_at: new Date().toISOString() });
+  const { data: saved, error } = await supabaseAdmin().rpc("save_application_readiness", {
+    p_application: appId, p_user: user.id, p_answers: answers, p_context: context, p_readiness: out, p_passed: verdict.ok, p_checked_at: new Date().toISOString(),
+  });
   if (error) return { ok: false, code: "SAVE_FAILED", message: "Readiness was checked but could not be saved." };
+  if (!saved) return { ok: false, code: "ANSWERS_CHANGED", message: "Your draft or the event's requirements changed during the check. Run Readiness Review again." };
   bump(appId);
   return { ok: true, data: { ...out, passed: verdict.ok, reason: verdict.reason } };
 }
@@ -177,15 +183,16 @@ export async function moveStatus(appId: string, to: PipelineStatus, extra?: { ap
   const verdict = canMove(app.status, to, { activeDrafts: count ?? 0, readinessPassed: !!app.readiness_passed, isThisActive: ["drafting", "ready"].includes(app.status) });
   if (!verdict.ok) return { ok: false, code: "MOVE_REFUSED", message: verdict.reason ?? "That move is not allowed." };
   if (verdict.confirm && !extra?.confirmed) return { ok: true, data: { confirm: verdict.confirm } };
-  const patch: Record<string, unknown> = { status: to };
-  if (to === "applied") { patch.applied_at = extra?.appliedAt ?? new Date().toISOString().slice(0, 10); if (!app.follow_up_at) patch.follow_up_at = addDays(patch.applied_at as string, 14); }
-  const { data: moved, error } = await sb.from("applications").update(patch).eq("id", appId).eq("user_id", user.id).select("id").maybeSingle();
+  const { data: moved, error } = to === "applied"
+    ? await sb.rpc("mark_application_applied", { p_application: appId, p_expected_status: app.status, p_applied_at: extra?.appliedAt ?? null })
+    : await sb.from("applications").update({ status: to }).eq("id", appId).eq("user_id", user.id).select("id").maybeSingle();
   if (error || !moved) return { ok: false, code: "MOVE_FAILED", message: error && /DRAFT_LIMIT/.test(error.message) ? "Finish or park one of your 5 drafts first." : error && /NOT_READY/.test(error.message) ? "Ready needs a passed Readiness Review." : "Could not move it." };
   if (to === "ready") trackLater("application_ready", user.id);
-  if (to === "applied") trackLater("application_sent", user.id, { counts_toward_100: !!app.readiness_passed });
+  if (to === "applied") trackLater("application_sent", user.id, { counts_toward_100: !!moved.counts_toward_100 });
   bump(appId);
   return { ok: true, data: {} };
 }
+
 function addDays(iso: string, n: number) { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
 
 export async function updateDates(appId: string, patch: { appliedAt?: string | null; followUpAt?: string | null; decisionDate?: string | null; noEnquiries?: boolean; eventDate?: string | null; notes?: string }): Promise<ActionResult> {

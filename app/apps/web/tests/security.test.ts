@@ -68,7 +68,7 @@ function checkoutFake(opts: Partial<{ paid: boolean; foundingGrace: boolean; ope
       state.sessions++; state.idempotencyKeys.push(idempotencyKey);
       const id = `cs_${state.sessions}`; stripeStatus[id] = "open";
       if (opts.loseClaimDuringCreate) for (const r of rows) if (r.id.startsWith("pending:") && r.resolution === null) r.resolution = "released";
-      return { id, url: `https://checkout.example/${priceId}/${id}` };
+      return { id, url: `https://checkout.example/${priceId}/${id}`, expiresAt: Math.floor(Date.now() / 1000) + 35 * 60 };
     },
     recordReservation: async (token, sessionId, userId, tier, seatHeld) => {
       if (opts.recordFails) throw new Error("database down");

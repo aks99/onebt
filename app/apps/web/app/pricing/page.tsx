@@ -25,9 +25,12 @@ export default async function PricingPage({ searchParams }: { searchParams: Prom
     if (!error && counts?.founding_seats_remaining != null && Number.isFinite(Number(counts.founding_seats_remaining))) seats = Number(counts.founding_seats_remaining);
     user = await currentUser();
     if (user) {
-      const { data: membership } = await sb.from("memberships").select("plan,founding_price,plan_ends_at").eq("user_id", user.id).maybeSingle();
+      const [{ data: membership }, { data: paid }] = await Promise.all([
+        sb.from("memberships").select("founding_price,plan_ends_at").eq("user_id", user.id).maybeSingle(),
+        sb.rpc("has_paid_plan", { p_user: user.id }),
+      ]);
       // A member with a running plan is not offered the plan again (checkout would refuse it anyway).
-      alreadyMember = (membership?.plan === "founding" || membership?.plan === "regular") && (!membership.plan_ends_at || new Date(membership.plan_ends_at) > new Date());
+      alreadyMember = paid === true;
       foundingGrace = isFoundingGrace(!!membership?.founding_price, membership?.plan_ends_at ?? null);
     }
   } catch { /* counts stay unknown */ }

@@ -22,8 +22,9 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
   const f: Filters = { country: sp.country, region: sp.region, city: sp.city, type: sp.type, status: sp.status, from: sp.from, to: sp.to, deadlineWithin: sp.deadline ? Number(sp.deadline) : undefined, slot: sp.slot ? Number(sp.slot) : undefined, q: sp.q, local: sp.local === "1" };
   const data = await loadFinder(user.id, talk?.id ?? null, f);
   const member = data.hasMemberAccess;
+  if (!member && Object.keys(sp).length) redirect("/find/events");
   const byId = new Map(data.events.map((e) => [e.id, e]));
-  const applyList = (member ? data.apply : data.apply.slice(0, 3)).map((r) => byId.get(r.eventId)!).filter(Boolean);
+  const applyList = data.apply.map((r) => byId.get(r.eventId)!).filter(Boolean);
   const watchList = member ? data.watch.map((r) => byId.get(r.eventId)!).filter(Boolean) : [];
   const openCount = data.events.filter((e) => e.application_status === "open").length;
   const sel = "h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-compact disabled:opacity-60";
@@ -32,7 +33,7 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div><h1 className="t-page-title">Event Finder</h1><p className="t-compact text-[var(--text-secondary)]">{data.idea ? `Ranked for "${data.idea.throughline ?? data.idea.title}".` : "Lock an idea in the Idea Lab and the ranking will use it."} {data.events.length} events · {openCount} open calls.</p></div>
-        <div className="flex flex-wrap gap-2"><Link href={sp.local === "1" ? "/find/events" : "/find/events?local=1"} aria-pressed={sp.local === "1"} className={`inline-flex h-10 items-center rounded-full border px-3 t-compact ${sp.local === "1" ? "border-[var(--accent-outline)] bg-[var(--surface-2)]" : "border-[var(--border-subtle)]"}`}>Near you: hometown, places lived, alma mater</Link><Link href="/find/targets" className="inline-flex min-h-10 items-center t-compact underline">Targets</Link><Link href="/open-calls" className="inline-flex min-h-10 items-center t-compact underline">Public open calls</Link></div>
+        <div className="flex flex-wrap gap-2">{member && <Link href={sp.local === "1" ? "/find/events" : "/find/events?local=1"} aria-pressed={sp.local === "1"} className={`inline-flex h-10 items-center rounded-full border px-3 t-compact ${sp.local === "1" ? "border-[var(--accent-outline)] bg-[var(--surface-2)]" : "border-[var(--border-subtle)]"}`}>Near you: hometown, places lived, alma mater</Link>}<Link href="/find/targets" className="inline-flex min-h-10 items-center t-compact underline">Targets</Link><Link href="/open-calls" className="inline-flex min-h-10 items-center t-compact underline">Public open calls</Link></div>
       </div>
 
       <form method="get" className="grid grid-cols-2 items-end gap-2 sm:grid-cols-3 lg:grid-cols-6" aria-label="Filters">

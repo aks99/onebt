@@ -54,6 +54,19 @@ export function defaultSections(template: string, slotMinutes: number, wpm = WPM
   return t.sections.map((s, i) => ({ id: `s${i + 1}`, kind: s.kind, title: s.title, target_seconds: Math.round(total * s.share), target_words: Math.round((total * s.share / 60) * wpm), ending_point: !!s.endingPoint }));
 }
 
+// The saved outline sets each section's share of the talk; the current slot and pace set the total. Changing
+// the talk length therefore changes what the next section is asked for, without editing the outline.
+export function outlineForBudget(outline: OutlineDoc, slotMinutes: number, wpm: number): OutlineDoc {
+  const { target, bufferSeconds } = wordBudget(slotMinutes, wpm);
+  const sum = (key: "target_seconds" | "target_words") => outline.sections.reduce((n, s) => n + (s[key] || 0), 0);
+  const key = sum("target_seconds") > 0 ? "target_seconds" : "target_words";
+  const total = sum(key);
+  return { ...outline, sections: outline.sections.map((s) => {
+    const share = total > 0 ? (s[key] || 0) / total : 1 / outline.sections.length;
+    return { ...s, target_seconds: Math.round((slotMinutes * 60 - bufferSeconds) * share), target_words: Math.round(target * share) };
+  }) };
+}
+
 // --- Documents ---------------------------------------------------------------------
 export interface TalkingPoint { id: string; kind: "claim" | "example" | "number" | "story" | "to_find"; text: string; source: "brief" | "idea_card" | "expansion" | "to_find"; consent: "named_with_permission" | "pseudonymized" | "composite" | "not_a_story" }
 export interface OutlineSection { id: string; kind: SectionKind; purpose: string; talking_points: TalkingPoint[]; story_slot: boolean; target_seconds: number; target_words: number; ending_point: boolean; claims_needing_sources?: string[] }
@@ -139,8 +152,10 @@ export const SCRIPT_RUBRIC = [
 ] as const;
 export const LOCK_CRITERIA = [1, 3, 9, 11];
 export interface ScriptRubric { scores: { criterion: number; level: 1 | 2 | 3 | 4; reason: string }[]; lock_gate_passed: boolean; quirks: { quirk: string; quote: string; fix: string }[]; strongest_line: string; weakest_line: string; next_step: string }
-export function lockCheck(r: ScriptRubric | null | undefined, overrideReason?: string): { ok: boolean; failing: number[]; reason: string; overridable: boolean } {
+// stale: the score was made for another talk length or pace. lock_script refuses it, with or without a reason.
+export function lockCheck(r: ScriptRubric | null | undefined, overrideReason?: string, stale = false): { ok: boolean; failing: number[]; reason: string; overridable: boolean } {
   if (!r?.scores?.length) return { ok: false, failing: LOCK_CRITERIA, reason: "Score the script before locking it.", overridable: false };
+  if (stale) return { ok: false, failing: [], reason: "The talk length or pace changed after this score. Score this version again before locking.", overridable: false };
   const level = (n: number) => r.scores.find((s) => s.criterion === n)?.level ?? 1;
   const failing = LOCK_CRITERIA.filter((n) => level(n) < 3);
   if (!failing.length) return { ok: true, failing, reason: "Passes the lock gate.", overridable: false };

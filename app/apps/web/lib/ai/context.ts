@@ -43,7 +43,7 @@ export async function loadGateContext(db: SupabaseClient, userId: string, req: A
     const ra = data?.research_answers as Record<string, string> | null;
     ctx.researchComplete = !!ra && ["theme_in_own_words", "past_talk_watched", "why_this_audience"].every((k) => (ra[k] ?? "").trim().length >= 20);
     if (data?.event_id) {
-      const { data: ev } = await db.from("events").select("ai_policy").eq("id", data.event_id).maybeSingle();
+      const { data: ev } = await db.from("events").select("ai_policy").eq("id", data.event_id).eq("curator_verified", true).maybeSingle();
       ctx.eventAiPolicy = (ev?.ai_policy as GateContext["eventAiPolicy"]) ?? "unknown";
     }
   })());

@@ -2,7 +2,7 @@ import { track } from "@/lib/analytics/server";
 import Stripe from "stripe";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { notifyMember } from "@/lib/email/notify";
-import { businessDaysFrom, HELD_SUBSCRIPTION_STATUSES, type BillingDeps, type Period, type Tier } from "./webhook";
+import { idOf, businessDaysFrom, HELD_SUBSCRIPTION_STATUSES, type BillingDeps, type SubscriptionMirror, type Period, type Tier } from "./webhook";
 
 // Real implementations of BillingDeps against Supabase (service role) and the Stripe price map in env.
 
@@ -36,6 +36,44 @@ export function priceIdFor(tier: Tier, period: Period): string {
   return id;
 }
 
+async function readStripeSubscription(id: string, userId: string, founding: boolean | null): Promise<SubscriptionMirror | null> {
+  const observedAt = new Date().toISOString();
+  const sub = await stripe().subscriptions.retrieve(id);
+  const item = sub.items.data[0];
+  const info = item?.price?.id ? priceToPlan(item.price.id) : null;
+  if (!info || "addon" in info) return null;
+  const end = item?.current_period_end ?? (sub as { current_period_end?: number }).current_period_end;
+  const isFounding = founding ?? info.tier === "founding";
+  const iso = (seconds: number | null | undefined) => seconds ? new Date(seconds * 1000).toISOString() : null;
+  return {
+    id, user_id: userId, stripe_customer_id: idOf(sub.customer)!, status: sub.status,
+    plan: isFounding ? "founding" : "regular", billing_period: info.period, founding_price: isFounding,
+    price_id: item.price.id, amount_cents: info.amountCents, current_period_end: iso(end),
+    cancel_at: iso(sub.cancel_at), canceled_at: iso(sub.canceled_at), last_event_created: null, observed_at: observedAt,
+  };
+}
+
+export function invoicePaymentAllocations(payments: readonly Stripe.InvoicePayment[]) {
+  const allocations = new Map<string, { invoice_id: string; payment_id: string; amount_paid_cents: number }>();
+  for (const payment of payments) {
+    const invoiceId = idOf(payment.invoice);
+    const paymentId = idOf(payment.payment.payment_intent) ?? idOf(payment.payment.charge);
+    if (!invoiceId || !paymentId || payment.status !== "paid" || !payment.amount_paid) continue;
+    const key = `${invoiceId}:${paymentId}`;
+    const current = allocations.get(key)?.amount_paid_cents ?? 0;
+    allocations.set(key, { invoice_id: invoiceId, payment_id: paymentId, amount_paid_cents: current + payment.amount_paid });
+  }
+  return Array.from(allocations.values());
+}
+
+async function successfulChargeRefunds(chargeId: string) {
+  let amount = 0;
+  for await (const refund of stripe().refunds.list({ charge: chargeId, limit: 100 })) {
+    if (refund.status === "succeeded") amount += refund.amount;
+  }
+  return amount;
+}
+
 export function realDeps(): BillingDeps {
   const db = supabaseAdmin();
   const checked = async <T>(query: PromiseLike<{ data: T; error: { message: string } | null }>) => {
@@ -43,6 +81,17 @@ export function realDeps(): BillingDeps {
     if (result.error) throw new Error(`Billing database error: ${result.error.message}`);
     return result.data;
   };
+  async function loadInvoicePayments(params: Stripe.InvoicePaymentListParams) {
+    const payments: Stripe.InvoicePayment[] = [];
+    for await (const payment of stripe().invoicePayments.list({ ...params, status: "paid", limit: 100 })) payments.push(payment);
+    return invoicePaymentAllocations(payments);
+  }
+
+  async function linkPayment(invoiceId: string | null, paymentIntentId: string | null) {
+    const params = invoiceId ? { invoice: invoiceId }
+      : paymentIntentId ? { payment: { type: "payment_intent" as const, payment_intent: paymentIntentId } } : null;
+    if (params) await checked(db.rpc("record_invoice_payment_links", { p_links: await loadInvoicePayments(params) }));
+  }
   return {
     async claimEvent(id, type, created) {
       return !!await checked(db.rpc("claim_stripe_event", { p_id: id, p_type: type, p_created: created.toISOString() }));
@@ -86,15 +135,11 @@ export function realDeps(): BillingDeps {
       const rows = await checked(db.from("founding_seat_reservations").select("checkout_session_id").eq("subscription_id", subscriptionId).eq("resolution", "duplicate").limit(1));
       return !!rows?.length;
     },
-    async retireDuplicateSubscription(subscriptionId) {
-      const rows = await checked(db.from("subscriptions").update({ status: "canceled", canceled_at: new Date().toISOString() }).eq("id", subscriptionId).select("id"));
-      return !!rows?.length;
-    },
     async getPlanSubscription(userId, duplicateSubscriptionId) {
       // The kept checkout is the member's latest paid one. Rows paid before 0024 carry no subscription id;
       // then the stored copy of the member's other active subscription names it.
       const paid = await checked(db.from("founding_seat_reservations").select("subscription_id, claimed_tier").eq("user_id", userId).eq("resolution", "paid")
-        .not("subscription_id", "is", null).neq("subscription_id", duplicateSubscriptionId).order("resolved_at", { ascending: false }).limit(1));
+        .not("subscription_id", "is", null).neq("subscription_id", duplicateSubscriptionId).order("created_at", { ascending: false }).order("checkout_session_id", { ascending: false }).limit(1));
       let id = (paid?.[0]?.subscription_id as string | undefined) ?? null;
       let founding: boolean | null = paid?.[0] ? paid[0].claimed_tier === "founding" : null;
       if (!id) {
@@ -105,13 +150,9 @@ export function realDeps(): BillingDeps {
         if (!mirror) return null;
         id = mirror.id as string; founding = !!mirror.founding_price;
       }
-      const sub = await stripe().subscriptions.retrieve(id);
-      const item = sub.items?.data?.[0];
-      const info = item?.price?.id ? priceToPlan(item.price.id) : null;
-      if (!info || "addon" in info) return null;
-      const end = (item as { current_period_end?: number } | undefined)?.current_period_end ?? (sub as { current_period_end?: number }).current_period_end;
-      const isFounding = founding ?? info.tier === "founding";
-      return { id, status: sub.status, tier: isFounding ? "founding" : "regular", period: info.period, founding: isFounding, periodEnd: end ? new Date(end * 1000) : null };
+      const kept = await readStripeSubscription(id, userId, founding);
+      if (!kept) throw new Error(`Could not read kept subscription ${id}`);
+      return kept;
     },
     async closeOtherCheckouts(userId, paidSessionId) {
       const rows = await checked(db.from("founding_seat_reservations").select("checkout_session_id").eq("user_id", userId).is("resolution", null).neq("checkout_session_id", paidSessionId));
@@ -125,42 +166,46 @@ export function realDeps(): BillingDeps {
     async foundingSeatPaid(userId, checkoutSessionId) { await checked(db.rpc("founding_seat_paid", { p_user: userId, p_session: checkoutSessionId })); },
     async releaseFoundingHold(userId, checkoutSessionId) { await checked(db.rpc("release_founding_hold", { p_user: userId, p_session: checkoutSessionId })); },
     async getSubscription(id) { return await checked(db.from("subscriptions").select("*").eq("id", id).maybeSingle()) as any; },
-    async hasOtherActiveSubscription(userId, exceptId) {
-      const rows = await checked(db.from("subscriptions").select("id").eq("user_id", userId).neq("id", exceptId).in("status", [...HELD_SUBSCRIPTION_STATUSES]).limit(1));
-      return !!rows?.length;
+    getCheckoutSubscription: readStripeSubscription,
+    async refreshSubscription(event) {
+      const current = await readStripeSubscription(event.id, event.user_id, event.founding_price);
+      if (!current) throw new Error(`Could not read subscription ${event.id}`);
+      return { ...current, last_event_created: event.last_event_created };
     },
-    async upsertSubscription(s) {
-      return !!await checked(db.rpc("upsert_subscription_event", { p_subscription: s }));
+    async projectSubscription(subscription) {
+      return await checked(db.rpc("project_subscription_snapshot", { p_subscription: subscription }));
     },
-    async getMembership(userId) { return await checked(db.from("memberships").select("plan, founding_price, plan_ends_at").eq("user_id", userId).maybeSingle()) as any; },
-    async applyPaidPlan(userId, tier, period, founding, periodEnd) {
-      await checked(db.rpc("apply_paid_plan", { p_user: userId, p_plan: tier, p_period: period, p_founding: founding, p_period_end: periodEnd.toISOString() }));
+    async applyCheckoutPlan(userId, sessionId, subscription) {
+      return await checked(db.rpc("apply_checkout_snapshot", { p_user: userId, p_session: sessionId, p_subscription: subscription })) as string | null;
     },
-    async lapsePlan(userId, keepFounding, subscriptionId) { return !!await checked(db.rpc("lapse_plan_once", { p_subscription: subscriptionId, p_user: userId, p_keep_founding: keepFounding })); },
-    async endPlanAsOf(userId, founding, endedAt) { await checked(db.rpc("end_plan_as_of", { p_user: userId, p_founding: founding, p_ended_at: endedAt.toISOString() })); },
-    async upsertInvoice(inv) { const { payment_intent_id, ...row } = inv; await checked(db.from("invoices").upsert({ ...row, stripe_payment_intent_id: payment_intent_id, paid_at: inv.paid_at?.toISOString() ?? null }, { onConflict: "id" })); },
+    async restoreDuplicatePlan(userId, duplicateSubscriptionId, kept) {
+      return await checked(db.rpc("restore_duplicate_checkout_plan", {
+        p_user: userId, p_duplicate: duplicateSubscriptionId, p_subscription: kept,
+      })) as boolean | null;
+    },
+    async upsertInvoice(inv) {
+      const { payment_intent_id, event_created, ...row } = inv;
+      return !!await checked(db.rpc("record_invoice_event", {
+        p_invoice: { ...row, stripe_payment_intent_id: payment_intent_id, paid_at: inv.paid_at?.toISOString() ?? null, last_event_created: event_created.toISOString(),
+          payment_links: await loadInvoicePayments({ invoice: inv.id }) },
+      }));
+    },
     async recordRefund(charge) {
-      const invoiceQuery = db.from("invoices").select("id, amount_paid_cents");
-      let invoiceId = charge.invoiceId;
-      if (!invoiceId && charge.paymentIntentId) {
-        const payments = await stripe().invoicePayments.list({ payment: { type: "payment_intent", payment_intent: charge.paymentIntentId }, limit: 1 });
-        const invoice = payments.data[0]?.invoice;
-        invoiceId = typeof invoice === "string" ? invoice : invoice?.id ?? null;
-      }
-      const inv = invoiceId ? await checked(invoiceQuery.eq("id", invoiceId).maybeSingle()) : charge.paymentIntentId ? await checked(invoiceQuery.eq("stripe_payment_intent_id", charge.paymentIntentId).maybeSingle()) : null;
-      if (inv) await checked(db.from("invoices").update({ refunded_cents: charge.amountRefunded, status: charge.amountRefunded >= inv.amount_paid_cents ? "refunded" : "paid" }).eq("id", inv.id));
-      if (charge.paymentIntentId) {
-        const purchase = await checked(db.from("addon_purchases").update({ refunded_at: charge.refundedAt.toISOString() }).eq("stripe_payment_intent_id", charge.paymentIntentId).select("id").maybeSingle());
-        const addon = purchase ? await checked(db.from("addon_purchases").select("amount_cents").eq("id", purchase.id).single()) : null;
-        if (purchase && addon && charge.amountRefunded >= addon.amount_cents) await checked(db.from("reviews").update({ status: "refunded" }).eq("purchase_id", purchase.id).neq("status", "returned"));
-      }
+      const amount = charge.chargeId ? await successfulChargeRefunds(charge.chargeId) : charge.amountRefunded;
+      await checked(db.rpc("record_payment_refund", {
+        p_invoice: charge.invoiceId, p_payment_intent: charge.paymentIntentId ?? charge.chargeId ?? null,
+        p_amount: amount, p_refunded_at: charge.refundedAt.toISOString(),
+      }));
+      await linkPayment(charge.invoiceId, charge.paymentIntentId);
     },
-    async recordDispute(charge) {
-      if (charge.status === "lost" || charge.status === "won") {
-        const invoiceQuery = db.from("invoices").select("id");
-        const inv = charge.invoiceId ? await checked(invoiceQuery.eq("id", charge.invoiceId).maybeSingle()) : charge.paymentIntentId ? await checked(invoiceQuery.eq("stripe_payment_intent_id", charge.paymentIntentId).maybeSingle()) : null;
-        if (inv) await checked(db.from("invoices").update({ status: charge.status === "lost" ? "refunded" : "paid" }).eq("id", inv.id));
-      }
+    async recordDispute(dispute) {
+      const successful = dispute.state === "restored" && dispute.chargeId ? await successfulChargeRefunds(dispute.chargeId) : null;
+      await checked(db.rpc("record_payment_dispute", {
+        p_id: dispute.id, p_invoice: dispute.invoiceId, p_payment: dispute.paymentIntentId ?? dispute.chargeId,
+        p_amount: dispute.amount, p_state: dispute.state, p_created: dispute.created.toISOString(),
+        p_successful_refunds: successful,
+      }));
+      await linkPayment(dispute.invoiceId, dispute.paymentIntentId);
     },
     async getCharge(id) {
       const charge = await stripe().charges.retrieve(id);
@@ -168,8 +213,9 @@ export function realDeps(): BillingDeps {
       return { invoiceId: typeof shape.invoice === "string" ? shape.invoice : shape.invoice?.id ?? null, paymentIntentId: typeof shape.payment_intent === "string" ? shape.payment_intent : shape.payment_intent?.id ?? null, amount: charge.amount };
     },
     async recordAddon(userId, kind, paymentIntentId, amountCents, dueOn) {
-      const purchase = await checked(db.from("addon_purchases").upsert({ user_id: userId, kind, amount_cents: amountCents, stripe_payment_intent_id: paymentIntentId }, { onConflict: "stripe_payment_intent_id" }).select("id").single());
-      if (purchase) await checked(db.from("reviews").upsert({ user_id: userId, purchase_id: purchase.id, kind, due_at: dueOn.toISOString().slice(0, 10) }, { onConflict: "purchase_id" }));
+      return !!await checked(db.rpc("record_review_purchase", {
+        p_user: userId, p_kind: kind, p_payment_intent: paymentIntentId, p_amount: amountCents, p_due: dueOn.toISOString().slice(0, 10),
+      }));
     },
     businessDaysFrom,
     async notify(userId, notice) {

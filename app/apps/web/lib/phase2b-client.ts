@@ -8,6 +8,11 @@ export type MilestoneKey = "idea_locked" | "first_application" | "script_locked"
 export interface StoryCard { id?: string; prompt_key: string; raw_notes: string; title: string; moment: string; turning_point: string; takeaway: string; placement: Placement }
 export interface TitleCandidate { title: string; catchphrase: string; angle: string; tedx_compliant: boolean; notes?: string }
 export interface InterviewPrepRow { id?: string; application_id?: string | null; question: string; answer: string; feedback?: InterviewFeedback | null; created_at?: string }
+export const INTERVIEW_PREP_TEXT_LIMIT = 12_000;
+export function interviewPrepText(value: unknown) {
+  return typeof value === "string" ? value.trim().slice(0, INTERVIEW_PREP_TEXT_LIMIT).trimEnd() : "";
+}
+
 export interface InterviewFeedback { strength: string; tighten: string; follow_up: string; score: number }
 export interface OrganizerResearchRow { id?: string; event_id?: string | null; application_id?: string | null; event_name: string; theme: string; organizer_names: string; past_talks_notes: string; audience_profile: string; angle_fit: string; source_url: string }
 export interface OneSheetContent { speaker_name: string; headline: string; locked_idea: string; bio: string; talk_takeaways: string[]; prior_stages: string[]; contact_email: string; contact_website: string; location: string }

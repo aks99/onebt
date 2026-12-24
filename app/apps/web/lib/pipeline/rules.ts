@@ -45,7 +45,7 @@ export function canMove(from: PipelineStatus, to: PipelineStatus, ctx: Transitio
   return { ok: true };
 }
 
-export interface FollowUpInput { status: PipelineStatus; appliedAt: string | null; followUpSentAt: string | null; decisionDate: string | null; noEnquiries: boolean; hasPublicForm: boolean; today?: string }
+export interface FollowUpInput { status: string; appliedAt: string | null; followUpSentAt: string | null; decisionDate: string | null; noEnquiries: boolean; hasPublicForm: boolean; today?: string }
 export type FollowUpVerdict = "OK" | "NOT_APPLIED" | "ALREADY_SENT" | "ORGANIZER_SAYS_NO" | "BEFORE_DECISION_DATE" | "NO_PUBLIC_FORM" | "TOO_EARLY";
 // Mirrors public.follow_up_allowed (F1.3.7 v1.4).
 export function followUpAllowed(a: FollowUpInput): FollowUpVerdict {

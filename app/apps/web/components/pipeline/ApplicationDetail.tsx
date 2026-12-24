@@ -44,7 +44,7 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
   const researchDone = researchComplete(research);
   const aiOff = ev.ai_policy === "prohibited";
   const verdict = readinessPassed(app.readiness);
-  const fu: FollowUpVerdict = followUpAllowed({ status: app.status, appliedAt: app.applied_at, followUpSentAt: app.follow_up_sent_at, decisionDate: app.decision_date, noEnquiries: app.no_enquiries, hasPublicForm: !!ev.form_url });
+  const fu: FollowUpVerdict = followUpAllowed({ status: app.status, appliedAt: app.applied_at, followUpSentAt: app.follow_up_sent_at, decisionDate: app.decision_date, noEnquiries: app.no_enquiries, hasPublicForm: !!ev.form_url?.trim() });
   const sent = ["applied", "follow_up_due", "interview", "accepted", "declined", "reapply"].includes(app.status);
 
   function run(what: string, fn: () => Promise<{ ok: boolean; code?: string; message?: string; data?: any }>, after?: (d: any) => void) {

@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useState, useTransition } from "react";
 import { Button, Card } from "@onebigtalk/ui";
 import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
@@ -40,7 +41,7 @@ export function PressKit({ talkId, initial, neverSaved = false }: { talkId: stri
           <label className="flex flex-col t-metadata">Pull quotes (one per line)<textarea defaultValue={c.pull_quotes.join("\n")} rows={3} onChange={(e) => set({ pull_quotes: lines(e.target.value) })} className={taClass} /></label>
           <label className="flex flex-col t-metadata">Speaking topics (one per line)<textarea defaultValue={c.speaking_topics.join("\n")} rows={3} onChange={(e) => set({ speaking_topics: lines(e.target.value) })} className={taClass} /></label>
           <label className="flex flex-col t-metadata">Prior stages (one per line)<textarea defaultValue={c.prior_stages.join("\n")} rows={3} onChange={(e) => set({ prior_stages: lines(e.target.value) })} className={taClass} /></label>
-          <label className="flex flex-col t-metadata">Official video URL<input inputMode="url" value={c.official_video_url} placeholder="https://www.youtube.com/watch?v=..." onChange={(e) => set({ official_video_url: e.target.value })} className={inputClass} /></label>
+          <p className="t-metadata break-all">Official video: {c.official_video_url || "added here once you record the official link"}. <Link href="/amplify/launch" className="underline">{c.official_video_url ? "Change it on Launch" : "Record it on Launch"}</Link></p>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <label className="flex flex-col t-metadata">Contact email<input type="email" value={c.contact_email} onChange={(e) => set({ contact_email: e.target.value })} className={inputClass} /></label>
             <label className="flex flex-col t-metadata">Website (optional)<input inputMode="url" value={c.contact_website ?? ""} onChange={(e) => set({ contact_website: e.target.value })} className={inputClass} /></label>

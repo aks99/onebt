@@ -14,7 +14,7 @@ export default async function ReviewsPage() {
   const sb = await supabaseServer();
   const [apps, scripts] = talk
     ? await Promise.all([
-        sb.from("applications").select("id, event_name_manual, events(name)").eq("talk_id", talk.id).order("updated_at", { ascending: false }).limit(30),
+        sb.from("applications").select("id, event_name_manual, events:tracked_catalogue_events(name)").eq("talk_id", talk.id).order("updated_at", { ascending: false }).limit(30),
         sb.from("script_versions").select("id, version, scripts!script_versions_script_id_fkey!inner(talk_id, user_id, locked_version_id)").eq("scripts.talk_id", talk.id).eq("scripts.user_id", user.id).order("version", { ascending: false }).limit(5),
       ])
     : [{ data: [] }, { data: [] }];

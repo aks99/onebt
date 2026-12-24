@@ -9,6 +9,7 @@ import { nothingImportable, rejectedFiles, runImport, type ImportResult } from "
 export type SyncOutcome = { ok: true; result: ImportResult } | { ok: false; message: string };
 
 export async function syncSource(db: SupabaseClient, sourceId: string, actorId: string | null, fetchFn: typeof fetch = fetch): Promise<SyncOutcome> {
+  const startedAt = new Date();
   const { data: src } = await db.from("import_sources").select("*").eq("id", sourceId).maybeSingle();
   if (!src) return { ok: false, message: "Source not found." };
   if (src.kind !== "google_sheet" || !src.google_sheet_id) return { ok: false, message: "This source is not a Google Sheet." };
@@ -31,7 +32,7 @@ export async function syncSource(db: SupabaseClient, sourceId: string, actorId: 
       await db.from("import_sources").update({ last_status: `error: ${why}`.slice(0, 300) }).eq("id", sourceId);
       return { ok: false, message: `${why.charAt(0).toUpperCase()}${why.slice(1)}. Fix the header row in the sheet and sync again. Nothing was imported, and no import run was recorded.` };
     }
-    const result = await runImport(db, input, { kind: "google_sheet", sourceId, label: `sheet ${new Date().toISOString().slice(0, 10)}`, actorId });
+    const result = await runImport(db, input, { kind: "google_sheet", sourceId, label: `sheet ${new Date().toISOString().slice(0, 10)}`, actorId, startedAt });
     return { ok: true, result };
   } catch (e) {
     const message = e instanceof Error ? e.message : "Sync failed.";

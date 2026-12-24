@@ -13,17 +13,24 @@ export async function POST(req: Request, { params }: { params: Promise<{ reviewI
   try { body = await req.json(); } catch { return NextResponse.json({ error: "INVALID" }, { status: 400 }); }
   if (!body || typeof body !== "object" || Array.isArray(body) || (body.application_id !== undefined && !uuid.test(body.application_id)) || (body.script_version_id !== undefined && !uuid.test(body.script_version_id)) || typeof (body.submission_notes ?? "") !== "string" || (body.submission_notes ?? "").length > 4000 || typeof (body.submission_text ?? "") !== "string" || (body.submission_text ?? "").length > 40000) return NextResponse.json({ error: "INVALID" }, { status: 400 });
   const db = await supabaseServer();
-  let referenceValid = false;
-  for (const [field, table] of [["application_id", "applications"], ["script_version_id", "script_versions"]] as const) {
-    if (!body[field]) continue;
-    const q = await db.from(table).select("id").eq("id", body[field]).eq("user_id", user.id).maybeSingle();
-    if (!q.data) return NextResponse.json({ error: "INVALID_REFERENCE" }, { status: 400 });
-    referenceValid = true;
-  }
-  if (!String(body.submission_text ?? "").trim() && !referenceValid) return NextResponse.json({ error: "SUBMISSION_REQUIRED", message: "Paste the text or choose an application or script to review." }, { status: 400 });
-  const existing = await db.from("reviews").select("*").eq("id", reviewId).eq("user_id", user.id).maybeSingle();
+  const existing = await db.from("reviews").select("status, application_id, script_version_id").eq("id", reviewId).eq("user_id", user.id).maybeSingle();
   if (existing.error || !existing.data) return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 });
   if (existing.data.status !== "purchased") return NextResponse.json({ error: "ALREADY_SUBMITTED" }, { status: 409 });
-  const { data, error } = await supabaseAdmin().from("reviews").update({ application_id: body.application_id ?? existing.data.application_id, script_version_id: body.script_version_id ?? existing.data.script_version_id, submission_notes: body.submission_notes ?? "", submission_text: body.submission_text?.trim() ?? "", status: "in_progress", submitted_at: new Date().toISOString(), due_at: businessDaysFrom(new Date(), 5) }).eq("id", reviewId).eq("user_id", user.id).eq("status", "purchased").select("*").maybeSingle();
-  return error ? NextResponse.json({ error: "UPDATE_FAILED" }, { status: 500 }) : !data ? NextResponse.json({ error: "ALREADY_SUBMITTED" }, { status: 409 }) : NextResponse.json({ ok: true, review: data });
+  const applicationId = body.application_id ?? existing.data.application_id;
+  const scriptVersionId = body.script_version_id ?? existing.data.script_version_id;
+  const submissionText = body.submission_text?.trim() ?? "";
+  if (!submissionText && !applicationId && !scriptVersionId) {
+    return NextResponse.json({ error: "SUBMISSION_REQUIRED", message: "Paste the text or choose an application or script to review." }, { status: 400 });
+  }
+  const now = new Date();
+  const { data, error } = await supabaseAdmin().from("reviews").update({
+    application_id: applicationId, script_version_id: scriptVersionId,
+    submission_notes: body.submission_notes ?? "", submission_text: submissionText,
+    status: "in_progress", submitted_at: now.toISOString(), due_at: businessDaysFrom(now, 5),
+  }).eq("id", reviewId).eq("user_id", user.id).eq("status", "purchased").select("*").maybeSingle();
+  if (error?.message?.includes("SUBMISSION_EMPTY")) return NextResponse.json({ error: "SUBMISSION_REQUIRED", message: "There is nothing to read yet. Paste the text, or choose an application or script that has some written." }, { status: 400 });
+  if (error?.code === "23503") return NextResponse.json({ error: "INVALID_REFERENCE" }, { status: 400 });
+  if (error) return NextResponse.json({ error: "UPDATE_FAILED" }, { status: 500 });
+  if (!data) return NextResponse.json({ error: "ALREADY_SUBMITTED" }, { status: 409 });
+  return NextResponse.json({ ok: true, review: data });
 }

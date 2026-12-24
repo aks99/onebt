@@ -17,22 +17,20 @@ export default async function EventDetailPage({ params }: { params: Promise<{ ev
   if (!user) redirect(`/login?next=/find/events/${eventId}`);
   const sb = await supabaseServer();
   const talk = await currentTalk(user.id);
-  const [{ data: ev }, { data: calls }, { data: tags }, { data: access }, { data: profile }, { data: idea }, { data: target }, { data: watch }, { data: app }, { data: org }, { data: sparkFree }] = await Promise.all([
-    sb.from("events").select("*").eq("id", eventId).maybeSingle(),
+  const [{ data: ev }, { data: calls }, { data: tags }, { data: access }, { data: profile }, { data: idea }, { data: target }, { data: watch }, { data: app }, { data: org }] = await Promise.all([
+    sb.rpc("finder_event_by_id", { p_event: eventId }).maybeSingle<any>(),
     sb.from("application_calls").select("*").eq("event_id", eventId).order("edition_year", { ascending: false }),
     sb.from("event_topics").select("tag").eq("event_id", eventId).eq("accepted", true),
-    sb.rpc("has_member_access", { p_user: user.id }),
+    sb.rpc("has_full_catalogue_access", { p_user: user.id }),
     sb.from("profiles").select("city, region, country_code, travel_radius_km").eq("user_id", user.id).maybeSingle(),
     talk ? sb.from("ideas").select("title_working, throughline, belief_challenged").eq("talk_id", talk.id).eq("status", "locked").maybeSingle() : Promise.resolve({ data: null }),
     sb.from("target_list").select("event_id").eq("user_id", user.id).eq("event_id", eventId).maybeSingle(),
     sb.from("event_watches").select("event_id").eq("user_id", user.id).eq("event_id", eventId).maybeSingle(),
     sb.from("applications").select("id").eq("user_id", user.id).eq("event_id", eventId).maybeSingle(),
     sb.from("events").select("organizers(name, website_url, website_domain, instagram, linkedin_page)").eq("id", eventId).maybeSingle(),
-    sb.rpc("is_spark_free", { p_user: user.id }),
   ]);
   if (!ev) notFound();
   const member = !!access;
-  if (sparkFree) { ev.application_deadline = null; ev.deadline_time = null; ev.deadline_timezone = null; ev.deadline_timezone_status = null; }
   const match = scoreEvent(idea ? { title: idea.title_working, throughline: idea.throughline, belief: idea.belief_challenged } : { title: null, throughline: null, belief: null },
     { city: profile?.city ?? null, region: profile?.region ?? null, country_code: profile?.country_code ?? null, travel_radius_km: profile?.travel_radius_km ?? null },
     { ...ev, theme_history: (ev.theme_history as any[]) ?? [], tags: (tags ?? []).map((t) => t.tag), remote_friendly: null });
@@ -48,7 +46,7 @@ export default async function EventDetailPage({ params }: { params: Promise<{ ev
       {/* The card below shows the name as a link; the page still needs a heading for screen readers and the tab title. */}
       <h1 className="sr-only">{ev.name}</h1>
       {verified !== null && verified > 60 && <div role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">Last verified {verified} days ago. Check the organizer's site before relying on the status or the deadline.</div>}
-      <EventCard ev={ev as EventCardData} match={match} state={{ targeted: !!target, tracked: !!app, watched: !!watch, applicationId: app?.id ?? null }} showDeadline={member} />
+      <EventCard ev={ev as EventCardData} match={member ? match : null} state={{ targeted: !!target, tracked: !!app, watched: !!watch, applicationId: app?.id ?? null }} showDeadline={member} />
 
       <p className="t-metadata text-[var(--text-muted)]"><Link href={`/events/${eventId}`} className="underline">Organizer? Suggest an update</Link></p>
 
@@ -58,14 +56,13 @@ export default async function EventDetailPage({ params }: { params: Promise<{ ev
           <p>Status: <strong>{ev.application_status.replace(/_/g, " ")}</strong>{ev.call_opens_on ? `, opens ${fmt(ev.call_opens_on)}` : ""}{ev.status_evidence ? <span className="block text-[var(--text-secondary)]">"{ev.status_evidence}"{ev.status_source_url && <> · <a className="underline" href={ev.status_source_url} target="_blank" rel="noreferrer">source</a></>}</span> : null}</p>
           {ev.application_deadline && <div>Deadline: {member ? <DeadlineChip deadline={ev.application_deadline} deadlineTime={ev.deadline_time} organizerTimezone={ev.deadline_timezone} timezoneStatus={ev.deadline_timezone_status} verifiedAt={ev.last_verified_at ?? new Date().toISOString()} sourceType="curator" /> : <span>shown to members</span>}</div>}
           {member && ev.form_url && ev.application_status !== "invitation_only" && <p><a className="underline" href={ev.form_url} target="_blank" rel="noreferrer">Open the organizer's form</a> {ev.form_type ? `(${ev.form_type.replace(/_/g, " ")})` : ""}. You submit it yourself; the app never submits for you.</p>}
-          {!member && ev.form_url && <p className="text-[var(--text-secondary)]">The form link is shown to members.</p>}
           {fields.length > 0 && <p>Form asks for: {fields.map((f) => `${f.label ?? f.key}${f.limit ? ` (${f.limit} ${f.limit_type ?? "chars"})` : ""}`).join(", ")}</p>}
           {ev.talk_length_target && <p>Talk length: {ev.talk_length_target}</p>}
           {ev.pitch_video_required != null && <p>Pitch video: {ev.pitch_video_required ? "asked for; you make it on your own device, outside the app" : "not required"}</p>}
           {ev.local_connection_required != null && <p>Local connection: {ev.local_connection_required ? "required" : "not required"}</p>}
           {ev.criteria_snippet && <p>In the organizer's words: "{ev.criteria_snippet}"{call?.status_source_url && <> · <a className="underline" href={call.status_source_url} target="_blank" rel="noreferrer">source</a></>}</p>}
-          {ev.ai_policy !== "unknown" && <p>AI policy for applications: <strong>{ev.ai_policy}</strong>{ev.ai_policy_snippet ? ` ("${ev.ai_policy_snippet}")` : ""}{ev.ai_policy_source_url && <> · <a className="underline" href={ev.ai_policy_source_url} target="_blank" rel="noreferrer">source</a></>}</p>}
-          <CalendarLink />
+          {ev.ai_policy && ev.ai_policy !== "unknown" && <p>AI policy for applications: <strong>{ev.ai_policy}</strong>{ev.ai_policy_snippet ? ` ("${ev.ai_policy_snippet}")` : ""}{ev.ai_policy_source_url && <> · <a className="underline" href={ev.ai_policy_source_url} target="_blank" rel="noreferrer">source</a></>}</p>}
+          {member && <CalendarLink />}
         </Card>
         <Card className="flex flex-col gap-2 t-compact">
           <h2 className="t-section">The event</h2>

@@ -16,11 +16,11 @@ export default async function ClipsPage() {
   if (!talk) redirect("/onboarding");
   const sb = await supabaseServer();
   const [plan, kit, script, profile] = await Promise.all([
-    safeSelect<any>(sb.from("clip_plans").select("clips").eq("talk_id", talk.id).order("created_at", { ascending: false }).limit(1).maybeSingle()),
+    safeSelect<any>(sb.from("clip_plans").select("id, revision, clips").eq("talk_id", talk.id).order("created_at", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle()),
     safeSelect<any>(sb.from("quote_kits").select("*").eq("talk_id", talk.id).limit(1).maybeSingle()),
     lockedScript(sb, talk.id),
     safeSelect<any>(sb.from("profiles").select("display_name").eq("user_id", user.id).maybeSingle()),
   ]);
-  return <ClipsQuotes talkId={talk.id} initialClips={(plan?.clips as Clip[]) ?? []} initialQuotes={(kit?.quotes as Quote[]) ?? []} initialCarousel={(kit?.carousel as CarouselSlide[]) ?? []}
+  return <ClipsQuotes talkId={talk.id} initialClips={(plan?.clips as Clip[]) ?? []} initialPlan={{ id: plan?.id ?? null, revision: plan?.revision ?? null }} initialQuotes={(kit?.quotes as Quote[]) ?? []} initialCarousel={(kit?.carousel as CarouselSlide[]) ?? []}
     scriptText={script.text} scriptLocked={script.locked} speakerName={profile?.display_name ?? ""} />;
 }

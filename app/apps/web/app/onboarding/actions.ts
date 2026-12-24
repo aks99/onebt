@@ -24,22 +24,11 @@ export async function startTalk(path: OnboardingPath, q: ThreeQuestions): Promis
     target_talk_month: q.targetMonth ? `${q.targetMonth}-01` : null,
   }).eq("user_id", user.id).select("user_id").maybeSingle();
   if (pe || !savedProfile) return { ok: false, code: "SAVE_FAILED", message: "Could not save your answers. Try again." };
-  const { data: existing } = await sb.from("talks").select("id").eq("user_id", user.id).is("archived_at", null).limit(1).maybeSingle();
-  let talkId = existing?.id as string | undefined;
-  if (!talkId) {
-    const { data, error } = await sb.from("talks").insert({
-      user_id: user.id, path, stage: path === "published" ? "amplify" : path === "invited" ? "write" : "position",
-      slot_minutes: path === "invited" && q.slotMinutes ? q.slotMinutes : 10,
-      event_date: path === "invited" ? q.eventDate ?? null : null,
-      published_url: path === "published" ? q.publishedUrl ?? null : null,
-      publication: path === "published" ? "published" : "not_delivered",
-    }).select("id").single();
-    if (error || !data) return { ok: false, code: "SAVE_FAILED", message: "Could not create your Talk Record. Try again." };
-    talkId = data.id;
-    if (path === "invited" && q.eventName) {
-      await sb.from("applications").insert({ user_id: user.id, talk_id: talkId, event_name_manual: q.eventName.trim(), status: "accepted", outcome: "accepted", event_date: q.eventDate ?? null, applied_at: null });
-    }
-  }
+  const { data: talkId, error } = await sb.rpc("start_onboarding_talk", {
+    p_path: path, p_slot: q.slotMinutes ?? null, p_event_date: q.eventDate ?? null,
+    p_event_name: q.eventName ?? null, p_url: q.publishedUrl ?? null,
+  });
+  if (error || !talkId) return { ok: false, code: "SAVE_FAILED", message: "Could not create your Talk Record. Try again." };
   revalidatePath("/onboarding");
   trackLater("profile_saved", user.id, { path });
   return { ok: true, data: { talkId: String(talkId) } };
@@ -64,7 +53,6 @@ export async function logExistingApplication(talkId: string, a: ExistingApplicat
   }).select("id").single();
   if (error || !data) return { ok: false, code: "SAVE_FAILED", message: /one_per_cycle/.test(error?.message ?? "") ? "You already logged an application to this event for that year." : "Could not log it. Try again." };
   await sb.rpc("log_activity", { p_kind: "application_logged", p_talk: talkId });
-  if (a.outcome === "accepted") await sb.from("talks").update({ event_id: a.eventId ?? null, event_date: a.eventDate || null }).eq("id", talkId).eq("user_id", user.id);
   revalidatePath("/onboarding"); revalidatePath("/today"); revalidatePath("/journey");
   return { ok: true, data: { id: data.id } };
 }

@@ -28,6 +28,10 @@ export class CheckoutError extends Error {
 // A claim with no Stripe session after this long belongs to a request that died. The same limit is in claim_plan_checkout.
 export const PENDING_CLAIM_STALE_MS = 2 * 60_000;
 
+// Stripe requires 30 minutes from its receipt of the request. This leaves room for clock skew
+// and request latency. The reservation records the returned expiry before exposing the URL.
+export const PLAN_CHECKOUT_LIFETIME_SECONDS = 35 * 60;
+
 export interface CheckoutDeps {
   hasPaidPlan(userId: string): Promise<boolean>;
   hasFoundingGrace(userId: string): Promise<boolean>;
@@ -44,9 +48,9 @@ export interface CheckoutDeps {
   claimSeat(userId: string): Promise<Tier>;                                 // throws an Error starting FOUNDING_SEATS_HELD
   releaseHold(userId: string): Promise<void>;
   priceIdFor(tier: Tier, period: Period): string;
-  createSession(args: { userId: string; email: string; priceId: string; tier: Tier; period: Period; origin: string; idempotencyKey: string }): Promise<{ id: string; url: string }>;
+  createSession(args: { userId: string; email: string; priceId: string; tier: Tier; period: Period; origin: string; idempotencyKey: string }): Promise<{ id: string; url: string; expiresAt: number }>;
   // Swaps the session id into the claim. False when the claim is gone.
-  recordReservation(token: string, sessionId: string, userId: string, tier: Tier, seatHeld: boolean): Promise<boolean>;
+  recordReservation(token: string, sessionId: string, userId: string, tier: Tier, seatHeld: boolean, expiresAt: number): Promise<boolean>;
 }
 
 const inProgress = () => new CheckoutError("CHECKOUT_IN_PROGRESS", "A checkout is already being opened for you. Wait a moment, then try again. Nothing was charged.");
@@ -100,7 +104,7 @@ export async function createPlanCheckoutWith(d: CheckoutDeps, userId: string, em
   const seatHeld = tier === "founding" && !foundingGrace;
   // Regular members only have a monthly price until the owner sets six- and twelve-month regular prices [NEEDS CONFIRMATION]
   const effectivePeriod: Period = tier === "regular" ? "monthly" : period;
-  let session: { id: string; url: string };
+  let session: Awaited<ReturnType<CheckoutDeps["createSession"]>>;
   try {
     const priceId = d.priceIdFor(tier, effectivePeriod);
     session = await d.createSession({ userId, email, priceId, tier, period: effectivePeriod, origin, idempotencyKey: `plan-checkout:${claim}` });
@@ -109,7 +113,7 @@ export async function createPlanCheckoutWith(d: CheckoutDeps, userId: string, em
     throw e;
   }
   let recorded = false; let recordError: unknown = null;
-  try { recorded = await d.recordReservation(claim, session.id, userId, tier, seatHeld); }
+  try { recorded = await d.recordReservation(claim, session.id, userId, tier, seatHeld, session.expiresAt); }
   catch (e) { recordError = e; }
   if (!recorded) {
     // The session exists but is not on record, so its address is never returned. Close it as well; if
@@ -125,8 +129,9 @@ export function realCheckoutDeps(): CheckoutDeps {
   const db = supabaseAdmin();
   return {
     async hasPaidPlan(userId) {
-      const { data } = await db.from("memberships").select("plan, plan_ends_at").eq("user_id", userId).maybeSingle();
-      return !!data && (data.plan === "founding" || data.plan === "regular") && (!data.plan_ends_at || new Date(data.plan_ends_at) > new Date());
+      const { data, error } = await db.rpc("has_paid_plan", { p_user: userId });
+      if (error) throw new Error(`Could not check the member’s plan: ${error.message}`);
+      return !!data;
     },
     async hasFoundingGrace(userId) {
       const { data } = await db.from("memberships").select("founding_price, plan_ends_at").eq("user_id", userId).maybeSingle();
@@ -178,12 +183,12 @@ export function realCheckoutDeps(): CheckoutDeps {
         metadata: { user_id: userId, price_id: priceId, tier, period },
         success_url: `${origin}/me/plan?purchased=1`,
         cancel_url: `${origin}/pricing?canceled=1`,
-        expires_at: Math.floor(Date.now() / 1000) + 30 * 60,
+        expires_at: Math.floor(Date.now() / 1000) + PLAN_CHECKOUT_LIFETIME_SECONDS,
       }, { idempotencyKey, timeout: 25_000, maxNetworkRetries: 0 });
-      return { id: session.id, url: String(session.url) };
+      return { id: session.id, url: String(session.url), expiresAt: session.expires_at };
     },
-    async recordReservation(token, sessionId, userId, tier, seatHeld) {
-      const { data, error } = await db.rpc("record_plan_checkout", { p_user: userId, p_token: token, p_session: sessionId, p_tier: tier, p_seat_held: seatHeld });
+    async recordReservation(token, sessionId, userId, tier, seatHeld, expiresAt) {
+      const { data, error } = await db.rpc("record_plan_checkout", { p_user: userId, p_token: token, p_session: sessionId, p_tier: tier, p_seat_held: seatHeld, p_expires_at: new Date(expiresAt * 1000).toISOString() });
       if (error) throw new Error(`Could not record checkout reservation: ${error.message}`);
       return !!data;
     },

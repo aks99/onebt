@@ -68,6 +68,7 @@ export interface DrillCardProps {
   maskedText?: string;             // caller-supplied masked text (keeps the blanks and the typed answers in step)
   extra?: React.ReactNode;         // a typed field or a hint under the text
   resultLabel?: string;            // e.g. "4 of 5 words" for typed blank-fill
+  savingResult?: boolean;
   onResult: (result: "hit" | "miss") => void;
   onSkip?: () => void;
   onEnd?: () => void;
@@ -88,6 +89,7 @@ export function DrillCard(p: DrillCardProps) {
 
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.repeat || p.savingResult || (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest("input, textarea, select")))) return;
       const k = e.key.toLowerCase();
       if (k === "g") p.onResult("hit");
       if (k === "m") p.onResult("miss");
@@ -110,7 +112,7 @@ export function DrillCard(p: DrillCardProps) {
     <section className="flex min-h-[60vh] flex-col rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--surface)] p-6" aria-label={`${title}, beat ${p.index + 1} of ${p.total}`}>
       <header className="flex items-center justify-between t-compact text-[var(--text-secondary)]">
         <span>{title} <span className="tabular">beat {p.index + 1} of {p.total}</span></span>
-        {p.onEnd && <Button size="sm" variant="ghost" onClick={p.onEnd}>End</Button>}
+        {p.onEnd && <Button size="sm" variant="ghost" disabled={p.savingResult} onClick={p.onEnd}>End</Button>}
       </header>
       <div className="flex flex-1 flex-col items-center justify-center gap-4 px-2 py-6 text-center sm:px-4 sm:py-8">
         <p className="t-editor-body whitespace-pre-wrap" aria-live="polite">{shown || <span className="text-[var(--text-muted)]">Covered. Say it, then mark yourself.</span>}</p>
@@ -120,11 +122,11 @@ export function DrillCard(p: DrillCardProps) {
       <div className="flex flex-wrap items-center justify-center gap-3">
         {p.kind === "read_cover_recite" && !covered && <Button variant="secondary" onClick={() => setCovered(true)}>Cover it</Button>}
         {p.kind !== "read_cover_recite" && !revealed && <Button variant="secondary" onClick={() => setRevealed(true)}>Reveal <kbd className="t-metadata">R</kbd></Button>}
-        {p.onSkip && <Button variant="ghost" onClick={p.onSkip}>Skip</Button>}
+        {p.onSkip && <Button variant="ghost" disabled={p.savingResult} onClick={p.onSkip}>Skip</Button>}
       </div>
       <div className="mt-6 grid grid-cols-2 gap-3 sm:gap-4">
-        <Button size="lg" variant="milestone" className="min-h-[56px]" onClick={() => p.onResult("hit")}>Got it <kbd className="t-metadata opacity-80">G</kbd></Button>
-        <Button size="lg" variant="secondary" className="min-h-[56px]" onClick={() => p.onResult("miss")}>Missed <kbd className="t-metadata opacity-80">M</kbd></Button>
+        <Button size="lg" variant="milestone" className="min-h-[56px]" disabled={p.savingResult} onClick={() => p.onResult("hit")}>Got it <kbd className="t-metadata opacity-80">G</kbd></Button>
+        <Button size="lg" variant="secondary" className="min-h-[56px]" disabled={p.savingResult} onClick={() => p.onResult("miss")}>Missed <kbd className="t-metadata opacity-80">M</kbd></Button>
       </div>
     </section>
   );

@@ -36,9 +36,21 @@ describe("next best action (5.3)", () => {
     expect(a.href).toBe("/find/applications/app-1");
   });
   it("a due follow-up is surfaced", () => {
-    const a = nextBestAction({ ...base, ideaLocked: true, trackedEvents: 1, applications: [{ id: "app-2", status: "applied", eventName: "TEDxPune", appliedAt: "2026-10-10", followUpAt: "2026-10-24" }] });
+    const a = nextBestAction({ ...base, ideaLocked: true, trackedEvents: 1, applications: [{ id: "app-2", status: "applied", eventName: "TEDxPune", appliedAt: "2026-10-10", followUpAt: "2026-10-24", hasPublicForm: true }] });
     expect(a.title).toMatch(/follow-up to TEDxPune/);
     expect(a.href).toBe("/find/applications/app-2");
+  });
+  it("BUG-19 applies the detail follow-up gate to scheduled recommendations", () => {
+    const due = { id: "app-2", status: "follow_up_due", eventName: "TEDxPune", appliedAt: "2026-10-10", followUpAt: "2026-10-24", hasPublicForm: true };
+    const recommend = (patch: Partial<(typeof base.applications)[number]>) =>
+      nextBestAction({ ...base, ideaLocked: true, trackedEvents: 1, applications: [{ ...due, ...patch }] }).title;
+    expect(recommend({})).toContain("Send your follow-up");
+    expect(recommend({ decisionDate: "2026-10-31" })).toContain("Send your follow-up");
+    for (const patch of [{ status: "applied", followUpSentAt: "2026-10-24" }, { noEnquiries: true },
+      { decisionDate: "2026-11-01" }, { decisionDate: "2026-11-02" }, { hasPublicForm: false },
+      { appliedAt: "2026-10-25" }, { followUpAt: "2026-11-02" }]) {
+      expect(recommend(patch)).not.toContain("Send your follow-up");
+    }
   });
   it("an application without an id falls back to the applications list", () => {
     const a = nextBestAction({ ...base, ideaLocked: true, trackedEvents: 3, applications: [{ status: "drafting", eventName: "TEDxWilson Park", deadline: "2026-11-09" }] });

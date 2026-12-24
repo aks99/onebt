@@ -82,6 +82,7 @@ export async function saveRun(talkId: string, durationS: number, beatReached: nu
   const { data: talk } = await sb.from("talks").select("measured_wpm, slot_minutes").eq("id", talkId).maybeSingle();
   trackLater("run_logged", user.id, { seconds: d, under_slot: d <= (talk?.slot_minutes ?? 10) * 60 });
   bump();
+  revalidatePath("/write/script");
   return { ok: true, data: { id: run?.id, measured_wpm: talk?.measured_wpm ?? null, under_slot: d <= (talk?.slot_minutes ?? 10) * 60 } };
 }
 
@@ -92,5 +93,6 @@ export async function setTargetWpm(talkId: string, wpm: number): Promise<ActionR
   const { error } = await sb.from("talks").update({ target_wpm: w }).eq("id", talkId).eq("user_id", user.id);
   if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save." };
   bump();
+  revalidatePath("/write/script");
   return { ok: true };
 }

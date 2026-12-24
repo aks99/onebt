@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
-import { handleStripeEvent, businessDaysFrom, HELD_SUBSCRIPTION_STATUSES, isHeldSubscriptionStatus, type BillingDeps, type StripeEventLike } from "@/lib/billing/webhook";
+import { handleStripeEvent, businessDaysFrom, HELD_SUBSCRIPTION_STATUSES, isHeldSubscriptionStatus, type BillingDeps, type SubscriptionMirror, type StripeEventLike } from "@/lib/billing/webhook";
 
 // A fake data layer that records everything the handler does.
 function fakeDeps(seed: Partial<{ seatsRemaining: number; reservations: Record<string, any>; subs: Record<string, any> }> = {}) {
@@ -33,6 +33,17 @@ function fakeDeps(seed: Partial<{ seatsRemaining: number; reservations: Record<s
     price_r_m: { tier: "regular", period: "monthly", amountCents: 9700 },
     price_addon_app: { addon: "application_review", amountCents: 49700 },
   };
+  function stripeMirror(id: string, userId: string, founding: boolean, live: typeof state.stripeSubs[string]): SubscriptionMirror {
+    return { id, user_id: userId, stripe_customer_id: "cus_1", status: live.status,
+      plan: founding ? "founding" : "regular", founding_price: founding, billing_period: live.period,
+      price_id: founding ? "price_f_m" : "price_r_m", amount_cents: founding ? 1700 : 9700,
+      current_period_end: live.periodEnd?.toISOString() ?? null, cancel_at: null, canceled_at: null, last_event_created: null };
+  }
+  function applyPlan(s: SubscriptionMirror) {
+    state.plans[s.user_id] = { tier: s.plan, period: s.billing_period, founding: s.founding_price, end: new Date(s.current_period_end!) };
+  }
+  const anotherHeld = (u: string, except: string) => Object.values(state.subs)
+    .some((s: any) => s.user_id === u && s.id !== except && isHeldSubscriptionStatus(s.status));
   const deps: BillingDeps = {
     claimEvent: async (id) => { if (state.processed.has(id)) return false; state.processed.add(id); return true; },
     releaseEvent: async (id) => { state.processed.delete(id); }, completeEvent: async () => {},
@@ -53,37 +64,67 @@ function fakeDeps(seed: Partial<{ seatsRemaining: number; reservations: Record<s
     refundDuplicateCheckout: async (c) => { if (state.refundFails) throw new Error("stripe refund failed"); state.duplicateRefunds.push(c); },
     isDuplicateSubscription: async (id) => Object.values(state.reservations).some((r: any) => r.subscription_id === id && r.resolution === "duplicate"),
     // Mirrors the real layer: the stored copy stops counting as active; the kept subscription is read from the provider.
-    retireDuplicateSubscription: async (id) => { if (!state.subs[id]) return false; state.subs[id].status = "canceled"; return true; },
     getPlanSubscription: async (userId, dupId) => {
       const kept: any = Object.values(state.reservations).filter((r: any) => r.user_id === userId && r.resolution === "paid" && r.subscription_id && r.subscription_id !== dupId).sort((a: any, b: any) => (b.resolvedAt ?? 0) - (a.resolvedAt ?? 0))[0];
       const live = kept ? state.stripeSubs[kept.subscription_id] : null;
-      return live ? { id: kept.subscription_id, ...live, founding: kept.claimed_tier === "founding", tier: kept.claimed_tier } : null;
+      return live ? stripeMirror(kept.subscription_id, userId, kept.claimed_tier === "founding", live) : null;
     },
-    hasOtherActiveSubscription: async (userId, exceptId) => Object.values(state.subs).some((s: any) => s.user_id === userId && s.id !== exceptId && isHeldSubscriptionStatus(s.status)),
+    restoreDuplicatePlan: async (u, dup, kept, now) => {
+      if (!state.subs[dup]) return null;
+      state.subs[dup].status = "canceled";
+      if (!kept) return false;
+      if (isHeldSubscriptionStatus(kept.status) && kept.current_period_end) {
+        applyPlan(kept);
+        return true;
+      }
+      if (!["canceled", "unpaid", "incomplete_expired"].includes(kept.status)) return false;
+      if (anotherHeld(u, kept.id)) return true;
+      const endedAt = new Date(Math.min(kept.current_period_end ? Date.parse(kept.current_period_end) : Infinity, now.getTime()));
+      state.endedAsOf.push({ u, founding: kept.founding_price && (now.getTime() - endedAt.getTime()) / 86400000 <= 30, endedAt });
+      delete state.plans[u];
+      return true;
+    },
     foundingSeatPaid: async (userId) => { state.sold.push(userId); },
     releaseFoundingHold: async (userId, sessionId) => { state.holdsReleased.push({ userId, sessionId }); },
     getSubscription: async (id) => state.subs[id] ?? null,
-    // Mirrors upsert_subscription_event (migration 0026): refuses an older event and an incomplete event that
-    // is not strictly newer than a held copy; a return to a held status reopens the lapse claim.
-    upsertSubscription: async (s) => {
+    refreshSubscription: async (event) => event,
+    projectSubscription: async (s) => {
+      if (await deps.isDuplicateSubscription(s.id)) return { accepted: false };
       const old = state.subs[s.id];
-      const oldAt = old?.last_event_created ? new Date(old.last_event_created).getTime() : null;
-      const nextAt = s.last_event_created ? new Date(s.last_event_created).getTime() : null;
-      if (oldAt !== null && nextAt !== null && nextAt < oldAt) return false;
-      if ((s.status === "incomplete" || s.status === "incomplete_expired") && isHeldSubscriptionStatus(old?.status) && oldAt !== null && nextAt !== null && nextAt <= oldAt) return false;
+      const oldAt = old?.observed_at ?? old?.last_event_created;
+      const nextAt = s.observed_at ?? s.last_event_created;
+      if (oldAt && nextAt && nextAt <= oldAt) return { accepted: false };
+      state.subs[s.id] = s;
       if (isHeldSubscriptionStatus(s.status)) state.lapsedSubs.delete(s.id);
-      state.subs[s.id] = s; return true;
+      if (["active", "trialing"].includes(s.status)) applyPlan(s);
+      if (!["unpaid", "canceled", "incomplete_expired"].includes(s.status)) return { accepted: true };
+      if (anotherHeld(s.user_id, s.id)) return { accepted: true, anotherActive: true };
+      if (state.lapsedSubs.has(s.id)) return { accepted: true };
+      const keepFounding = (Date.parse(s.last_event_created!) - Date.parse(s.current_period_end ?? s.last_event_created!)) / 86400000 <= 30;
+      state.lapsedSubs.add(s.id);
+      state.lapses.push({ u: s.user_id, keep: keepFounding });
+      return { accepted: true, lapsed: true, keepFounding };
     },
-    getMembership: async () => null,
-    applyPaidPlan: async (u, tier, period, founding, end) => { state.plans[u] = { tier, period, founding, end }; },
-    // Mirrors lapse_plan_once (migration 0026): one lapse per end of a subscription.
-    lapsePlan: async (u, keep, subId) => { if (state.lapsedSubs.has(subId)) return false; state.lapsedSubs.add(subId); state.lapses.push({ u, keep }); return true; },
-    endPlanAsOf: async (u, founding, endedAt) => { state.endedAsOf.push({ u, founding, endedAt }); delete state.plans[u]; },
-    upsertInvoice: async (inv) => { state.invoices.push(inv); },
+    getCheckoutSubscription: async (id, userId, founding) => {
+      const live = state.stripeSubs[id] ?? { status: "active", period: "monthly", periodEnd: new Date("2026-02-01T00:00:00Z") };
+      return stripeMirror(id, userId, founding, live);
+    },
+    applyCheckoutPlan: async (_u, _session, sub) => {
+      if (!isHeldSubscriptionStatus(sub.status) || !sub.current_period_end) return null;
+      applyPlan(sub);
+      return sub.current_period_end;
+    },
+    upsertInvoice: async (inv) => {
+      const previous = state.invoices.find((row) => row.id === inv.id);
+      if (previous?.paid_at && !inv.paid_at) return false;
+      if (previous) Object.assign(previous, inv);
+      else state.invoices.push(inv);
+      return !previous && !inv.paid_at;
+    },
     recordRefund: async (refund) => { state.refunds.push(refund); },
     recordDispute: async (dispute) => { state.disputes.push(dispute); },
     getCharge: async () => ({ invoiceId: "in_dispute", paymentIntentId: "pi_dispute", amount: 49700 }),
-    recordAddon: async (u, kind, pi, amt, due) => { state.addons.push({ u, kind, pi, amt, due }); },
+    recordAddon: async (u, kind, pi, amt, due) => { state.addons.push({ u, kind, pi, amt, due }); return true; },
     businessDaysFrom,
     notify: async (userId, notice) => { state.notices.push({ userId, notice }); },
     log: async (a, d) => { state.logs.push({ a, d }); },
@@ -97,7 +138,8 @@ const ev = (id: string, type: string, object: any, created = t0): StripeEventLik
 describe("Stripe webhook handler", () => {
   it("applies a founding six-month plan once and ignores the duplicate delivery", async () => {
     const { deps, state } = fakeDeps({ reservations: { cs_1: { user_id: "u1", claimed_tier: "founding", resolution: null } } });
-    const e = ev("evt_1", "checkout.session.completed", { id: "cs_1", mode: "subscription", metadata: { user_id: "u1", price_id: "price_f_6" } });
+    state.stripeSubs.sub_1 = { status: "active", period: "six_month", periodEnd: new Date("2026-07-01T00:00:00Z") };
+    const e = ev("evt_1", "checkout.session.completed", { id: "cs_1", mode: "subscription", subscription: "sub_1", metadata: { user_id: "u1", price_id: "price_f_6" } });
     const r1 = await handleStripeEvent(e, deps);
     const r2 = await handleStripeEvent(e, deps);
     expect(r1.note).toBe("plan applied: founding six_month");
@@ -111,7 +153,7 @@ describe("Stripe webhook handler", () => {
 
   it("charges the 31st buyer the regular price because the seat decision was made at checkout", async () => {
     const { deps, state } = fakeDeps({ reservations: { cs_31: { user_id: "u31", claimed_tier: "regular", resolution: null } } });
-    await handleStripeEvent(ev("evt_31", "checkout.session.completed", { id: "cs_31", mode: "subscription", metadata: { user_id: "u31", price_id: "price_r_m" } }), deps);
+    await handleStripeEvent(ev("evt_31", "checkout.session.completed", { id: "cs_31", mode: "subscription", subscription: "sub_31", metadata: { user_id: "u31", price_id: "price_r_m" } }), deps);
     expect(state.plans.u31).toMatchObject({ tier: "regular", founding: false, period: "monthly" });
     expect(state.sold).toHaveLength(0);   // a regular purchase never uses a founding seat
   });
@@ -220,7 +262,7 @@ describe("Stripe webhook handler", () => {
     const heldAt = new Date(t0 * 1000).toISOString();
     const { deps, state } = fakeDeps({ subs: { sub_new: { id: "sub_new", user_id: "u1", stripe_customer_id: "cus_1", status: "active", plan: "regular", billing_period: "monthly", founding_price: false, price_id: "price_r_m", amount_cents: 9700, current_period_end: new Date((t0 + 86400) * 1000).toISOString(), cancel_at: null, canceled_at: null, last_event_created: heldAt } } });
     const r = await handleStripeEvent(ev("evt_incomplete_same_second", "customer.subscription.created", { id: "sub_new", customer: "cus_1", status: "incomplete", metadata: { user_id: "u1" }, items: { data: [{ price: { id: "price_r_m" }, current_period_end: t0 + 86400 }] } }), deps);
-    expect(r.note).toContain("incomplete event cannot replace"); expect(state.subs.sub_new.status).toBe("active");
+    expect(r.note).toContain("newer state is already stored"); expect(state.subs.sub_new.status).toBe("active");
   });
 
   it("records invoices with no stored subscription without violating the invoice FK", async () => {
@@ -322,7 +364,7 @@ describe("Stripe webhook handler", () => {
       const r = await handleStripeEvent(subEv("sub_b", "customer.subscription.created", "active", "price_f_12", endB), deps);
       expect(r.note).toBe("duplicate checkout subscription undone");
       expect(state.plans.u1).toEqual({ tier: "founding", period: "monthly", founding: true, end: new Date(endA * 1000) });
-      expect(state.subs.sub_b.status).toBe("canceled");
+      expect(state.subs.sub_b).toBeUndefined();
     });
 
     // Codex re-audit 3, B1: a kept subscription in dunning is still the member's plan.
@@ -358,7 +400,7 @@ describe("Stripe webhook handler", () => {
       const state = await endedKept(t0 - 30 * day);
       expect(state.endedAsOf).toEqual([{ u: "u1", founding: true, endedAt: new Date((t0 - 30 * day) * 1000) }]);
       expect(state.plans.u1).toBeUndefined(); expect(state.lapses).toHaveLength(0);
-      expect(state.logs.find((l) => l.a === "duplicate_checkout_plan_restored").d).toMatchObject({ lapsed: true, keepsFounding: true });
+      expect(state.logs.find((l) => l.a === "duplicate_checkout_plan_restored").d).toMatchObject({ status: "canceled" });
     });
 
     it("ends the plan and drops the founding price when the kept subscription ended more than 30 days ago", async () => {
@@ -387,7 +429,7 @@ describe("Stripe webhook handler", () => {
       await handleStripeEvent(paid("cs_b", "sub_b", "price_f_12"), s.deps);
       expect(s.state.endedAsOf).toHaveLength(0); expect(s.state.lapses).toHaveLength(0);
       expect(s.state.plans.u1).toBeDefined(); expect(s.state.subs.sub_b.status).toBe("canceled");
-      expect(s.state.logs.find((l) => l.a === "duplicate_checkout_plan_restored").d).toMatchObject({ lapsed: false, anotherActive: true });
+      expect(s.state.logs.find((l) => l.a === "duplicate_checkout_plan_restored").d).toMatchObject({ status: "canceled" });
     });
 
     it.each(["canceled", "paused", "expired"])("still ends the plan when the member's only other subscription is %s", async (status) => {
@@ -415,13 +457,14 @@ describe("Stripe webhook handler", () => {
     it("only logs when there is nothing to restore from", async () => {
       const b = seed();   // the provider has no record of the kept subscription
       await handleStripeEvent(paid("cs_a", "sub_a", "price_f_m"), b.deps);
+      delete b.state.stripeSubs.sub_a;
       await handleStripeEvent(subEv("sub_b", "customer.subscription.created", "active", "price_f_12", endB), b.deps);
       await handleStripeEvent(paid("cs_b", "sub_b", "price_f_12"), b.deps);
       expect(b.state.lapses).toHaveLength(0); expect(b.state.endedAsOf).toHaveLength(0);
       expect(b.state.logs.map((l) => l.a)).toContain("duplicate_checkout_plan_unreconciled");
       const c = seed();   // past due, but the provider gives no period end
-      c.state.stripeSubs.sub_a = { status: "past_due", period: "monthly", periodEnd: null };
       await handleStripeEvent(paid("cs_a", "sub_a", "price_f_m"), c.deps);
+      c.state.stripeSubs.sub_a = { status: "past_due", period: "monthly", periodEnd: null };
       await handleStripeEvent(subEv("sub_b", "customer.subscription.created", "active", "price_f_12", endB), c.deps);
       await handleStripeEvent(paid("cs_b", "sub_b", "price_f_12"), c.deps);
       expect(c.state.endedAsOf).toHaveLength(0); expect(c.state.logs.map((l) => l.a)).toContain("duplicate_checkout_plan_unreconciled");
@@ -493,18 +536,76 @@ describe("Stripe webhook handler", () => {
     expect(state.invoices[1].paid_at).toBeNull();
   });
 
+  it.each([true, false])("BUG-4 uses Stripe’s February period end when checkout comes first: %s", async (checkoutFirst) => {
+    const { deps, state } = fakeDeps();
+    const jan31 = Date.UTC(2026, 0, 31) / 1000;
+    const feb28 = new Date("2026-02-28T00:00:00Z");
+    state.stripeSubs.sub_month = { status: "active", period: "monthly", periodEnd: feb28 };
+    const checkout = ev("month_checkout", "checkout.session.completed", {
+      id: "cs_month", subscription: "sub_month", mode: "subscription", metadata: { user_id: "u", price_id: "price_f_m" },
+    }, jan31);
+    const subscription = ev("month_sub", "customer.subscription.updated", {
+      id: "sub_month", customer: "cus", status: "active", metadata: { user_id: "u" },
+      items: { data: [{ price: { id: "price_f_m" }, current_period_end: feb28.getTime() / 1000 }] },
+    }, jan31 + 1);
+    for (const event of checkoutFirst ? [checkout, subscription] : [subscription, checkout]) await handleStripeEvent(event, deps);
+    expect(state.plans.u.end).toEqual(feb28);
+    expect(state.notices[0].notice).toMatchObject({ kind: "plan_purchased", periodEnd: feb28.toISOString() });
+  });
+
+  it("BUG-5 only sends a failure notice when the invoice enters the failed state", async () => {
+    const { deps, state } = fakeDeps();
+    const invoice = { id: "inv_race", metadata: { user_id: "u" } };
+    await handleStripeEvent(ev("retry-1", "invoice.payment_failed", invoice, t0 + 1), deps);
+    await handleStripeEvent(ev("retry-2", "invoice.payment_failed", invoice, t0 + 2), deps);
+    await handleStripeEvent(ev("settled", "invoice.paid", { ...invoice, amount_paid: 1700 }, t0 + 4), deps);
+    await handleStripeEvent(ev("retry-late", "invoice.payment_failed", invoice, t0 + 3), deps);
+    expect(state.invoices).toEqual([expect.objectContaining({ status: "paid", amount_paid_cents: 1700, paid_at: new Date((t0 + 4) * 1000) })]);
+    expect(state.notices.map((n) => n.notice.kind)).toEqual(["payment_failed"]);
+  });
+
+  it("BUG-6 mirrors dunning without moving the paid-through date, then applies Stripe’s recovery date", async () => {
+    const { deps, state } = fakeDeps();
+    const send = (id: string, status: string, end: number, created: number) =>
+      handleStripeEvent(ev(id, "customer.subscription.updated", {
+        id: "sub_renew", status, customer: "cus", metadata: { user_id: "u" },
+        items: { data: [{ price: { id: "price_r_m" }, current_period_end: end }] },
+      }, created), deps);
+    await send("active", "active", t0 + 100, t0);
+    await send("dunning", "past_due", t0 + 200, t0 + 101);
+    expect(state.subs.sub_renew.status).toBe("past_due");
+    expect(state.plans.u.end).toEqual(new Date((t0 + 100) * 1000));
+    await send("renewal", "active", t0 + 200, t0 + 102);
+    expect(state.subs.sub_renew.status).toBe("active");
+    expect(state.plans.u.end).toEqual(new Date((t0 + 200) * 1000));
+  });
+
+  it("BUG-7 passes stable payment IDs and suppresses the booking email for an already-refunded add-on", async () => {
+    const { deps, state } = fakeDeps();
+    const recordAddon = deps.recordAddon;
+    deps.recordAddon = (u, kind, pi, amount, due) => state.refunds.some((r) => r.paymentIntentId === pi && r.amountRefunded >= amount)
+      ? Promise.resolve(false) : recordAddon(u, kind, pi, amount, due);
+    await handleStripeEvent(ev("early", "charge.refunded", { payment_intent: { id: "pi_early" }, amount_refunded: 52000 }), deps);
+    await handleStripeEvent(ev("late", "checkout.session.completed", {
+      id: "cs_add", mode: "payment", amount_total: 52000, payment_intent: { id: "pi_early" }, metadata: { user_id: "u", price_id: "price_addon_app" },
+    }), deps);
+    expect(state.refunds[0]).toMatchObject({ paymentIntentId: "pi_early", amountRefunded: 52000 });
+    expect(state.addons).toEqual([]);
+    expect(state.notices).toEqual([]);
+  });
+
   it("records refunds and disputes", async () => {
     const { deps, state } = fakeDeps();
     await handleStripeEvent(ev("evt_refund", "charge.refunded", { invoice: "in_refund", payment_intent: "pi_refund", amount_refunded: 49700 }), deps);
     await handleStripeEvent(ev("evt_dispute", "charge.dispute.created", { charge: "ch_dispute", amount: 49700, status: "needs_response" }), deps);
     expect(state.refunds[0]).toMatchObject({ invoiceId: "in_refund", paymentIntentId: "pi_refund", amountRefunded: 49700 });
-    expect(state.disputes[0]).toMatchObject({ invoiceId: "in_dispute", paymentIntentId: "pi_dispute", status: "disputed" });
+    expect(state.disputes[0]).toMatchObject({ invoiceId: "in_dispute", paymentIntentId: "pi_dispute", state: "opened" });
   });
 
   it("releases the event claim when handling fails so Stripe can retry", async () => {
     const { deps, state } = fakeDeps();
-    const broken = { ...deps, applyPaidPlan: async () => { throw new Error("temporary database failure"); } };
-    const event = ev("evt_retry", "checkout.session.completed", { id: "cs_retry", mode: "subscription", metadata: { user_id: "u_retry", price_id: "price_f_m" } });
+    const broken = { ...deps, applyCheckoutPlan: async () => { throw new Error("temporary database failure"); } };
+    const event = ev("evt_retry", "checkout.session.completed", { id: "cs_retry", mode: "subscription", subscription: "sub_retry", metadata: { user_id: "u_retry", price_id: "price_f_m" } });
     await expect(handleStripeEvent(event, broken)).rejects.toThrow("temporary database failure");
     expect(state.processed.has("evt_retry")).toBe(false);
   });
@@ -526,9 +627,16 @@ describe("held subscription statuses", () => {
   it("the data layer filters stored subscriptions with that list, never its own", () => {
     const src = readFileSync(new URL("../lib/billing/deps.ts", import.meta.url), "utf8");
     const filters = src.match(/\.in\("status",[^)]*\)/g) ?? [];
-    expect(filters).toHaveLength(2);
+    expect(filters).toHaveLength(1);
     for (const f of filters) expect(f).toBe('.in("status", [...HELD_SUBSCRIPTION_STATUSES])');
-    expect(src).toMatch(/hasOtherActiveSubscription\(userId, exceptId\) \{\s*const rows = [^\n]*HELD_SUBSCRIPTION_STATUSES/);
+  });
+  it("the database lapse and projection guards use the same statuses", () => {
+    const sql = readFileSync(new URL("../../../packages/db/supabase/migrations/0032_codex_recheck_fixes.sql", import.meta.url), "utf8");
+    const list = `status in (${HELD_SUBSCRIPTION_STATUSES.map((s) => `'${s}'`).join(", ")})`;
+    for (const fn of ["is_projected_subscription", "lapse_plan_once", "restore_duplicate_checkout_plan"]) {
+      const start = sql.indexOf(`function public.${fn}(`);
+      expect(sql.slice(start, sql.indexOf("$$;", start)), fn).toContain(list);
+    }
   });
 });
 

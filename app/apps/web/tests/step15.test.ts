@@ -133,10 +133,15 @@ describe("the billing webhook tells the member what happened", () => {
     const d: BillingDeps = {
       claimEvent: async (id) => { if (state.processed.has(id)) return false; state.processed.add(id); return true; }, releaseEvent: async (id) => { state.processed.delete(id); }, completeEvent: async () => {},
       priceToPlan: (id) => prices[id] ?? null, findReservation: async () => ({ user_id: "u1", claimed_tier: "founding", resolution: null }), resolveReservation: async () => {},
-      settlePlanCheckout: async () => "paid", refundDuplicateCheckout: async () => {}, isDuplicateSubscription: async () => false, retireDuplicateSubscription: async () => false, getPlanSubscription: async () => null,
+      settlePlanCheckout: async () => "paid", refundDuplicateCheckout: async () => {}, isDuplicateSubscription: async () => false, restoreDuplicatePlan: async () => false, getPlanSubscription: async () => null,
       foundingSeatPaid: async () => {}, releaseFoundingHold: async () => {},
       getSubscription: async (id) => (id === "sub_1" ? { id: "sub_1", user_id: "u1", stripe_customer_id: "cus_1", status: "active", plan: "founding", billing_period: "six_month", founding_price: true, price_id: "price_f_6", amount_cents: 7700, current_period_end: "2026-01-01T00:00:00.000Z", cancel_at: null, canceled_at: null, last_event_created: null } : null),
-      upsertSubscription: async () => true, getMembership: async () => null, applyPaidPlan: async () => {}, lapsePlan: async () => true, endPlanAsOf: async () => {}, upsertInvoice: async () => {}, recordRefund: async () => {}, recordDispute: async () => {}, getCharge: async () => null, recordAddon: async () => {},
+      refreshSubscription: async (event) => event,
+      projectSubscription: async () => ({ accepted: true, lapsed: true, keepFounding: true }),
+      getCheckoutSubscription: async (id, user_id) => ({ id, user_id, stripe_customer_id: "cus_1", plan: "founding", founding_price: true,
+        status: "active", billing_period: "six_month", current_period_end: "2026-07-01T00:00:00.000Z", price_id: "price_f_6",
+        amount_cents: 7700, cancel_at: null, canceled_at: null, last_event_created: null }),
+      applyCheckoutPlan: async (_user, _session, sub) => sub.current_period_end, upsertInvoice: async (inv) => inv.paid_at === null, recordRefund: async () => {}, recordDispute: async () => {}, getCharge: async () => null, recordAddon: async () => true,
       businessDaysFrom, log: async () => {}, notify: async (userId, notice) => { state.notices.push({ userId, ...notice }); },
     };
     return { d, state };
@@ -145,7 +150,7 @@ describe("the billing webhook tells the member what happened", () => {
   const ev = (id: string, type: string, object: any): StripeEventLike => ({ id, type, created: t0, data: { object } });
   it("plan purchased, once, with the period end", async () => {
     const { d, state } = deps();
-    const e = ev("e1", "checkout.session.completed", { id: "cs_1", mode: "subscription", metadata: { user_id: "u1", price_id: "price_f_6" } });
+    const e = ev("e1", "checkout.session.completed", { id: "cs_1", mode: "subscription", subscription: "sub_1", metadata: { user_id: "u1", price_id: "price_f_6" } });
     await handleStripeEvent(e, d); await handleStripeEvent(e, d);
     expect(state.notices).toEqual([{ userId: "u1", kind: "plan_purchased", founding: true, period: "six_month", periodEnd: "2026-07-01T00:00:00.000Z" }]);
   });

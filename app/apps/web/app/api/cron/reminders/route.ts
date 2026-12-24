@@ -14,6 +14,8 @@ export const maxDuration = 120;
 export async function GET(req: Request) {
   if (!cronAuthorized(req)) return NextResponse.json({ error: "NOT_AUTHORIZED" }, { status: 401 });
   const db = supabaseAdmin();
+  const { data: followUpsPromoted, error: followUpError } = await db.rpc("mark_follow_ups_due");
+  if (followUpError) return NextResponse.json({ error: followUpError.message }, { status: 500 });
   const site = process.env.NEXT_PUBLIC_SITE_URL ?? "https://onebigtalk.com";
   const { data: due, error } = await db.rpc("deadline_reminders_due");
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
@@ -35,5 +37,5 @@ export async function GET(req: Request) {
     const r = await notifyMember(db, m.user_id, { kind: "trial_ending", trialEndsAt: m.trial_ends_at, seatsRemaining: Number(counts?.founding_seats_remaining ?? 0) });
     if (r.sent) trialNotices++;
   }
-  return NextResponse.json({ due: (due ?? []).length, sent, failed, noAddress, trialNotices });
+  return NextResponse.json({ followUpsPromoted, due: (due ?? []).length, sent, failed, noAddress, trialNotices });
 }
