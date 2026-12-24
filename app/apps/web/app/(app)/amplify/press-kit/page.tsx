@@ -20,12 +20,12 @@ export default async function PressKitPage() {
     safeSelect<any>(sb.from("press_kits").select("content").eq("talk_id", talk.id).maybeSingle()),
     safeSelect<any>(sb.from("profiles").select("display_name").eq("user_id", user.id).maybeSingle()),
     safeSelect<any[]>(sb.from("prior_stages").select("organization, city, year, topic").eq("user_id", user.id).order("year", { ascending: false }).limit(10)),
-    safeSelect<any>(sb.from("ideas").select("*").eq("talk_id", talk.id).eq("status", "locked").limit(1).maybeSingle()),
+    safeSelect<any>(sb.from("ideas").select("title_working, throughline, belief_challenged, evidence_notes, audience_action, why_this_speaker").eq("talk_id", talk.id).eq("status", "locked").limit(1).maybeSingle()),
     safeSelect<any>(sb.from("talks").select("title, publication, published_url, event_name_manual, events:tracked_catalogue_events(name)").eq("id", talk.id).maybeSingle()),
   ]);
   const priorStages = (stages ?? []).map((s) => [s.organization, s.city, s.year].filter(Boolean).join(", ") + (s.topic ? `: ${s.topic}` : ""));
   const defaults: PressKitContent = {
-    one_sentence_idea: idea?.one_sentence ?? idea?.statement ?? idea?.title ?? talk.title ?? "", bio: "", abstract: "", pull_quotes: [], official_video_url: officialVideoUrl(t) ?? "",
+    one_sentence_idea: (idea?.throughline || idea?.title_working || idea?.belief_challenged || talk.title || "").trim(), bio: "", abstract: "", pull_quotes: [], official_video_url: officialVideoUrl(t) ?? "",
     speaking_topics: talk.title ? [talk.title] : [], prior_stages: priorStages, contact_email: user.email ?? "", contact_website: "", speaker_name: profile?.display_name ?? "",
     event_name: t?.events?.name ?? t?.event_name_manual ?? "",
   };

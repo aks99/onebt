@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Card } from "@onebigtalk/ui";
-import { supabaseServer } from "@/lib/supabase/server";
+import { supabasePublic } from "@/lib/supabase/public";
 import { PRODUCT_NAME } from "@/lib/product";
 
 export const revalidate = 3600;
@@ -9,12 +9,19 @@ export const revalidate = 3600;
 // Decision 15B: no email delivery of open calls is built, so the page promises none.
 // Facts only, in the curator's words; the independence disclaimer is in the site footer on every page.
 export default async function OpenCallsPage() {
-  const sb = await supabaseServer();
-  const [{ data: calls }, { data: counts }] = await Promise.all([
-    sb.from("public_open_calls").select("*").order("event_date", { ascending: true, nullsFirst: false }).limit(3),
-    sb.from("public_counts").select("*").maybeSingle(),
-  ]);
-  const total = Number(counts?.open_calls ?? 0);
+  const sb = supabasePublic();
+  const [callsRes, countsRes] = sb
+    ? await Promise.all([
+        sb.from("public_open_calls").select("*").order("event_date", { ascending: true, nullsFirst: false }).limit(3),
+        sb.from("public_counts").select("*").maybeSingle(),
+      ])
+    : [
+        { data: null, error: { message: "Missing public Supabase configuration" } },
+        { data: null, error: { message: "Missing public Supabase configuration" } },
+      ];
+  const { data: calls, error: callsError } = callsRes;
+  const { data: counts, error: countsError } = countsRes;
+  const total = !countsError && counts?.open_calls != null ? Number(counts.open_calls) : 0;
   return (
     <main className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-4 py-10">
       <header className="flex flex-col gap-2">
@@ -23,8 +30,9 @@ export default async function OpenCallsPage() {
         <p className="t-body text-[var(--text-secondary)]">Three independently organized TEDx events whose speaker application is open right now, verified by our curators. Members see {total > 0 ? `all ${total} open calls` : "every open call"} with deadlines, match reasons and the organizer's form.</p>
       </header>
       <ul className="flex flex-col gap-3">
-        {(calls ?? []).length === 0 && <Card><p className="t-compact text-[var(--text-secondary)]">No verified open calls this week. New events arrive every week.</p></Card>}
-        {(calls ?? []).map((c) => (
+        {callsError && <Card><p role="alert" className="t-compact text-[var(--danger-text)]">Open calls could not be loaded right now. Please try again shortly.</p></Card>}
+        {!callsError && (calls ?? []).length === 0 && <Card><p className="t-compact text-[var(--text-secondary)]">No verified open calls this week. New events arrive every week.</p></Card>}
+        {!callsError && (calls ?? []).map((c) => (
           <li key={c.id}><Card className="flex flex-col gap-1">
             <h2 className="t-section">{c.name}</h2>
             <p className="t-compact text-[var(--text-secondary)]">{[c.city, c.country_code].filter(Boolean).join(", ")}{c.event_date ? ` · event ${new Date(c.event_date + "T00:00:00Z").toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" })}` : ""}{c.theme ? ` · theme "${c.theme}"` : ""}</p>

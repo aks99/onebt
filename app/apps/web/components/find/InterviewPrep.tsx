@@ -2,7 +2,7 @@
 import { useRef, useState, useTransition } from "react";
 import { Button, Card } from "@onebigtalk/ui";
 import { GuidedHint } from "@/components/ui/GuidedHint";
-import { MsgBanner, Notice, PageHead, inputClass, taClass, type Msg } from "@/components/amplify/shared";
+import { LinterNotice, MsgBanner, Notice, PageHead, inputClass, taClass, type LinterFlagItem, type Msg } from "@/components/amplify/shared";
 import { INTERVIEW_PREP_TEXT_LIMIT, INTERVIEW_QUESTIONS, interviewPrepText, callPhase2bAi, postPhase2b, type InterviewFeedback, type InterviewPrepRow } from "@/lib/phase2b-client";
 
 // F1.3.8 Interview & audition prep. Strictly typed, text-only practice: nothing is recorded.
@@ -12,6 +12,7 @@ export function InterviewPrep({ talkId, lockedIdea, initial }: { talkId: string;
   const [answer, setAnswer] = useState(""); const [review, setReview] = useState<{ question: string; answer: string; feedback: InterviewFeedback } | null>(null);
   const revision = useRef(0);
   const [msg, setMsg] = useState<Msg>(null); const [ok, setOk] = useState<string | null>(null);
+  const [lint, setLint] = useState<{ linterRan?: boolean; flags?: LinterFlagItem[] } | null>(null);
   const [pending, start] = useTransition();
   const q = useCustom ? interviewPrepText(custom) : question;
   const preparedAnswer = interviewPrepText(answer);
@@ -20,6 +21,7 @@ export function InterviewPrep({ talkId, lockedIdea, initial }: { talkId: string;
   const inputChanged = () => {
     revision.current++;
     setReview(null);
+    setLint(null);
     setMsg(null);
     setOk(null);
   };
@@ -28,12 +30,14 @@ export function InterviewPrep({ talkId, lockedIdea, initial }: { talkId: string;
     const request = ++revision.current;
     const input = { question: q, answer: preparedAnswer };
     setReview(null);
+    setLint(null);
     setMsg(null);
     setOk(null);
     start(async () => {
       const r = await callPhase2bAi<InterviewFeedback>("interview_feedback", talkId, { locked_idea: lockedIdea, ...input });
       if (request !== revision.current) return;
       if (!r.ok) return fail(r.message, r.code);
+      setLint({ linterRan: r.linterRan, flags: r.flags });
       if (r.data) setReview({ ...input, feedback: r.data });
     });
   };
@@ -75,6 +79,7 @@ export function InterviewPrep({ talkId, lockedIdea, initial }: { talkId: string;
         </div>
       </Card>
       <MsgBanner msg={msg} what="Interview feedback" onClear={() => setMsg(null)} /><Notice text={ok} />
+      {lint && <LinterNotice linterRan={lint.linterRan} flags={lint.flags} />}
       {fb && <FeedbackCard fb={fb} />}
       <section className="flex flex-col gap-2">
         <h2 className="t-section">Practice log</h2>

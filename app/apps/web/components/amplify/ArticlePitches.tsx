@@ -4,12 +4,14 @@ import { fingerprint } from "@/lib/ui/serverState";
 import { useState, useTransition } from "react";
 import { Button, Card } from "@onebigtalk/ui";
 import { postAi, postAmplify, type PodcastPitch } from "@/lib/phase2-client";
-import { ComplianceNote, CopyButton, MsgBanner, Notice, PageHead, inputClass, taClass, type Msg } from "./shared";
+import { ComplianceNote, CopyButton, LinterNotice, MsgBanner, Notice, PageHead, inputClass, taClass, type LinterFlagItem, type Msg } from "./shared";
 
 // F4.9 Long-form article draft and five podcast pitch emails.
 export function ArticlePitches({ talkId, initialTitle, initialBody, initialPitches }: { talkId: string; initialTitle: string; initialBody: string; initialPitches: PodcastPitch[] }) {
   const [title, setTitle] = useState(initialTitle); const [body, setBody] = useState(initialBody); const [pitches, setPitches] = useState<PodcastPitch[]>(initialPitches);
-  const [msg, setMsg] = useState<Msg>(null); const [ok, setOk] = useState<string | null>(null); const [pending, start] = useTransition();
+  const [msg, setMsg] = useState<Msg>(null); const [ok, setOk] = useState<string | null>(null);
+  const [lint, setLint] = useState<{ linterRan?: boolean; flags?: LinterFlagItem[] } | null>(null);
+  const [pending, start] = useTransition();
   // Unsaved work (a fresh draft or an edit) is whatever differs from the last saved copy.
   const [saved, setSaved] = useState(() => fingerprint({ title: initialTitle, body: initialBody, pitches: initialPitches }));
   const dirty = fingerprint({ title, body, pitches }) !== saved;
@@ -17,7 +19,9 @@ export function ArticlePitches({ talkId, initialTitle, initialBody, initialPitch
   const run = (fn: () => Promise<void>) => { setMsg(null); setOk(null); start(fn); };
   const fail = (r: { code?: string; message?: string }) => setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work." });
   const generate = () => (dirty && (body || pitches.length) && !window.confirm("Regenerate and replace the unsaved draft on this page?")) ? undefined : run(async () => {
+    setLint(null);
     const r = await postAi("article_pitches", talkId); if (!r.ok) return fail(r);
+    setLint({ linterRan: r.linterRan, flags: r.flags });
     setTitle(r.output?.article_title ?? ""); setBody(r.output?.article_body ?? ""); setPitches((r.output?.podcast_pitches ?? []) as PodcastPitch[]); setOk("Drafted. Edit anything, then save.");
   });
   const save = () => run(async () => {
@@ -31,9 +35,10 @@ export function ArticlePitches({ talkId, initialTitle, initialBody, initialPitch
       <ComplianceNote extra="Audio reuse: a podcast may excerpt your talk only from the official TEDx video under TED's usage rules, so link to it rather than sending files. Never promise TEDx or TED endorsement." />
       <MsgBanner msg={msg} what="Pitch tools" onClear={() => setMsg(null)} />
       <Notice text={ok} />
+      {lint && <LinterNotice linterRan={lint.linterRan} flags={lint.flags} />}
       <div className="flex flex-wrap gap-2">
         <Button variant="secondary" loading={pending} onClick={generate}>{body || pitches.length ? "Regenerate from my talk" : "Draft article and pitches"}</Button>
-        <Button loading={pending} disabled={!title && !body && pitches.length === 0} onClick={save}>Save</Button>
+        <Button loading={pending} disabled={!dirty} onClick={save}>Save</Button>
       </div>
       {dirty && <p role="status" className="t-compact text-[var(--warning-text)]">Unsaved changes. Save before leaving this page.</p>}
       <Card className="flex flex-col gap-3">

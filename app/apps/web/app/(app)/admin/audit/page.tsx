@@ -1,5 +1,6 @@
 import { supabaseServer } from "@/lib/supabase/server";
-import { Table, td } from "@/components/admin/ui";
+import { AdminError, Table, td } from "@/components/admin/ui";
+import { reportError } from "@/lib/errors/report";
 import { readableDateTime } from "@/lib/dates";
 import { auditActionLabel, auditDetails, auditLookups, auditResource, type AuditNames } from "@/lib/admin/labels";
 
@@ -10,7 +11,11 @@ export const dynamic = "force-dynamic";
 // The full id stays one hover away (and in the row for copying) because support work sometimes needs it.
 export default async function AuditPage() {
   const sb = await supabaseServer();
-  const { data } = await sb.rpc("admin_audit", { p_limit: 200 });
+  const { data, error } = await sb.rpc("admin_audit", { p_limit: 200 });
+  if (error) {
+    reportError(error, "admin.audit");
+    return <AdminError title="Could not load the audit log." message="A database request failed. Refresh to try again." />;
+  }
   const rows = (data ?? []) as { id: number; at: string; actor_email: string | null; actor_role: string | null; action: string; resource_type: string; resource_id: string | null; details: Record<string, unknown> }[];
   const ids = auditLookups(rows);
   let names: AuditNames = { users: {}, events: {}, owners: {} };

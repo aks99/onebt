@@ -1,29 +1,50 @@
 "use client";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { Button, Card } from "@onebigtalk/ui";
 import { GuidedHint } from "@/components/ui/GuidedHint";
-import { MsgBanner, Notice, PageHead, inputClass, taClass, type Msg } from "@/components/amplify/shared";
+import { LinterNotice, MsgBanner, Notice, PageHead, inputClass, taClass, type LinterFlagItem, type Msg } from "@/components/amplify/shared";
 import { STAGE_TYPES, STAGE_TYPE_LABELS, STEP_STATUSES, STEP_STATUS_LABELS, callPhase2bAi, newStepId, postPhase2b, type StageLadderStep, type StageType, type StepStatus } from "@/lib/phase2b-client";
 
 // F1.5.4 Stage ladder: stepping-stone stages to build experience before applying. Suggestions, not guarantees.
 export function StageLadder({ talkId, lockedIdea, priorStages, initial }: { talkId: string; lockedIdea: string; priorStages: string[]; initial: StageLadderStep[] }) {
   const [steps, setSteps] = useState(initial); const [goal, setGoal] = useState("");
+  const stepsRef = useRef(initial);
   const [msg, setMsg] = useState<Msg>(null); const [ok, setOk] = useState<string | null>(null); const [pending, start] = useTransition();
+  const [lint, setLint] = useState<{ linterRan?: boolean; flags?: LinterFlagItem[] } | null>(null);
   const [draft, setDraft] = useState<{ title: string; stage_type: StageType }>({ title: "", stage_type: "local_talk" });
-  const persist = (list: StageLadderStep[], done: string) => start(async () => {
-    const r = await postPhase2b({ kind: "stage_ladder_save", talkId, steps: list });
-    if (!r.ok) return setMsg({ code: r.code ?? "ERROR", message: r.message }); setMsg(null); setOk(done);
+  const setStepsSync = (list: StageLadderStep[]) => { stepsRef.current = list; setSteps(list); };
+  const persistNow = async (next: StageLadderStep[], prev: StageLadderStep[], done: string) => {
+    setStepsSync(next);
+    const r = await postPhase2b({ kind: "stage_ladder_save", talkId, steps: next });
+    if (!r.ok) {
+      setStepsSync(prev);
+      setOk(null);
+      setMsg({ code: r.code ?? "ERROR", message: r.message });
+      return false;
+    }
+    setMsg(null);
+    setOk(done);
+    return true;
+  };
+  const persist = (next: StageLadderStep[], prev: StageLadderStep[], done: string) => start(async () => {
+    await persistNow(next, prev, done);
   });
-  const generate = () => { setMsg(null); setOk(null); start(async () => {
-    const r = await callPhase2bAi<{ steps: Omit<StageLadderStep, "id" | "status">[] }>("stage_ladder", talkId, { locked_idea: lockedIdea, prior_stages: priorStages, goal });
-    if (!r.ok) return setMsg({ code: r.code ?? "ERROR", message: r.message });
-    const gen = (r.data?.steps ?? []).map((s) => ({ ...s, id: newStepId(), status: "suggested" as StepStatus }));
-    if (!gen.length) return setMsg({ code: "ERROR", message: "No steps came back. Try adding a goal." });
-    const next = [...steps, ...gen]; setSteps(next); persist(next, "Plan generated and saved.");
-  }); };
-  const setStatus = (id: string, status: StepStatus) => { const next = steps.map((s) => s.id === id ? { ...s, status } : s); setSteps(next); persist(next, "Saved."); };
-  const remove = (id: string) => { if (!window.confirm("Remove this step from your ladder? This cannot be undone.")) return; const next = steps.filter((s) => s.id !== id); setSteps(next); persist(next, "Step removed."); };
-  const add = () => { if (!draft.title.trim()) return; const next = [...steps, { id: newStepId(), stage_type: draft.stage_type, title: draft.title.trim(), why_it_helps: "", target_timing: "", status: "planned" as StepStatus }]; setSteps(next); setDraft({ ...draft, title: "" }); persist(next, "Step added."); };
+  const generate = () => {
+    setMsg(null); setOk(null); setLint(null);
+    start(async () => {
+      const r = await callPhase2bAi<{ steps: Omit<StageLadderStep, "id" | "status">[] }>("stage_ladder", talkId, { locked_idea: lockedIdea, prior_stages: priorStages, goal });
+      if (!r.ok) return setMsg({ code: r.code ?? "ERROR", message: r.message });
+      setLint({ linterRan: r.linterRan, flags: r.flags });
+      const gen = (r.data?.steps ?? []).map((s) => ({ ...s, id: newStepId(), status: "suggested" as StepStatus }));
+      if (!gen.length) return setMsg({ code: "ERROR", message: "No steps came back. Try adding a goal." });
+      const prev = stepsRef.current;
+      const next = [...prev, ...gen];
+      await persistNow(next, prev, "Plan generated and saved.");
+    });
+  };
+  const setStatus = (id: string, status: StepStatus) => { const prev = stepsRef.current; const next = prev.map((s) => s.id === id ? { ...s, status } : s); persist(next, prev, "Saved."); };
+  const remove = (id: string) => { if (!window.confirm("Remove this step from your ladder? This cannot be undone.")) return; const prev = stepsRef.current; const next = prev.filter((s) => s.id !== id); persist(next, prev, "Step removed."); };
+  const add = () => { if (!draft.title.trim()) return; const prev = stepsRef.current; const next = [...prev, { id: newStepId(), stage_type: draft.stage_type, title: draft.title.trim(), why_it_helps: "", target_timing: "", status: "planned" as StepStatus }]; setDraft({ ...draft, title: "" }); persist(next, prev, "Step added."); };
   return (
     <div className="flex flex-col gap-4" aria-busy={pending || undefined}>
       <PageHead title="Stage ladder">Small, friendly stages that build speaking experience on the way to a bigger one.</PageHead>
@@ -36,6 +57,7 @@ export function StageLadder({ talkId, lockedIdea, priorStages, initial }: { talk
         {!lockedIdea && <p className="t-metadata text-[var(--text-muted)]">Lock an idea first to generate a plan.</p>}
       </Card>
       <MsgBanner msg={msg} what="Stage ladder" onClear={() => setMsg(null)} /><Notice text={ok} />
+      {lint && <LinterNotice linterRan={lint.linterRan} flags={lint.flags} />}
       {steps.length === 0 ? <Card><p className="t-body text-[var(--text-secondary)]">No steps yet.</p></Card> : (
         <ol className="flex flex-col gap-2">{steps.map((s) => (
           <li key={s.id}><Card className="flex flex-col gap-2">

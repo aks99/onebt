@@ -30,7 +30,7 @@ import { TargetRow } from "@/components/events/TargetRow";
 
 // Dev preview of the step-5 screens with fixture data, for the phone and desktop screenshots in the
 // acceptance report. No database, no AI calls. Not linked from the product.
-export const dynamic = "force-static";
+export const dynamic = "force-dynamic";
 
 const score = (levels: number[]) => ({ scores: levels.map((l, i) => ({ criterion: i + 1, level: l as 1 | 2 | 3 | 4, reason: "Quoted words earned this level." })), gate_passed: true, fixes: ["Name the two hospital studies.", "Say who disagrees and why."] });
 const ideas: IdeaRow[] = [

@@ -4,6 +4,7 @@ import { tagSuccessText } from "@/lib/catalogue/tagMessages";
 import { useRouter } from "next/navigation";
 import { Button, Card } from "@onebigtalk/ui";
 import { readableDate, readableDateTime, readableValue } from "@/lib/dates";
+import { safeHttpUrl } from "@/lib/security/safeUrl";
 import { acceptHighConfidence, acceptTags, decide, keepBoth, mergeEvents, requestRemoval, resolveReport, saveSheetSource, suggestTags, syncNow, uploadCsv, verifyEvent } from "@/app/(app)/curate/actions";
 
 const input = "h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-body";
@@ -32,7 +33,7 @@ export function SourcesPanel({ source, serviceAccountEmail }: { source: { id: st
         <p className="t-compact text-[var(--text-secondary)]">The app reads this sheet every week (Monday 06:00 UTC) and whenever you press Sync now. Rows marked <code>curator_verified = yes</code> publish to members; the rest go to the Verify queue. A row removed from the sheet is expired, never deleted.</p>
         <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); run(() => saveSheetSource(v), () => "Source saved."); }}>
           <label className="t-compact">Sheet link or id<input className={input} value={v.sheetUrlOrId} onChange={(e) => setV({ ...v, sheetUrlOrId: e.target.value })} placeholder="https://docs.google.com/spreadsheets/d/..." /></label>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
             <label className="t-compact">Events tab<input className={input} value={v.eventsTab} onChange={(e) => setV({ ...v, eventsTab: e.target.value })} /></label>
             <label className="t-compact">Organizers tab<input className={input} value={v.organizersTab} onChange={(e) => setV({ ...v, organizersTab: e.target.value })} /></label>
             <label className="t-compact">Calls tab<input className={input} value={v.callsTab} onChange={(e) => setV({ ...v, callsTab: e.target.value })} /></label>
@@ -109,9 +110,9 @@ export function VerifyPanel({ rows }: { rows: VerifyRow[] }) {
               <span className="text-[var(--text-muted)]">{r.curator_verified ? "verified" : "unverified"} · {r.stale_days} d since check · interest {r.interest}{r.confidence != null ? ` · confidence ${r.confidence}` : ""}</span>
             </div>
             <div className="flex flex-wrap gap-2 t-compact">
-              {r.event_url && <a className="underline" href={r.event_url} target="_blank" rel="noreferrer">event page</a>}
-              {r.form_url && <a className="underline" href={r.form_url} target="_blank" rel="noreferrer">application form</a>}
-              {r.status_source_url && <a className="underline" href={r.status_source_url} target="_blank" rel="noreferrer">status source</a>}
+              {safeHttpUrl(r.event_url) && <a className="underline" href={safeHttpUrl(r.event_url)!} target="_blank" rel="noreferrer">event page</a>}
+              {safeHttpUrl(r.form_url) && <a className="underline" href={safeHttpUrl(r.form_url)!} target="_blank" rel="noreferrer">application form</a>}
+              {safeHttpUrl(r.status_source_url) && <a className="underline" href={safeHttpUrl(r.status_source_url)!} target="_blank" rel="noreferrer">status source</a>}
             </div>
             <div className="grid items-end gap-2 sm:grid-cols-[160px_160px_1fr_auto]">
               <select className={input} value={e.status} onChange={(ev) => setEdit({ ...edit, [r.id]: { ...e, status: ev.target.value } })} aria-label="Call status">{STATUSES.map((s) => <option key={s} value={s}>{s.replace(/_/g, " ")}</option>)}</select>
@@ -141,7 +142,7 @@ export function DedupPanel({ rows }: { rows: DedupRow[] }) {
             <div className="flex shrink-0 flex-wrap gap-2">
               <Button size="sm" loading={pending} onClick={() => run(() => mergeEvents(r.id, r.candidate_id), () => "Merged.")}>Keep first, merge second</Button>
               <Button size="sm" variant="secondary" loading={pending} onClick={() => run(() => mergeEvents(r.candidate_id, r.id), () => "Merged.")}>Keep second</Button>
-              <Button size="sm" variant="ghost" loading={pending} onClick={() => run(() => keepBoth(r.candidate_id), () => "Kept both.")}>Keep both</Button>
+              <Button size="sm" variant="ghost" loading={pending} onClick={() => run(() => keepBoth(r.id), () => "Kept both.")}>Keep both</Button>
             </div>
           </li>
         ))}
@@ -162,8 +163,8 @@ export function OrganizersPanel({ rows }: { rows: OrganizerRow[] }) {
         {rows.map((o) => (
           <li key={o.id} className="flex flex-col gap-1 py-3 t-compact sm:flex-row sm:items-start sm:justify-between">
             <div>
-              <strong>{o.name}</strong> {o.website_domain && <a className="underline" href={`https://${o.website_domain}`} target="_blank" rel="noreferrer">{o.website_domain}</a>} <span className="text-[var(--text-muted)]">· {o.city ?? ""}{o.country_code ? `, ${o.country_code}` : ""} · {o.events} event{o.events === 1 ? "" : "s"}</span><br />
-              {o.contact ? <span>{o.contact.public_contact_email ?? "form only"}{o.contact.public_contact_role ? ` (${o.contact.public_contact_role})` : ""} · <a className="underline" href={o.contact.contact_source_url} target="_blank" rel="noreferrer">source</a> · seen {readableDate(o.contact.contact_seen_at)} · {o.contact.lawful_basis_note}</span> : <span className="text-[var(--text-muted)]">no public contact stored</span>}
+              <strong>{o.name}</strong> {o.website_domain && safeHttpUrl(`https://${o.website_domain}`) && <a className="underline" href={safeHttpUrl(`https://${o.website_domain}`)!} target="_blank" rel="noreferrer">{o.website_domain}</a>} <span className="text-[var(--text-muted)]">· {o.city ?? ""}{o.country_code ? `, ${o.country_code}` : ""} · {o.events} event{o.events === 1 ? "" : "s"}</span><br />
+              {o.contact ? <span>{o.contact.public_contact_email ?? "form only"}{o.contact.public_contact_role ? ` (${o.contact.public_contact_role})` : ""}{safeHttpUrl(o.contact.contact_source_url) ? <> · <a className="underline" href={safeHttpUrl(o.contact.contact_source_url)!} target="_blank" rel="noreferrer">source</a></> : null} · seen {readableDate(o.contact.contact_seen_at)} · {o.contact.lawful_basis_note}</span> : <span className="text-[var(--text-muted)]">no public contact stored</span>}
               {o.removal_requested_at && <span className="block text-[var(--warning-text)]">Removal requested {readableDate(o.removal_requested_at)}{o.removal_due_at ? `; due ${readableDate(o.removal_due_at)}` : ""}.</span>}
             </div>
             <div className="shrink-0">{o.removal_requested_at ? <Button size="sm" variant="ghost" loading={pending} onClick={() => run(() => requestRemoval(o.id, false), () => "Request cleared.")}>Clear request</Button> : <Button size="sm" variant="ghost" loading={pending} onClick={() => run(() => requestRemoval(o.id, true), () => "Removal recorded; contact deleted.")}>Organizer asked to be removed</Button>}</div>
@@ -185,7 +186,7 @@ export function TicketsPanel({ rows }: { rows: TicketRow[] }) {
       <ul className="flex flex-col divide-y divide-[var(--border-subtle)]">
         {rows.map((t) => (
           <li key={t.id} className="flex flex-col gap-1 py-3 t-compact sm:flex-row sm:items-start sm:justify-between">
-            <div><strong>{t.kind.replace(/_/g, " ")}</strong> · {t.event_name ?? "no event"} · {readableDate(t.created_at)}<br />{t.note}{t.url && <> · <a className="underline" href={t.url} target="_blank" rel="noreferrer">link</a></>}</div>
+            <div><strong>{t.kind.replace(/_/g, " ")}</strong> · {t.event_name ?? "no event"} · {readableDate(t.created_at)}<br />{t.note}{safeHttpUrl(t.url) && <> · <a className="underline" href={safeHttpUrl(t.url)!} target="_blank" rel="noreferrer">link</a></>}</div>
             <div className="flex shrink-0 gap-2"><Button size="sm" loading={pending} onClick={() => run(() => resolveReport(t.id, "resolved"), () => "Resolved.")}>Resolved</Button><Button size="sm" variant="ghost" loading={pending} onClick={() => run(() => resolveReport(t.id, "dismissed"), () => "Dismissed.")}>Dismiss</Button></div>
           </li>
         ))}
@@ -211,7 +212,7 @@ export function TagsPanel({ rows }: { rows: TagRow[] }) {
             <div className="flex flex-wrap gap-2">
               {r.tags.map((t) => <button key={t.tag} type="button" aria-pressed={sel.has(t.tag)} onClick={() => { const n = new Set(sel); if (n.has(t.tag)) n.delete(t.tag); else n.add(t.tag); setPicked({ ...picked, [r.event_id]: n }); }}
                 className={`h-9 rounded-full border px-3 ${sel.has(t.tag) ? "border-[var(--accent-outline)] bg-[var(--surface-2)]" : "border-[var(--border-subtle)] text-[var(--text-muted)]"}`}>{t.tag}</button>)}
-              <Button size="sm" loading={pending} onClick={() => run(() => acceptTags(r.event_id, Array.from(sel)), () => "Tags accepted.")}>Accept selected</Button>
+              <Button size="sm" loading={pending} onClick={() => run(async () => { const res = await acceptTags(r.event_id, Array.from(sel)); if (res.ok) setPicked((old) => { const copy = { ...old }; delete copy[r.event_id]; return copy; }); return res; }, () => sel.size === 0 ? "Suggestions dismissed." : "Tags accepted.")}>{sel.size === 0 ? "Dismiss all" : `Accept selected (${sel.size})`}</Button>
             </div>
           </li>
         ); })}

@@ -1,13 +1,18 @@
 import { supabaseServer } from "@/lib/supabase/server";
 import { aiActionLabel, planLabel } from "@/lib/admin/labels";
-import { Stat, Table, money, td } from "@/components/admin/ui";
+import { AdminError, Stat, Table, money, td } from "@/components/admin/ui";
+import { reportError } from "@/lib/errors/report";
 
 export const dynamic = "force-dynamic";
 
 // A1 Admin home: the funnel by stage, MRR, allowances consumed, AI cost by action. Counts, never content.
 export default async function AdminHome() {
   const sb = await supabaseServer();
-  const [{ data: funnel }, { data: ov }] = await Promise.all([sb.rpc("admin_funnel"), sb.rpc("admin_overview")]);
+  const [{ data: funnel, error: funnelError }, { data: ov, error: ovError }] = await Promise.all([sb.rpc("admin_funnel"), sb.rpc("admin_overview")]);
+  if (funnelError || ovError) {
+    reportError(funnelError ?? ovError, "admin.home");
+    return <AdminError title="Could not load admin overview." message="A database request failed. Refresh to try again." />;
+  }
   const o = (ov ?? {}) as Record<string, any>;
   const plans = (o.members_by_plan ?? {}) as Record<string, number>;
   const cost = (o.ai_cost_this_month ?? []) as { action: string; calls: number; cost_usd: number; errors: number }[];

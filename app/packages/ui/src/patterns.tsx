@@ -14,7 +14,7 @@ export interface DeadlineChipProps {
   deadlineTime?: string | null;     // HH:MM in the organizer's timezone
   organizerTimezone?: string | null;
   timezoneStatus: TimezoneStatus;
-  verifiedAt: string;               // ISO datetime
+  verifiedAt?: string | null;       // ISO datetime (null when verification date is unknown)
   sourceType: "organizer_site" | "ted_directory" | "curator" | "google_sheet" | "member_tip";
   memberTimezone?: string;
   hidden?: boolean;                 // Free plan: "in 9 days (upgrade to see the date)"
@@ -56,7 +56,7 @@ export function memberLocalText(dateIso: string, hhmm: string, organizerTz: stri
 export function DeadlineChip(p: DeadlineChipProps) {
   const now = p.now ?? new Date();
   const days = daysUntil(p.deadline, now);
-  const verifiedDays = daysSince(p.verifiedAt, now);
+  const verifiedDays = p.verifiedAt ? Math.max(0, daysSince(p.verifiedAt, now)) : null;
   const urgent = days <= 7;
   const dateText = p.hidden ? "date shown to members" : new Date(p.deadline + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   const stated = !p.hidden && p.timezoneStatus === "stated" && !!p.deadlineTime && !!p.organizerTimezone;
@@ -69,7 +69,7 @@ export function DeadlineChip(p: DeadlineChipProps) {
       <span className="text-[var(--text-secondary)]">{dateText}{timeText}</span>
       {localText && <span className="text-[var(--text-muted)]">{localText}</span>}
       {!p.hidden && p.timezoneStatus === "unknown" && <span className="text-[var(--text-muted)]">timezone not stated by the organizer</span>}
-      <span className="text-[var(--text-muted)]">verified {verifiedDays === 0 ? "today" : `${verifiedDays} d ago`}, {sourceLabel[p.sourceType]}</span>
+      <span className="text-[var(--text-muted)]">{verifiedDays === null ? `verification date unknown, ${sourceLabel[p.sourceType]}` : `verified ${verifiedDays === 0 ? "today" : `${verifiedDays} d ago`}, ${sourceLabel[p.sourceType]}`}</span>
     </span>
   );
 }
@@ -161,6 +161,7 @@ export interface GateNoticeProps {
   trialAvailable: boolean;
   onStartTrial?: () => void;
   onChoosePlan?: (period: "monthly" | "six_month" | "twelve_month" | "regular_monthly") => void;
+  busyPlan?: "monthly" | "six_month" | "twelve_month" | "regular_monthly" | null;
   onNotNow?: () => void;
   exhausted?: { used: number; allowed: number; resetsOn: string };   // the allowance-exhausted variant
 }
@@ -188,12 +189,12 @@ export function GateNotice(p: GateNoticeProps) {
           <a href="/me/plan" className="inline-flex h-9 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 text-[14px] font-medium text-[var(--text)] hover:bg-[var(--surface-2)]">See the plans</a>
         ) : founding ? (
           <>
-            <Button size="sm" variant="secondary" onClick={() => p.onChoosePlan?.("monthly")}>$17 a month</Button>
-            <Button size="sm" variant="secondary" onClick={() => p.onChoosePlan?.("six_month")}>$77 for six months</Button>
-            <Button size="sm" variant="secondary" onClick={() => p.onChoosePlan?.("twelve_month")}>$147 for twelve months</Button>
+            <Button size="sm" variant="secondary" loading={p.busyPlan === "monthly"} disabled={!!p.busyPlan} onClick={() => p.onChoosePlan?.("monthly")}>$17 a month</Button>
+            <Button size="sm" variant="secondary" loading={p.busyPlan === "six_month"} disabled={!!p.busyPlan} onClick={() => p.onChoosePlan?.("six_month")}>$77 for six months</Button>
+            <Button size="sm" variant="secondary" loading={p.busyPlan === "twelve_month"} disabled={!!p.busyPlan} onClick={() => p.onChoosePlan?.("twelve_month")}>$147 for twelve months</Button>
           </>
         ) : (
-          <Button size="sm" variant="secondary" onClick={() => p.onChoosePlan?.("regular_monthly")}>$97 a month</Button>
+          <Button size="sm" variant="secondary" loading={p.busyPlan === "regular_monthly"} disabled={!!p.busyPlan} onClick={() => p.onChoosePlan?.("regular_monthly")}>$97 a month</Button>
         )}
       </div>
       {founding && <p className="mt-2 t-metadata text-[var(--text-muted)] tabular">{p.seatsRemaining} of 30 founding seats left. Price kept for life while active.</p>}
@@ -242,7 +243,8 @@ export interface CharCountFieldProps extends Omit<React.TextareaHTMLAttributes<H
   strength?: "thin" | "adequate" | "strong";   // completeness advice (13.3b)
 }
 export function CharCountField({ label, value, onChange, minChars = 0, maxChars, hint, strength, id, className, ...rest }: CharCountFieldProps) {
-  const fieldId = id ?? React.useId();
+  const generatedId = React.useId();
+  const fieldId = id ?? generatedId;
   const n = value.length;
   const short = minChars > 0 && n < minChars;
   return (

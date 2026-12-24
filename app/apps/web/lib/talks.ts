@@ -26,7 +26,7 @@ export async function listTalks(userId: string): Promise<Talk[]> {
 }
 
 // Everything the recommender and the Journey need, read in one pass with RLS on.
-export async function loadJourneyInput(userId: string, talk: Talk): Promise<JourneyInput> {
+export async function loadJourneyState(userId: string, talk: Talk): Promise<{ input: JourneyInput; hadError: boolean }> {
   const sb = await supabaseServer();
   const weekStart = mondayIso(new Date());
   const [ideas, dossier, targets, apps, prior, brief, outline, script, beats, runs, launch, week, lastAct] = await Promise.all([
@@ -46,6 +46,7 @@ export async function loadJourneyInput(userId: string, talk: Talk): Promise<Jour
     sb.from("week_commitments").select("target, completed, paused").eq("user_id", userId).eq("week_start", weekStart).maybeSingle(),
     sb.from("activity_log").select("created_at").eq("user_id", userId).order("created_at", { ascending: false }).limit(1).maybeSingle(),
   ]);
+  const hadError = [ideas, dossier, targets, apps, prior, brief, outline, script, beats, runs, launch, week, lastAct].some((r) => !!r.error);
   const ideaRows = (ideas.data ?? []) as { id: string; status: string }[];
   const appRows = ((apps.data ?? []) as any[]).map((a) => ({
     id: a.id as string, status: a.status as string, appliedAt: a.applied_at as string | null, followUpAt: a.follow_up_at as string | null,
@@ -59,28 +60,35 @@ export async function loadJourneyInput(userId: string, talk: Talk): Promise<Jour
   const slotSeconds = talk.slot_minutes * 60;
   const planSteps = ((launch.data?.plan as { done?: boolean }[] | undefined) ?? []).filter((x) => x.done).length;
   return {
-    path: talk.path, stage: talk.stage,
-    ideaCount: ideaRows.filter((i) => i.status === "candidate").length,
-    ideaLocked: ideaRows.some((i) => i.status === "locked"),
-    dossierChars: dossier.data ? dossierChars((dossier.data.answers as Record<string, string>) ?? {}, dossier.data.pasted_material) : 0,
-    trackedEvents: trackedIds.size,
-    applications: appRows,
-    priorStages: prior.count ?? 0,
-    briefChars: brief.data && !brief.data.is_draft ? brief.data.char_count : (brief.data?.char_count ?? 0),
-    outlineFinal: !!outline.data,
-    scriptLocked: !!script.data?.locked_version_id,
-    fitToTime: run ? run.duration_s <= slotSeconds : null,
-    beatsMastered: beatSum.mastered,
-    beatsTotal: beatSum.total,
-    beatsDue: beatSum.due,
-    eventDate: talk.event_date,
-    published: talk.publication === "published",
-    launchSteps: planSteps,
-    weekCompleted: week.data?.completed ?? 0,
-    weekTarget: week.data?.target ?? 3,
-    weekPaused: week.data?.paused ?? false,
-    lastActivityAt: lastAct.data?.created_at ?? null,
+    hadError,
+    input: {
+      path: talk.path, stage: talk.stage,
+      ideaCount: ideaRows.filter((i) => i.status === "candidate").length,
+      ideaLocked: ideaRows.some((i) => i.status === "locked"),
+      dossierChars: dossier.data ? dossierChars((dossier.data.answers as Record<string, string>) ?? {}, dossier.data.pasted_material) : 0,
+      trackedEvents: trackedIds.size,
+      applications: appRows,
+      priorStages: prior.count ?? 0,
+      briefChars: brief.data && !brief.data.is_draft ? brief.data.char_count : (brief.data?.char_count ?? 0),
+      outlineFinal: !!outline.data,
+      scriptLocked: !!script.data?.locked_version_id,
+      fitToTime: run ? run.duration_s <= slotSeconds : null,
+      beatsMastered: beatSum.mastered,
+      beatsTotal: beatSum.total,
+      beatsDue: beatSum.due,
+      eventDate: talk.event_date,
+      published: talk.publication === "published",
+      launchSteps: planSteps,
+      weekCompleted: week.data?.completed ?? 0,
+      weekTarget: week.data?.target ?? 3,
+      weekPaused: week.data?.paused ?? false,
+      lastActivityAt: lastAct.data?.created_at ?? null,
+    },
   };
+}
+
+export async function loadJourneyInput(userId: string, talk: Talk): Promise<JourneyInput> {
+  return (await loadJourneyState(userId, talk)).input;
 }
 
 export function mondayIso(d: Date) {

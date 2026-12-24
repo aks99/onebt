@@ -9,7 +9,9 @@ import { APPLICATION_RUBRIC, FOLLOW_UP_REASONS, RESEARCH_MIN, RESEARCH_QUESTIONS
 import { countFor, overLimit, type FormField } from "@/lib/pipeline/formMapper";
 import { Gate, gateFor } from "@/components/Gate";
 import { CopyButton } from "@/components/amplify/shared";
-import { useServerFields } from "@/components/ui/useServerState";
+import { useServerFields, useServerState } from "@/components/ui/useServerState";
+import { safeHttpUrl } from "@/lib/security/safeUrl";
+import { useMemo } from "react";
 
 export interface AppDetail {
   id: string; status: PipelineStatus; answers: Record<string, string>; answer_sources: Record<string, string>; ai_originals: Record<string, string>; research_answers: Record<string, string> | null;
@@ -41,6 +43,16 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
   const blurSave = useBlurSave();
   const router = useRouter();
 
+  const serverDates = useMemo(() => ({
+    applied_at: app.applied_at ?? "",
+    follow_up_at: app.follow_up_at ?? "",
+    decision_date: app.decision_date ?? "",
+    event_date: app.event_date ?? "",
+    notes: app.notes ?? "",
+  }), [app.applied_at, app.follow_up_at, app.decision_date, app.event_date, app.notes]);
+  const [dateDrafts, setDateDrafts] = useServerFields(serverDates);
+  const [noEnquiries, setNoEnquiries] = useServerState(!!app.no_enquiries);
+  const formUrl = safeHttpUrl(ev.form_url);
   const researchDone = researchComplete(research);
   const aiOff = ev.ai_policy === "prohibited";
   const verdict = readinessPassed(app.readiness);
@@ -71,7 +83,7 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
           {/* Step 1: research */}
           <Card className="flex flex-col gap-3">
             <div className="flex items-center justify-between"><h2 className="t-section">Step 1. Research the event</h2><span className="t-metadata text-[var(--text-muted)]">{researchDone ? "done" : "required before personalizing"}</span></div>
-            <p className="t-compact text-[var(--text-secondary)]">Three short notes in your own words, from the organizer's page. {ev.form_url && <a className="underline" href={ev.form_url} target="_blank" rel="noreferrer">Open their page</a>}</p>
+            <p className="t-compact text-[var(--text-secondary)]">Three short notes in your own words, from the organizer's page. {formUrl && <a className="underline" href={formUrl} target="_blank" rel="noreferrer">Open their page</a>}</p>
             {RESEARCH_QUESTIONS.map((q) => (
               <label key={q.key} className="flex flex-col gap-1 t-compact">{q.label}<span className="text-[var(--text-muted)]">{q.help}</span>
                 <textarea rows={2} value={research[q.key] ?? ""} onChange={(e) => setResearch({ ...research, [q.key]: e.target.value })} onBlur={() => { if ((research[q.key] ?? "") !== (app.research_answers?.[q.key] ?? "")) run("Research", () => saveResearch(app.id, research)); }} className={input} />
@@ -123,7 +135,7 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
             <h2 className="t-section">Step 3. Submit on the organizer's form</h2>
             <p className="t-compact text-[var(--text-secondary)]">Open their form in a new tab, copy each answer across, press their submit button. Then mark it applied here. {PRODUCT_NOTE}</p>
             <div className="flex flex-wrap gap-2">
-              {ev.form_url ? <a href={ev.form_url} target="_blank" rel="noreferrer" className="inline-flex h-11 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-4 t-body">Open the organizer form</a> : <span className="t-compact text-[var(--text-muted)]">No public form link on file; use the organizer's published channel.</span>}
+              {formUrl ? <a href={formUrl} target="_blank" rel="noreferrer" className="inline-flex h-11 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-4 t-body">Open the organizer form</a> : <span className="t-compact text-[var(--text-muted)]">No public form link on file; use the organizer's published channel.</span>}
               {fields.map((f) => (drafts[f.key] ?? "").trim() ? <CopyButton key={f.key} text={drafts[f.key]} label={`Copy ${shortLabel(f.label)}`} /> : null)}
             </div>
             {!sent && (
@@ -143,7 +155,7 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
               <>
                 <ul className="flex flex-wrap gap-1.5">{APPLICATION_RUBRIC.map((c) => { const s = app.readiness!.scores.find((x) => x.criterion === c.n); return s ? <li key={c.n}><RubricChip criterion={c.name} level={s.level} standard={c.standard} gated={[1, 4, 8].includes(c.n)} /></li> : null; })}</ul>
                 {app.readiness.organizer_eyes && <p className="t-compact text-[var(--text-secondary)]"><strong>Through an organizer's eyes:</strong> {app.readiness.organizer_eyes}</p>}
-                {app.readiness.linter?.flags?.map((fl, i) => <LinterFlag key={i} flag={fl} onApplyFix={(fix) => { const key = fields.find((f) => (drafts[f.key] ?? "").includes(fl.quote))?.key; if (key) { const nv = drafts[key].replace(fl.quote, fix); setDrafts({ ...drafts, [key]: nv }); run("Edit", () => saveAnswer(app.id, key, nv)); } }} />)}
+                {app.readiness.linter?.flags?.map((fl, i) => <LinterFlag key={i} flag={fl} onApplyFix={(fix) => { if (!fl.quote) return; const key = fields.find((f) => (drafts[f.key] ?? "").includes(fl.quote))?.key; if (key) { const nv = (drafts[key] ?? "").replace(fl.quote, fix); setDrafts((d) => ({ ...d, [key]: nv })); run("Edit", () => saveAnswer(app.id, key, nv)); } }} />)}
                 {app.readiness.rewrites?.length > 0 && !aiOff && (
                   <details className="t-compact"><summary className="cursor-pointer py-3">Suggested rewrites ({app.readiness.rewrites.length})</summary>
                     <ul className="mt-2 flex flex-col gap-2">{app.readiness.rewrites.map((rw, i) => <li key={i} className="rounded-[var(--radius)] bg-[var(--ai-bg)] p-2"><span className="t-metadata text-[var(--ai-text)]">{rw.field}</span><p className="whitespace-pre-wrap">{rw.text}</p><Button size="sm" variant="ghost" onClick={() => run("Accept", () => acceptVariantField(app.id, rw.field, rw.text), () => setDrafts((d) => ({ ...d, [rw.field]: rw.text })))}>Use this</Button></li>)}</ul></details>
@@ -158,12 +170,12 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
 
           <Card className="flex flex-col gap-2 t-compact">
             <h2 className="t-section">Dates</h2>
-            <label>Applied on<input type="date" className={input} defaultValue={app.applied_at ?? ""} onBlur={(e) => { const v = e.target.value; if (v !== (app.applied_at ?? "")) run("Dates", () => updateDates(app.id, { appliedAt: v })); }} /></label>
-            <label>Follow-up on<input type="date" className={input} defaultValue={app.follow_up_at ?? ""} onBlur={(e) => { const v = e.target.value; if (v !== (app.follow_up_at ?? "")) run("Dates", () => updateDates(app.id, { followUpAt: v })); }} /></label>
-            <label>Organizer's decision date (if stated)<input type="date" className={input} defaultValue={app.decision_date ?? ""} onBlur={(e) => { const v = e.target.value; if (v !== (app.decision_date ?? "")) run("Dates", () => updateDates(app.id, { decisionDate: v })); }} /></label>
-            <label className="flex items-center gap-2"><input type="checkbox" className="h-6 w-6" defaultChecked={app.no_enquiries} onChange={(e) => run("Dates", () => updateDates(app.id, { noEnquiries: e.target.checked }))} /> Their page says not to enquire</label>
-            <label>Event date<input type="date" className={input} defaultValue={app.event_date ?? ""} onBlur={(e) => { const v = e.target.value; if (v !== (app.event_date ?? "")) run("Dates", () => updateDates(app.id, { eventDate: v })); }} /></label>
-            <label>Notes<textarea rows={3} className={input} defaultValue={app.notes ?? ""} onBlur={(e) => { const v = e.target.value; if (v !== (app.notes ?? "")) run("Dates", () => updateDates(app.id, { notes: v })); }} /></label>
+            <label>Applied on<input type="date" className={input} value={dateDrafts.applied_at ?? ""} onChange={(e) => setDateDrafts((d) => ({ ...d, applied_at: e.target.value }))} onBlur={(e) => { const v = e.target.value; if (v !== (app.applied_at ?? "")) run("Dates", () => updateDates(app.id, { appliedAt: v })); }} /></label>
+            <label>Follow-up on<input type="date" className={input} value={dateDrafts.follow_up_at ?? ""} onChange={(e) => setDateDrafts((d) => ({ ...d, follow_up_at: e.target.value }))} onBlur={(e) => { const v = e.target.value; if (v !== (app.follow_up_at ?? "")) run("Dates", () => updateDates(app.id, { followUpAt: v })); }} /></label>
+            <label>Organizer's decision date (if stated)<input type="date" className={input} value={dateDrafts.decision_date ?? ""} onChange={(e) => setDateDrafts((d) => ({ ...d, decision_date: e.target.value }))} onBlur={(e) => { const v = e.target.value; if (v !== (app.decision_date ?? "")) run("Dates", () => updateDates(app.id, { decisionDate: v })); }} /></label>
+            <label className="flex items-center gap-2"><input type="checkbox" className="h-6 w-6" checked={noEnquiries} onChange={(e) => { const checked = e.target.checked; setNoEnquiries(checked); run("Dates", () => updateDates(app.id, { noEnquiries: checked })); }} /> Their page says not to enquire</label>
+            <label>Event date<input type="date" className={input} value={dateDrafts.event_date ?? ""} onChange={(e) => setDateDrafts((d) => ({ ...d, event_date: e.target.value }))} onBlur={(e) => { const v = e.target.value; if (v !== (app.event_date ?? "")) run("Dates", () => updateDates(app.id, { eventDate: v })); }} /></label>
+            <label>Notes<textarea rows={3} className={input} value={dateDrafts.notes ?? ""} onChange={(e) => setDateDrafts((d) => ({ ...d, notes: e.target.value }))} onBlur={(e) => { const v = e.target.value; if (v !== (app.notes ?? "")) run("Dates", () => updateDates(app.id, { notes: v })); }} /></label>
           </Card>
 
           <Card className="flex flex-col gap-2 t-compact">

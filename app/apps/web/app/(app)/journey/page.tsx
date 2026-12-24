@@ -52,7 +52,7 @@ export default async function JourneyPage() {
                   s.state === "done" ? "border-[var(--accent-solid)] bg-[var(--accent-solid)] text-[var(--accent-foreground)]"
                     : s.state === "in_progress" ? "border-[var(--text)] bg-[var(--surface)] text-[var(--text)]"
                     : "border-[var(--border)] bg-transparent text-[var(--text-muted)]")}>{s.state === "done" ? "✓" : i + 1}</span>
-                {i < stages.length - 1 && <span aria-hidden className={cx("block w-px flex-1 md:h-px md:w-auto md:flex-1", s.state === "done" ? "bg-[var(--accent-solid)]" : "bg-[var(--border)]")} style={{ minHeight: 24 }} />}
+                {i < stages.length - 1 && <span aria-hidden className={cx("block min-h-6 w-px flex-1 md:min-h-0 md:h-px md:w-auto md:flex-1", s.state === "done" ? "bg-[var(--accent-solid)]" : "bg-[var(--border)]")} />}
               </div>
               <div className="mb-4 ml-3 flex flex-col gap-0.5 pb-2 md:ml-0 md:mt-2 md:pb-0">
                 <Link href={HREF[s.stage]} className={cx("t-body font-medium", s.state === "locked" && "text-[var(--text-secondary)]")}>{s.label}</Link>
@@ -79,7 +79,7 @@ export default async function JourneyPage() {
           ) : (
             <ul className="flex flex-col gap-1 t-compact">
               {input.applications.map((a, i) => (
-                <li key={i}>{a.eventName}: {a.status.replace(/_/g, " ")}{a.appliedAt ? `, applied ${fmt(a.appliedAt)}` : ""}{a.followUpAt && a.status === "applied" ? `, follow-up ${fmt(a.followUpAt)}` : ""}</li>
+                <li key={a.id ?? i}>{a.id ? <Link href={`/find/applications/${a.id}`} className="underline">{a.eventName}</Link> : a.eventName}: {a.status.replace(/_/g, " ")}{a.appliedAt ? `, applied ${fmt(a.appliedAt)}` : ""}{a.followUpAt && a.status === "applied" ? `, follow-up ${fmt(a.followUpAt)}` : ""}</li>
               ))}
               <li><Link href="/find/applications?log=1" className="underline">Log one I already sent</Link></li>
             </ul>

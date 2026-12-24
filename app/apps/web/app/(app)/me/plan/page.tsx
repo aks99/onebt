@@ -27,7 +27,15 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
     sb.from("public_counts").select("*").maybeSingle(),
     sb.rpc("ready_applications_sent", { p_user: user.id }),
     readAllowances(user.id),
-    sb.from("invoices").select("paid_at").eq("user_id", user.id).order("paid_at", { ascending: true }).limit(1).maybeSingle(),
+    sb.from("invoices").select("paid_at, refunded_cents, status")
+      .eq("user_id", user.id)
+      .not("subscription_id", "is", null)
+      .eq("status", "paid")
+      .eq("refunded_cents", 0)
+      .not("paid_at", "is", null)
+      .order("paid_at", { ascending: true })
+      .limit(1)
+      .maybeSingle(),
     sb.rpc("has_paid_plan", { p_user: user.id }),
   ]);
   // Phase 2A: profiles.ui_mode may not exist before the migration lands; default to guided.
@@ -38,9 +46,19 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
   const sub = preferredSubscription(subs ?? []);
   const grace = isFoundingGrace(!!m?.founding_price, m?.plan_ends_at ?? null);
   const paid = !!m && hasPaidPlan === true;
+  const extensionActive = !!m?.extension_active && (!m.extension_until || new Date(m.extension_until) > new Date());
   const trialActive = m?.plan === "spark" && m?.trial_ends_at && new Date(m.trial_ends_at) > new Date();
   const periodLabel = { monthly: "a month", six_month: "for six months", twelve_month: "for twelve months" } as const;
-  const price = m?.plan === "founding" ? { monthly: 17, six_month: 77, twelve_month: 147 }[m.billing_period as keyof typeof periodLabel] : PRICING.regular.monthly;
+  const foundingPrices: Record<keyof typeof periodLabel, number> = {
+    monthly: PRICING.founding.monthly,
+    six_month: PRICING.founding.sixMonth,
+    twelve_month: PRICING.founding.twelveMonth,
+  };
+  const billingPeriod = m?.billing_period as keyof typeof periodLabel | null | undefined;
+  const periodText = billingPeriod && billingPeriod in periodLabel ? periodLabel[billingPeriod] : null;
+  const price = m?.plan === "founding"
+    ? (billingPeriod && billingPeriod in foundingPrices ? foundingPrices[billingPeriod] : null)
+    : PRICING.regular.monthly;
   const moneyBackUntil = inv?.paid_at ? new Date(new Date(inv.paid_at).getTime() + 30 * 86400000) : null;
   const dunning = sub?.status === "past_due";
   return (
@@ -66,13 +84,21 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
       <Card>
         {paid ? (
           <>
-            <h2 className="t-title">{m.plan === "founding" ? "Founding Member" : "Member"} <span className="t-compact text-[var(--text-secondary)]">${price} {periodLabel[m.billing_period as keyof typeof periodLabel]}</span></h2>
+            <h2 className="t-title">{m.plan === "founding" ? "Founding Member" : "Member"}{price != null && periodText ? <span className="t-compact text-[var(--text-secondary)]"> ${price} {periodText}</span> : null}</h2>
             {m.founding_price && <p className="t-compact text-[var(--accent-text)]">Price kept for life while active.</p>}
             {!dunning && m.plan_ends_at && <p className="t-compact text-[var(--text-secondary)]">Renews {new Date(m.plan_ends_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}.</p>}
             <div className="mt-4 flex flex-wrap gap-2">
               <PortalButton label="Change period" /><PortalButton label="Pause" /><PortalButton label="Cancel" variant="ghost" />
             </div>
             {moneyBackUntil && moneyBackUntil > new Date() && <p className="t-metadata mt-2 text-[var(--text-muted)]">Money-back until {moneyBackUntil.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}. Write to us and it is done.</p>}
+          </>
+        ) : extensionActive ? (
+          <>
+            <h2 className="t-title">100-Application Extension</h2>
+            <p className="t-compact text-[var(--text-secondary)]">
+              Your free access extension is active while you keep applying with ready applications every week.
+              {m.extension_until ? ` Currently active until ${new Date(m.extension_until).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}.` : ""}
+            </p>
           </>
         ) : (
           <>

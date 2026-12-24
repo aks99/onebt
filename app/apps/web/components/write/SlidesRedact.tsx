@@ -1,6 +1,7 @@
 "use client";
 import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
 import { fingerprint } from "@/lib/ui/serverState";
+import { onRadioGroupKeyDown, radioTabIndex } from "@/lib/ui/radiogroup";
 import { useMemo, useState, useTransition } from "react";
 import { Button, Card, cx } from "@onebigtalk/ui";
 import { mergeChecklist, postAmplify, redactText, slidesReadiness, type ChecklistItem } from "@/lib/phase2-client";
@@ -55,8 +56,25 @@ export function SlidesRedact({ talkId, initialItems, initialNotes, scriptText }:
         <h2 className="t-section">Redaction tool</h2>
         <p className="t-compact text-[var(--text-secondary)]">Runs in your browser only. Nothing you paste here is uploaded or saved.</p>
         <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Text source">
-          <button role="radio" aria-checked={source === "script"} disabled={!scriptText} onClick={() => setSource("script")} className={cx("min-h-11 rounded-[var(--radius)] border px-3 t-compact disabled:opacity-60", source === "script" ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--border)]")}>My script</button>
-          <button role="radio" aria-checked={source === "paste"} onClick={() => setSource("paste")} className={cx("min-h-11 rounded-[var(--radius)] border px-3 t-compact", source === "paste" ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--border)]")}>Paste text</button>
+          {(() => {
+            const opts = [
+              { value: "script" as const, disabled: !scriptText, label: "My script" },
+              { value: "paste" as const, disabled: false, label: "Paste text" },
+            ];
+            return opts.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                role="radio"
+                aria-checked={source === opt.value}
+                disabled={opt.disabled}
+                tabIndex={radioTabIndex(opts, source, opt.value)}
+                onClick={() => setSource(opt.value)}
+                onKeyDown={(e) => onRadioGroupKeyDown(e, opts, source, setSource)}
+                className={cx("min-h-11 rounded-[var(--radius)] border px-3 t-compact disabled:opacity-60", source === opt.value ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--border)]")}
+              >{opt.label}</button>
+            ));
+          })()}
         </div>
         {source === "paste" && <textarea aria-label="Text to redact" value={pasted} rows={6} onChange={(e) => setPasted(e.target.value)} className={taClass} placeholder="Paste the text to redact" />}
         <div className="flex flex-wrap gap-x-4">

@@ -16,19 +16,23 @@ export function IdeaSpark({ talkId, initialText = "", allowanceLeft, interviewHr
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
   const [pending, start] = useTransition();
   const running = useRef(false);
+  const stopped = useRef(false);
   const router = useRouter();
   const canGo = text.trim().length >= PASTE_MINIMUM && !pending;
 
   function go() {
     if (running.current) return;
     running.current = true;
+    stopped.current = false;
     setError(null);
     start(async () => {
       setPhase("reading");
       const saved = await savePastedMaterial(talkId, text);
+      if (stopped.current) { running.current = false; return; }
       if (!saved.ok) { setError(saved); setPhase("idle"); running.current = false; return; }
       setPhase("writing");
       const r = await generateIdeas(talkId, steer, crypto.randomUUID());
+      if (stopped.current) { running.current = false; return; }
       setPhase("idle");
       if (!r.ok) { setError(r); running.current = false; return; }
       running.current = false;
@@ -50,7 +54,7 @@ export function IdeaSpark({ talkId, initialText = "", allowanceLeft, interviewHr
         : <p role="alert" className="rounded-[var(--radius)] border border-[var(--danger-text)] p-3 t-compact">{error.message} Your text is still here.</p>)}
       <div className="flex flex-wrap items-center gap-3">
         <Button onClick={go} disabled={!canGo} loading={pending} loadingLabel={phase === "reading" ? "Reading what you wrote" : "Writing your five ideas"}>Find my ideas</Button>
-        {pending && <Button variant="ghost" size="sm" onClick={() => { setPhase("idle"); router.refresh(); }}>Stop</Button>}
+        {pending && <Button variant="ghost" size="sm" onClick={() => { stopped.current = true; running.current = false; setPhase("idle"); router.refresh(); }}>Stop</Button>}
         {!pending && <a href={interviewHref} className="inline-flex min-h-11 items-center t-compact underline underline-offset-2">Or answer the eight prompts instead</a>}
         {allowanceLeft !== null && !pending && <span className="t-metadata text-[var(--text-muted)]">{allowanceLeft === 0 ? "No batches left this month" : `${allowanceLeft} batch${allowanceLeft === 1 ? "" : "es"} left`}</span>}
       </div>

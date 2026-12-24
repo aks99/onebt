@@ -33,9 +33,11 @@ export function InterviewForm({ talkId, initial }: { talkId: string; initial: An
   // Leaving the answer box (Back, a link, another tab) saves at once, so the last words typed are not lost
   // when the member moves on before the autosave delay runs out.
   function flush() { if (timer.current) { clearTimeout(timer.current); timer.current = null; save(p.key, value); } }
-  async function save(key: string, v: string) {
+  async function save(key: string, v: string): Promise<boolean> {
     const r = await saveInterviewAnswer(talkId, key, v);
-    if (r.ok) { setSavedAt(new Date()); setSaveError(null); } else setSaveError(r.message);
+    if (r.ok) { setSavedAt(new Date()); setSaveError(null); return true; }
+    setSaveError(r.message);
+    return false;
   }
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
 
@@ -58,7 +60,7 @@ export function InterviewForm({ talkId, initial }: { talkId: string; initial: An
         {i < INTERVIEW_PROMPTS.length - 1
           ? <Button onClick={next} disabled={!ok}>Next prompt</Button>
           : <Button variant="milestone" disabled={!progress.complete || pending} loading={pending} loadingLabel="Writing your five ideas"
-              onClick={() => { if (generating.current) return; generating.current = true; if (timer.current) { clearTimeout(timer.current); } const attempt = crypto.randomUUID(); start(async () => { await save(p.key, value); const r = await generateIdeas(talkId, undefined, attempt); generating.current = false; if (!r.ok) setGenError(r); else router.push("/find/idea-lab"); }); }}>
+              onClick={() => { if (generating.current) return; generating.current = true; if (timer.current) { clearTimeout(timer.current); timer.current = null; } const attempt = crypto.randomUUID(); start(async () => { const saved = await save(p.key, value); if (!saved) { generating.current = false; return; } const r = await generateIdeas(talkId, undefined, attempt); generating.current = false; if (!r.ok) setGenError(r); else router.push("/find/idea-lab"); }); }}>
               Generate ideas from this interview</Button>}
       </div>
       {/* The save note and any save error sit below the buttons: a save often lands between pressing and releasing

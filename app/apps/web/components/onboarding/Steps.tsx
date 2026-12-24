@@ -1,5 +1,6 @@
 "use client";
-import { useState, useTransition } from "react";
+import Link from "next/link";
+import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Card, cx } from "@onebigtalk/ui";
 import { startTalk, logExistingApplication, trackEvent } from "@/app/onboarding/actions";
@@ -84,16 +85,20 @@ export interface MatchRow { id: string; name: string; city: string | null; count
 export interface OnboardingIdea { id: string; title_working: string | null; throughline: string | null; score: Scorecard | null }
 
 // S1.4: pick one idea (no lock yet), see three matches, track, log applications already sent.
-export function PickAndMatch({ talkId, ideas, matches, showDeadlines, path, initialPicked = null }: { talkId: string; ideas: OnboardingIdea[]; matches: MatchRow[]; showDeadlines: boolean; path: OnboardingPath; initialPicked?: string | null }) {
+export function PickAndMatch({ talkId, ideas, matches, showDeadlines, path, today, initialPicked = null }: { talkId: string; ideas: OnboardingIdea[]; matches: MatchRow[]; showDeadlines: boolean; path: OnboardingPath; today?: string; initialPicked?: string | null }) {
   const [picked, setPicked] = useState<string | null>(initialPicked);
   const [logged, setLogged] = useState<string[]>([]);
   const [msg, setMsg] = useState<{ code: string; message: string } | null>(null);
   const [ideaMsg, setIdeaMsg] = useState<string | null>(null);
   const [logOpen, setLogOpen] = useState(false);
   const [pending, start] = useTransition();
+  const [nowMs, setNowMs] = useState<number | null>(() => (today ? Date.parse(today + "T00:00:00Z") : null));
+  useEffect(() => {
+    if (!today) setNowMs(Date.now());
+  }, [today]);
   const router = useRouter();
-  const days = (iso: string) => Math.max(0, Math.ceil((new Date(iso + "T00:00:00Z").getTime() - Date.now()) / 86400000));
-  const inDays = (iso: string) => { const n = days(iso); return n === 0 ? "today" : n === 1 ? "1 day" : `${n} days`; };
+  const days = (iso: string) => nowMs === null ? null : Math.max(0, Math.ceil((new Date(iso + "T00:00:00Z").getTime() - nowMs) / 86400000));
+  const inDays = (iso: string) => { const n = days(iso); return n === null ? null : n === 0 ? "today" : n === 1 ? "1 day" : `${n} days`; };
   const NUMBER_WORDS = ["", "One idea", "Two ideas", "Three ideas", "Four ideas", "Five ideas"];
   return (
     <div className="flex flex-col gap-6" aria-busy={pending || undefined}>
@@ -106,7 +111,7 @@ export function PickAndMatch({ talkId, ideas, matches, showDeadlines, path, init
               <h2 className="t-section">{i.title_working}</h2><p className="t-compact text-[var(--text-secondary)]">{i.throughline}</p>
               <div className="mt-auto flex gap-2 pt-2">
                 <Button size="sm" variant={sel ? "milestone" : "secondary"} onClick={() => start(async () => { setIdeaMsg(null); const r = await pickIdea(i.id); if (r.ok) setPicked(i.id); else setIdeaMsg(r.message || "Could not pick that idea. Try again."); })} aria-pressed={sel}>{sel ? "Picked" : "Pick this"}</Button>
-                <a href={`/find/idea-lab/${i.id}`} className="inline-flex h-9 items-center px-2 t-compact underline-offset-2 hover:underline">Why this</a>
+                <Link href={`/find/idea-lab/${i.id}`} className="inline-flex h-9 items-center px-2 t-compact underline-offset-2 hover:underline">Why this</Link>
               </div>
             </Card></li>); })}
         </ul>
@@ -125,7 +130,15 @@ export function PickAndMatch({ talkId, ideas, matches, showDeadlines, path, init
                   <div className="flex flex-col gap-1">
                     <span className="t-section">{m.name} <span className="t-compact text-[var(--text-secondary)]">{[m.city, m.country_code].filter(Boolean).join(", ")}</span></span>
                     <span className="t-compact text-[var(--text-secondary)]">Why: {m.reasons.join("; ")}</span>
-                    {m.application_deadline && <span className="t-compact tabular">{showDeadlines ? `Deadline ${new Date(m.application_deadline + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })} (${inDays(m.application_deadline)})` : `Deadline ${days(m.application_deadline) === 0 ? "today" : `in ${inDays(m.application_deadline)}`} (members see the date)`}</span>}
+                    {m.application_deadline && <span className="t-compact tabular">{(() => {
+                      const d = days(m.application_deadline);
+                      const rel = inDays(m.application_deadline);
+                      if (showDeadlines) {
+                        const dateStr = new Date(m.application_deadline + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+                        return rel ? `Deadline ${dateStr} (${rel})` : `Deadline ${dateStr}`;
+                      }
+                      return d === null ? "Deadline (members see the date)" : `Deadline ${d === 0 ? "today" : `in ${rel}`} (members see the date)`;
+                    })()}</span>}
                   </div>
                   <Button size="sm" variant={m.tracked ? "ghost" : "secondary"} disabled={m.tracked} onClick={() => start(async () => { const r = await trackEvent(talkId, m.id); if (!r.ok) setMsg(r); else router.refresh(); })}>{m.tracked ? "Tracked" : "Track"}</Button>
                 </Card></li>
@@ -142,13 +155,19 @@ export function PickAndMatch({ talkId, ideas, matches, showDeadlines, path, init
         </section>
       )}
 
-      <div><a href="/onboarding?step=expect" className="inline-flex h-11 items-center rounded-[var(--radius)] bg-[var(--primary)] px-5 font-medium text-[var(--primary-foreground)]">Continue</a></div>
+      <div><Link href="/onboarding?step=expect" className="inline-flex h-11 items-center rounded-[var(--radius)] bg-[var(--primary)] px-5 font-medium text-[var(--primary-foreground)]">Continue</Link></div>
     </div>
   );
 }
 
 export function ExistingApplicationForm({ talkId, onDone }: { talkId: string; onDone: (loggedName?: string) => void }) {
-  const [a, setA] = useState<ExistingApplication>({ eventName: "", appliedAt: todayIso(), followUpAt: "", outcome: "waiting", eventDate: "" });
+  const [a, setA] = useState<ExistingApplication>({ eventName: "", appliedAt: "", followUpAt: "", outcome: "waiting", eventDate: "" });
+  const [maxDate, setMaxDate] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    const t = todayIso();
+    setMaxDate(t);
+    setA((x) => (x.appliedAt ? x : { ...x, appliedAt: t }));
+  }, []);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -157,7 +176,7 @@ export function ExistingApplicationForm({ talkId, onDone }: { talkId: string; on
     <form className="grid gap-3 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); const errs = validateExistingApplication(a); setErrors(errs); if (Object.keys(errs).length) return;
       start(async () => { const r = await logExistingApplication(talkId, a); if (!r.ok) { setMsg(r.message); if (r.detail) setErrors(r.detail as Record<string, string>); } else onDone(a.eventName.trim()); }); }}>
       <Field label="Event" error={errors.eventName}><input className={input} value={a.eventName} onChange={(e) => set("eventName", e.target.value)} placeholder="TEDx event name" /></Field>
-      <Field label="Applied on" error={errors.appliedAt}><input type="date" className={input} value={a.appliedAt} max={todayIso()} onChange={(e) => set("appliedAt", e.target.value)} /></Field>
+      <Field label="Applied on" error={errors.appliedAt}><input type="date" className={input} value={a.appliedAt} max={maxDate} onChange={(e) => set("appliedAt", e.target.value)} /></Field>
       <Field label="Follow-up date (optional)" error={errors.followUpAt}><input type="date" className={input} value={a.followUpAt ?? ""} onChange={(e) => set("followUpAt", e.target.value)} /></Field>
       <Field label="Outcome so far"><select className={input} value={a.outcome} onChange={(e) => set("outcome", e.target.value as ExistingApplication["outcome"])}><option value="waiting">Waiting to hear</option><option value="interview">Interview</option><option value="accepted">Accepted</option><option value="declined">Declined</option></select></Field>
       <Field label="Event date (optional)" error={errors.eventDate}><input type="date" className={input} value={a.eventDate ?? ""} onChange={(e) => set("eventDate", e.target.value)} /></Field>

@@ -97,7 +97,9 @@ export async function mergeEvents(keepId: string, dupId: string): Promise<Action
 export async function keepBoth(eventId: string): Promise<ActionResult> {
   await assertCurator();
   const db = supabaseAdmin();
-  await db.from("events").update({ needs_review: false }).eq("id", eventId);
+  const { data, error } = await db.from("events").update({ needs_review: false }).eq("id", eventId).select("id").maybeSingle();
+  if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not clear the review flag." };
+  if (!data) return { ok: false, code: "NOT_FOUND", message: "That event is no longer in the catalogue." };
   revalidatePath("/curate");
   return { ok: true };
 }

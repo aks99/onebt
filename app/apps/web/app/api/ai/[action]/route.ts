@@ -81,7 +81,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ action:
     const outcome = await runActionForUser(action, { talkId: body.talkId, vars });
     if (!outcome.ok) { const status: Record<string, number> = { NOT_AUTHENTICATED: 401, PLAN_REQUIRED: 403, FORBIDDEN: 403, ALLOWANCE_EXHAUSTED: 402, COST_CAP_REACHED: 402, IN_PROGRESS: 409, RATE_LIMITED: 429 }; return NextResponse.json({ error: outcome.code, message: outcome.message }, { status: status[outcome.code] ?? 400 }); }
     if (action === "clip_plan" && !validateClipPlan((outcome.result.output as any)?.clips)) return NextResponse.json({ error: "INVALID_CLIP_PLAN", message: "Clip durations must be 60 seconds or less." }, { status: 502 });
-    return NextResponse.json({ output: outcome.result.output });
+    return NextResponse.json({ output: outcome.result.output, linterRan: outcome.result.linterRan, flags: outcome.result.flags });
   }
 
   const raw = await req.text().catch(() => "");
@@ -97,7 +97,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ action:
   deps.publicRateLimit = () => visitorUnderLimit(db, req, `ai:${action}`, LIMITS.ideaTestPerAddress, LIMITS.ideaTestAll);
   try {
     const result = await runAiAction(action, vars, null, {}, randomUUID(), deps);
-    return NextResponse.json({ output: result.output });
+    return NextResponse.json({ output: result.output, linterRan: result.linterRan, flags: result.flags });
   } catch (e) {
     if (e instanceof AiActionError) {
       const status = e.code === "FEATURE_OFF" ? 404 : e.code === "INPUT_TOO_LARGE" ? 413 : e.code === "RATE_LIMITED" ? 429 : 502;

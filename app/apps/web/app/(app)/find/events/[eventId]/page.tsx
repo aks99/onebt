@@ -4,6 +4,7 @@ import { Card, DeadlineChip } from "@onebigtalk/ui";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
 import { scoreEvent } from "@/lib/catalogue/matching";
+import { safeHttpUrl } from "@/lib/security/safeUrl";
 import { EventCard, type EventCardData } from "@/components/events/EventCard";
 import { CalendarLink } from "@/components/events/CalendarLink";
 
@@ -39,6 +40,16 @@ export default async function EventDetailPage({ params }: { params: Promise<{ ev
   const fmt = (d: string) => new Date(d + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   const verified = ev.last_verified_at ? Math.floor((Date.now() - new Date(ev.last_verified_at).getTime()) / 86400000) : null;
   const fields = (ev.form_fields as { key?: string; label?: string; limit?: number; limit_type?: string; required?: boolean }[]) ?? [];
+  const statusSourceUrl = safeHttpUrl(ev.status_source_url);
+  const callStatusSourceUrl = safeHttpUrl(call?.status_source_url);
+  const formUrl = safeHttpUrl(ev.form_url);
+  const aiPolicySourceUrl = safeHttpUrl(ev.ai_policy_source_url);
+  const pastSpeakersUrl = safeHttpUrl(ev.past_speakers_url);
+  const orgWebsiteUrl = safeHttpUrl(organizer?.website_url);
+  const orgInstagramUrl = safeHttpUrl(organizer?.instagram);
+  const orgLinkedinUrl = safeHttpUrl(organizer?.linkedin_page);
+  const eventUrl = safeHttpUrl(ev.event_url);
+  const organizerWebsiteUrl = safeHttpUrl(ev.organizer_website_url);
 
   return (
     <div className="flex flex-col gap-4">
@@ -53,15 +64,15 @@ export default async function EventDetailPage({ params }: { params: Promise<{ ev
       <div className="grid gap-4 md:grid-cols-2">
         <Card className="flex flex-col gap-2 t-compact">
           <h2 className="t-section">The call</h2>
-          <p>Status: <strong>{ev.application_status.replace(/_/g, " ")}</strong>{ev.call_opens_on ? `, opens ${fmt(ev.call_opens_on)}` : ""}{ev.status_evidence ? <span className="block text-[var(--text-secondary)]">"{ev.status_evidence}"{ev.status_source_url && <> · <a className="underline" href={ev.status_source_url} target="_blank" rel="noreferrer">source</a></>}</span> : null}</p>
-          {ev.application_deadline && <div>Deadline: {member ? <DeadlineChip deadline={ev.application_deadline} deadlineTime={ev.deadline_time} organizerTimezone={ev.deadline_timezone} timezoneStatus={ev.deadline_timezone_status} verifiedAt={ev.last_verified_at ?? new Date().toISOString()} sourceType="curator" /> : <span>shown to members</span>}</div>}
-          {member && ev.form_url && ev.application_status !== "invitation_only" && <p><a className="underline" href={ev.form_url} target="_blank" rel="noreferrer">Open the organizer's form</a> {ev.form_type ? `(${ev.form_type.replace(/_/g, " ")})` : ""}. You submit it yourself; the app never submits for you.</p>}
+          <p>Status: <strong>{ev.application_status.replace(/_/g, " ")}</strong>{ev.call_opens_on ? `, opens ${fmt(ev.call_opens_on)}` : ""}{ev.status_evidence ? <span className="block text-[var(--text-secondary)]">"{ev.status_evidence}"{statusSourceUrl && <> · <a className="underline" href={statusSourceUrl} target="_blank" rel="noreferrer">source</a></>}</span> : null}</p>
+          {ev.application_deadline && <div>Deadline: {member ? <DeadlineChip deadline={ev.application_deadline} deadlineTime={ev.deadline_time} organizerTimezone={ev.deadline_timezone} timezoneStatus={ev.deadline_timezone_status} verifiedAt={ev.last_verified_at} sourceType="curator" /> : <span>shown to members</span>}</div>}
+          {member && formUrl && ev.application_status !== "invitation_only" && <p><a className="underline" href={formUrl} target="_blank" rel="noreferrer">Open the organizer's form</a> {ev.form_type ? `(${ev.form_type.replace(/_/g, " ")})` : ""}. You submit it yourself; the app never submits for you.</p>}
           {fields.length > 0 && <p>Form asks for: {fields.map((f) => `${f.label ?? f.key}${f.limit ? ` (${f.limit} ${f.limit_type ?? "chars"})` : ""}`).join(", ")}</p>}
           {ev.talk_length_target && <p>Talk length: {ev.talk_length_target}</p>}
           {ev.pitch_video_required != null && <p>Pitch video: {ev.pitch_video_required ? "asked for; you make it on your own device, outside the app" : "not required"}</p>}
           {ev.local_connection_required != null && <p>Local connection: {ev.local_connection_required ? "required" : "not required"}</p>}
-          {ev.criteria_snippet && <p>In the organizer's words: "{ev.criteria_snippet}"{call?.status_source_url && <> · <a className="underline" href={call.status_source_url} target="_blank" rel="noreferrer">source</a></>}</p>}
-          {ev.ai_policy && ev.ai_policy !== "unknown" && <p>AI policy for applications: <strong>{ev.ai_policy}</strong>{ev.ai_policy_snippet ? ` ("${ev.ai_policy_snippet}")` : ""}{ev.ai_policy_source_url && <> · <a className="underline" href={ev.ai_policy_source_url} target="_blank" rel="noreferrer">source</a></>}</p>}
+          {ev.criteria_snippet && <p>In the organizer's words: "{ev.criteria_snippet}"{callStatusSourceUrl && <> · <a className="underline" href={callStatusSourceUrl} target="_blank" rel="noreferrer">source</a></>}</p>}
+          {ev.ai_policy && ev.ai_policy !== "unknown" && <p>AI policy for applications: <strong>{ev.ai_policy}</strong>{ev.ai_policy_snippet ? ` ("${ev.ai_policy_snippet}")` : ""}{aiPolicySourceUrl && <> · <a className="underline" href={aiPolicySourceUrl} target="_blank" rel="noreferrer">source</a></>}</p>}
           {member && <CalendarLink />}
         </Card>
         <Card className="flex flex-col gap-2 t-compact">
@@ -69,10 +80,10 @@ export default async function EventDetailPage({ params }: { params: Promise<{ ev
           <p>{[ev.venue, ev.city, ev.region, ev.country_code].filter(Boolean).join(", ")}{ev.event_date ? ` · ${fmt(ev.event_date)}${ev.end_date ? ` to ${fmt(ev.end_date)}` : ""}` : ""} · {ev.event_type} licence{ev.attendee_tier ? ` · ${ev.attendee_tier} attendees` : ""}</p>
           {(ev.theme || ((ev.theme_history as any[]) ?? []).length > 0) && <p>Theme{ev.theme ? `: ${ev.theme}` : ""}{((ev.theme_history as { year?: number; theme?: string }[]) ?? []).length ? ` · earlier: ${((ev.theme_history as { year?: number; theme?: string }[]) ?? []).map((t) => `${t.year ?? ""} ${t.theme ?? ""}`.trim()).join("; ")}` : ""}</p>}
           {(tags ?? []).length > 0 && <p>Topics: {(tags ?? []).map((t) => t.tag).join(", ")}</p>}
-          {ev.past_speakers_url && <p><a className="underline" href={ev.past_speakers_url} target="_blank" rel="noreferrer">Past speakers</a> (the organizer's page; videos stay where the organizer put them)</p>}
-          {organizer && <p>Organizer: {organizer.name}{organizer.website_url && <> · <a className="underline" href={organizer.website_url} target="_blank" rel="noreferrer">{organizer.website_domain ?? "website"}</a></>}{organizer.instagram && <> · <a className="underline" href={organizer.instagram} target="_blank" rel="noreferrer">Instagram</a></>}{organizer.linkedin_page && <> · <a className="underline" href={organizer.linkedin_page} target="_blank" rel="noreferrer">LinkedIn</a></>}</p>}
+          {pastSpeakersUrl && <p><a className="underline" href={pastSpeakersUrl} target="_blank" rel="noreferrer">Past speakers</a> (the organizer's page; videos stay where the organizer put them)</p>}
+          {organizer && <p>Organizer: {organizer.name}{orgWebsiteUrl && <> · <a className="underline" href={orgWebsiteUrl} target="_blank" rel="noreferrer">{organizer.website_domain ?? "website"}</a></>}{orgInstagramUrl && <> · <a className="underline" href={orgInstagramUrl} target="_blank" rel="noreferrer">Instagram</a></>}{orgLinkedinUrl && <> · <a className="underline" href={orgLinkedinUrl} target="_blank" rel="noreferrer">LinkedIn</a></>}</p>}
           <p className="text-[var(--text-secondary)]">Contact: via the organizer's published channel (their site or form). The app never contacts organizers.</p>
-          <p className="text-[var(--text-muted)]">Sources: {ev.event_url && <a className="underline" href={ev.event_url} target="_blank" rel="noreferrer">event directory page</a>}{ev.organizer_website_url && <> · <a className="underline" href={ev.organizer_website_url} target="_blank" rel="noreferrer">organizer site</a></>} · {ev.last_verified_at ? `verified ${verified === 0 ? "today" : `${verified} d ago`} by a curator` : "not yet verified"}{ev.confidence != null ? ` · confidence ${ev.confidence}` : ""}</p>
+          <p className="text-[var(--text-muted)]">Sources: {eventUrl && <a className="underline" href={eventUrl} target="_blank" rel="noreferrer">event directory page</a>}{organizerWebsiteUrl && <> · <a className="underline" href={organizerWebsiteUrl} target="_blank" rel="noreferrer">organizer site</a></>} · {ev.last_verified_at ? `verified ${verified === 0 ? "today" : `${verified} d ago`} by a curator` : "not yet verified"}{ev.confidence != null ? ` · confidence ${ev.confidence}` : ""}</p>
         </Card>
       </div>
     </div>

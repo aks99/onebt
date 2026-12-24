@@ -185,11 +185,14 @@ export async function postAmplify(resource: string, talkId: string, payload: unk
     return { ok: true, data: j };
   } catch { return { ok: false, code: "NETWORK", message: "Network problem. Try again." }; }
 }
-export async function postAi(action: string, talkId: string, vars: Record<string, string> = {}): Promise<{ ok: boolean; code?: string; message?: string; output?: any }> {
+export async function postAi(action: string, talkId: string, vars: Record<string, string> = {}): Promise<{ ok: boolean; code?: string; message?: string; output?: any; linterRan?: boolean; flags?: Array<{ rule: string; quote: string; why: string; fix: string }> }> {
   try {
     const r = await fetch(`/api/ai/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ talkId, vars }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) return { ok: false, code: j.error ?? j.code ?? "ERROR", message: failText(j) };
-    return { ok: true, output: j.output ?? j };
+    const meta: { linterRan?: boolean; flags?: Array<{ rule: string; quote: string; why: string; fix: string }> } = {};
+    if (typeof j.linterRan === "boolean") meta.linterRan = j.linterRan;
+    if (Array.isArray(j.flags)) meta.flags = j.flags;
+    return { ok: true, output: j.output ?? j, ...meta };
   } catch { return { ok: false, code: "NETWORK", message: "Network problem. Try again." }; }
 }

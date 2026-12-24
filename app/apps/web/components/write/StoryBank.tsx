@@ -2,7 +2,7 @@
 import { useState, useTransition } from "react";
 import { Button, Card } from "@onebigtalk/ui";
 import { GuidedHint } from "@/components/ui/GuidedHint";
-import { MsgBanner, Notice, PageHead, inputClass, taClass, type Msg } from "@/components/amplify/shared";
+import { LinterNotice, MsgBanner, Notice, PageHead, inputClass, taClass, type LinterFlagItem, type Msg } from "@/components/amplify/shared";
 import { PLACEMENTS, PLACEMENT_LABELS, STORY_PROMPTS, callPhase2bAi, postPhase2b, type Placement, type StoryCard } from "@/lib/phase2b-client";
 
 const blank = (prompt_key: string, raw_notes = ""): StoryCard => ({ prompt_key, raw_notes, title: "", moment: "", turning_point: "", takeaway: "", placement: "middle" });
@@ -14,24 +14,38 @@ export function StoryBank({ talkId, initial, lockedIdea }: { talkId: string; ini
   const [notes, setNotes] = useState("");
   const [editing, setEditing] = useState<StoryCard | null>(null);
   const [msg, setMsg] = useState<Msg>(null); const [ok, setOk] = useState<string | null>(null);
+  const [lint, setLint] = useState<{ linterRan?: boolean; flags?: LinterFlagItem[] } | null>(null);
   const [pending, start] = useTransition();
   const prompt = STORY_PROMPTS.find((p) => p.key === promptKey)!;
   const fail = (m: string, code = "ERROR") => setMsg({ code, message: m });
 
-  const extract = () => { setMsg(null); setOk(null); start(async () => {
+  const extract = () => { setMsg(null); setOk(null); setLint(null); start(async () => {
     const r = await callPhase2bAi<{ stories: Omit<StoryCard, "prompt_key" | "raw_notes">[] }>("story_extract", talkId, { locked_idea: lockedIdea, prompt_key: promptKey, raw_notes: notes });
     if (!r.ok) return fail(r.message, r.code);
+    setLint({ linterRan: r.linterRan, flags: r.flags });
     const stories = r.data?.stories ?? [];
     if (!stories.length) return fail("No story cards came back. Add a little more detail and try again.");
     const saved: StoryCard[] = [];
+    let failed = 0;
+    let lastErr: Msg = null;
     for (const s of stories) {
       const card: StoryCard = { ...blank(promptKey, notes), ...s };
       const w = await postPhase2b<StoryCard>({ kind: "story_save", talkId, ...card });
-      saved.push(w.ok && w.data?.id ? { ...card, ...w.data } : card);
+      if (w.ok && w.data?.id) saved.push({ ...card, ...w.data });
+      else {
+        failed++;
+        lastErr = { code: (w.ok ? undefined : w.code) ?? "SAVE_FAILED", message: (w.ok ? undefined : w.message) ?? "Could not save one or more story cards." };
+      }
     }
-    setCards((c) => [...saved, ...c]); setOk(`${saved.length} story card${saved.length === 1 ? "" : "s"} added. Edit them to sound like you.`);
+    if (saved.length) setCards((c) => [...saved, ...c]);
+    if (failed > 0) {
+      setMsg(lastErr ?? { code: "SAVE_FAILED", message: "Some story cards could not be saved." });
+      if (saved.length) setOk(`${saved.length} of ${stories.length} story card${stories.length === 1 ? "" : "s"} saved. ${failed} could not be saved.`);
+    } else {
+      setOk(`${saved.length} story card${saved.length === 1 ? "" : "s"} added. Edit them to sound like you.`);
+    }
   }); };
-  const save = () => { if (!editing) return; start(async () => {
+  const save = () => { if (!editing) return; setMsg(null); setOk(null); start(async () => {
     const r = await postPhase2b<StoryCard>({ kind: "story_save", talkId, ...editing });
     if (!r.ok) return fail(r.message, r.code);
     const saved = { ...editing, ...(r.data ?? {}) } as StoryCard;
@@ -60,6 +74,7 @@ export function StoryBank({ talkId, initial, lockedIdea }: { talkId: string; ini
         {notes.trim().length < 20 && notes.length > 0 && <p className="t-metadata text-[var(--text-muted)]">Write a few more words (20 characters or more).</p>}
       </Card>
       <MsgBanner msg={msg} what="Story extraction" onClear={() => setMsg(null)} /><Notice text={ok} />
+      {lint && <LinterNotice linterRan={lint.linterRan} flags={lint.flags} />}
       {editing && (
         <Card className="flex flex-col gap-2">
           <h2 className="t-section">{editing.id ? "Edit story" : "New story"}</h2>
@@ -70,7 +85,7 @@ export function StoryBank({ talkId, initial, lockedIdea }: { talkId: string; ini
           <label className="flex flex-col gap-1 t-compact">Placement
             <select className={inputClass} value={editing.placement} onChange={(e) => set("placement", e.target.value as Placement)}>{PLACEMENTS.map((p) => <option key={p} value={p}>{PLACEMENT_LABELS[p]}</option>)}</select>
           </label>
-          <div className="flex gap-2"><Button disabled={!editing.title.trim()} onClick={save}>Save story</Button><Button variant="ghost" onClick={() => setEditing(null)}>Cancel</Button></div>
+          <div className="flex gap-2"><Button disabled={pending || !editing.title.trim()} loading={pending} loadingLabel="Saving" onClick={save}>Save story</Button><Button variant="ghost" onClick={() => setEditing(null)}>Cancel</Button></div>
         </Card>
       )}
       {cards.length === 0 && !editing ? <Card><p className="t-body text-[var(--text-secondary)]">No stories yet. Start with the turning point prompt.</p></Card> : (

@@ -29,7 +29,7 @@ vi.mock("react", async (load) => ({
   },
 }));
 vi.mock("@onebigtalk/ui", () => ({ Button: () => null, Card: () => null }));
-vi.mock("@/components/amplify/shared", () => ({ MsgBanner: () => null, Notice: () => null, PageHead: () => null, inputClass: "", taClass: "" }));
+vi.mock("@/components/amplify/shared", () => ({ LinterNotice: () => null, MsgBanner: () => null, Notice: () => null, PageHead: () => null, inputClass: "", taClass: "" }));
 vi.mock("@/components/ui/GuidedHint", () => ({ GuidedHint: () => null }));
 vi.mock("@/lib/phase2b-client", async (load) => ({
   ...await load<typeof import("@/lib/phase2b-client")>(),

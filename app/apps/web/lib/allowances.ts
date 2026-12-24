@@ -2,9 +2,13 @@ import { supabaseServer } from "@/lib/supabase/server";
 
 // Member-facing allowances in plain words (blueprint 10.3). Credits are never shown.
 export interface AllowanceView { key: string; label: string; used: number; allowed: number }
+export function currentPeriodStart(now = new Date()) {
+  return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}-01`;
+}
+
 export async function readAllowances(userId: string) {
   const sb = await supabaseServer();
-  const ps = new Date(); const periodStart = `${ps.getUTCFullYear()}-${String(ps.getUTCMonth() + 1).padStart(2, "0")}-01`;
+  const periodStart = currentPeriodStart();
   const { data } = await sb.from("allowances").select("*").eq("user_id", userId).eq("period_start", periodStart).maybeSingle();
   const resetsOn = data?.resets_at ? new Date(data.resets_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "";
   const rows: AllowanceView[] = data ? [

@@ -12,7 +12,7 @@ export interface IdeaDetail {
   id: string; talk_id: string; status: "candidate" | "locked" | "archived"; source: string;
   title_working: string | null; throughline: string | null; belief_challenged: string | null; antagonist: string | null;
   evidence_notes: string | null; audience_action: string | null; why_this_speaker: string | null; talk_type: string | null; risk_notes: string | null;
-  score: (Scorecard & { flags?: { rule: string; quote: string; why: string; fix: string }[] }) | null;
+  score: (Scorecard & { flags?: { rule: string; quote: string; why: string; fix: string }[]; field_sources?: Record<string, "user" | "llm"> }) | null;
 }
 export interface Expansion { thesis: string | null; why_it_matters: string | null; key_points: string[]; story_candidates: { moment: string; sensory_detail: string; change: string }[]; evidence_to_find: string[]; contrast: { what_is: string; what_could_be: string } | null; created_at: string }
 
@@ -40,6 +40,12 @@ export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft }: { i
   const verdict = lockCheck(idea.score, override);
   const total = totalScore(idea.score);
 
+  const fieldLabel = (key: Field) => {
+    const fs = idea.score?.field_sources;
+    if (fs && key in fs) return fs[key] === "user" ? "your_words" : "ai_draft";
+    return idea.source === "user" ? "your_words" : "ai_draft";
+  };
+
   function run(what: string, fn: () => Promise<{ ok: boolean; code?: string; message?: string }>) {
     setMsg(null);
     start(async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work.", what }); else router.refresh(); });
@@ -60,7 +66,7 @@ export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft }: { i
           const v = idea[f.key] ?? "";
           const isEditing = editing === f.key;
           return (
-            <AIDraftBlock key={f.key} label={idea.source === "user" ? "your_words" : "ai_draft"} title={f.title}
+            <AIDraftBlock key={f.key} label={fieldLabel(f.key)} title={f.title}
               steers={f.key === "throughline" ? ["shorter", "more personal", "sharper claim"] : undefined}
               onRegenerate={f.key === "throughline" ? (steer) => run("Throughline builder", async () => { const r = await refineThroughline(idea.id, steer ?? "", crypto.randomUUID()); if (r.ok && r.data) setTl(r.data); return r; }) : undefined}
               whyThis={f.hint}>

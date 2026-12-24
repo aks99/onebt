@@ -1,5 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
+import { supabaseAdmin } from "@/lib/supabase/admin";
+import { currentPeriodStart } from "@/lib/allowances";
 import { ApplicationDetail, type AppDetail, type AppEvent } from "@/components/pipeline/ApplicationDetail";
 import { fieldsForEvent } from "@/lib/pipeline/formMapper";
 
@@ -12,9 +14,10 @@ export default async function ApplicationPage({ params }: { params: Promise<{ ap
   const sb = await supabaseServer();
   const { data: app } = await sb.from("applications").select("*, events:tracked_catalogue_events(*)").eq("id", appId).maybeSingle();
   if (!app) notFound();
+  const periodStart = currentPeriodStart();
   const [{ data: pack }, { data: allowance }, { data: access }] = await Promise.all([
     sb.from("pitch_packs").select("id").eq("talk_id", app.talk_id).limit(1).maybeSingle(),
-    sb.from("allowances").select("tailored_applications_allowed, tailored_applications_used").eq("user_id", user.id).order("period_start", { ascending: false }).limit(1).maybeSingle(),
+    sb.from("allowances").select("tailored_applications_allowed, tailored_applications_used").eq("user_id", user.id).eq("period_start", periodStart).maybeSingle(),
     sb.rpc("has_member_access", { p_user: user.id }),
   ]);
   // The last personalization for this application is saved (pitch_variants) and cost one of the month's tailored
@@ -27,6 +30,14 @@ export default async function ApplicationPage({ params }: { params: Promise<{ ap
     if (vf.length) savedVariant = { fields: vf, what_changed: Array.isArray(pv?.what_changed) ? (pv!.what_changed as string[]) : [], cautions: Array.isArray(pv?.cautions) ? (pv!.cautions as string[]) : [] };
   }
   const e = (app as any).events ?? {};
-  const ev: AppEvent = { id: e.id ?? null, name: e.name ?? app.event_name_manual ?? "Event", city: e.city ?? null, country_code: e.country_code ?? null, theme: e.theme ?? null, form_url: e.form_url ?? null, application_deadline: e.application_deadline ?? null, ai_policy: e.ai_policy ?? "unknown", ai_policy_snippet: e.ai_policy_snippet ?? null, talk_length_target: e.talk_length_target ?? null, local_connection_required: e.local_connection_required ?? null, pitch_video_required: e.pitch_video_required ?? null, expired: !!e.expired };
+  // tracked_catalogue_events masks ai_policy for expired-trial members; fetch only ai_policy/snippet after ownership check.
+  let aiPolicy = e.ai_policy ?? null;
+  let aiPolicySnippet = e.ai_policy_snippet ?? null;
+  if (aiPolicy == null && app.event_id) {
+    const { data: evPolicy } = await supabaseAdmin().from("events").select("ai_policy, ai_policy_snippet").eq("id", app.event_id).eq("curator_verified", true).maybeSingle();
+    aiPolicy = evPolicy?.ai_policy ?? "unknown";
+    aiPolicySnippet = evPolicy?.ai_policy_snippet ?? null;
+  }
+  const ev: AppEvent = { id: e.id ?? null, name: e.name ?? app.event_name_manual ?? "Event", city: e.city ?? null, country_code: e.country_code ?? null, theme: e.theme ?? null, form_url: e.form_url ?? null, application_deadline: e.application_deadline ?? null, ai_policy: aiPolicy ?? "unknown", ai_policy_snippet: aiPolicySnippet, talk_length_target: e.talk_length_target ?? null, local_connection_required: e.local_connection_required ?? null, pitch_video_required: e.pitch_video_required ?? null, expired: !!e.expired };
   return <ApplicationDetail app={app as unknown as AppDetail} ev={ev} fields={fieldsForEvent(e.form_fields, app.answers)} hasPack={!!pack} tailoredLeft={allowance ? Math.max(0, allowance.tailored_applications_allowed - allowance.tailored_applications_used) : null} hasMemberAccess={!!access} savedVariant={savedVariant} />;
 }

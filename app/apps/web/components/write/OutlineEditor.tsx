@@ -8,6 +8,7 @@ import { formatClock, storyConsentProblems, type OutlineDoc, type OutlineSection
 import { Gate, gateFor } from "@/components/Gate";
 import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
 import { useServerState } from "@/components/ui/useServerState";
+import { readableDateTime } from "@/lib/dates";
 
 export interface OutlineVersionRow { id: string; version: number; status: "draft" | "final"; source: string; created_at: string; finalized_at: string | null }
 
@@ -17,7 +18,7 @@ const CONSENT = [["not_a_story", "not a story"], ["named_with_permission", "name
 
 // S4.2 Outline Builder: every line editable in place, reorder, add or delete points, running time total,
 // story consent chips, Finalize. Editing saves a new user version; history is kept.
-export function OutlineEditor({ talkId, versionId, doc: initial, status, versions, slotMinutes, hasBrief, briefUnsaved = false, outlinesLeft, hasScript }: { talkId: string; versionId: string | null; doc: OutlineDoc | null; status: "draft" | "final" | null; versions: OutlineVersionRow[]; slotMinutes: number; hasBrief: boolean; briefUnsaved?: boolean; outlinesLeft: number | null; hasScript: boolean }) {
+export function OutlineEditor({ talkId, versionId, doc: initial, status, versions, slotMinutes, wpm = 150, hasBrief, briefUnsaved = false, outlinesLeft, hasScript }: { talkId: string; versionId: string | null; doc: OutlineDoc | null; status: "draft" | "final" | null; versions: OutlineVersionRow[]; slotMinutes: number; wpm?: number; hasBrief: boolean; briefUnsaved?: boolean; outlinesLeft: number | null; hasScript: boolean }) {
   // Follows the server: a generated outline, a saved edit or another version shows as soon as it exists.
   const [doc, setDoc] = useServerState<OutlineDoc | null>(initial);
   const [dirty, setDirty] = useState(false);
@@ -38,7 +39,7 @@ export function OutlineEditor({ talkId, versionId, doc: initial, status, version
   const move = (i: number, dir: -1 | 1) => update((d) => { const a = [...d.sections]; const j = i + dir; if (j < 0 || j >= a.length) return d; [a[i], a[j]] = [a[j], a[i]]; return { sections: a }; });
   const addPoint = (i: number) => update((d) => ({ sections: d.sections.map((s, k) => k === i ? { ...s, talking_points: [...s.talking_points, { id: `${s.id}-p${s.talking_points.length + 1}-${Date.now().toString(36)}`, kind: "claim", text: "", source: "brief", consent: "not_a_story" }] } : s) }));
   const delPoint = (i: number, j: number) => update((d) => ({ sections: d.sections.map((s, k) => k === i ? { ...s, talking_points: s.talking_points.filter((_, m) => m !== j) } : s) }));
-  const addSection = () => update((d) => ({ sections: [...d.sections, { id: `s${d.sections.length + 1}-${Date.now().toString(36)}`, kind: "evidence", purpose: "", talking_points: [], story_slot: false, target_seconds: 60, target_words: 150, ending_point: false }] }));
+  const addSection = () => update((d) => ({ sections: [...d.sections, { id: `s${d.sections.length + 1}-${Date.now().toString(36)}`, kind: "evidence", purpose: "", talking_points: [], story_slot: false, target_seconds: 60, target_words: Math.round(wpm), ending_point: false }] }));
   const delSection = (i: number) => update((d) => ({ sections: d.sections.filter((_, k) => k !== i) }));
   const input = "min-h-9 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 py-1 t-compact disabled:bg-transparent disabled:border-transparent";
 
@@ -74,7 +75,7 @@ export function OutlineEditor({ talkId, versionId, doc: initial, status, version
                   <span className="t-label text-[var(--text-muted)]">{i + 1}</span>
                   <select disabled={final} value={s.kind} onChange={(e) => setSection(i, { kind: e.target.value as any })} className="h-9 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 t-compact" aria-label="Section kind">{KINDS.map((k) => <option key={k} value={k}>{k}</option>)}</select>
                   <input disabled={final} value={s.purpose} onChange={(e) => setSection(i, { purpose: e.target.value })} placeholder="Purpose of this section, one line" className={cx(input, "min-w-[200px] flex-1")} aria-label="Purpose" />
-                  <label className="flex items-center gap-1 t-compact tabular">sec<input disabled={final} type="number" min={10} value={s.target_seconds} onChange={(e) => setSection(i, { target_seconds: Number(e.target.value), target_words: Math.round(Number(e.target.value) / 60 * 150) })} className="h-9 w-20 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2" aria-label="Target seconds" /></label>
+                  <label className="flex items-center gap-1 t-compact tabular">sec<input disabled={final} type="number" min={10} value={s.target_seconds} onChange={(e) => setSection(i, { target_seconds: Number(e.target.value), target_words: Math.round((Number(e.target.value) / 60) * wpm) })} className="h-9 w-20 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2" aria-label="Target seconds" /></label>
                   <label className="flex items-center gap-1 t-compact"><input disabled={final} type="checkbox" className="h-6 w-6" checked={s.ending_point} onChange={(e) => setSection(i, { ending_point: e.target.checked })} />ending point</label>
                   {!final && <span className="flex gap-1"><Button size="sm" variant="ghost" onClick={() => move(i, -1)} aria-label="Move up">↑</Button><Button size="sm" variant="ghost" onClick={() => move(i, 1)} aria-label="Move down">↓</Button><Button size="sm" variant="ghost" onClick={() => delSection(i)}>Delete</Button></span>}
                 </div>
@@ -98,7 +99,7 @@ export function OutlineEditor({ talkId, versionId, doc: initial, status, version
       )}
       {versions.length > 1 && (
         <details className="t-compact"><summary className="cursor-pointer py-3">Versions ({versions.length})</summary>
-          <ul className="mt-1 flex flex-col gap-1">{versions.map((v) => <li key={v.id}>v{v.version} · {v.source === "llm" ? "AI draft" : "your edit"} · {new Date(v.created_at).toLocaleString("en-GB")}{v.status === "final" ? " · final" : ""}{v.id !== versionId && !final ? <> · <Link className="underline" href={`/write/outline?v=${v.id}`}>open</Link></> : null}</li>)}</ul></details>
+          <ul className="mt-1 flex flex-col gap-1">{versions.map((v) => <li key={v.id}>v{v.version} · {v.source === "llm" ? "AI draft" : "your edit"} · {readableDateTime(v.created_at)}{v.status === "final" ? " · final" : ""}{v.id !== versionId ? <> · <Link className="underline" href={`/write/outline?v=${v.id}`}>open</Link></> : null}</li>)}</ul></details>
       )}
     </div>
   );

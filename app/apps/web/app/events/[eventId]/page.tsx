@@ -5,11 +5,12 @@ import { Card } from "@onebigtalk/ui";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { OrganizerClaimForm } from "@/components/events/OrganizerClaimForm";
 import { PRODUCT_NAME } from "@/lib/product";
+import { safeHttpUrl } from "@/lib/security/safeUrl";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: `Organizer update | ${PRODUCT_NAME}`, robots: { index: false } };
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 // Decision 6A: public page where an organizer can suggest an update. It reads a fixed list of PUBLIC event columns only
 // (name, place, date, theme, call status, the organizer's own event page). No member data, no interest counts, no
 // organizer contact details, and no deadline (members see those). A curator checks every claim before anything is published.
@@ -20,13 +21,14 @@ export default async function PublicEventPage({ params }: { params: Promise<{ ev
   if (!ev) notFound();
   const where = [ev.city, ev.country_code].filter(Boolean).join(", ");
   const date = ev.event_date ? new Date(ev.event_date + "T00:00:00Z").toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }) : null;
+  const eventUrl = safeHttpUrl(ev.event_url);
   return (
     <main className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-4 py-10">
       <header className="flex flex-col gap-2">
         <Link href="/open-calls" className="inline-flex min-h-11 items-center self-start t-compact text-[var(--text-secondary)] hover:text-[var(--text)]">← Open calls</Link>
         <h1 className="t-page-title">{ev.name}</h1>
         <p className="t-compact text-[var(--text-secondary)]">{[where, date && `event ${date}`, ev.theme && `theme "${ev.theme}"`].filter(Boolean).join(" · ")}</p>
-        <p className="t-compact">Speaker call status listed: <strong>{String(ev.application_status ?? "unknown").replace(/_/g, " ")}</strong>{ev.event_url && <> · <a className="underline" href={ev.event_url} target="_blank" rel="noreferrer">event directory page</a></>}</p>
+        <p className="t-compact">Speaker call status listed: <strong>{String(ev.application_status ?? "unknown").replace(/_/g, " ")}</strong>{eventUrl && <> · <a className="underline" href={eventUrl} target="_blank" rel="noopener noreferrer">event directory page</a></>}</p>
       </header>
       <Card className="flex flex-col gap-3">
         <h2 className="t-section">Organizing this event? Suggest an update</h2>

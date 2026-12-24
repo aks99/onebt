@@ -1,7 +1,7 @@
 import { DISCLAIMER, PRICING, PRODUCT_NAME } from "@/lib/product";
-import { GBP_EARNINGS_SECTIONS, GBP_REFUNDS_SECTION } from "@/lib/legal/gbp-source";
+import { GBP_REFUNDS_SECTION } from "@/lib/legal/gbp-source";
 
-// The six public legal pages. The copied GBP refund and earnings texts remain available in gbp-source.ts.
+// The six public legal pages. The copied GBP refund text remains in gbp-source.ts.
 
 export const GAP_TAG = "[GAP";
 export const SUPPORT_EMAIL = "support@globalbookpublishing.com";
@@ -52,6 +52,7 @@ export const PRIVACY: LegalDoc = {
     { heading: "Information you provide", paragraphs: ["One Big Talk processes account and profile details, subscription and billing status, and text you enter into the service, such as ideas, drafts, answers and application material. The service is text only. Nothing is recorded: no voice, face or video.", "Payment details are handled by Stripe. One Big Talk receives information needed to manage subscriptions and payment status."] },
     { heading: "How information is used", paragraphs: ["Information is used to operate your account, provide requested writing and feedback features, manage billing, send service messages, protect the service, and understand reliability and usage.", "When you request an AI feature, relevant text and context are sent to Anthropic so it can return drafting or feedback results. Member text is not used to train AI models."] },
     { heading: "Service providers", paragraphs: ["One Big Talk uses Supabase, Stripe, Resend, PostHog, Sentry, Vercel and Anthropic to provide database, payment, email, analytics, error monitoring, hosting and AI services. These providers process information as needed for the services they provide.", "We may also disclose information where required by law or where needed to protect the service, its users or others."] },
+    { heading: "Cookies and authentication", paragraphs: ["One Big Talk uses strictly necessary authentication cookies set through Supabase SSR to keep you signed in, verify your session, and protect access to your account. Without these essential cookies, sign-in and member features cannot function.", "We do not use third-party advertising cookies."] },
     { heading: "Your choices and questions", paragraphs: ["You can cancel a paid subscription through the billing portal from your plan page. For questions or requests about your information, contact us at the support email below.", `One Big Talk is a product of ${COMPANY.name}, operated by ${COMPANY.operator}, ${COMPANY.hq}. Contact ${SUPPORT_EMAIL}.`] },
   ],
 };
@@ -59,9 +60,31 @@ export const PRIVACY: LegalDoc = {
 export const EARNINGS_DISCLAIMER: LegalDoc = {
   slug: "earnings-disclaimer",
   title: "Earnings Disclaimer",
-  summary: "",
+  summary: "No promise of stage selection, speaking fees, or business outcomes.",
   isDraft: false,
-  sections: GBP_EARNINGS_SECTIONS,
+  sections: [
+    {
+      heading: "No guarantee of speaking or income outcomes",
+      paragraphs: [
+        `${PRODUCT_NAME} provides software tools, preparation workflows, and optional written human reviews for people applying to and preparing for independently organized TEDx events. We do not promise that you will be selected for any stage, invited to speak, earn speaking fees, gain clients, receive media coverage, or achieve any business or income outcome.`,
+        "Results vary. Selection decisions are made solely by independent event organizers and depend on your idea, preparation, application quality, organizer needs, event timing, and factors outside anyone's control.",
+      ],
+    },
+    {
+      heading: "Examples and stories",
+      paragraphs: [
+        "Stories, examples, or results shared by speakers, members, or reviewers on our website or in our materials reflect individual experiences. They are not typical results and are not a promise or prediction of your outcome.",
+      ],
+    },
+    {
+      heading: "Our access commitment",
+      paragraphs: [
+        "The only outcome commitment offered by One Big Talk is the 100 ready applications access extension described on the pricing page and in the app. That commitment provides continued free access to the software while you keep applying with ready applications every week; it is not a promise of stage selection, earnings, or business results.",
+        "Any statement about what speaking could do for your career or business is an opinion about what is possible, not a promise.",
+        `You are responsible for your own decisions, applications, and results. If you have questions, contact ${SUPPORT_EMAIL}.`,
+      ],
+    },
+  ],
 };
 
 export const ETHICS: LegalDoc = {

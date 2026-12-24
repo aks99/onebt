@@ -69,7 +69,9 @@ export function ScriptStudio(p: StudioProps) {
       const s = await startScript(p.talkId);
       if (!s.ok) { setMsg({ code: s.code, message: s.message, what: "Script draft" }); return; }
       if (!s.data) { setMsg({ code: "ERROR", message: "Could not start.", what: "Script draft" }); return; }
-      for (let i = 0; i < 12; i++) {
+      const maxIterations = Math.max(12, (p.outline?.sections.length ?? 0) + 2);
+      let completed = false;
+      for (let i = 0; i < maxIterations; i++) {
         const r = await writeNextSection(s.data.scriptId);
         if (!r.ok) {
           setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work.", what: "Script draft" });
@@ -78,11 +80,15 @@ export function ScriptStudio(p: StudioProps) {
         }
         setDoc(r.data!.doc); setWriting(r.data!.sectionId);
         if (r.data!.done) {
+          completed = true;
           setPassNote(null);
           if (locked && r.data!.versionId) router.replace(`/write/script?v=${r.data!.versionId}`);
           else router.replace("/write/script");
           break;
         }
+      }
+      if (!completed) {
+        setMsg((cur) => cur ?? { code: "INCOMPLETE", message: "Drafting paused before every section finished. Select Continue writing to finish the remaining sections.", what: "Script draft" });
       }
       setWriting(null); router.refresh();
     });
@@ -184,7 +190,7 @@ export function ScriptStudio(p: StudioProps) {
                   <Button variant="milestone" disabled={!p.versionId || dirty || !lock.ok} loading={pending} onClick={() => run("Lock", () => lockScript(p.versionId!, override || undefined))}>Lock this version as the rehearsal baseline</Button>
                 </>
               )}
-              <label>Organizer's script deadline (reminder a week before)<input type="date" defaultValue={p.deadline ?? ""} onBlur={(e) => run("Deadline", () => setScriptDeadline(p.scriptId!, e.target.value || null))} className="mt-1 h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3" /></label>
+              <label>Organizer's script deadline (reminder a week before)<input type="date" defaultValue={p.deadline ?? ""} onBlur={(e) => { const next = e.target.value || null; if (next !== (p.deadline ?? null)) run("Deadline", () => setScriptDeadline(p.scriptId!, next)); }} className="mt-1 h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3" /></label>
             </Card>
 
             <Card className="flex flex-col gap-2 t-compact">

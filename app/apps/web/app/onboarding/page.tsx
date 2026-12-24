@@ -53,25 +53,50 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
 
   let matches: MatchRow[] = [];
   let showDeadlines = false;
+  const today = new Date().toISOString().slice(0, 10);
   if (step === "pick" && talk) {
-    const today = new Date().toISOString().slice(0, 10);
     const { data: member } = await sb.rpc("has_full_catalogue_access", { p_user: user.id });
-    const [{ data: events }, { data: tracked }] = await Promise.all([
-      member ? sb.from("catalogue_events").select("id, name, city, country_code, theme, application_deadline, event_date, application_status").eq("curator_verified", true).eq("expired", false)
-        .eq("application_status", "open").or(`application_deadline.is.null,application_deadline.gte.${today}`).order("application_deadline", { ascending: true, nullsFirst: false }).order("name").limit(12) : sb.rpc("spark_event_preview"),
+    const baseSelect = () => sb.from("catalogue_events").select("id, name, city, country_code, theme, application_deadline, event_date, application_status")
+      .eq("curator_verified", true).eq("expired", false).eq("application_status", "open")
+      .or(`application_deadline.is.null,application_deadline.gte.${today}`)
+      .order("application_deadline", { ascending: true, nullsFirst: false }).order("name");
+    const [eventsResult, { data: tracked }] = await Promise.all([
+      member
+        ? (profile?.country_code
+          ? Promise.all([baseSelect().eq("country_code", profile.country_code).limit(3), baseSelect().limit(6)])
+              .then(([homeRes, allRes]) => {
+                const seen = new Set<string>();
+                const merged: any[] = [];
+                for (const row of [...(homeRes.data ?? []), ...(allRes.data ?? [])]) {
+                  if (!seen.has(row.id)) { seen.add(row.id); merged.push(row); }
+                }
+                return { data: merged };
+              })
+          : baseSelect().limit(6))
+        : sb.rpc("spark_event_preview"),
       sb.from("target_list").select("event_id").eq("user_id", user.id),
     ]);
+    const events = eventsResult.data;
     showDeadlines = (events ?? []).some((event: MatchRow) => event.application_deadline !== null);
     const trackedIds = new Set(((tracked ?? []) as { event_id: string }[]).map((t) => t.event_id));
     // Step 5 ranking: open call, soonest deadline, home country first. The matching engine with theme fit
     // and past-speaker topics replaces this in step 6 (Appendix C).
-    const candidates = ((events ?? []) as any[]).map((e) => ({ ...e, home: e.country_code === profile?.country_code }));
+    const candidates = ((events ?? []) as any[]).map((e) => ({ ...e, home: !!profile?.country_code && e.country_code === profile.country_code }));
     matches = (member ? candidates.sort((a, b) => Number(b.home) - Number(a.home)) : candidates)
       .slice(0, 3)
-      .map((e) => ({
-        id: e.id, name: e.name, city: e.city, country_code: e.country_code, theme: e.theme, application_deadline: e.application_deadline, event_date: e.event_date, tracked: trackedIds.has(e.id),
-        reasons: [e.theme ? `theme "${e.theme}"` : "open call", e.home ? "in your country" : "accepts applications from your region", e.event_date ? `event ${new Date(e.event_date + "T00:00:00Z").toLocaleDateString("en-GB", { month: "short", year: "numeric", timeZone: "UTC" })}` : "date to be announced"],
-      }));
+      .map((e) => {
+        const statusReason = e.application_status === "open"
+          ? "open call"
+          : e.application_status === "rolling"
+            ? "rolling applications"
+            : e.application_status === "announced"
+              ? "event announced"
+              : "call status listed";
+        return {
+          id: e.id, name: e.name, city: e.city, country_code: e.country_code, theme: e.theme, application_deadline: e.application_deadline, event_date: e.event_date, tracked: trackedIds.has(e.id),
+          reasons: [e.theme ? `theme "${e.theme}"` : statusReason, e.home ? "in your country" : "outside your country; check eligibility", e.event_date ? `event ${new Date(e.event_date + "T00:00:00Z").toLocaleDateString("en-GB", { month: "short", year: "numeric", timeZone: "UTC" })}` : "date to be announced"],
+        };
+      });
   }
 
   return (
@@ -99,7 +124,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
             <IdeaSpark talkId={talk.id} initialText={pasted} allowanceLeft={null} interviewHref="/find/idea-lab/interview" />
           </Card>
         )}
-        {step === "pick" && talk && <PickAndMatch talkId={talk.id} ideas={ideas} matches={matches} showDeadlines={showDeadlines} path={talk.path} initialPicked={ideas.find((i) => !!talk.title && i.title_working === talk.title)?.id ?? null} />}
+        {step === "pick" && talk && <PickAndMatch talkId={talk.id} ideas={ideas} matches={matches} showDeadlines={showDeadlines} path={talk.path} today={today} initialPicked={ideas.find((i) => !!talk.title && i.title_working === talk.title)?.id ?? null} />}
         {step === "expect" && (
           <div className="flex flex-col gap-4">
             <h1 className="t-page-title">What to expect</h1>

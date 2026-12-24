@@ -9,7 +9,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p: string) => readFileSync(join(root, p), "utf8");
 const text = (d: { sections: { heading: string; paragraphs: string[] }[] }) => d.sections.flatMap((s) => [s.heading, ...s.paragraphs]).join("\n");
 
-describe("legal pages (One Big Talk terms, privacy and disclosures; copied GBP refund and earnings text)", () => {
+describe("legal pages (One Big Talk terms, privacy and disclosures; copied GBP refund text)", () => {
   it("has a route file for each of the six pages and the footer links to all of them", () => {
     expect(LEGAL_LINKS.map((l) => l.href)).toEqual(["/terms", "/privacy", "/earnings-disclaimer", "/ethics", "/refunds", "/ai-disclosure"]);
     for (const l of LEGAL_LINKS) expect(existsSync(join(root, "app", l.href, "page.tsx"))).toBe(true);
@@ -39,23 +39,28 @@ describe("legal pages (One Big Talk terms, privacy and disclosures; copied GBP r
     expect(t).not.toMatch(/Full-service publishing for experts/);
     expect(t).not.toMatch(/All rights reserved/);
   });
-  it("Privacy describes actual text data and named service providers without invented retention claims", () => {
+  it("Privacy describes actual text data, essential auth cookies, and named service providers without invented retention claims", () => {
     const t = text(PRIVACY);
     expect(t).toContain("text you enter into the service");
     expect(t).toContain("Nothing is recorded: no voice, face or video.");
     expect(t).toContain("Member text is not used to train AI models.");
     expect(t).toContain("Supabase, Stripe, Resend, PostHog, Sentry, Vercel and Anthropic");
+    expect(t).toContain("strictly necessary authentication cookies");
+    expect(t).toContain("Supabase SSR");
     expect(t).toContain(SUPPORT_EMAIL);
     expect(t).not.toMatch(/retain.{0,30}for \d+|within \d+ days/i);
     expect(t).not.toMatch(/Full-service publishing for experts|All rights reserved|Skip to content/);
   });
-  it("Earnings Disclaimer: verbatim GBP body", () => {
+  it("Earnings Disclaimer: tailored to One Big Talk speaking coaching and tools", () => {
     const t = text(EARNINGS_DISCLAIMER);
-    expect(t).toContain("We do not promise that you will earn any money from your book");
-    expect(t).toContain("Author stories are not typical results.");
-    expect(t).toContain("Bestseller status is not an income guarantee.");
-    expect(t).toContain("You are responsible for your own decisions and results. If you have questions, contact support@globalbookpublishing.com.");
-    expect(EARNINGS_DISCLAIMER.sections.flatMap((s) => s.paragraphs)).toHaveLength(6);
+    expect(t).toContain("One Big Talk");
+    expect(t).toContain("independently organized TEDx events");
+    expect(t).toContain("We do not promise that you will be selected for any stage");
+    expect(t).toContain("speaking fees");
+    expect(t).toContain("100 ready applications access extension");
+    expect(t).toContain(SUPPORT_EMAIL);
+    expect(t).not.toContain("Global Book Publishing helps authors write, publish, and launch books");
+    expect(t).not.toContain("Bestseller status");
   });
   it("Refunds: verbatim GBP Refunds and Fees, still non-refundable", () => {
     const t = text(REFUNDS);
@@ -96,10 +101,11 @@ describe("legal pages (One Big Talk terms, privacy and disclosures; copied GBP r
     expect(COMPANY.operator).toBe("Global Management Network LLC");
     expect(COMPANY.hq).toContain("Austin, Texas");
   });
-  it("One Big Talk pages pass the copy lint rules (no em dash, exclamation or banned phrase)", () => {
-    for (const d of [TERMS, PRIVACY, ETHICS, AI_DISCLOSURE]) {
+  it("One Big Talk pages pass the copy lint rules (no em dash, en dash, exclamation or banned phrase)", () => {
+    for (const d of [TERMS, PRIVACY, EARNINGS_DISCLAIMER, ETHICS, AI_DISCLOSURE]) {
       const t = text(d);
       expect(t).not.toContain("—");
+      expect(t).not.toContain("–");
       expect(t).not.toMatch(/[A-Za-z0-9]!(?=["'\s]|$)/);
       expect(t.toLowerCase()).not.toContain("guarantee" + "d");
     }
