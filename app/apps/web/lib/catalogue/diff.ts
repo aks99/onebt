@@ -8,7 +8,9 @@ export { CLEAR };
 // is a fact with a source, never set by a model.
 
 export type Entity = "event" | "organizer" | "call";
-export interface DiffItem { entity: Entity; key: string; field: string; before: unknown; after: unknown; callBefore?: [unknown]; confidence: number | null; auto: boolean }
+// eventId: for a call, the catalogue event it belonged to when this change was worked out. A queued change is applied
+// only while the call is still on that event.
+export interface DiffItem { entity: Entity; key: string; field: string; before: unknown; after: unknown; callBefore?: [unknown]; confidence: number | null; auto: boolean; eventId?: string | null }
 export interface RunSummary { total: number; new: number; changed: number; unchanged: number; expired: number; errors: number }
 
 // The link to the organizer (organizer_id) is diffed too, in import.ts, once the organizer the row names is resolved.

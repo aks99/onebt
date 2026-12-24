@@ -26,7 +26,7 @@ vi.mock("@/lib/supabase/server", () => ({
 vi.mock("@/lib/supabase/admin", () => ({ supabaseAdmin: mocks.admin }));
 vi.mock("@/lib/security/rateLimit", () => ({ LIMITS: {}, underLimit: async () => true }));
 vi.mock("@/lib/phase2-gate", () => ({ phase2Gate: async () => ({ ok: true }), phase2MasterFlag: () => "enabled" }));
-vi.mock("@/lib/phase2b-server", () => ({ cohortRows: async () => [] }));
+vi.mock("@/lib/phase2b-server", () => ({ cohortRows: async () => [], cohortRowsOrError: async () => ({ rows: [], failed: false, error: null }) }));
 vi.mock("@/lib/ai/server", () => ({ runActionForUser: mocks.runAction, profileText: () => "profile", complianceNotice: () => null, attemptToken: (parts: unknown[]) => JSON.stringify(parts) }));
 vi.mock("@/lib/ai/deps", () => ({ realAiDeps: () => ({}) }));
 vi.mock("@/lib/ai/runAiAction", () => ({ runAiAction: mocks.runAI }));

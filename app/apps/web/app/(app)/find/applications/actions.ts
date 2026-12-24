@@ -5,7 +5,7 @@ import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { attemptToken, complianceNotice, runActionForUser, profileText } from "@/lib/ai/server";
 import { PRODUCT_NAME } from "@/lib/product";
-import { AI_PROHIBITED_MESSAGE, aiDraftingProhibited, authorship, authorshipNote, canMove, feedbackRequestDraft, followUpDraft, readinessPassed, researchComplete, type PipelineStatus, type Readiness } from "@/lib/pipeline/rules";
+import { AI_PROHIBITED_MESSAGE, RESEARCH_QUESTIONS, aiDraftingProhibited, authorship, authorshipNote, canMove, feedbackRequestDraft, followUpDraft, readinessPassed, researchComplete, type PipelineStatus, type Readiness } from "@/lib/pipeline/rules";
 import { fieldsForEvent, normalizePackFields, prefill, type PitchFields } from "@/lib/pipeline/formMapper";
 import { renderDossier, type Answers } from "@/lib/find/interview";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
@@ -35,9 +35,15 @@ async function resolveEventAiPolicy(app: any): Promise<string> {
   return data?.ai_policy ? String(data.ai_policy) : "unknown";
 }
 
-export async function saveResearch(appId: string, answers: Record<string, string>): Promise<ActionResult<{ complete: boolean }>> {
+// Research notes are saved one field at a time: the screen sends only the note that was just edited. Each key sent
+// here replaces the stored value, so a caller that sent every note it holds would put back old text for notes
+// another tab has changed since (Codex audit, finding 23). The merge is made on the row as it is now, and written
+// only if the row has not changed in between.
+const RESEARCH_KEYS = new Set<string>(RESEARCH_QUESTIONS.map((q) => q.key));
+export async function saveResearch(appId: string, changed: Record<string, string>): Promise<ActionResult<{ complete: boolean }>> {
   const { user, sb } = await me();
-  const patch = Object.fromEntries(Object.entries(answers).map(([k, v]) => [k, String(v ?? "").slice(0, 2000)]));
+  const patch = Object.fromEntries(Object.entries(changed ?? {}).filter(([k]) => RESEARCH_KEYS.has(k)).map(([k, v]) => [k, String(v ?? "").slice(0, 2000)]));
+  if (Object.keys(patch).length === 0) return { ok: false, code: "INVALID", message: "That research note is not here." };
   for (let attempt = 0; attempt < 3; attempt++) {
     const { data: current } = await sb.from("applications").select("research_answers, updated_at").eq("id", appId).eq("user_id", user.id).maybeSingle();
     if (!current) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
@@ -56,7 +62,8 @@ export async function saveResearch(appId: string, answers: Record<string, string
 // merges each field into the row as it is at that moment, so two tabs saving different fields both keep their work,
 // and it moves the status itself: nothing here writes a status or a whole answers object taken from an earlier read.
 type AnswerSource = "user" | "llm" | "ai_assisted";
-interface AnswerEntry { key: string; text: string; source: AnswerSource; ai_original?: string; expected?: string }
+// "auto": the database works the source out from the AI original it holds at the moment of the save (migration 34).
+interface AnswerEntry { key: string; text: string; source: AnswerSource | "auto"; ai_original?: string; expected?: string }
 interface SavedAnswers { answers: Record<string, string>; answer_sources: Record<string, string>; ai_originals: Record<string, string>; status: PipelineStatus; changed: number }
 const MAX_ANSWER_CHARS = 20000;
 
@@ -108,22 +115,39 @@ export async function prefillFromPack(appId: string): Promise<ActionResult<{ fil
 
 // The member edits an answer: their words. `expected` is the answer their screen last knew the server to hold; when
 // the stored answer is something else, another tab changed it and nothing is saved. Whether the text counts as the
-// member's or as an edited AI draft is decided from the originals the database returns with the save, not from a
-// read made before it.
+// member's or as an edited AI draft is decided by the database inside the same save (source "auto"), from the AI
+// original it holds at that moment. It is one call: there is no second write to correct the source, which could
+// replace an answer another tab saved in between (Codex audit, finding 24).
 export async function saveAnswer(appId: string, key: string, text: string, expected?: string): Promise<ActionResult<{ yourWords: number }>> {
+  const { sb } = await me();
+  if (typeof key !== "string" || !key.trim() || key.length > 200) return { ok: false, code: "INVALID", message: "That field is not here." };
+  const value = String(text ?? "").slice(0, MAX_ANSWER_CHARS);
+  const r = await saveAnswers(sb, appId, [{ key, text: value, source: "auto", ...(typeof expected === "string" ? { expected } : {}) }]);
+  if (!r.ok) return r;
+  bump(appId);
+  return { ok: true, data: { yourWords: authorship(r.saved.answers, r.saved.answer_sources, r.saved.ai_originals).your_words_pct } };
+}
+
+// "Use this" on a Readiness Review flag: the suggested wording is written by the model, so putting it into an answer
+// is AI drafting, not a typed edit (Codex audit, finding 26). It is refused where the organizer prohibits AI drafting,
+// here on the server as well as on the screen, and the answer is recorded as AI-assisted with the inserted wording
+// kept as AI text, so the authorship note never counts it as the member's own words.
+// `text` is the whole answer with the fix already in place; `expected` guards it like any other save.
+export async function applyReadinessFix(appId: string, key: string, text: string, fix: string, expected?: string): Promise<ActionResult<{ yourWords: number }>> {
   const { user, sb } = await me();
   if (typeof key !== "string" || !key.trim() || key.length > 200) return { ok: false, code: "INVALID", message: "That field is not here." };
-  const { data: app } = await sb.from("applications").select("ai_originals").eq("id", appId).eq("user_id", user.id).maybeSingle();
+  const app = await loadApp(sb, user.id, appId);
   if (!app) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
+  const aiPolicy = await resolveEventAiPolicy(app);
+  if (aiDraftingProhibited({ ai_policy: aiPolicy })) return { ok: false, code: "AI_PROHIBITED_BY_ORGANIZER", message: AI_PROHIBITED_MESSAGE };
   const value = String(text ?? "").slice(0, MAX_ANSWER_CHARS);
-  const sourceGiven = (original: string | undefined): AnswerSource => !original?.trim() ? "user" : value.trim() === original.trim() ? "llm" : "ai_assisted";
-  const entry = (source: AnswerSource): AnswerEntry => ({ key, text: value, source, ...(typeof expected === "string" ? { expected } : {}) });
-  const guess = sourceGiven((app.ai_originals as Record<string, string> | null)?.[key]);
-  let r = await saveAnswers(sb, appId, [entry(guess)]);
+  const inserted = String(fix ?? "").trim();
+  if (!inserted || !value.includes(inserted)) return { ok: false, code: "INVALID", message: "That suggestion is not in the answer." };
+  // The AI text of this field is what was there as an AI draft, plus the wording inserted now.
+  const before = String((app.ai_originals as Record<string, string> | null)?.[key] ?? "").trim();
+  const aiOriginal = before && !before.includes(inserted) ? `${before}\n${inserted}` : before || inserted;
+  const r = await saveAnswers(sb, appId, [{ key, text: value, source: "ai_assisted", ai_original: aiOriginal, ...(typeof expected === "string" ? { expected } : {}) }]);
   if (!r.ok) return r;
-  // An AI draft accepted in another tab between the read and the save changes what this text is.
-  const actual = sourceGiven(r.saved.ai_originals[key]);
-  if (actual !== guess) { r = await saveAnswers(sb, appId, [{ key, text: value, source: actual }]); if (!r.ok) return r; }
   bump(appId);
   return { ok: true, data: { yourWords: authorship(r.saved.answers, r.saved.answer_sources, r.saved.ai_originals).your_words_pct } };
 }
@@ -162,15 +186,17 @@ export async function personalize(appId: string): Promise<ActionResult<{ variant
 }
 
 // Accept one personalized field: it replaces the answer as an AI draft (source llm, original updated). Refused where
-// the organizer prohibits AI drafting, here and again in the database.
-export async function acceptVariantField(appId: string, key: string, text: string): Promise<ActionResult> {
+// the organizer prohibits AI drafting, here and again in the database. `expected` is the answer the member's screen
+// last knew the server to hold, as for a typed edit: a stale tab cannot replace an answer saved since (finding 10).
+// It is always sent to the database, so a call that comes without one only replaces an answer that is still empty.
+export async function acceptVariantField(appId: string, key: string, text: string, expected?: string): Promise<ActionResult> {
   const { user, sb } = await me();
   const app = await loadApp(sb, user.id, appId);
   if (!app) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
   const aiPolicy = await resolveEventAiPolicy(app);
   if (aiDraftingProhibited({ ai_policy: aiPolicy })) return { ok: false, code: "AI_PROHIBITED_BY_ORGANIZER", message: AI_PROHIBITED_MESSAGE };
   const value = String(text ?? "").slice(0, MAX_ANSWER_CHARS);
-  const r = await saveAnswers(sb, appId, [{ key, text: value, source: "llm", ai_original: value }]);
+  const r = await saveAnswers(sb, appId, [{ key, text: value, source: "llm", ai_original: value, expected: typeof expected === "string" ? expected : "" }]);
   if (!r.ok) return r;
   bump(appId);
   return { ok: true };
@@ -180,31 +206,19 @@ const DISMISSED_KEY = "__dismissed";
 
 // "Keep mine" on one personalized suggestion: remember the dismissal on the saved personalization, so the
 // suggestion stays hidden on the next visit instead of coming back until the application is sent.
-// Uses optimistic jsonb equality on fields (pitch_variants has no updated_at column) with bounded retry.
+// The key is added by dismiss_variant_field (migration 34) in one statement on the row as it is at that moment.
+// Nothing is read first and written back, so two tabs dismissing different suggestions both keep their choice,
+// whatever the size of the personalization (Codex audit, finding 25).
 export async function dismissVariantField(appId: string, key: string): Promise<ActionResult> {
   const { user, sb } = await me();
-  if (typeof key !== "string" || !key || key.length > 80 || key === DISMISSED_KEY) return { ok: false, code: "INVALID", message: "That suggestion is not here." };
+  if (typeof key !== "string" || !key.trim() || key.length > 80 || key === DISMISSED_KEY) return { ok: false, code: "INVALID", message: "That suggestion is not here." };
   const app = await loadApp(sb, user.id, appId);
   if (!app) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
   if (!app.pitch_variant_id) return { ok: true };
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const { data: pv } = await sb.from("pitch_variants").select("fields").eq("id", app.pitch_variant_id).eq("user_id", user.id).maybeSingle();
-    if (!pv) return { ok: true };
-    const rawFields = (pv.fields ?? {}) as Record<string, unknown>;
-    const prev = Array.isArray(rawFields[DISMISSED_KEY]) ? (rawFields[DISMISSED_KEY] as unknown[]).filter((k): k is string => typeof k === "string") : [];
-    if (prev.includes(key)) return { ok: true };
-    const fields = { ...rawFields, [DISMISSED_KEY]: [...prev, key] };
-    const serialized = JSON.stringify(rawFields);
-    let q = sb.from("pitch_variants").update({ fields }).eq("id", app.pitch_variant_id).eq("user_id", user.id);
-    if (serialized.length <= 6000) q = q.eq("fields", serialized);
-    const { data: updated, error } = await q.select("id").maybeSingle();
-    if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save that choice." };
-    if (updated) {
-      bump(appId);
-      return { ok: true };
-    }
-  }
-  return { ok: false, code: "CONFLICT", message: CONFLICT_MSG };
+  const { error } = await sb.rpc("dismiss_variant_field", { p_variant: app.pitch_variant_id, p_key: key });
+  if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save that choice." };
+  bump(appId);
+  return { ok: true };
 }
 
 // F1.3.4 Readiness Review (Haiku scores; rewrites are offered, never applied silently).

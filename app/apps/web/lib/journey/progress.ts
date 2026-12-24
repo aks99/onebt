@@ -135,7 +135,10 @@ export function readinessItems(s: JourneyInput): ReadinessItem[] {
     {
       key: "fit",
       ok: s.fitToTime === true,
-      label: s.fitToTime === null ? "fit to time: no run yet" : s.fitToTime ? "last run under the slot" : "last run over the slot",
+      // null means no run of the script that is locked now. With a locked script that is "not timed yet", which is
+      // also what a member sees who timed an earlier version and then locked a new one: "no run yet" would deny the
+      // runs they did (Codex audit, finding 54). "No run yet" is kept for a talk with no locked script.
+      label: s.fitToTime === null ? (s.scriptLocked ? "fit to time: locked script not timed yet" : "fit to time: no run yet") : s.fitToTime ? "last run under the slot" : "last run over the slot",
       href: "/deliver/timer",
     },
     { key: "beats", ok: s.beatsTotal > 0 && s.beatsMastered >= s.beatsTotal, label: `beats mastered ${s.beatsMastered}/${s.beatsTotal}`, href: "/deliver/memorize" },

@@ -74,6 +74,8 @@ export async function setStructure(talkId: string, template: string): Promise<Ac
 }
 
 // --- Outline Builder (F2.3) ----------------------------------------------------------------------
+const UNIQUE_VIOLATION = "23505";        // PostgreSQL: another row already has this (outline, version)
+const OUTLINE_VERSION_ATTEMPTS = 3;
 // The attempt is the outline version this one would follow (ASTRA-11): if the outline is generated but cannot be
 // saved, a retry sees the same latest version, gets the saved result back and is not charged again. Once the new
 // version is saved, "Regenerate" is a new generation. The browser sends nothing.
@@ -112,11 +114,20 @@ export async function generateOutline(talkId: string): Promise<ActionResult<{ ve
   // Fill any missing time budgets from the template so every section carries one (7.1 principle 3).
   const defaults = defaultSections(template, talk.slot_minutes, (talk as any).target_wpm ?? 150);
   const doc: OutlineDoc = { sections: r.result.output.sections.map((s, i) => ({ ...s, id: s.id || `s${i + 1}`, target_seconds: s.target_seconds || defaults[Math.min(i, defaults.length - 1)].target_seconds, target_words: s.target_words || defaults[Math.min(i, defaults.length - 1)].target_words, ending_point: !!s.ending_point, talking_points: (s.talking_points ?? []).map((p, j) => ({ ...p, id: p.id || `${s.id || `s${i + 1}`}-p${j + 1}` })) })) };
-  const { data: vnum } = await sb.rpc("next_outline_version", { p_outline: outlineId });
-  const { data: v, error } = await sb.from("outline_versions").insert({ user_id: user.id, outline_id: outlineId, version: Number(vnum ?? 1), doc, status: "draft", source: "llm" }).select("id, version").single();
-  if (error || !v) {
-    // Do not leave the row this call made without a version. A row that was already there holds the member's structure choice and stays.
-    if (createdHere) await sb.from("outlines").delete().eq("id", outlineId).eq("user_id", user.id);
+  // Two first generations at the same moment end on the same outline row (see setStructure) and can ask for the
+  // same next version number. The one that loses that number takes the next one: both drafts are kept.
+  let v: { id: string; version: number } | null = null;
+  for (let attempt = 0; attempt < OUTLINE_VERSION_ATTEMPTS && !v; attempt++) {
+    const { data: vnum } = await sb.rpc("next_outline_version", { p_outline: outlineId });
+    const { data, error } = await sb.from("outline_versions").insert({ user_id: user.id, outline_id: outlineId, version: Number(vnum ?? 1), doc, status: "draft", source: "llm" }).select("id, version").single();
+    if (data && !error) v = data;
+    else if (error?.code !== UNIQUE_VIOLATION) break;
+  }
+  if (!v) {
+    // Do not leave the row this call made without a version. The outline may be shared with a request that has just
+    // saved its own version, so it is removed only while it has none (Codex audit, finding 4): the database checks
+    // that under a lock. A row that was already there holds the member's structure choice and stays.
+    if (createdHere) await sb.rpc("delete_outline_if_empty", { p_outline: outlineId });
     return { ok: false, code: "SAVE_FAILED", message: "Generated but not saved. Try again; you were charged once." };
   }
   bump();

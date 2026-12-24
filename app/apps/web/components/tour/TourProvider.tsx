@@ -148,6 +148,9 @@ export function TourProvider({
   modeRef.current = mode;
 
   const closingRef = useRef(false);
+  // True from the moment the tour opens until it is torn down. The focus trap reads it, so the trap lets go at
+  // once when the tour closes instead of one render later (finding 38).
+  const liveRef = useRef(false);
   const pendingTokensRef = useRef<Set<PendingToken>>(new Set());
   const openerRef = useRef<HTMLElement | null>(null);
   const inertMapRef = useRef<Map<HTMLElement, boolean>>(new Map());
@@ -266,6 +269,7 @@ export function TourProvider({
   }, []);
 
   const teardownDom = useCallback(() => {
+    liveRef.current = false;
     clearGlideTimer();
     clearLiveTimer();
     restoreInert();
@@ -293,7 +297,8 @@ export function TourProvider({
   const close = useCallback(
     (reason: TourCloseReason) => {
       const cur = stateRef.current;
-      if (!cur.open || closingRef.current) return;
+      // liveRef is already false when this tour was closed earlier in the same tick, before the next render.
+      if (!cur.open || closingRef.current || !liveRef.current) return;
       closingRef.current = true;
 
       const curStep = stepRef.current;
@@ -308,6 +313,9 @@ export function TourProvider({
         firstTask = depsRef.current.readFirstTask(document);
       }
 
+      // teardownDom releases the focus trap and the inert shell first. Focus is handed back below, while the
+      // dialog is still in the document: a trap still holding at that point pulled focus back into the dialog,
+      // and removing the dialog then dropped it on the page body (finding 38).
       teardownDom();
       dispatch({ type: "close" });
 
@@ -473,6 +481,13 @@ export function TourProvider({
   useLayoutEffect(() => {
     if (!state.open || typeof document === "undefined") return;
     applyInert();
+    // A new card starts at its first line. The card element is reused from step to step, so without this a card
+    // scrolled to its controls (finding 40) would open the next step at the same offset.
+    if (scrollerRef.current) scrollerRef.current.scrollTop = 0;
+    if (cardRef.current) {
+      cardRef.current.scrollTop = 0;
+      cardRef.current.scrollLeft = 0;
+    }
     computeLayout(true, false);
     primaryRef.current?.focus({ preventScroll: true });
   }, [state.open, state.index, applyInert, computeLayout]);
@@ -511,6 +526,7 @@ export function TourProvider({
   // Focus trap and keyboard mapping
   useFocusTrap({
     active: state.open,
+    liveRef,
     state,
     cardRef,
     scrollerRef,
@@ -528,8 +544,12 @@ export function TourProvider({
   // Cross-tab seen sync
   useEffect(() => {
     if (mode === "preview") return;
-    return resolvedDeps.store.subscribe(user.id, () => {
+    return resolvedDeps.store.subscribe(user.id, (how) => {
+      // The tour was shown in another tab: an automatic start still waiting here is dropped (finding 36).
       cancelAllPending(true);
+      // "opened" says the other tab is showing it, not that the member is done with it. A tour already open here
+      // stays open; it closes when either tab is dismissed, which replaces the record.
+      if (how === "opened") return;
       if (stateRef.current.open && stateRef.current.kind === "auto") {
         close("synced");
       }
@@ -596,7 +616,8 @@ export function TourProvider({
     }
   }, [user.id, cancelAllPending, teardownDom]);
 
-  // Unmount cleanup: tear down DOM and cancel timers/requests only; never write or track
+  // Unmount cleanup: tear down DOM and cancel timers/requests only; never write or track.
+  // The seen record was written when the tour opened, so a tour cut short by a refresh does not open again (finding 36).
   useEffect(() => {
     return () => {
       cancelAllPending(false);
@@ -655,11 +676,28 @@ export function TourProvider({
 
       pendingTokensRef.current.add(token);
 
+      // The tab was hidden before the tour could open. It never opens in a hidden tab (High #5), and the request
+      // is kept, not dropped: it starts over when the tab is shown again (finding 37). Dropping it lost an explicit
+      // replay for good, because the replay parameter has already been taken off the address by then.
+      const waitForVisible = () => {
+        if (token.cancelled) return;
+        token.cleanup();
+        visListener = () => {
+          if (document.visibilityState !== "visible") return;
+          if (visListener) {
+            document.removeEventListener("visibilitychange", visListener);
+            visListener = null;
+          }
+          pollTarget();
+        };
+        document.addEventListener("visibilitychange", visListener);
+      };
+
       const fireIfReady = () => {
         if (token.cancelled || !mountedRef.current) return;
         if (userIdRef.current !== token.userId) return cancel();
         // High #5: re-check live visibility and ref-backed pathname at fire time
-        if (document.visibilityState !== "visible") return cancel();
+        if (document.visibilityState !== "visible") return waitForVisible();
         const expected = routeRef.current;
         if (depsRef.current.pathname() !== expected || pathnameRef.current !== expected) return cancel();
         if (stateRef.current.open) return cancel();
@@ -692,7 +730,17 @@ export function TourProvider({
           firstName: user.firstName,
           nextStep: readNextStepTitle(document),
         });
+        liveRef.current = true;
         dispatch({ type: "start", kind: requestedKind, index: clampedIndex });
+        // Seen from the moment it opens, not only once it is dismissed (finding 36): a refresh, or a second tab,
+        // while the tour is still open must not open it a second time. How it ends replaces this record on close.
+        if (requestedKind !== "preview") {
+          depsRef.current.store.markSeen(token.userId, {
+            at: Date.now(),
+            how: "opened",
+            step: clampedIndex,
+          });
+        }
         emitTrack("tour_started", {
           step: clampedIndex,
           id: startStep.id,
@@ -706,10 +754,10 @@ export function TourProvider({
           fireIfReady();
           return;
         }
-        // High #5: cancel cleanly if tab becomes hidden during the 400ms delay
+        // High #5: never open in a tab that became hidden during the 400ms delay. Wait for it to be shown again.
         delayVisListener = () => {
           if (document.visibilityState !== "visible") {
-            cancel();
+            waitForVisible();
           }
         };
         document.addEventListener("visibilitychange", delayVisListener);
@@ -728,7 +776,7 @@ export function TourProvider({
         const tick = () => {
           rafId = null;
           if (token.cancelled || !mountedRef.current) return;
-          if (document.visibilityState !== "visible") return cancel();
+          if (document.visibilityState !== "visible") return waitForVisible();
           const hasTarget =
             requestedKind === "preview" || Boolean(queryVisibleTargetRect(document, "next-step"));
           if (hasTarget) {
@@ -747,16 +795,7 @@ export function TourProvider({
       if (document.visibilityState === "visible") {
         pollTarget();
       } else {
-        visListener = () => {
-          if (document.visibilityState === "visible") {
-            if (visListener) {
-              document.removeEventListener("visibilitychange", visListener);
-              visListener = null;
-            }
-            pollTarget();
-          }
-        };
-        document.addEventListener("visibilitychange", visListener);
+        waitForVisible();
       }
 
       return cancel;

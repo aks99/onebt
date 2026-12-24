@@ -200,7 +200,8 @@ export function GateNotice(p: GateNoticeProps) {
       {founding && <p className="mt-2 t-metadata text-[var(--text-muted)] tabular">{p.seatsRemaining} of 30 founding seats left. Price kept for life while active.</p>}
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {p.trialAvailable && <Button size="sm" variant="milestone" onClick={p.onStartTrial}>Start 3-day free trial</Button>}
-        <Button size="sm" variant="ghost" onClick={p.onNotNow}>Not now</Button>
+        {/* Held while a checkout request runs: dismissing then would not stop the request from opening checkout. */}
+        <Button size="sm" variant="ghost" disabled={!!p.busyPlan} onClick={p.onNotNow}>Not now</Button>
       </div>
       <p className="mt-2 t-metadata text-[var(--text-muted)]">We do not guarantee a stage. One promise: 100 ready applications and no yes, and your access is extended free while you keep applying.</p>
     </div>

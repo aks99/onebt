@@ -29,7 +29,7 @@ const SELF_REVIEW = [{ key: "first_sentence", q: "Did I state the idea in the fi
 export function PitchStudio({ pack, hasLockedIdea, hasSample, packsLeft }: { pack: PackRow | null; hasLockedIdea: boolean; hasSample: boolean; packsLeft: number | null }) {
   // Follows the server field by field, so a generated or regenerated pack shows at once and typing elsewhere is kept.
   const serverFields = useMemo(() => flatten(pack?.fields ?? {}), [pack?.fields]);
-  const [drafts, setDrafts] = useServerFields(serverFields);
+  const [drafts, setDrafts, noteSent] = useServerFields(serverFields);
   const [msg, setMsg] = useState<{ code: string; message: string; what: string } | null>(null);
   const [steer, setSteer] = useState("");
   const [sample, setSample] = useState("");
@@ -72,7 +72,7 @@ export function PitchStudio({ pack, hasLockedIdea, hasSample, packsLeft }: { pac
             const v = drafts[b.key] ?? "";
             return (
               <AIDraftBlock key={b.key} label={b.key === "links" ? "your_words" : label(b.key)} title={b.title} whyThis={b.hint || undefined}>
-                <textarea rows={b.rows ?? 4} value={v} onChange={(e) => setDrafts({ ...drafts, [b.key]: e.target.value })} onBlur={() => { if (v !== (flatten(pack.fields)[b.key] ?? "")) run("Edit", () => updatePackField(pack.id, b.key, v)); }} className="w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-3 t-body" aria-label={b.title} />
+                <textarea rows={b.rows ?? 4} value={v} onChange={(e) => setDrafts({ ...drafts, [b.key]: e.target.value })} onBlur={() => { if (v !== (flatten(pack.fields)[b.key] ?? "")) { noteSent(b.key, v); run("Edit", () => updatePackField(pack.id, b.key, v)); } }} className="w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-3 t-body" aria-label={b.title} />
                 <div className="mt-1 flex flex-wrap items-center gap-2 t-metadata text-[var(--text-muted)]">
                   <span className="tabular">{words(v)} words</span>
                   <CopyButton compact text={v} />

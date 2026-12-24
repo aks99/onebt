@@ -108,11 +108,15 @@ export function drillQueue(rows: BeatRow[], onlyDue: boolean) {
 }
 
 // Blank-fill (F3.4): remove a deterministic share of the words. Short words and the first two words stay so the
-// beat is still recognizable; the removed words are the answers for typed scoring.
+// beat is still recognizable; the removed words are the answers for typed scoring. A beat with no word long enough
+// to remove (two or three short words, or text written without spaces) comes back with no blanks and no answers:
+// there is then nothing to type or to score, and the drill is self-marked (see DrillRunner).
 export const BLANK_LEVELS = [10, 30, 60] as const;
 export function blankFill(text: string, percent: number, seed = 1): { tokens: { word: string; blank: boolean }[]; answers: string[] } {
   const words = normalizeWs(text).split(" ");
-  const candidates = words.map((w, i) => ({ w, i })).filter(({ w, i }) => i >= 2 && w.replace(/[^A-Za-z0-9'’]/g, "").length >= 3);
+  // Letters and digits of any script count (Codex audit, finding 48): a Latin-only test left a Cyrillic, Greek or
+  // accented beat with no word to remove. Length is counted in whole characters, as scoreTyped compares them.
+  const candidates = words.map((w, i) => ({ w, i })).filter(({ w, i }) => i >= 2 && Array.from(w.normalize("NFC").replace(/[^\p{L}\p{M}\p{N}'’]/gu, "")).length >= 3);
   const want = Math.max(1, Math.round((words.length * percent) / 100));
   let x = seed * 2654435761 % 4294967296;
   const rnd = () => { x = (x * 1664525 + 1013904223) % 4294967296; return x / 4294967296; };

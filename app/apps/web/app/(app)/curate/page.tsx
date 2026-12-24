@@ -3,6 +3,7 @@ import { Card, cx } from "@onebigtalk/ui";
 import { requireCurator } from "@/lib/roles";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { loadServiceAccount } from "@/lib/catalogue/sheets";
+import { undecidedPairs, type PairDecision } from "@/lib/catalogue/dedup";
 import { DedupPanel, DiffPanel, OrganizersPanel, SourcesPanel, TagsPanel, TicketsPanel, VerifyPanel, type DedupRow, type DiffRow, type OrganizerRow, type TagRow, type TicketRow, type VerifyRow } from "@/components/curate/CuratorControls";
 
 import { readableDateTime, runLabel } from "@/lib/dates";
@@ -142,6 +143,10 @@ async function DedupTab({ db }: { db: Db }) {
     : { data: [] as any[], error: null };
   if (candErr) return <TabError what="candidate events" />;
   const byId = new Map((candEvents ?? []).map((ce: any) => [ce.id, ce]));
+  // Pairs a curator chose to keep as two events. Only those pairs leave the list; any other pair of the same events stays.
+  const flaggedIds = flaggedList.map((e) => e.id).join(",");
+  const { data: decisions, error: decisionsErr } = await db.from("event_dedup_decisions").select("event_a, event_b").or(`event_a.in.(${flaggedIds}),event_b.in.(${flaggedIds})`);
+  if (decisionsErr) return <TabError what="duplicate decisions" />;
   const rows: DedupRow[] = [];
   for (const { e, data: cands } of candResults) {
     for (const c of (cands ?? []) as any[]) {
@@ -149,7 +154,7 @@ async function DedupTab({ db }: { db: Db }) {
       if (ce) rows.push({ id: e.id, name: e.name, city: e.city, event_date: e.event_date, candidate_id: ce.id, candidate_name: ce.name, candidate_city: ce.city, candidate_date: ce.event_date, similarity: Number(c.similarity), km: c.km, days_apart: c.days_apart });
     }
   }
-  return <DedupPanel rows={rows} />;
+  return <DedupPanel rows={undecidedPairs(rows, (decisions ?? []) as PairDecision[])} />;
 }
 
 async function OrganizersTab({ db }: { db: Db }) {

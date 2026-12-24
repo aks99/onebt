@@ -75,7 +75,11 @@ export function DrillRunner({ kind, rows, onlyDue, sample, talkId }: { kind: Dri
     setOutcomes((o) => [...o, { beat, result, next }]);
     advance();
   };
-  const checkTyped = () => { if (!blanks) return; const s = scoreTyped(blanks.answers, typed); setScore(s); };
+  // No word could be removed from this beat (it is very short, or written without spaces). There is nothing to type,
+  // and scoring an empty list of answers would always come out as a miss (Codex audit, finding 48): the beat is
+  // shown in full, the typed check is not offered, and the member marks it themselves.
+  const nothingBlanked = !!blanks && blanks.answers.length === 0;
+  const checkTyped = () => { if (!blanks || nothingBlanked) return; const s = scoreTyped(blanks.answers, typed); setScore(s); };
 
   if (!queue.length) return (
     <div className="flex flex-col gap-4">
@@ -121,13 +125,13 @@ export function DrillRunner({ kind, rows, onlyDue, sample, talkId }: { kind: Dri
       <DrillCard
         kind={kind} beatText={beat.text} firstWords={beat.first_words} index={i} total={total} blankRatio={[0.1, 0.3, 0.6][level] as 0.1 | 0.3 | 0.6} seed={beat.order}
         maskedText={masked}
-        extra={kind === "blank_fill" && typedMode ? (
+        extra={nothingBlanked ? <p className="t-compact text-[var(--text-secondary)]" data-drill-note="nothing-blanked">This beat is too short to remove a word from. Say it from memory, then mark it yourself.</p> : kind === "blank_fill" && typedMode ? (
           <form className="flex w-full max-w-xl flex-col gap-2" onSubmit={(e) => { e.preventDefault(); checkTyped(); }}>
             <textarea value={typed} onChange={(e) => setTyped(e.target.value)} rows={2} placeholder="Type the missing words, in any order" className="w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-2 t-body" aria-label="Missing words" />
             <div className="flex justify-center gap-2"><Button type="submit" variant="secondary" size="sm">Check</Button>{score && <Button type="button" size="sm" disabled={saving} variant={score.hit ? "milestone" : "secondary"} onClick={() => mark(score.hit ? "hit" : "miss")}>Record {score.hit ? "got it" : "missed"}</Button>}</div>
           </form>
         ) : kind === "chaining" && i > 0 ? <p className="t-metadata text-[var(--text-muted)]">Carry straight on from the beat before.</p> : undefined}
-        resultLabel={score ? `${score.correct} of ${score.total} missing words${score.hit ? ", that is a got it" : ", under 80 percent, so a miss"}` : undefined}
+        resultLabel={score && !nothingBlanked ? `${score.correct} of ${score.total} missing words${score.hit ? ", that is a got it" : ", under 80 percent, so a miss"}` : undefined}
         savingResult={saving}
         onResult={(r) => void mark(r)}
         onSkip={() => { if (!submitting.current) advance(); }}

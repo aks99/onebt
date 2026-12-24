@@ -61,7 +61,6 @@ export function TitleWorkshop({ talkId, lockedIdea, initialCandidates, initialWi
       {lint && <LinterNotice linterRan={lint.linterRan} flags={lint.flags} />}
       {winner && <Card milestone><p className="t-label text-[var(--text-muted)]">WINNER</p><p className="t-title">{winner.title}</p><p className="t-body text-[var(--text-secondary)]">{winner.catchphrase}</p></Card>}
       {cands.length > 0 && (
-        <>
           <ul className="grid gap-3 md:grid-cols-2">
             {cands.map((c, i) => {
               const isWin = winner?.title === c.title && winner?.catchphrase === c.catchphrase;
@@ -80,8 +79,16 @@ export function TitleWorkshop({ talkId, lockedIdea, initialCandidates, initialWi
               );
             })}
           </ul>
-          <div><Button variant="secondary" loading={pending} onClick={() => persist(cands, winner, "Shortlist saved.")}>Save shortlist</Button>{dirty && <span role="status" className="t-metadata ml-2 text-[var(--warning-text)]">Unsaved changes.</span>}</div>
-        </>
+      )}
+      {/* The save stays on screen whenever there is something to save, including an emptied shortlist: removing the
+          last candidate is a change like any other, and without this button it could never be saved and the removed
+          candidate (and its winner) came back on reload (Codex audit, finding 32). */}
+      {(cands.length > 0 || dirty) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {cands.length === 0 && <p className="t-compact text-[var(--text-secondary)]">No candidates left. Save to clear your saved shortlist{initialWinner ? " and its winner" : ""}, or generate new ideas.</p>}
+          <Button variant="secondary" loading={pending} onClick={() => persist(cands, winner, cands.length === 0 ? "Shortlist cleared." : "Shortlist saved.")}>Save shortlist</Button>
+          {dirty && <span role="status" className="t-metadata text-[var(--warning-text)]">Unsaved changes.</span>}
+        </div>
       )}
     </div>
   );

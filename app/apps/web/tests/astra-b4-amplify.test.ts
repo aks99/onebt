@@ -139,23 +139,25 @@ describe("ASTRA-34 a corrected link replaces the old one", () => {
     publication({ plan: relative, copy_kit: insertLink(kit, A) }, A);
     mocks.rpc.mockImplementation(async (name: string) => ({ data: null, error: name === "save_launch_text" ? { message: "timeout" } : null }));
     expect(await setPublication("talk", { state: "published", url: B })).toEqual({ ok: false, code: "PARTIAL_SAVE", message: "Publication saved, but the launch plan or the launch copy was not updated. Save publication again." });
-    // The plan was dated in the first attempt, with ids and ticks kept.
-    const dated = calls("save_launch_plan")[0].p_items as PlanItem[];
-    expect(dated.map((i) => i.id)).toEqual(["i1", "i2"]);
-    expect(dated[0].done).toBe(true);
-    expect(dated.every((i) => /^\d{4}-\d{2}-\d{2}$/.test(i.when))).toBe(true);
+    // The plan was dated in the first attempt: only each item's day is sent, by id, with the day it had. The plan
+    // itself is never written back, so wording and ticks cannot be undone by the dating (migration 34).
+    expect(calls("save_launch_plan")).toHaveLength(0);
+    const dates = calls("save_launch_plan_dates")[0].p_dates as { id: string; from: string; when: string }[];
+    expect(dates.map((d) => [d.id, d.from])).toEqual([["i1", "launch day"], ["i2", "launch day + 1"]]);
+    expect(dates.every((d) => /^\d{4}-\d{2}-\d{2}$/.test(d.when))).toBe(true);
+    const dated = relative.map((item, n) => ({ ...item, when: dates[n].when }));
 
     // The retry: the talk already carries B, the stored kit still carries A and says so.
     mocks.rpc.mockReset(); mocks.rpc.mockResolvedValue({ data: null, error: null });
     publication({ plan: dated, copy_kit: insertLink(kit, A) }, B);
     expect(await setPublication("talk", { state: "published", url: B })).toEqual({ ok: true, data: { published: true } });
-    expect(calls("save_launch_plan")).toHaveLength(0);   // already dated: not dated twice
+    expect(calls("save_launch_plan_dates")).toHaveLength(0);   // already dated: not dated twice
     expect(JSON.stringify(calls("save_launch_text")[0].p_value)).not.toContain(A);
   });
 
   it("a failed plan save or a failed read of the plan is reported the same way", async () => {
-    publication({ plan: [{ when: "launch day", text: "Launch", phase: "launch" }], copy_kit: {} }, null);
-    mocks.rpc.mockImplementation(async (name: string) => ({ data: null, error: name === "save_launch_plan" ? { message: "timeout" } : null }));
+    publication({ plan: [{ id: "i1", when: "launch day", text: "Launch", phase: "launch" }], copy_kit: {} }, null);
+    mocks.rpc.mockImplementation(async (name: string) => ({ data: null, error: name === "save_launch_plan_dates" ? { message: "timeout" } : null }));
     expect(await setPublication("talk", { state: "published", url: B })).toMatchObject({ ok: false, code: "PARTIAL_SAVE" });
     mocks.rpc.mockResolvedValue({ data: null, error: null });
     mocks.from.mockImplementation((name: string) => table(name === "talks" ? { data: { published_url: null } } : { error: { message: "down" } }));

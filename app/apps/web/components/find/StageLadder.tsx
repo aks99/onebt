@@ -13,38 +13,57 @@ export function StageLadder({ talkId, lockedIdea, priorStages, initial }: { talk
   const [lint, setLint] = useState<{ linterRan?: boolean; flags?: LinterFlagItem[] } | null>(null);
   const [draft, setDraft] = useState<{ title: string; stage_type: StageType }>({ title: "", stage_type: "local_talk" });
   const setStepsSync = (list: StageLadderStep[]) => { stepsRef.current = list; setSteps(list); };
-  const persistNow = async (next: StageLadderStep[], prev: StageLadderStep[], done: string) => {
+  // One change at a time (Codex audit, finding 28). Every save sends the whole ladder and a failed save puts the
+  // screen back to the ladder as it was before it. Two saves in flight could therefore undo each other: a late
+  // failure of the first put back a ladder from before the second, which the server had already accepted. While a
+  // change is being saved (or a plan generated) the step controls are disabled, and this lock ignores a click that
+  // lands before the disabled state is on screen. `confirmed` is the last ladder the server is known to hold: a
+  // failed save goes back to that, never to an older snapshot.
+  const busy = useRef(false);
+  const confirmed = useRef(initial);
+  const persistNow = async (next: StageLadderStep[], done: string) => {
     setStepsSync(next);
     const r = await postPhase2b({ kind: "stage_ladder_save", talkId, steps: next });
     if (!r.ok) {
-      setStepsSync(prev);
+      setStepsSync(confirmed.current);
       setOk(null);
       setMsg({ code: r.code ?? "ERROR", message: r.message });
       return false;
     }
+    confirmed.current = next;
     setMsg(null);
     setOk(done);
     return true;
   };
-  const persist = (next: StageLadderStep[], prev: StageLadderStep[], done: string) => start(async () => {
-    await persistNow(next, prev, done);
+  const exclusive = (work: () => Promise<void>) => {
+    if (busy.current) return;
+    busy.current = true;
+    start(async () => { try { await work(); } finally { busy.current = false; } });
+  };
+  const persist = (change: (current: StageLadderStep[]) => StageLadderStep[], done: string, onSaved?: () => void) => exclusive(async () => {
+    if (await persistNow(change(stepsRef.current), done)) onSaved?.();
   });
   const generate = () => {
+    if (busy.current) return;
     setMsg(null); setOk(null); setLint(null);
-    start(async () => {
+    exclusive(async () => {
       const r = await callPhase2bAi<{ steps: Omit<StageLadderStep, "id" | "status">[] }>("stage_ladder", talkId, { locked_idea: lockedIdea, prior_stages: priorStages, goal });
       if (!r.ok) return setMsg({ code: r.code ?? "ERROR", message: r.message });
       setLint({ linterRan: r.linterRan, flags: r.flags });
       const gen = (r.data?.steps ?? []).map((s) => ({ ...s, id: newStepId(), status: "suggested" as StepStatus }));
       if (!gen.length) return setMsg({ code: "ERROR", message: "No steps came back. Try adding a goal." });
-      const prev = stepsRef.current;
-      const next = [...prev, ...gen];
-      await persistNow(next, prev, "Plan generated and saved.");
+      await persistNow([...stepsRef.current, ...gen], "Plan generated and saved.");
     });
   };
-  const setStatus = (id: string, status: StepStatus) => { const prev = stepsRef.current; const next = prev.map((s) => s.id === id ? { ...s, status } : s); persist(next, prev, "Saved."); };
-  const remove = (id: string) => { if (!window.confirm("Remove this step from your ladder? This cannot be undone.")) return; const prev = stepsRef.current; const next = prev.filter((s) => s.id !== id); persist(next, prev, "Step removed."); };
-  const add = () => { if (!draft.title.trim()) return; const prev = stepsRef.current; const next = [...prev, { id: newStepId(), stage_type: draft.stage_type, title: draft.title.trim(), why_it_helps: "", target_timing: "", status: "planned" as StepStatus }]; setDraft({ ...draft, title: "" }); persist(next, prev, "Step added."); };
+  const setStatus = (id: string, status: StepStatus) => persist((list) => list.map((s) => s.id === id ? { ...s, status } : s), "Saved.");
+  const remove = (id: string) => { if (busy.current || !window.confirm("Remove this step from your ladder? This cannot be undone.")) return; persist((list) => list.filter((s) => s.id !== id), "Step removed."); };
+  // The typed title stays in the box until the step is saved, so a failed save does not make the member type it again.
+  // It is cleared on success only if it is still the title that was saved.
+  const add = () => {
+    const title = draft.title.trim(); if (!title) return;
+    const step: StageLadderStep = { id: newStepId(), stage_type: draft.stage_type, title, why_it_helps: "", target_timing: "", status: "planned" };
+    persist((list) => [...list, step], "Step added.", () => setDraft((d) => d.title.trim() === title ? { ...d, title: "" } : d));
+  };
   return (
     <div className="flex flex-col gap-4" aria-busy={pending || undefined}>
       <PageHead title="Stage ladder">Small, friendly stages that build speaking experience on the way to a bigger one.</PageHead>
@@ -65,8 +84,8 @@ export function StageLadder({ talkId, lockedIdea, priorStages, initial }: { talk
               {s.target_timing && <span className="t-metadata text-[var(--text-muted)]">{s.target_timing}</span>}</div>
             {s.why_it_helps && <p className="t-compact text-[var(--text-secondary)]">{s.why_it_helps}</p>}
             <div className="flex flex-wrap items-center gap-1" role="group" aria-label={`Status for ${s.title}`}>
-              {STEP_STATUSES.map((st) => <Button key={st} size="sm" className="min-h-11" variant={s.status === st ? "primary" : "secondary"} aria-pressed={s.status === st} onClick={() => setStatus(s.id, st)}>{STEP_STATUS_LABELS[st]}</Button>)}
-              <Button size="sm" variant="ghost" className="min-h-11" aria-label={`Remove step: ${s.title}`} onClick={() => remove(s.id)}>Remove</Button>
+              {STEP_STATUSES.map((st) => <Button key={st} size="sm" className="min-h-11" variant={s.status === st ? "primary" : "secondary"} aria-pressed={s.status === st} disabled={pending} onClick={() => setStatus(s.id, st)}>{STEP_STATUS_LABELS[st]}</Button>)}
+              <Button size="sm" variant="ghost" className="min-h-11" aria-label={`Remove step: ${s.title}`} disabled={pending} onClick={() => remove(s.id)}>Remove</Button>
             </div>
           </Card></li>))}</ol>
       )}
@@ -75,7 +94,7 @@ export function StageLadder({ talkId, lockedIdea, priorStages, initial }: { talk
         <div className="flex flex-col gap-2 sm:flex-row">
           <select className={inputClass + " sm:w-48"} aria-label="Stage type" value={draft.stage_type} onChange={(e) => setDraft({ ...draft, stage_type: e.target.value as StageType })}>{STAGE_TYPES.map((t) => <option key={t} value={t}>{STAGE_TYPE_LABELS[t]}</option>)}</select>
           <input className={inputClass} aria-label="Step title" placeholder="e.g. Speak at a library evening" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
-          <Button variant="secondary" className="min-h-11" disabled={!draft.title.trim()} onClick={add}>Add</Button>
+          <Button variant="secondary" className="min-h-11" disabled={pending || !draft.title.trim()} onClick={add}>Add</Button>
         </div>
       </Card>
     </div>

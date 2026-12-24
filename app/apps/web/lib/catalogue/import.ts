@@ -215,7 +215,7 @@ export async function runImport(db: SupabaseClient, input: ImportInput, opts: { 
     // (ASTRA-9). The move itself is queued for a curator to decide.
     if (cur && cur.event_id !== ev.id) {
       problems.push({ row: 0, key: k.call_id, problem: `call belongs to another event in the catalogue, not ${k.tedx_event_id}; nothing was changed. Decide the move in the Diff tab` });
-      items.push({ entity: "call", key: k.call_id, field: "event_id", before: cur.event_id ?? null, after: ev.id, confidence: k.confidence, auto: false });
+      items.push({ entity: "call", key: k.call_id, field: "event_id", before: cur.event_id ?? null, after: ev.id, confidence: k.confidence, auto: false, eventId: cur.event_id ?? null });
       pending++;
       continue;
     }
@@ -244,6 +244,9 @@ export async function runImport(db: SupabaseClient, input: ImportInput, opts: { 
         problems.push({ row: 0, key: k.call_id, problem: "the catalogue changed while this call was being imported; its changes wait in the Diff tab" });
       }
     }
+    // Every queued change remembers the event it was compared against (Codex audit, finding 15). If the call has
+    // moved to another event by the time a curator approves it, the database publishes nothing.
+    for (const d of changes) d.eventId = ev.id;
     items.push(...changes);
     for (const d of changes) { if (d.auto) auto++; else pending++; }
   }
@@ -260,7 +263,7 @@ export async function runImport(db: SupabaseClient, input: ImportInput, opts: { 
 
   // --- diff items and the run row --------------------------------------------------
   if (items.length) {
-    const rows = items.map((i) => ({ run_id: runId, entity: i.entity, record_key: i.key, field: i.field, before: i.before === undefined ? null : i.before, after: i.after === undefined ? null : i.after, call_before: i.callBefore ?? null, confidence: i.confidence, status: i.auto ? "auto" : "pending", decided_at: i.auto ? now.toISOString() : null }));
+    const rows = items.map((i) => ({ run_id: runId, entity: i.entity, record_key: i.key, field: i.field, before: i.before === undefined ? null : i.before, after: i.after === undefined ? null : i.after, call_before: i.callBefore ?? null, event_id: i.eventId ?? null, confidence: i.confidence, status: i.auto ? "auto" : "pending", decided_at: i.auto ? now.toISOString() : null }));
     for (let i = 0; i < rows.length; i += 500) {
       // Without the change list the Diff tab would say "Nothing waiting" while changes are in fact unreviewed.
       const { error } = await db.from("import_diffs").insert(rows.slice(i, i + 500));

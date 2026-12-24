@@ -1,9 +1,8 @@
 "use client";
 import Link from "next/link";
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Card, cx } from "@onebigtalk/ui";
-import { useServerState } from "@/components/ui/useServerState";
 import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
 import { onRadioGroupKeyDown, radioTabIndex } from "@/lib/ui/radiogroup";
 import { fingerprint } from "@/lib/ui/serverState";
@@ -62,6 +61,20 @@ export function Launch(p: LaunchProps) {
   const [timeline, setTimeline] = useState(p.organizerTimeline ?? "");
   const [ws, setWs] = useState(p.windowStart ?? ""); const [we, setWe] = useState(p.windowEnd ?? "");
   const [eventName, setEventName] = useState(p.eventName === "the TEDx event" ? "" : p.eventName);
+  // What the publication form held when it was last saved (or opened). Anything different is an unsaved edit: it
+  // shows a note by the button and is part of the leave-page warning below (Codex audit, finding 31).
+  const pubForm = { state, url, timeline, ws, we, eventName };
+  const [pubBase, setPubBase] = useState(() => fingerprint(pubForm));
+  const pubDirty = fingerprint(pubForm) !== pubBase;
+  const savePublication = () => {
+    const sent = pubForm;
+    run(async () => {
+      const r = await setPublication(p.talkId, { state: sent.state, url: sent.url || null, organizerTimeline: sent.timeline || null, windowStart: sent.ws || null, windowEnd: sent.we || null, eventName: sent.eventName || null });
+      // A partial save has stored the publication itself; only the plan or the copy was not updated.
+      if (r.ok || r.code === "PARTIAL_SAVE") setPubBase(fingerprint(sent));
+      return r;
+    }, () => setPubSaved(true));
+  };
   const stateCopy = PUBLICATION.find((s) => s.key === state)!;
   const published = p.publication === "published";
 
@@ -79,18 +92,41 @@ export function Launch(p: LaunchProps) {
 
   // --- Copy kit ---
   // A generated kit shows as soon as the server has it. Unsaved edits are kept when only the bio lines changed.
+  // The fields stay editable while a save runs. So the "unsaved" flag is cleared after a save only if the text is
+  // still what was sent, and text typed during the save is not replaced when the saved copy comes back from the
+  // server (finding 31). A regeneration the member confirmed does replace it: `discard` says so before the new copy
+  // arrives, whichever of the two (the result, the refreshed page) gets here first.
   const [kitDirty, setKitDirty] = useState(false);
   const [kit, setKit] = useState<CopyKit>(p.kit);
   const [kitSeen, setKitSeen] = useState(() => fingerprint(p.kit));
-  if (fingerprint(p.kit) !== kitSeen) { setKitSeen(fingerprint(p.kit)); setKit(kitDirty ? { ...kit, bio_updates: p.kit.bio_updates } : p.kit); }
+  const kitNow = useRef(kit); kitNow.current = kit;
+  const kitDiscard = useRef(false);
+  if (fingerprint(p.kit) !== kitSeen) { setKitSeen(fingerprint(p.kit)); setKit(kitDirty && !kitDiscard.current ? { ...kit, bio_updates: p.kit.bio_updates } : p.kit); }
   const kitFlags = useMemo(() => complianceFlags(kitText(kit), { requirePhrase: true }), [kit]);
+  const saveKit = () => { const sent = kit; run(() => saveCopyKit(p.talkId, sent), () => setKitDirty(fingerprint(kitNow.current) !== fingerprint(sent))); };
+  const regenerateKit = () => {
+    if (kitDirty && !confirm("Regenerate and lose unsaved edits?")) return;
+    kitDiscard.current = true;
+    run(async () => { const r = await generateCopyKit(p.talkId, refused.kit); if (!r.ok) kitDiscard.current = false; return r; }, () => { setKitDirty(false); kitDiscard.current = false; }, "kit");
+  };
 
   // --- Upload pack ---
-  const [pack, setPack] = useServerState<UploadPack>(p.pack);
+  // Follows the server the same way: a pack with unsaved edits is not replaced by the copy a save sends back.
   const [packDirty, setPackDirty] = useState(false);
+  const [pack, setPack] = useState<UploadPack>(p.pack);
+  const [packSeen, setPackSeen] = useState(() => fingerprint(p.pack));
+  const packNow = useRef(pack); packNow.current = pack;
+  const packDiscard = useRef(false);
+  if (fingerprint(p.pack) !== packSeen) { setPackSeen(fingerprint(p.pack)); if (!packDirty || packDiscard.current) setPack(p.pack); }
   const packChecks = useMemo(() => uploadPackChecks(pack, p.displayName, eventName || p.eventName), [pack, p.displayName, eventName, p.eventName]);
+  const savePack = () => { const sent = pack; run(() => saveUploadPack(p.talkId, sent), () => setPackDirty(fingerprint(packNow.current) !== fingerprint(sent))); };
+  const regeneratePack = () => {
+    if (packDirty && !confirm("Regenerate and lose unsaved edits?")) return;
+    packDiscard.current = true;
+    run(async () => { const r = await generateUploadPack(p.talkId, refused.pack); if (!r.ok) packDiscard.current = false; return r; }, () => { setPackDirty(false); packDiscard.current = false; }, "pack");
+  };
   const planDirty = editingPlan && planEdits.length > 0;
-  useUnsavedWarning(planDirty || kitDirty || packDirty);
+  useUnsavedWarning(planDirty || kitDirty || packDirty || pubDirty);
 
   // --- Bio updater ---
   const [bioIn, setBioIn] = useState({ linkedin_about: "", website_bio: "", signature_line: "" });
@@ -138,8 +174,9 @@ export function Launch(p: LaunchProps) {
         </div>
         {url && !isOfficialUrl(url) && <p className="t-metadata text-[var(--warning-text)]">Only the official upload counts: a youtube.com, youtu.be or ted.com link.</p>}
         <div className="flex flex-wrap items-center gap-2">
-          <Button loading={pending} disabled={state === "published" && !isOfficialUrl(url)} onClick={() => run(() => setPublication(p.talkId, { state, url: url || null, organizerTimeline: timeline || null, windowStart: ws || null, windowEnd: we || null, eventName: eventName || null }), () => setPubSaved(true))}>Save publication</Button>
-          {pubSaved && <span role="status" className="t-compact text-[var(--accent-text)]">Publication details saved.</span>}
+          <Button loading={pending} disabled={state === "published" && !isOfficialUrl(url)} onClick={savePublication}>Save publication</Button>
+          {pubDirty && <span role="status" className="t-metadata text-[var(--warning-text)]">Unsaved changes.</span>}
+          {pubSaved && !pubDirty && <span role="status" className="t-compact text-[var(--accent-text)]">Publication details saved.</span>}
           {p.publishedAt && <span className="t-metadata text-[var(--text-muted)]">Link logged {new Date(p.publishedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })}. The plan and the copy kit carry it.</span>}
         </div>
       </Card>
@@ -194,8 +231,8 @@ export function Launch(p: LaunchProps) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="t-section">Copy kit</h2>
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant={hasKitCopy(p.kit) ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={() => { if (kitDirty && !confirm("Regenerate and lose unsaved edits?")) return; run(() => generateCopyKit(p.talkId, refused.kit), () => setKitDirty(false), "kit"); }}>{hasKitCopy(p.kit) ? "Regenerate (15 credits)" : "Write the kit (15 credits)"}</Button>
-              {kitDirty && <Button size="sm" loading={pending} disabled={kitFlags.some((f) => f.blocking)} onClick={() => run(() => saveCopyKit(p.talkId, kit), () => setKitDirty(false))}>Save edits</Button>}
+              <Button size="sm" variant={hasKitCopy(p.kit) ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={regenerateKit}>{hasKitCopy(p.kit) ? "Regenerate (15 credits)" : "Write the kit (15 credits)"}</Button>
+              {kitDirty && <Button size="sm" loading={pending} disabled={kitFlags.some((f) => f.blocking)} onClick={saveKit}>Save edits</Button>}
               {hasKitCopy(kit) && <Copy text={kitText(kit)} label="Copy all" />}
             </div>
           </div>
@@ -225,8 +262,8 @@ export function Launch(p: LaunchProps) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="t-section">Upload pack for the organizer</h2>
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant={pack.titles?.length ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={() => { if (packDirty && !confirm("Regenerate and lose unsaved edits?")) return; run(() => generateUploadPack(p.talkId, refused.pack), () => setPackDirty(false), "pack"); }}>{pack.titles?.length ? "Regenerate (5 credits)" : "Write the pack (5 credits)"}</Button>
-              {packDirty && <Button size="sm" loading={pending} onClick={() => run(() => saveUploadPack(p.talkId, pack), () => setPackDirty(false))}>Save edits</Button>}
+              <Button size="sm" variant={pack.titles?.length ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={regeneratePack}>{pack.titles?.length ? "Regenerate (5 credits)" : "Write the pack (5 credits)"}</Button>
+              {packDirty && <Button size="sm" loading={pending} onClick={savePack}>Save edits</Button>}
               {pack.titles?.length ? <Copy text={uploadPackText(pack)} label="Copy all" /> : null}
             </div>
           </div>

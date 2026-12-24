@@ -40,6 +40,18 @@ export async function callClaude(modelId: string, system: string, user: string, 
 export function realAiDeps(): AiDeps {
   const db = supabaseAdmin();
   const publicCache = new Map<string, AiResult>();   // visitors only, per process; member results are kept in the database
+  const logCall: AiDeps["logCall"] = async (row) => {
+    const { data, error } = await db.from("llm_calls").insert({
+      ...(row.id ? { id: row.id } : {}),
+      user_id: row.userId === "public" ? null : row.userId, talk_id: row.talkId ?? null, action_key: row.actionKey, model: row.model, prompt_version: row.promptVersion,
+      input_tokens: row.inputTokens, output_tokens: row.outputTokens, cache_read_tokens: row.cacheReadTokens, cost_usd: row.costUsd, latency_ms: row.latencyMs,
+      credits_charged: row.creditsCharged, status: row.status, error_code: row.errorCode ?? null, credits_ledger_id: row.creditsLedgerId ?? null,
+    }).select("id").single();
+    // A call whose id is already there was written by the finish step whose answer was lost: nothing is missing.
+    if (error && row.id && error.code === "23505") return row.id;
+    if (error) reportError(new Error(error.message), "ai_call_log", { action: row.actionKey });
+    return data?.id ?? "";
+  };
   return {
     async flagEnabled(key) { const { data } = await db.from("feature_flags").select("enabled").eq("key", key).maybeSingle(); return !!data?.enabled; },
     // One reservation for the request (migration 33): allowance, the piece of work it is used once for, fair use,
@@ -57,10 +69,21 @@ export function realAiDeps(): AiDeps {
     },
     // Gives back the credits, the allowance and the fair use of one reservation, in the month they were taken.
     async releaseUsage(ledgerId, note) { const { error } = await db.rpc("release_ai_usage", { p_ledger_id: ledgerId, p_note: note }); if (error) throw new Error(error.message); },
-    // The charge and the saved result are written together, so a retry always finds the result it was charged for.
-    async finishUsage({ userId, ledgerId, llmCallId, cacheKey, result }) {
-      if (userId === "public") { if (cacheKey && result) publicCache.set(cacheKey, result); return; }
-      const { error } = await db.rpc("finish_ai_generation", { p_user: userId, p_ledger_id: ledgerId, p_llm_call: llmCallId || null, p_cache_key: cacheKey, p_result: cacheKey ? result : null });
+    // The delivered call's log entry, the charge and the saved result are written in one transaction (migration 34),
+    // so a retry always finds the result it was charged for and a charge never waits on a log entry alone.
+    async finishUsage({ userId, ledgerId, call, cacheKey, result }) {
+      if (userId === "public") {
+        // A visitor has no ledger and no saved results in the database: the call is logged, the result kept here.
+        await logCall(call);
+        if (cacheKey && result) publicCache.set(cacheKey, result);
+        return;
+      }
+      const { error } = await db.rpc("finish_ai_call", {
+        p_user: userId, p_ledger_id: ledgerId, p_cache_key: cacheKey, p_result: cacheKey ? result : null,
+        p_call: { id: call.id, talk_id: call.talkId ?? null, action_key: call.actionKey, model: call.model, prompt_version: call.promptVersion,
+          input_tokens: call.inputTokens, output_tokens: call.outputTokens, cache_read_tokens: call.cacheReadTokens, cost_usd: call.costUsd,
+          latency_ms: call.latencyMs, credits_charged: call.creditsCharged },
+      });
       if (error) throw new Error(error.message);
     },
     reportIssue: reportError,
@@ -71,15 +94,7 @@ export function realAiDeps(): AiDeps {
       return data?.version ?? null;
     },
     callModel: callClaude,
-    async logCall(row) {
-      const { data, error } = await db.from("llm_calls").insert({
-        user_id: row.userId === "public" ? null : row.userId, talk_id: row.talkId ?? null, action_key: row.actionKey, model: row.model, prompt_version: row.promptVersion,
-        input_tokens: row.inputTokens, output_tokens: row.outputTokens, cache_read_tokens: row.cacheReadTokens, cost_usd: row.costUsd, latency_ms: row.latencyMs,
-        credits_charged: row.creditsCharged, status: row.status, error_code: row.errorCode ?? null, credits_ledger_id: row.creditsLedgerId ?? null,
-      }).select("id").single();
-      if (error) reportError(new Error(error.message), "ai_call_log", { action: row.actionKey });
-      return data?.id ?? "";
-    },
+    logCall,
     // Saved results (migration 18): a retry with the same key gets the finished result back for two days. A read
     // that fails is an error, not "nothing saved": the caller stops before anything is reserved or sent.
     async getCachedResult(userId, key) {

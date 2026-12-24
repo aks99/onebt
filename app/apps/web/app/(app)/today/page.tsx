@@ -56,7 +56,8 @@ export default async function TodayPage() {
       deadlineTime: a.events.deadline_time ?? null,
       timezone: a.events.deadline_timezone ?? null,
       timezoneStatus: a.events.deadline_timezone_status ?? "unknown",
-      verifiedAt: a.events.last_verified_at ?? new Date().toISOString(),
+      // No recorded verification date stays unknown. It is never filled in with the time of this page load.
+      verifiedAt: a.events.last_verified_at ?? null,
     }));
   return (
     <>
@@ -70,8 +71,9 @@ export default async function TodayPage() {
         deadlines={upcoming}
         deadlinesHidden={hideDeadlines}
         deadlinesError={deadlinesError}
-        loadError={journeyError || !!lastWeek.error || !!access.error}
+        loadError={journeyError || !!lastWeek.error || !!access.error || !!targets.error}
         savedTargetsCount={targets.count ?? 0}
+        savedTargetsError={!!targets.error}
         trackedEvents={input.trackedEvents}
         pipeline={pipelineGroups(input.applications)}
         applicationsCount={input.applications.length}

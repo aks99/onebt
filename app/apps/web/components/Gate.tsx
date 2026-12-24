@@ -21,36 +21,56 @@ export function createGateCheckoutLock() {
   };
 }
 
+// One lock for the page, not one per Gate on screen (Codex audit, finding 46). A Gate that is dismissed and shown
+// again is a new component; a lock kept in the component let that second Gate start a second checkout while the
+// first request was still on its way.
+const checkoutLock = createGateCheckoutLock();
+
 export function Gate({ what, reason, onNotNow, exhausted }: { what: string; reason: string; onNotNow?: () => void; exhausted?: { used: number; allowed: number; resetsOn: string } }) {
   // null until the count is read, and when it cannot be read: the notice then links to the plans
   // instead of showing a price that might not be the one charged.
   const [seats, setSeats] = React.useState<number | null>(null);
   const [busyPlan, setBusyPlan] = React.useState<GatePeriod | null>(null);
   const [error, setError] = React.useState<string | null>(null);
-  const lockRef = React.useRef(createGateCheckoutLock());
+  // Whether this Gate is still on screen, and the checkout request it has in flight. A Gate that has gone (the
+  // member chose "Not now", or the page moved on) cancels its request and never sends the member to checkout.
+  const shown = React.useRef(true);
+  const request = React.useRef<AbortController | null>(null);
+  React.useEffect(() => {
+    shown.current = true;
+    // Back from the checkout page through the browser's page cache: the buttons work again.
+    const restored = (e: PageTransitionEvent) => { if (e.persisted) { checkoutLock.release(); setBusyPlan(null); } };
+    window.addEventListener("pageshow", restored);
+    return () => { shown.current = false; request.current?.abort(); window.removeEventListener("pageshow", restored); };
+  }, []);
   React.useEffect(() => {
     fetch("/api/public-counts").then((r) => r.json()).then((j) => setSeats(j.founding_seats_remaining == null || !Number.isFinite(Number(j.founding_seats_remaining)) ? null : Number(j.founding_seats_remaining))).catch(() => setSeats(null));
   }, []);
   async function choose(period: GatePeriod) {
-    if (!lockRef.current.tryAcquire()) return;
+    if (!checkoutLock.tryAcquire()) return;
+    const ctl = new AbortController();
+    request.current = ctl;
     setBusyPlan(period);
     setError(null);
+    let leaving = false;
     try {
-      const r = await fetch("/api/billing/checkout", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ period: period === "regular_monthly" ? "monthly" : period }) });
+      const r = await fetch("/api/billing/checkout", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ period: period === "regular_monthly" ? "monthly" : period }), signal: ctl.signal });
       const j = await r.json().catch(() => ({}));
-      if (j.url) window.location.href = j.url;
-      else {
-        setError(j.message ?? "Checkout did not start. Nothing was charged. Please try again.");
-        lockRef.current.release();
-        setBusyPlan(null);
-      }
+      // Dismissed while the request ran: stay on the page. Nothing was charged; a checkout page was never opened.
+      if (!shown.current || ctl.signal.aborted) return;
+      if (j.url) { leaving = true; window.location.href = j.url; return; }
+      setError(j.message ?? "Checkout did not start. Nothing was charged. Please try again.");
     } catch {
-      setError("We couldn't reach checkout. Nothing was charged. Please try again.");
-      lockRef.current.release();
-      setBusyPlan(null);
+      if (shown.current && !ctl.signal.aborted) setError("We couldn't reach checkout. Nothing was charged. Please try again.");
+    } finally {
+      // The lock is kept only while the browser is on its way to the checkout page.
+      if (!leaving) { checkoutLock.release(); if (shown.current) setBusyPlan(null); }
+      if (request.current === ctl) request.current = null;
     }
   }
-  return <div><GateNotice what={what} reason={reason} seatsRemaining={seats} trialAvailable={false} busyPlan={busyPlan} onChoosePlan={choose} onNotNow={onNotNow} exhausted={exhausted} />{error && <p role="alert" className="mt-2 t-compact text-[var(--danger-text)]">{error}</p>}</div>;
+  // "Not now" is disabled while a checkout request runs (GateNotice); this also covers a click that was already on its way.
+  const notNow = onNotNow ? () => { if (!busyPlan) onNotNow(); } : undefined;
+  return <div><GateNotice what={what} reason={reason} seatsRemaining={seats} trialAvailable={false} busyPlan={busyPlan} onChoosePlan={choose} onNotNow={notNow} exhausted={exhausted} />{error && <p role="alert" className="mt-2 t-compact text-[var(--danger-text)]">{error}</p>}</div>;
 }
 
 // Maps an AI action error to the gate copy the screen shows (10.3 plain-language allowances).

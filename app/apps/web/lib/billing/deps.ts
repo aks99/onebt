@@ -3,7 +3,7 @@ import Stripe from "stripe";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { notifyMember } from "@/lib/email/notify";
 import { reportError } from "@/lib/errors/report";
-import { idOf, businessDaysFrom, isHeldSubscriptionStatus, HELD_SUBSCRIPTION_STATUSES, OVERLAP_REFUND_PENDING, type BillingDeps, type OverlappingSubscription, type SubscriptionMirror, type Period, type Tier } from "./webhook";
+import { idOf, businessDaysFrom, isHeldSubscriptionStatus, HELD_SUBSCRIPTION_STATUSES, OVERLAP_REFUND_PENDING, type BillingDeps, type DuplicateRefundRecord, type OverlappingSubscription, type RefundOutcome, type SubscriptionMirror, type Period, type Tier } from "./webhook";
 
 // Real implementations of BillingDeps against Supabase (service role) and the Stripe price map in env.
 
@@ -67,12 +67,50 @@ export function invoicePaymentAllocations(payments: readonly Stripe.InvoicePayme
   return Array.from(allocations.values());
 }
 
-async function successfulChargeRefunds(chargeId: string) {
-  let amount = 0;
-  for await (const refund of stripe().refunds.list({ charge: chargeId, limit: 100 })) {
-    if (refund.status === "succeeded") amount += refund.amount;
+// Finding 13. Every succeeded refund of a charge with its own id, amount and the moment Stripe made it. The
+// database books each one on that day, so the event that happens to deliver the news does not decide the month.
+export interface DatedRefund { id: string; amount: number; refunded_at: string }
+export function datedRefunds(refunds: readonly { id: string; status: string | null; amount: number; created: number }[]): DatedRefund[] {
+  return refunds.filter((r) => r.status === "succeeded" && r.amount > 0)
+    .map((r) => ({ id: r.id, amount: r.amount, refunded_at: new Date(r.created * 1000).toISOString() }));
+}
+async function successfulChargeRefunds(chargeId: string): Promise<DatedRefund[]> {
+  const refunds: Stripe.Refund[] = [];
+  for await (const refund of stripe().refunds.list({ charge: chargeId, limit: 100 })) refunds.push(refund);
+  return datedRefunds(refunds);
+}
+
+// Finding 2. Asks Stripe for the refund of a retired payment and reports how far it has got. Stripe's own list of
+// refunds is read first, because a repeated request is answered with the reply given the first time:
+//   * one is on its way: "pending", and no second refund is asked for;
+//   * the payment is already returned in full: "succeeded";
+//   * earlier attempts failed: a new refund is asked for under a new key, at most MAX_REFUND_ATTEMPTS in all.
+//     After that the answer is "failed" and a person takes over.
+// The refund carries the session it is for, so its later events find the reservation again.
+export const MAX_REFUND_ATTEMPTS = 3;
+export interface RefundApi {
+  list(paymentIntentId: string): Promise<{ id: string; status: string | null; amount: number }[]>;
+  create(paymentIntentId: string, idempotencyKey: string, metadata: Record<string, string>): Promise<{ id: string; status: string | null }>;
+}
+const failedRefund = (status: string | null) => status === "failed" || status === "canceled";
+export async function settleDuplicateRefund(api: RefundApi, c: { sessionId: string; paymentIntentId: string; amountTotal: number }): Promise<RefundOutcome> {
+  const refunds = await api.list(c.paymentIntentId);
+  const waiting = refunds.find((r) => r.status === "pending" || r.status === "requires_action");
+  if (waiting) return { status: "pending", refundId: waiting.id };
+  const done = refunds.filter((r) => r.status === "succeeded");
+  if (done.length && done.reduce((sum, r) => sum + r.amount, 0) >= c.amountTotal) return { status: "succeeded", refundId: done[0].id };
+  const failed = refunds.filter((r) => failedRefund(r.status));
+  if (failed.length >= MAX_REFUND_ATTEMPTS) return { status: "failed", refundId: failed[0].id };
+  let made: { id: string; status: string | null };
+  try {
+    made = await api.create(c.paymentIntentId, `duplicate-checkout-refund:${c.sessionId}${failed.length ? `:retry-${failed.length}` : ""}`, { refund_for: c.sessionId });
+  } catch (e) {
+    // Nothing is left to refund: the whole payment has already gone back.
+    if ((e as { code?: string })?.code === "charge_already_refunded") return { status: "succeeded", refundId: done[0]?.id ?? null };
+    throw e;
   }
-  return amount;
+  const current = refunds.find((r) => r.id === made.id) ?? made;
+  return { status: current.status === "succeeded" ? "succeeded" : failedRefund(current.status) ? "failed" : "pending", refundId: made.id };
 }
 
 export function realDeps(): BillingDeps {
@@ -135,10 +173,23 @@ export function realDeps(): BillingDeps {
       }
       if (!paymentIntentId) {
         if (c.amountTotal > 0) throw new Error(`Duplicate checkout ${c.sessionId}: no payment found to refund yet`);
-        return;
+        return { status: "none", refundId: null };
       }
-      try { await s.refunds.create({ payment_intent: paymentIntentId, reason: "duplicate" }, { idempotencyKey: `duplicate-checkout-refund:${c.sessionId}` }); }
-      catch (e) { if ((e as { code?: string })?.code !== "charge_already_refunded") throw e; }
+      return settleDuplicateRefund({
+        async list(paymentIntent) {
+          const found: Stripe.Refund[] = [];
+          for await (const refund of s.refunds.list({ payment_intent: paymentIntent, limit: 100 })) found.push(refund);
+          return found;
+        },
+        create: (paymentIntent, idempotencyKey, metadata) => s.refunds.create({ payment_intent: paymentIntent, reason: "duplicate", metadata }, { idempotencyKey }),
+      }, { sessionId: c.sessionId, paymentIntentId, amountTotal: c.amountTotal });
+    },
+    async recordDuplicateRefund(c) {
+      const row = await checked(db.rpc("record_duplicate_refund", { p_session: c.sessionId, p_refund: c.refundId, p_status: c.status })) as
+        { session?: string; user_id?: string; subscription_id?: string | null; refund_reason?: string | null; announce?: boolean; reopened?: boolean } | null;
+      if (!row?.user_id || !row.session) return null;
+      const record: DuplicateRefundRecord = { sessionId: row.session, userId: row.user_id, subscriptionId: row.subscription_id ?? null, reason: row.refund_reason ?? null, announce: !!row.announce, reopened: !!row.reopened };
+      return record;
     },
     async isDuplicateSubscription(subscriptionId) {
       const rows = await checked(db.from("founding_seat_reservations").select("checkout_session_id").eq("subscription_id", subscriptionId).eq("resolution", "duplicate").limit(1));
@@ -235,20 +286,30 @@ export function realDeps(): BillingDeps {
       }));
     },
     async recordRefund(charge) {
-      const amount = charge.chargeId ? await successfulChargeRefunds(charge.chargeId) : charge.amountRefunded;
-      await checked(db.rpc("record_payment_refund", {
-        p_invoice: charge.invoiceId, p_payment_intent: charge.paymentIntentId ?? charge.chargeId ?? null,
-        p_amount: amount, p_refunded_at: charge.refundedAt.toISOString(),
-      }));
+      if (charge.chargeId) {
+        // Each refund with its own date (finding 13): the charge's whole list replaces what was booked for it.
+        await checked(db.rpc("record_payment_refunds", {
+          p_invoice: charge.invoiceId, p_payment_intent: charge.paymentIntentId ?? charge.chargeId,
+          p_refunds: await successfulChargeRefunds(charge.chargeId),
+        }));
+      } else {
+        // Without the charge there is no list to read: the amount and the time of the event are all there is.
+        await checked(db.rpc("record_payment_refund", {
+          p_invoice: charge.invoiceId, p_payment_intent: charge.paymentIntentId ?? null,
+          p_amount: charge.amountRefunded, p_refunded_at: charge.refundedAt.toISOString(),
+        }));
+      }
       await linkPayment(charge.invoiceId, charge.paymentIntentId);
     },
     async recordDispute(dispute) {
-      const successful = dispute.state === "restored" && dispute.chargeId ? await successfulChargeRefunds(dispute.chargeId) : null;
+      const refunds = dispute.state === "restored" && dispute.chargeId ? await successfulChargeRefunds(dispute.chargeId) : null;
       await checked(db.rpc("record_payment_dispute", {
         p_id: dispute.id, p_invoice: dispute.invoiceId, p_payment: dispute.paymentIntentId ?? dispute.chargeId,
         p_amount: dispute.amount, p_state: dispute.state, p_created: dispute.created.toISOString(),
-        p_successful_refunds: successful,
+        p_successful_refunds: refunds ? refunds.reduce((sum, r) => sum + r.amount, 0) : null,
       }));
+      // The dispute step books any refund it finds on the day of the dispute. The list puts each on its own day.
+      if (refunds) await checked(db.rpc("record_payment_refunds", { p_invoice: dispute.invoiceId, p_payment_intent: dispute.paymentIntentId ?? dispute.chargeId, p_refunds: refunds }));
       await linkPayment(dispute.invoiceId, dispute.paymentIntentId);
     },
     async getCharge(id) {
@@ -272,6 +333,9 @@ export function realDeps(): BillingDeps {
       // Money that needs a person: a member charged for two plans, where refunding one automatically was not safe.
       if (action === "overlapping_subscriptions_detected")
         reportError(new Error("A member has more than one running subscription"), "billing", { action, userId: String(details.userId ?? "") });
+      // And a refund we promised that Stripe could not pay out (finding 2).
+      if (action === "duplicate_refund_failed")
+        reportError(new Error("The refund of a canceled duplicate payment failed"), "billing", { action, userId: String(details.userId ?? "") });
       if (action === "plan_purchased") await track("plan_upgraded", String(details.userId ?? "") || null, { tier: details.tier, period: details.period, founding: details.founding });
     },
   };

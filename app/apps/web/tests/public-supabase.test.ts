@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { supabasePublic } from "@/lib/supabase/public";
+import { PublicDataUnavailable, supabasePublic } from "@/lib/supabase/public";
 import { GET as getPublicCounts, revalidate as countsRevalidate } from "@/app/api/public-counts/route";
 import OpenCallsPage, { revalidate as openCallsRevalidate } from "@/app/open-calls/page";
 
@@ -104,11 +104,57 @@ describe("public Supabase client and env-less ISR build safety", () => {
     expect(html).toContain("TEDxTest");
     expect(html).not.toContain('role="alert"');
 
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ message: "db error" }), { status: 500, headers: { "content-type": "application/json" } })));
-    const errRes = await getPublicCounts();
-    expect(await errRes.json()).toEqual({ open_calls: null, founding_seats_remaining: null });
-    const errHtml = renderToStaticMarkup(await OpenCallsPage());
-    expect(errHtml).toContain('role="alert"');
-    expect(errHtml).toContain("Open calls could not be loaded right now.");
+  });
+
+  // Codex audit, finding 20. Both are regenerated on a timer (ISR). A failed database read that came back as an
+  // ordinary response was stored in place of the last good one: an error page for an hour, unknown counts for a
+  // minute, long after the database was back. A failed regeneration now throws, so Next keeps the last good response.
+  describe("a database failure while regenerating", () => {
+    const dbDown = () => vi.fn(async () => new Response(JSON.stringify({ message: "db error" }), { status: 500, headers: { "content-type": "application/json" } }));
+    const withEnv = () => {
+      process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "anon-key";
+    };
+    afterEach(() => { vi.unstubAllEnvs(); });
+
+    it("/api/public-counts throws instead of returning a response that would be cached", async () => {
+      withEnv();
+      vi.stubGlobal("fetch", dbDown());
+      await expect(getPublicCounts()).rejects.toBeInstanceOf(PublicDataUnavailable);
+    });
+
+    it("/api/public-counts throws when the counts row is missing, and recovers on the next good read", async () => {
+      withEnv();
+      vi.stubGlobal("fetch", vi.fn(async () => new Response("[]", { status: 200, headers: { "content-type": "application/json" } })));
+      await expect(getPublicCounts()).rejects.toBeInstanceOf(PublicDataUnavailable);
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ open_calls: 3, founding_seats_remaining: 9 }), { status: 200, headers: { "content-type": "application/json" } })));
+      expect(await (await getPublicCounts()).json()).toEqual({ open_calls: 3, founding_seats_remaining: 9 });
+    });
+
+    it("/open-calls throws instead of rendering the error card into the cache", async () => {
+      withEnv();
+      vi.stubGlobal("fetch", dbDown());
+      await expect(OpenCallsPage()).rejects.toBeInstanceOf(PublicDataUnavailable);
+    });
+
+    it("/open-calls throws when only the count fails: a page without the total is not stored either", async () => {
+      withEnv();
+      vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes("public_open_calls")) return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+        return new Response(JSON.stringify({ message: "db error" }), { status: 500, headers: { "content-type": "application/json" } });
+      }));
+      await expect(OpenCallsPage()).rejects.toBeInstanceOf(PublicDataUnavailable);
+    });
+
+    it("the production build's own prerender still gets a fallback, so a deploy does not fail on a database blip", async () => {
+      withEnv();
+      vi.stubEnv("NEXT_PHASE", "phase-production-build");
+      vi.stubGlobal("fetch", dbDown());
+      expect(await (await getPublicCounts()).json()).toEqual({ open_calls: null, founding_seats_remaining: null });
+      const html = renderToStaticMarkup(await OpenCallsPage());
+      expect(html).toContain('role="alert"');
+      expect(html).toContain("Open calls could not be loaded right now.");
+    });
   });
 });

@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
     checkout: { sessions: { create: vi.fn(), retrieve: vi.fn(), expire: vi.fn() } },
     subscriptions: { retrieve: vi.fn(), update: vi.fn(), cancel: vi.fn() },
     invoicePayments: { list: vi.fn() },
-    refunds: { create: vi.fn() },
+    refunds: { create: vi.fn(), list: vi.fn() },
   },
 }));
 vi.mock("stripe", () => ({ default: class { constructor() { return mocks.stripe; } } }));
@@ -59,7 +59,8 @@ function checkoutFake(opts: Partial<{ seats: number; sold: number; held: string[
     sessionStatus: async (id) => { state.order.push(`status:${id}`); const v = state.stripe[id] ?? "unknown"; if (v === "unknown") throw new Error("stripe lookup failed"); return v; },
     expireSession: async (id) => { if (opts.expireRefused?.includes(id)) throw new Error("stripe refused to expire"); state.stripe[id] = "expired"; state.expiredAtStripe.push(id); },
     claimCheckout: async () => { state.order.push("claim"); return opts.claim ? opts.claim() : "pending:1"; },
-    abandonCheckout: async () => true,
+    // One step, as in the database: the hold goes back with the claim when the request asks for it.
+    abandonCheckout: async (userId, _token, releaseHold) => { if (releaseHold) state.holds.delete(userId); return true; },
     claimSeat: async (userId) => {
       state.order.push("seat");
       if (state.holds.has(userId)) return "founding";
@@ -67,7 +68,6 @@ function checkoutFake(opts: Partial<{ seats: number; sold: number; held: string[
       if (state.sold >= state.total) return "regular";
       throw new Error("FOUNDING_SEATS_HELD: every remaining founding seat is in a checkout right now");
     },
-    releaseHold: async (userId) => { state.holds.delete(userId); },
     priceIdFor: (tier, period) => `price_${tier}_${period}`,
     createSession: async () => { state.sessions++; const id = `cs_${state.sessions}`; state.stripe[id] = "open"; return { id, url: `https://checkout.example/${id}`, expiresAt: Math.floor(Date.now() / 1000) + 2100 }; },
     recordReservation: async () => opts.record ?? true,
@@ -238,10 +238,15 @@ describe("ASTRA-3 and ASTRA-4: the billing data layer over the new database func
   it("refunds an overlapping subscription from its latest invoice, with no checkout session to go by", async () => {
     mocks.stripe.subscriptions.retrieve.mockResolvedValue({ status: "active" });
     mocks.stripe.invoicePayments.list.mockResolvedValue({ data: [{ payment: { type: "payment_intent", payment_intent: "pi_b" } }] });
-    await realDeps().refundDuplicateCheckout({ sessionId: "sub:sub_b", subscriptionId: "sub_b", invoiceId: "in_b", paymentIntentId: null, amountTotal: 9700 });
+    mocks.stripe.refunds.list.mockReturnValue((async function* () {})());
+    mocks.stripe.refunds.create.mockResolvedValue({ id: "re_b", status: "succeeded" });
+    const refund = await realDeps().refundDuplicateCheckout({ sessionId: "sub:sub_b", subscriptionId: "sub_b", invoiceId: "in_b", paymentIntentId: null, amountTotal: 9700 });
     expect(mocks.stripe.subscriptions.update).toHaveBeenCalledWith("sub_b", { metadata: { duplicate_checkout: "1" } });
     expect(mocks.stripe.subscriptions.cancel).toHaveBeenCalledWith("sub_b", { invoice_now: false, prorate: false });
-    expect(mocks.stripe.refunds.create).toHaveBeenCalledWith({ payment_intent: "pi_b", reason: "duplicate" }, { idempotencyKey: "duplicate-checkout-refund:sub:sub_b" });
+    expect(mocks.stripe.refunds.list).toHaveBeenCalledWith({ payment_intent: "pi_b", limit: 100 });
+    // The refund names the reservation it is for, so its later events find it again.
+    expect(mocks.stripe.refunds.create).toHaveBeenCalledWith({ payment_intent: "pi_b", reason: "duplicate", metadata: { refund_for: "sub:sub_b" } }, { idempotencyKey: "duplicate-checkout-refund:sub:sub_b" });
+    expect(refund).toEqual({ status: "succeeded", refundId: "re_b" });
   });
 
   describe("ending the plan an over-capacity payment's own subscription granted", () => {

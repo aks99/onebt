@@ -38,6 +38,9 @@ export function ScriptStudio(p: StudioProps) {
   // The text belongs to the version on screen (ASTRA-7): another version starts from its own saved text.
   const [doc, setDoc] = useServerState<ScriptDoc | null>(p.doc ?? p.draft, p.versionId);
   const [dirty, setDirty] = useState(false);
+  // True while the text on screen is a draft being written and no longer the saved version `versionId` names
+  // (Codex audit, finding 12). The downloads are made from that saved version, so they wait until the two agree.
+  const [drafting, setDrafting] = useState(false);
   const [writing, setWriting] = useState<string | null>(null);
   const [shown, setShown] = useState<Shown>({ for: p.versionId });
   const note = shown.for === p.versionId ? shown : null;
@@ -67,7 +70,15 @@ export function ScriptStudio(p: StudioProps) {
 
   // What belonged to the version left behind does not follow to the next one. A note stays only if it is about the
   // version now shown (the page has just moved to the version an action made).
-  useOnVersionChange(p.versionId, () => { setDirty(false); setOverride(""); setShown((s) => (s.for === p.versionId ? s : { for: p.versionId })); });
+  useOnVersionChange(p.versionId, () => { setDirty(false); setDrafting(false); setOverride(""); setShown((s) => (s.for === p.versionId ? s : { for: p.versionId })); });
+  // A download is the saved version, never the text on screen: it is offered only when the two are the same, so not
+  // with unsaved edits, not while an action is running and not while a new draft is replacing the text.
+  const exportBlocked = dirty ? "Save your edits first. The file is made from the saved version."
+    : drafting ? "A new draft is being written. The file is ready when the draft is complete."
+    : pending ? "Wait for this step to finish. The file is made from the saved version." : null;
+  const exportLink = (extension: string, label: string) => (
+    <a href={exportBlocked ? undefined : `/api/export/script/${p.versionId}.${extension}`} aria-disabled={exportBlocked ? true : undefined} title={exportBlocked ?? undefined} className={`inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact${exportBlocked ? " cursor-not-allowed opacity-50" : ""}`}>{label}</a>
+  );
   // The deadline saves when its field loses focus; that save must not make the buttons busy, or the click that caused the blur is lost.
   const blurSave = useBlurSave();
   // An action that makes a new version returns its id and the page moves to it (ASTRA-7): the text on screen, the
@@ -104,7 +115,8 @@ export function ScriptStudio(p: StudioProps) {
           if (p.versionId) router.replace("/write/script");
           break;
         }
-        setDoc(r.data!.doc); setWriting(r.data!.sectionId);
+        // From here the text on screen is the new draft, not the saved version the page still names.
+        setDoc(r.data!.doc); setDrafting(true); setWriting(r.data!.sectionId);
         // While it is being written the draft has no version id; the finished draft is a version, shown by id.
         if (r.data!.notice) unchecked = r.data!.notice;
         setShown({ for: r.data!.done ? r.data!.versionId ?? null : null, notice: unchecked });
@@ -131,9 +143,9 @@ export function ScriptStudio(p: StudioProps) {
           {doc && p.outlineChangedAfterScript && <Button variant="milestone" disabled={dirty || !p.hasMemberAccess} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Starting"} onClick={writeAll}>Write a fresh draft from the finalized outline</Button>}
           {unfinished && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Continuing"} onClick={() => writeAll()}>Continue writing ({progress.written} of {progress.total} sections written)</Button>}
           {doc && p.versionId && !locked && !unfinished && <Button disabled={!dirty} loading={pending} onClick={() => run("Save", () => saveScriptEdit(p.scriptId!, doc, p.versionId!), () => { setDirty(false); return { saved: true }; })}>Save edits</Button>}
-          {doc && p.versionId && <a href={dirty ? undefined : `/api/export/script/${p.versionId}.pdf`} aria-disabled={dirty || undefined} title={dirty ? "Save your edits first. The file is made from the saved version." : undefined} className={`inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact${dirty ? " cursor-not-allowed opacity-50" : ""}`}>PDF</a>}
-          {doc && p.versionId && <a href={dirty ? undefined : `/api/export/script/${p.versionId}.docx`} aria-disabled={dirty || undefined} title={dirty ? "Save your edits first. The file is made from the saved version." : undefined} className={`inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact${dirty ? " cursor-not-allowed opacity-50" : ""}`}>DOCX</a>}
-          {doc && p.versionId && <a href={dirty ? undefined : `/api/export/script/${p.versionId}.txt`} aria-disabled={dirty || undefined} title={dirty ? "Save your edits first. The file is made from the saved version." : undefined} className={`inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact${dirty ? " cursor-not-allowed opacity-50" : ""}`}>Prompter text</a>}
+          {doc && p.versionId && exportLink("pdf", "PDF")}
+          {doc && p.versionId && exportLink("docx", "DOCX")}
+          {doc && p.versionId && exportLink("txt", "Prompter text")}
         </div>
       </div>
       {!p.outlineFinal && <Card><p className="t-body text-[var(--text-secondary)]">"Write the script" opens once an outline is final. <Link href="/write/outline" className="underline">Open the Outline Builder</Link>.</p></Card>}

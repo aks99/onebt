@@ -1,8 +1,10 @@
 // Where to send someone after login. Only a path on this site is accepted: it must start with one slash and
 // carry no scheme, host, backslash or control character. Anything else falls back to the default, so a
 // crafted login link can never send a member to another site.
-export function safeNextPath(next: string | null | undefined, fallback = "/today"): string {
-  if (!next) return fallback;
+// A value that is not one string (a repeated ?next=a&next=b arrives as an array) is refused like any other bad
+// value instead of throwing (Codex audit, finding 45).
+export function safeNextPath(next: unknown, fallback = "/today"): string {
+  if (typeof next !== "string" || !next) return fallback;
   if (!next.startsWith("/") || next.startsWith("//") || next.includes("\\")) return fallback;
   if (/[\u0000-\u001f\u007f]/.test(next)) return fallback;
   try {
@@ -13,6 +15,12 @@ export function safeNextPath(next: string | null | undefined, fallback = "/today
     if (!u.pathname.startsWith("/") || u.pathname.startsWith("//")) return fallback;
     return u.pathname + u.search + u.hash;
   } catch { return fallback; }
+}
+
+// One value of a search parameter. Next gives a repeated parameter as an array; the first value is the one used.
+export function firstParam(value: string | string[] | null | undefined): string | undefined {
+  const v = Array.isArray(value) ? value[0] : value;
+  return typeof v === "string" ? v : undefined;
 }
 
 // Where an admin or curator who has not set up a talk of their own lands after login: the console page they

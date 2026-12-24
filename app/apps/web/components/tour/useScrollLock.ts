@@ -17,10 +17,31 @@ function canScrollInDirection(el: HTMLElement, deltaY: number): boolean {
   return true;
 }
 
-function findScroller(target: EventTarget | null, fallback: HTMLElement | null): HTMLElement | null {
-  if (!fallback) return null;
-  if (target instanceof Node && fallback.contains(target)) return fallback;
-  return null;
+function canScrollSideways(el: HTMLElement, deltaX: number): boolean {
+  if (el.scrollWidth <= el.clientWidth + 1) return false;
+  if (deltaX > 0) return el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+  if (deltaX < 0) return el.scrollLeft > 1;
+  return true;
+}
+
+// The parts of the tour card that may scroll under this pointer: the text, when the pointer is on it, and the
+// card around it. The card scrolls when its controls do not fit the visible viewport (finding 40). Before, only
+// the text could move, so a control pushed below the fold by pinch zoom could not be reached by touch at all.
+export function tourScrollersFor(target: EventTarget | null, text: HTMLElement | null): HTMLElement[] {
+  if (!text || !(target instanceof Node)) return [];
+  const out: HTMLElement[] = [];
+  if (text.contains(target)) out.push(text);
+  const card = text.closest<HTMLElement>(".obt-tour-card");
+  if (card && card.contains(target)) out.push(card);
+  return out;
+}
+
+// Whether a move of (deltaX, deltaY) starting on target scrolls something inside the card. The larger axis decides.
+export function tourCanScroll(target: EventTarget | null, text: HTMLElement | null, deltaX: number, deltaY: number): boolean {
+  const sideways = Math.abs(deltaX) > Math.abs(deltaY);
+  return tourScrollersFor(target, text).some((el) =>
+    sideways ? canScrollSideways(el, deltaX) : canScrollInDirection(el, deltaY),
+  );
 }
 
 export function useScrollLock(
@@ -30,7 +51,7 @@ export function useScrollLock(
   const initialYRef = useRef(0);
   const intendedYRef = useRef(0);
   const suppressGuardRef = useRef(false);
-  const lastTouchYRef = useRef<number | null>(null);
+  const lastTouchRef = useRef<{ x: number; y: number } | null>(null);
 
   const recordCurrentScroll = useCallback(() => {
     if (typeof window === "undefined") return;
@@ -71,36 +92,33 @@ export function useScrollLock(
 
     const onTouchStart = (e: TouchEvent) => {
       if (e.touches.length === 1) {
-        lastTouchYRef.current = e.touches[0].clientY;
+        lastTouchRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
       } else {
-        lastTouchYRef.current = null;
+        lastTouchRef.current = null;
       }
     };
 
     const onTouchMove = (e: TouchEvent) => {
       // Allow multi-touch gestures (pinch zoom).
       if (e.touches.length >= 2) return;
-      const scroller = findScroller(e.target, scrollerRef.current);
-      if (scroller && e.touches.length === 1) {
-        const currentY = e.touches[0].clientY;
-        const prevY = lastTouchYRef.current ?? currentY;
-        lastTouchYRef.current = currentY;
-        // Finger moving up (prevY > currentY) scrolls content down (+deltaY).
-        const deltaY = prevY - currentY;
-        if (canScrollInDirection(scroller, deltaY)) return;
+      if (e.touches.length === 1) {
+        const current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        const prev = lastTouchRef.current ?? current;
+        lastTouchRef.current = current;
+        // Finger moving up (prev.y > current.y) scrolls content down (+deltaY); the same holds sideways.
+        if (tourCanScroll(e.target, scrollerRef.current, prev.x - current.x, prev.y - current.y)) return;
       }
       if (e.cancelable) e.preventDefault();
     };
 
     const onTouchEnd = () => {
-      lastTouchYRef.current = null;
+      lastTouchRef.current = null;
     };
 
     const onWheel = (e: WheelEvent) => {
       // Allow browser zoom (Ctrl/Meta + wheel).
       if (e.ctrlKey || e.metaKey) return;
-      const scroller = findScroller(e.target, scrollerRef.current);
-      if (scroller && canScrollInDirection(scroller, e.deltaY)) return;
+      if (tourCanScroll(e.target, scrollerRef.current, e.deltaX, e.deltaY)) return;
       if (e.cancelable) e.preventDefault();
     };
 

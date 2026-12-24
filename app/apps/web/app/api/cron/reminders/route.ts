@@ -14,13 +14,17 @@ export const runtime = "nodejs";
 export const maxDuration = 120;
 
 type Db = ReturnType<typeof supabaseAdmin>;
-interface Tally { due: number; sent: number; failed: number; noAddress: number }
+interface Tally { due: number; sent: number; failed: number; noAddress: number; skipped: number }
 
 // Sends one kind of member reminder. A row in member_reminder_log is one reminder sent for one date: it is written
 // only after the send succeeded, so a failed send is tried again on the next run, and a date the member changes is
 // due again. `error` is set when the database could not say who is due.
+// Each reminder is claimed in the database before it is sent (Codex audit, finding 41). Two runs at the same moment
+// both see it as due, but only the one that gets the claim sends; the other skips it. The claim is ended after the
+// send: recorded as sent, or given back when the send failed. The message also carries one key per reminder and
+// date, so the mail service itself refuses a second copy.
 async function sendMemberReminders<Row extends { user_id: string }>(db: Db, rpc: string, kind: "reapply" | "script_deadline", describe: (row: Row) => { subjectId: string; dueOn: string; copy: { subject: string; text: string } }): Promise<{ tally: Tally; error: string | null }> {
-  const tally: Tally = { due: 0, sent: 0, failed: 0, noAddress: 0 };
+  const tally: Tally = { due: 0, sent: 0, failed: 0, noAddress: 0, skipped: 0 };
   const { data, error } = await db.rpc(rpc);
   if (error) return { tally, error: error.message };
   const rows = (data ?? []) as Row[];
@@ -29,12 +33,18 @@ async function sendMemberReminders<Row extends { user_id: string }>(db: Db, rpc:
     const email = await memberEmail(db, row.user_id);
     if (!email) { tally.noAddress++; continue; }
     const { subjectId, dueOn, copy } = describe(row);
-    const r = await sendMail(db, { to: email, subject: copy.subject, text: copy.text, kind: `${kind}_reminder`, userId: row.user_id });
-    if (!r.ok) { tally.failed++; continue; }
-    tally.sent++;
-    const { error: logError } = await db.from("member_reminder_log").insert({ kind, subject_id: subjectId, due_on: dueOn, user_id: row.user_id });
-    // Sent but not recorded would be sent again tomorrow: the team must see it. A row that is already there is fine.
-    if (logError && logError.code !== "23505") reportError(new Error(logError.message), "member_reminder_log", { kind });
+    const claim = { p_kind: kind, p_subject: subjectId, p_due: dueOn, p_user: row.user_id };
+    const { data: claimed, error: claimError } = await db.rpc("claim_member_reminder", claim);
+    // No claim, no send: either another run is sending this one, or the database could not say. It is due again next run.
+    if (claimError) { tally.failed++; reportError(new Error(claimError.message), "member_reminder_log", { kind }); continue; }
+    if (claimed !== true) { tally.skipped++; continue; }
+    let sent = false;
+    try { sent = (await sendMail(db, { to: email, subject: copy.subject, text: copy.text, kind: `${kind}_reminder`, userId: row.user_id, idempotencyKey: `${kind}-reminder:${subjectId}:${dueOn}` })).ok; }
+    catch { sent = false; }
+    if (sent) tally.sent++; else tally.failed++;
+    const { error: logError } = await db.rpc("finish_member_reminder", { ...claim, p_sent: sent });
+    // Sent but not recorded would be sent again on a later run: the team must see it.
+    if (logError) reportError(new Error(logError.message), "member_reminder_log", { kind });
   }
   return { tally, error: null };
 }
@@ -52,7 +62,7 @@ export async function GET(req: Request) {
     const email = await memberEmail(db, d.user_id);   // auth admin API; the auth schema is not reachable through the data API
     if (!email) { noAddress++; continue; }
     const copy = deadlineReminderText(d.event_name, d.deadline, d.days_before, site);
-    const r = await sendMail(db, { to: email, subject: copy.subject, text: copy.text, kind: `deadline_${d.days_before}d`, userId: d.user_id });
+    const r = await sendMail(db, { to: email, subject: copy.subject, text: copy.text, kind: `deadline_${d.days_before}d`, userId: d.user_id, idempotencyKey: `deadline-reminder:${d.user_id}:${d.event_id}:${d.days_before}:${d.deadline}` });
     if (r.ok) { sent++; await db.from("reminder_log").insert({ user_id: d.user_id, event_id: d.event_id, days_before: d.days_before, deadline: d.deadline }); } else failed++;
   }
 

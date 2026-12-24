@@ -28,6 +28,7 @@ export interface JourneyInput {
   eventDate?: string | null;         // once accepted or invited
   published: boolean;
   launchSteps: number;               // launch plan steps marked done
+  launchTotal?: number;              // steps in the launch plan; when every one is done there is no next step
   weekCompleted: number;
   weekTarget: number;
   weekPaused: boolean;
@@ -65,6 +66,9 @@ export function nextBestAction(s: JourneyInput): NextAction {
   // Published path: everything is about the launch.
   if (s.path === "published" || s.published) {
     if (s.launchSteps === 0) return { title: "Set up your launch plan", minutes: 10, reason: "because your talk is published and the first two weeks matter most", href: "/amplify/launch" };
+    // Every step is ticked: there is no "next launch step" to send the member to (finding 56). The plan stays open
+    // to look back over, and the bio updater is the one launch tool that is not a plan step.
+    if (s.launchTotal !== undefined && s.launchTotal > 0 && s.launchSteps >= s.launchTotal) return { title: "Look back over your finished launch plan", minutes: 5, reason: s.launchTotal === 1 ? "because the one step of your launch plan is done" : `because all ${s.launchTotal} steps of your launch plan are done`, href: "/amplify/launch", alt: { title: "Update your bio with the talk", minutes: 5, href: "/amplify/launch#bio" } };
     return { title: "Do the next launch step", minutes: 15, reason: `because ${plural(s.launchSteps, "step")} of your launch plan are done`, href: "/amplify/launch", alt: { title: "Update your bio with the talk", minutes: 5, href: "/amplify/launch#bio" } };
   }
 

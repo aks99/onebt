@@ -6,6 +6,8 @@ import { TOUR_STEP_COUNT, type ResolvedStep, type TourCopyVars, type TourStep } 
 
 export const TOUR_DIALOG_LABEL = `${PRODUCT_NAME} quick tour`;
 export const TOUR_SKIP_LABEL = "Skip tour";
+// The last card's way out without opening the next step. By then there is nothing left to skip.
+export const TOUR_CLOSE_LABEL = "Close tour";
 export const TOUR_BACK_LABEL = "Back";
 export const TOUR_PREVIEW_LABEL = "Preview the quick tour";
 export const TOUR_REPLAY_HEADING = "Quick tour";
@@ -140,8 +142,10 @@ export function resolveStep(rawIndex: number, vars: TourCopyVars): ResolvedStep 
     emphasis,
     announce,
     primary: step.primary,
-    showSkip: step.kind !== "finish",
-    showBack: step.kind === "spotlight",
+    // Every card can be left, and every card after the first can go back, without a keyboard (finding 39).
+    showSkip: true,
+    skipLabel: step.kind === "finish" ? TOUR_CLOSE_LABEL : TOUR_SKIP_LABEL,
+    showBack: step.kind !== "welcome",
     dotsOn: index,
     dotsNow: index,
     dotsTotal: TOUR_STEP_COUNT,

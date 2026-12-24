@@ -105,6 +105,18 @@ export function datePlan(items: PlanItem[], launchIso: string): PlanItem[] {
     return { ...it, when: d.toISOString().slice(0, 10) };
   }).sort((a, b) => a.when.localeCompare(b.when));
 }
+// Dating a stored plan (Codex audit, finding 17): only the day of each item that still has a relative day, by item
+// id, with the day it had when this was worked out. The database applies these to the plan as it is stored at that
+// moment, so wording and ticks saved in another tab since the plan was read are not sent back and cannot be undone.
+export interface PlanDateEdit { id: string; from: string; when: string }
+export function planDateEdits(items: PlanItem[], launchIso: string): PlanDateEdit[] {
+  return items.flatMap((it) => {
+    const id = it.id;
+    if (typeof id !== "string" || !id) return [];
+    const [dated] = datePlan([it], launchIso);
+    return dated.when === it.when ? [] : [{ id, from: it.when, when: dated.when }];
+  });
+}
 export function planProgress(items: PlanItem[]) { const done = items.filter((i) => i.done).length; return { done, total: items.length, percent: items.length ? Math.round((done / items.length) * 100) : 0 }; }
 export function dueNow(items: PlanItem[], todayIso: string) { return items.filter((i) => !i.done && isDatedWhen(i.when) && i.when.trim() <= todayIso); }
 

@@ -189,9 +189,10 @@ describe("Batch A server entry points", () => {
   it("BUG-14 the ledger adapters raise database errors instead of dropping them", async () => {
     mocked.rpc.mockResolvedValue({ data: null, error: { message: "ledger down" } });
     const deps = realAiDeps();
-    await expect(deps.finishUsage({ userId: "member-1", ledgerId: 1, llmCallId: "", cacheKey: null, result: null })).rejects.toThrow("ledger down");
+    const call = { id: "call-1", userId: "member-1", actionKey: "outline", model: "m", promptVersion: "outline.v1", inputTokens: 1, outputTokens: 2, cacheReadTokens: 0, costUsd: 0, latencyMs: 5, creditsCharged: 20, status: "ok", creditsLedgerId: 1 };
+    await expect(deps.finishUsage({ userId: "member-1", ledgerId: 1, call, cacheKey: null, result: null })).rejects.toThrow("ledger down");
     await expect(deps.releaseUsage(1, "note")).rejects.toThrow("ledger down");
-    expect(mocked.rpc).toHaveBeenCalledWith("finish_ai_generation", { p_user: "member-1", p_ledger_id: 1, p_llm_call: null, p_cache_key: null, p_result: null });
+    expect(mocked.rpc).toHaveBeenCalledWith("finish_ai_call", expect.objectContaining({ p_user: "member-1", p_ledger_id: 1, p_cache_key: null, p_result: null, p_call: expect.objectContaining({ id: "call-1", action_key: "outline", credits_charged: 20 }) }));
     expect(mocked.rpc).toHaveBeenCalledWith("release_ai_usage", { p_ledger_id: 1, p_note: "note" });
   });
 

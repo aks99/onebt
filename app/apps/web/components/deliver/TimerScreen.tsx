@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Button, Card, PracticeTimer, cx } from "@onebigtalk/ui";
 import { Gate, gateFor } from "@/components/Gate";
 import { onRadioGroupKeyDown, radioTabIndex } from "@/lib/ui/radiogroup";
+import { useModalDialog } from "@/components/ui/useModalDialog";
 import { saveRun, setTargetWpm } from "@/app/(app)/deliver/actions";
 import { MIN_RUN_THROUGH_SECONDS, TOO_SHORT_RUN_NOTE, checkpoints, cumulative, isRunThrough, runPace, runPaceNote, runVerdict, type Beat } from "@/lib/deliver/rules";
 import { formatClock, paceLine, type ScriptDoc } from "@/lib/write/rules";
@@ -26,23 +27,12 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
   const [pending, start] = useTransition();
   const router = useRouter();
   const dialogRef = useRef<HTMLDivElement>(null);
-  const openerRef = useRef<HTMLElement | null>(null);
-  const wasOpen = useRef(false);
+  // The "Open the timer" button as it is on screen now. The full-screen timer replaces this part of the page, so the
+  // button that was clicked no longer exists when the timer closes; focus returns to the button drawn in its place.
+  const openerRef = useRef<HTMLButtonElement>(null);
   useEffect(() => { try { setReduced(window.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch { /* fine */ } }, []);
-  useEffect(() => {
-    if (open) {
-      wasOpen.current = true;
-      openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      const prev = document.body.style.overflow; document.body.style.overflow = "hidden";
-      const firstFocusable = dialogRef.current?.querySelector<HTMLElement>("button, [href], [tabindex]:not([tabindex='-1'])");
-      (firstFocusable ?? dialogRef.current)?.focus();
-      return () => { document.body.style.overflow = prev; };
-    }
-    if (wasOpen.current) {
-      wasOpen.current = false;
-      openerRef.current?.focus();
-    }
-  }, [open]);
+  // Focus goes into the timer, Tab stays inside it, the page behind is inert, and closing returns focus to the opener.
+  useModalDialog(open, dialogRef, openerRef);
 
   const cps = useMemo(() => checkpoints(beats, doc, slotMinutes), [beats, doc, slotMinutes]);
   const timerBeats = useMemo(() => cumulative(beats).map((c) => ({ order: c.beat.order, firstWords: c.beat.first_words, startsAtSeconds: c.start })), [beats]);
@@ -98,7 +88,7 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
               >{m === "count_up" ? "Count-up" : `Count-down to ${slotMinutes}:00`}</button>
             ));
           })()}
-          <Button variant="milestone" onClick={() => { setSaved(null); setOpen(true); }}>Open the timer</Button>
+          <Button ref={openerRef} variant="milestone" onClick={() => { setSaved(null); setOpen(true); }}>Open the timer</Button>
         </div>
         <ul className="flex flex-wrap gap-x-4 gap-y-1 t-compact text-[var(--text-secondary)]">
           {cps.map((c) => <li key={`${c.kind}-${c.at}`} className="tabular">{c.kind === "slot" ? `${c.label} slot ends` : c.kind === "ending" ? `${formatClock(c.at)} ending point${c.beat ? ` after ${c.beat.order}` : ""}` : `${c.label} you should be on ${c.beat ? `${c.beat.order} "${c.beat.first_words} ..."` : "the last beat"}`}</li>)}

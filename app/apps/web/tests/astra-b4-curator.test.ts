@@ -276,21 +276,20 @@ describe("ASTRA-44 a new record is counted once", () => {
 });
 
 describe("ASTRA-45 a curator decision is a success only when the database made it", () => {
+  // Since migration 34 the decision is stored for the pair by keep_both_events, which also clears the review flag
+  // of each event only when no other pair of that event is waiting. The action never writes the flag itself.
   it("keep both: an error and a pair that was already settled are both reported", async () => {
-    const events = table({ data: null, error: { message: "permission denied" } });
-    mocks.from.mockReturnValue(events);
+    mocks.rpc.mockResolvedValue({ data: null, error: { message: "permission denied" } });
     expect(await keepBoth("flagged", "candidate")).toEqual({ ok: false, code: "SAVE_FAILED", message: "Could not save the decision. Try again." });
     expect(mocks.revalidate).not.toHaveBeenCalled();
-    mocks.from.mockReturnValue(table({ data: [] }));
+    mocks.rpc.mockResolvedValue({ data: false, error: null });
     expect(await keepBoth("flagged", "candidate")).toMatchObject({ ok: false, code: "CONFLICT", message: expect.stringContaining("Already decided or not found") });
   });
-  it("keep both: clears the review flag on the pair, only where it is still set", async () => {
-    const events = table({ data: [{ id: "flagged" }] });
-    mocks.from.mockReturnValue(events);
+  it("keep both: the decision is stored for the pair in the database, and no review flag is written from here", async () => {
+    mocks.rpc.mockResolvedValue({ data: true, error: null });
     expect(await keepBoth("flagged", "candidate")).toEqual({ ok: true });
-    expect(events.update).toHaveBeenCalledWith({ needs_review: false });
-    expect(events.in).toHaveBeenCalledWith("id", ["flagged", "candidate"]);
-    expect(events.eq).toHaveBeenCalledWith("needs_review", true);
+    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith("keep_both_events", { p_event: "flagged", p_other: "candidate", p_actor: "curator" });
+    expect(mocks.from).not.toHaveBeenCalled();
     expect(mocks.revalidate).toHaveBeenCalledWith("/curate");
   });
   it("resolve report: an error and a report that is no longer open are both reported", async () => {

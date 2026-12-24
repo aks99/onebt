@@ -95,17 +95,19 @@ export async function mergeEvents(keepId: string, dupId: string): Promise<Action
 
 // A decision counts only when the database made the change (ASTRA-45). An error, or a row that was not there or was
 // already decided, is reported, and the item stays on the curator's list to try again.
-// "Keep both" settles a pair in the duplicates list: the flagged event and the event it resembles. The pair is listed
-// because the first is waiting for review, so the decision clears the flag on whichever of the two still carries it.
+// "Keep both" settles one pair in the duplicates list: the flagged event and the event it resembles. The decision is
+// stored for that pair, and the review flag on each of the two events is cleared only when no other pair of that
+// event is still waiting (keep_both_events, migration 34). Clearing the flag outright also took every other pair of
+// those events off the list, including ones no curator had looked at (Codex audit, finding 22).
 export async function keepBoth(eventId: string, pairedEventId?: string): Promise<ActionResult> {
-  await assertCurator();
+  const { userId } = await assertCurator();
   const db = supabaseAdmin();
-  const ids = Array.from(new Set([eventId, pairedEventId].filter((id): id is string => typeof id === "string" && !!id)));
-  if (!ids.length) return { ok: false, code: "CONFLICT", message: "Already decided or not found. The list has been refreshed." };
-  const { data, error } = await db.from("events").update({ needs_review: false }).in("id", ids).eq("needs_review", true).select("id");
+  const conflict: ActionResult = { ok: false, code: "CONFLICT", message: "Already decided or not found. The list has been refreshed." };
+  if (typeof eventId !== "string" || !eventId || typeof pairedEventId !== "string" || !pairedEventId || eventId === pairedEventId) { revalidatePath("/curate"); return conflict; }
+  const { data, error } = await db.rpc("keep_both_events", { p_event: eventId, p_other: pairedEventId, p_actor: userId });
   if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save the decision. Try again." };
   revalidatePath("/curate");
-  if (!data?.length) return { ok: false, code: "CONFLICT", message: "Already decided or not found. The list has been refreshed." };
+  if (data !== true) return conflict;
   return { ok: true };
 }
 

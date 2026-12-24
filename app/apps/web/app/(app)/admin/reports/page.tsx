@@ -1,7 +1,7 @@
 import { supabaseServer } from "@/lib/supabase/server";
 import { AdminError, Stat, Table, td } from "@/components/admin/ui";
 import { CohortStatsPanel } from "@/components/find/CohortStatsPanel";
-import { cohortRows } from "@/lib/phase2b-server";
+import { cohortRowsOrError } from "@/lib/phase2b-server";
 import { planLabel } from "@/lib/admin/labels";
 import { reportError } from "@/lib/errors/report";
 import type { AdminReportsV2 } from "@/lib/phase2b-client";
@@ -20,7 +20,8 @@ export default async function ReportsPage() {
     return <AdminError title="Could not load admin reports." message="A database request failed. Refresh to try again." />;
   }
   const v2 = (v2Data ?? {}) as AdminReportsV2;
-  const cohort = await cohortRows(sb);
+  const cohort = await cohortRowsOrError(sb);
+  if (cohort.failed) reportError(cohort.error, "admin.reports.cohort");
   const fn = v2.funnel ?? {}; const ai = v2.ai_usage ?? {}; const byAction = ai.by_action ?? [];
   const r = (data ?? {}) as any;
   const o = r.outcomes ?? {}; const ev = r.event_coverage ?? {}; const burn = r.allowance_burn ?? {}; const churn = (r.churn ?? []) as any[]; const practice = r.practice_this_week ?? {};
@@ -43,7 +44,10 @@ export default async function ReportsPage() {
           {byAction.length === 0 && <tr><td className={td} colSpan={3}>No AI usage recorded in the last 30 days.</td></tr>}
         </Table>
       </section>
-      <CohortStatsPanel rows={cohort} />
+      {/* A failed read is said here. An empty panel would read as "no cohort has reached the reporting threshold". */}
+      {cohort.failed
+        ? <AdminError title="Could not load cohort statistics." message="A database request failed, so no cohort figures are shown. Refresh to try again." />
+        : <CohortStatsPanel rows={cohort.rows} />}
       <section className="flex flex-col gap-2">
         <h2 className="t-section">Application outcomes (cohort)</h2>
         {cohortOk ? (

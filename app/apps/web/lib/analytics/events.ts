@@ -69,3 +69,34 @@ export function safePath(pathname: string): string {
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, ":id")
     .replace(/\/[0-9a-f]{24,}(?=\/|\.|$)/gi, "/:token");
 }
+
+// The browser analytics SDK adds addresses of its own to every event, tour events included: the current page,
+// the referrer, the page the session started on, the previous page. Each of those can hold the id of a member's
+// application (/find/applications/<id>) or a query string. Every one is reduced the way safePath reduces a path
+// before the event leaves the browser. A value is treated as an address when its key says so (it ends in url,
+// referrer, pathname or href) or when it reads as one (it starts with http://, https:// or /). Other values are
+// left alone, so the SDK's own identifiers (distinct_id, $session_id) and the fixed event properties are kept.
+const ADDRESS_KEY = /(url|referrer|pathname|href)$/i;
+const ADDRESS_VALUE = /^(https?:\/\/|\/)/i;
+
+export function scrubAnalyticsProperties(props: unknown, depth = 0): void {
+  if (!props || typeof props !== "object" || Array.isArray(props)) return;
+  const bag = props as Record<string, unknown>;
+  for (const [k, v] of Object.entries(bag)) {
+    if (typeof v === "string") {
+      if (ADDRESS_KEY.test(k) || ADDRESS_VALUE.test(v)) bag[k] = safePath(v);
+    } else if (depth < 2) {
+      // $set and $set_once carry the same addresses as "initial" person properties.
+      scrubAnalyticsProperties(v, depth + 1);
+    }
+  }
+}
+
+// The before_send hook of the browser SDK: the last step before an event is queued for delivery.
+export function scrubCapturedEvent<T extends { properties?: unknown; $set?: unknown; $set_once?: unknown }>(event: T | null): T | null {
+  if (!event) return event;
+  scrubAnalyticsProperties(event.properties);
+  scrubAnalyticsProperties(event.$set);
+  scrubAnalyticsProperties(event.$set_once);
+  return event;
+}

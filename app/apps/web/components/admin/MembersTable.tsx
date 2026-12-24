@@ -11,15 +11,20 @@ export interface MemberRow { user_id: string; email: string; display_name: strin
 
 const sel = "h-10 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 t-compact";
 
-export function MembersTable({ rows, query, selected, timeline, allowances, nowIso, detailError }: { rows: MemberRow[]; query: string; selected: string | null; timeline: { at: string; kind: string; label: string }[]; allowances: Record<string, number>; nowIso?: string; detailError?: string | null }) {
+// `timeline` and `allowances` are null when that part of the member's detail could not be loaded. The card then says
+// so in that place, and never "No activity yet" or "No allowance row yet", which are claims about the member
+// (Codex audit, finding 52).
+export function MembersTable({ rows, query, selected, timeline, allowances, nowIso, detailError }: { rows: MemberRow[]; query: string; selected: string | null; timeline: { at: string; kind: string; label: string }[] | null; allowances: Record<string, number> | null; nowIso?: string; detailError?: string | null }) {
   const [msg, setMsg] = useState<string | null>(null);
   const [pending, start] = useTransition();
-  const [nowMs, setNowMs] = useState<number | null>(() => {
-    if (!nowIso) return null;
-    const t = Date.parse(nowIso);
-    return Number.isNaN(t) ? null : t;
-  });
-  useEffect(() => { if (!nowIso) setNowMs(Date.now()); }, [nowIso]);
+  // "Now" is the server's clock at the time it sent these rows, read from the prop on every render: after a refresh
+  // the new timestamp is used, so a trial that has ended since stops showing as active (Codex audit, finding 51).
+  // Only when the server sent no usable time does the browser's clock stand in, set after mount to keep the first
+  // render the same on the server and in the browser.
+  const serverNow = nowIso ? Date.parse(nowIso) : Number.NaN;
+  const [clientNow, setClientNow] = useState<number | null>(null);
+  useEffect(() => { if (Number.isNaN(serverNow)) setClientNow(Date.now()); }, [serverNow]);
+  const nowMs = Number.isNaN(serverNow) ? clientNow : serverNow;
   useEffect(() => { setMsg(null); }, [selected]);
   const router = useRouter();
   const run = (fn: () => Promise<{ ok: boolean; message?: string }>) => { setMsg(null); start(async () => { const r = await fn(); if (!r.ok) setMsg(r.message ?? "That didn't work."); else router.refresh(); }); };
@@ -94,14 +99,20 @@ export function MembersTable({ rows, query, selected, timeline, allowances, nowI
               </form>
               {member.ready_applications < 100 && <p className="t-metadata text-[var(--text-muted)]">Grant opens at 100. The count comes from applications marked Ready and sent through the app.</p>}
               <h3 className="t-label text-[var(--text-muted)]">Allowances this month</h3>
-              <ul className="t-metadata">{Object.entries(allowances).filter(([k]) => k.endsWith("_used")).map(([k, v]) => <li key={k} className="tabular">{k.replace(/_used$/, "").replace(/_/g, " ")}: {v}{allowances[k.replace(/_used$/, "_allowed")] !== undefined ? ` of ${allowances[k.replace(/_used$/, "_allowed")]}` : ""}</li>)}{Object.keys(allowances).length === 0 && <li>No allowance row yet this month.</li>}</ul>
+              {allowances === null
+                ? <p role="alert" className="t-metadata text-[var(--danger-text)]">Allowances could not be loaded. Refresh to try again.</p>
+                : <ul className="t-metadata">{Object.entries(allowances).filter(([k]) => k.endsWith("_used")).map(([k, v]) => <li key={k} className="tabular">{k.replace(/_used$/, "").replace(/_/g, " ")}: {v}{allowances[k.replace(/_used$/, "_allowed")] !== undefined ? ` of ${allowances[k.replace(/_used$/, "_allowed")]}` : ""}</li>)}{Object.keys(allowances).length === 0 && <li>No allowance row yet this month.</li>}</ul>}
             </div>
           </div>
           <h3 className="t-label text-[var(--text-muted)]">Talk Record timeline (A3): milestones and activity, no content</h3>
-          <ol className="flex max-h-72 flex-col gap-1 overflow-y-auto t-compact">
-            {timeline.map((t, i) => <li key={i} className="flex gap-3"><span className="w-36 shrink-0 tabular text-[var(--text-muted)]">{whenTime(t.at)}</span><span className={t.kind === "milestone" ? "font-medium" : ""}>{t.label.replace(/_/g, " ")}</span></li>)}
-            {timeline.length === 0 && <li>No activity yet.</li>}
-          </ol>
+          {timeline === null
+            ? <p role="alert" className="t-compact text-[var(--danger-text)]">The timeline could not be loaded. Refresh to try again.</p>
+            : (
+              <ol className="flex max-h-72 flex-col gap-1 overflow-y-auto t-compact">
+                {timeline.map((t, i) => <li key={i} className="flex gap-3"><span className="w-36 shrink-0 tabular text-[var(--text-muted)]">{whenTime(t.at)}</span><span className={t.kind === "milestone" ? "font-medium" : ""}>{t.label.replace(/_/g, " ")}</span></li>)}
+                {timeline.length === 0 && <li>No activity yet.</li>}
+              </ol>
+            )}
         </Card>
       )}
     </div>

@@ -51,6 +51,10 @@ export async function POST(req: Request) {
         // The editor believed it was changing a saved plan, and that plan is gone.
         if (payload.plan_id != null) return fail("CLIP_PLAN_CHANGED", 409);
         ({ data: result, error } = await db.from("clip_plans").insert({ user_id: user.id, talk_id: talkId, clips: payload.clips }).select("id,revision,clips").single());
+        // A talk has one clip plan in the database too (unique index, migration 34). Another tab saved the first
+        // plan between the read above and this insert: this editor has not seen that plan, so it is told, and
+        // nothing of the other tab's is replaced (Codex audit, finding 18).
+        if (error?.code === "23505") return fail("CLIP_PLAN_CHANGED", 409);
         break;
       }
       // Clearing a plan that is already empty changes nothing, whichever revision the editor holds.

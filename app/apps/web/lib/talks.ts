@@ -29,6 +29,17 @@ export async function listTalks(userId: string): Promise<Talk[]> {
 export async function loadJourneyState(userId: string, talk: Talk): Promise<{ input: JourneyInput; hadError: boolean }> {
   const sb = await supabaseServer();
   const weekStart = mondayIso(new Date());
+  // The run that answers "does it fit" is the latest run of the version that is locked now (Codex audit, finding 42).
+  // It is asked for by that version, after the script row says which one it is. Taking the latest runs of the talk
+  // and filtering afterwards lost a valid run behind newer runs of other versions.
+  const scriptRow = sb.from("scripts").select("locked_version_id").eq("talk_id", talk.id).limit(1).maybeSingle().then((found) => found);
+  const lockedRuns = scriptRow.then(async (found): Promise<{ data: TimedRunRef[] | null; error: unknown }> => {
+    const locked = (found.data?.locked_version_id as string | null | undefined) ?? null;
+    if (found.error || !locked) return { data: [], error: null };
+    // A run of a few seconds (under 30 s) is saved but does not say the talk fits the slot.
+    return sb.from("timed_runs").select("duration_s, script_version_id").eq("talk_id", talk.id).eq("script_version_id", locked)
+      .gte("duration_s", MIN_RUN_THROUGH_SECONDS).order("started_at", { ascending: false }).limit(1);
+  });
   const [ideas, dossier, targets, apps, prior, brief, outline, script, beats, runs, launch, week, lastAct] = await Promise.all([
     sb.from("ideas").select("id, status").eq("talk_id", talk.id).neq("status", "archived"),
     sb.from("idea_dossiers").select("answers, pasted_material").eq("talk_id", talk.id).order("updated_at", { ascending: false }).limit(1).maybeSingle(),
@@ -39,11 +50,9 @@ export async function loadJourneyState(userId: string, talk: Talk): Promise<{ in
     sb.from("idea_briefs").select("char_count, is_draft").eq("talk_id", talk.id).order("version", { ascending: false }).limit(1).maybeSingle(),
     // outline_versions has no talk_id of its own; the talk is reached through its outline.
     sb.from("outline_versions").select("id, outlines!inner(talk_id)").eq("status", "final").eq("outlines.talk_id", talk.id).limit(1).maybeSingle(),
-    sb.from("scripts").select("locked_version_id").eq("talk_id", talk.id).limit(1).maybeSingle(),
+    scriptRow,
     sb.rpc("beat_summary", { p_talk: talk.id }).maybeSingle(),
-    // The latest run-throughs with the script version each one timed. A run of a few seconds (under 30 s) is saved
-    // but does not say the talk fits the slot.
-    sb.from("timed_runs").select("duration_s, script_version_id").eq("talk_id", talk.id).gte("duration_s", MIN_RUN_THROUGH_SECONDS).order("started_at", { ascending: false }).limit(20),
+    lockedRuns,
     sb.from("launch_plans").select("plan").eq("talk_id", talk.id).limit(1).maybeSingle(),
     sb.from("week_commitments").select("target, completed, paused").eq("user_id", userId).eq("week_start", weekStart).maybeSingle(),
     sb.from("activity_log").select("created_at").eq("user_id", userId).order("created_at", { ascending: false }).limit(1).maybeSingle(),
@@ -60,7 +69,8 @@ export async function loadJourneyState(userId: string, talk: Talk): Promise<{ in
   const beatSum = (beats.data as { mastered: number; total: number; due: number } | null) ?? { mastered: 0, total: 0, due: 0 };
   const lockedVersionId = (script.data?.locked_version_id as string | null | undefined) ?? null;
   const slotSeconds = talk.slot_minutes * 60;
-  const planSteps = ((launch.data?.plan as { done?: boolean }[] | undefined) ?? []).filter((x) => x.done).length;
+  const planItems = (launch.data?.plan as { done?: boolean }[] | undefined) ?? [];
+  const planSteps = planItems.filter((x) => x.done).length;
   return {
     hadError,
     input: {
@@ -82,6 +92,7 @@ export async function loadJourneyState(userId: string, talk: Talk): Promise<{ in
       eventDate: talk.event_date,
       published: talk.publication === "published",
       launchSteps: planSteps,
+      launchTotal: planItems.length,
       weekCompleted: week.data?.completed ?? 0,
       weekTarget: week.data?.target ?? 3,
       weekPaused: week.data?.paused ?? false,

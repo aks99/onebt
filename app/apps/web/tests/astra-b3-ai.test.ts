@@ -76,7 +76,8 @@ function fake(opts: { lint?: unknown; output?: unknown; modelFails?: boolean; re
       return { ledgerId: state.reserved.length, credits: r.credits, allowanceTaken: !!r.allowanceKey, fairUseTaken: !!r.fairUseKey };
     },
     releaseUsage: async (id, note) => { state.released.push({ id, note }); },
-    finishUsage: async (done) => { state.finished.push(done); if (done.cacheKey) state.cache.set(`${done.userId}:${done.cacheKey}`, done.result); },
+    // Mirrors finish_ai_call: the delivered call's log entry is written with the charge and the saved result.
+    finishUsage: async (done) => { state.finished.push(done); if (!state.logs.some((row) => row.id === done.call.id)) state.logs.push(done.call); if (done.cacheKey) state.cache.set(`${done.userId}:${done.cacheKey}`, done.result); },
     callModel: async (_model, _system, _user, schema) => {
       state.calls++;
       if (opts.modelFails) throw new Error("boom");
@@ -180,7 +181,7 @@ describe("ASTRA-11 a retry of the same attempt is not charged again", () => {
     const { deps, state } = fake();
     const r = await runAiAction("title_workshop", titleVars, member, { cacheResult: true }, "k2", deps);
     expect(state.finished).toHaveLength(1);
-    expect(state.finished[0]).toMatchObject({ userId: "u1", ledgerId: 1, llmCallId: r.llmCallId, cacheKey: expect.any(String), result: r });
+    expect(state.finished[0]).toMatchObject({ userId: "u1", ledgerId: 1, call: { id: r.llmCallId, status: "ok", creditsLedgerId: 1 }, cacheKey: expect.any(String), result: r });
   });
   it("the real adapters raise database errors and send the reservation, the charge and the result together", async () => {
     const { realAiDeps } = await vi.importActual<typeof import("@/lib/ai/deps")>("@/lib/ai/deps");
@@ -199,12 +200,15 @@ describe("ASTRA-11 a retry of the same attempt is not charged again", () => {
     await expect(deps.reserveUsage({ userId: "u1", action: "pitch_pack", credits: 15, idempotencyKey: "k" })).rejects.toThrow(/^SPARK_PACK_LIMIT/);
 
     const result = { output: {}, flags: [], blocking: false, linterRan: true, llmCallId: "c1", promptVersion: "v", model: "m", creditsCharged: 15 };
-    await deps.finishUsage({ userId: "u1", ledgerId: 41, llmCallId: "c1", cacheKey: "ck", result });
-    expect(mocks.rpcCalls.at(-1)).toEqual({ name: "finish_ai_generation", args: { p_user: "u1", p_ledger_id: 41, p_llm_call: "c1", p_cache_key: "ck", p_result: result } });
+    const call = { id: "c1", userId: "u1", talkId: "t1", actionKey: "personalization", model: "m", promptVersion: "v", inputTokens: 10, outputTokens: 20, cacheReadTokens: 5, costUsd: 0.001, latencyMs: 900, creditsCharged: 15, status: "ok", creditsLedgerId: 41 };
+    await deps.finishUsage({ userId: "u1", ledgerId: 41, call, cacheKey: "ck", result });
+    // One database call carries the delivered call's log entry, the charge and the saved result (migration 34).
+    expect(mocks.rpcCalls.at(-1)).toEqual({ name: "finish_ai_call", args: { p_user: "u1", p_ledger_id: 41, p_cache_key: "ck", p_result: result,
+      p_call: { id: "c1", talk_id: "t1", action_key: "personalization", model: "m", prompt_version: "v", input_tokens: 10, output_tokens: 20, cache_read_tokens: 5, cost_usd: 0.001, latency_ms: 900, credits_charged: 15 } } });
     await deps.releaseUsage(41, "model failed");
     expect(mocks.rpcCalls.at(-1)).toEqual({ name: "release_ai_usage", args: { p_ledger_id: 41, p_note: "model failed" } });
-    mocks.rpcs.finish_ai_generation = { data: null, error: { message: "ledger down" } };
-    await expect(deps.finishUsage({ userId: "u1", ledgerId: 41, llmCallId: "c1", cacheKey: "ck", result })).rejects.toThrow("ledger down");
+    mocks.rpcs.finish_ai_call = { data: null, error: { message: "ledger down" } };
+    await expect(deps.finishUsage({ userId: "u1", ledgerId: 41, call, cacheKey: "ck", result })).rejects.toThrow("ledger down");
   });
 });
 

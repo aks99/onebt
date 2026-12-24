@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AIDraftBlock, Button, Card, LinterFlag } from "@onebigtalk/ui";
 import { expandIdea, lockIdea, refineThroughline, rescoreIdea, updateIdeaField } from "@/app/(app)/find/idea-lab/actions";
-import { RUBRIC, lockCheck, totalScore, type Scorecard } from "@/lib/find/ideaRules";
+import { RUBRIC, lockCheck, rubricScores, totalScore, type StoredIdeaScore } from "@/lib/find/ideaRules";
 import { RubricRow, UnlockButton } from "./IdeaGrid";
 import { Gate, gateFor } from "@/components/Gate";
 
@@ -12,7 +12,8 @@ export interface IdeaDetail {
   id: string; talk_id: string; status: "candidate" | "locked" | "archived"; source: string;
   title_working: string | null; throughline: string | null; belief_challenged: string | null; antagonist: string | null;
   evidence_notes: string | null; audience_action: string | null; why_this_speaker: string | null; talk_type: string | null; risk_notes: string | null;
-  score: (Scorecard & { flags?: { rule: string; quote: string; why: string; fix: string }[]; field_sources?: Record<string, "user" | "llm"> }) | null;
+  // Not every stored score is a full scorecard: an unscored idea that was edited holds only `field_sources`.
+  score: StoredIdeaScore | null;
 }
 export interface Expansion { thesis: string | null; why_it_matters: string | null; key_points: string[]; story_candidates: { moment: string; sensory_detail: string; change: string }[]; evidence_to_find: string[]; contrast: { what_is: string; what_could_be: string } | null; created_at: string }
 
@@ -85,7 +86,7 @@ export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft }: { i
                   {f.key === "throughline" && tl && (
                     <ul className="flex flex-col gap-1 rounded-[var(--radius)] bg-[var(--surface)] p-2">
                       {[tl.recommended, ...tl.alternatives].map((opt, k) => (
-                        <li key={k} className="flex items-start justify-between gap-2 t-compact"><span>{opt}</span><Button size="sm" variant="ghost" onClick={() => run("Edit", async () => { const r = await updateIdeaField(idea.id, "throughline", opt); if (r.ok) setTl(null); return r; })}>Use</Button></li>
+                        <li key={k} className="flex items-start justify-between gap-2 t-compact"><span>{opt}</span><Button size="sm" variant="ghost" onClick={() => run("Edit", async () => { const r = await updateIdeaField(idea.id, "throughline", opt, "llm"); if (r.ok) setTl(null); return r; })}>Use</Button></li>
                       ))}
                     </ul>
                   )}
@@ -123,9 +124,9 @@ export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft }: { i
         <Card className="flex flex-col gap-3">
           <div className="flex items-center justify-between"><h2 className="t-section">Scorecard</h2>{total && <span className="t-title tabular">{total.total}/{total.max}</span>}</div>
           <RubricRow score={idea.score} />
-          {idea.score?.fixes?.length ? <div><h3 className="t-label text-[var(--text-muted)]">Highest-leverage fixes</h3><ul className="list-disc pl-5 t-compact">{idea.score.fixes.map((f, i) => <li key={i}>{f}</li>)}</ul></div> : null}
+          {Array.isArray(idea.score?.fixes) && idea.score.fixes.length ? <div><h3 className="t-label text-[var(--text-muted)]">Highest-leverage fixes</h3><ul className="list-disc pl-5 t-compact">{idea.score.fixes.map((f, i) => <li key={i}>{f}</li>)}</ul></div> : null}
           <details><summary className="t-compact cursor-pointer py-3">Why these scores</summary>
-            <ul className="mt-2 flex flex-col gap-2 t-compact">{(idea.score?.scores ?? []).map((s) => <li key={s.criterion}><strong>{RUBRIC[s.criterion - 1]?.name}</strong> L{s.level}: {s.reason}</li>)}</ul></details>
+            <ul className="mt-2 flex flex-col gap-2 t-compact">{rubricScores(idea.score).map((s) => <li key={s.criterion}><strong>{RUBRIC[s.criterion - 1]?.name}</strong> L{s.level}: {s.reason}</li>)}</ul></details>
           <Button size="sm" variant="secondary" loading={pending} onClick={() => run("Scorecard", () => rescoreIdea(idea.id))}>Rescore{scorecardsLeft !== null ? ` (${scorecardsLeft} left)` : ""}</Button>
         </Card>
 

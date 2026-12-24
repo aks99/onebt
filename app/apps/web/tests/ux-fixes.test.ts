@@ -150,7 +150,10 @@ describe("U35 to U37: unsaved work and deletes on the other editors", () => {
   });
   it("Script Studio holds downloads and Restore, and the Outline holds Regenerate, while edits are unsaved", () => {
     const studio = read("components/write/ScriptStudio.tsx");
-    expect(studio).toContain("href={dirty ? undefined : `/api/export/script/${p.versionId}.pdf`}");
+    // One rule for all three downloads: no link while the text on screen is not the saved version (unsaved edits, a
+    // step that is running, or a new draft being written).
+    expect(studio).toContain('const exportBlocked = dirty ? "Save your edits first. The file is made from the saved version."');
+    expect(studio).toContain("href={exportBlocked ? undefined : `/api/export/script/${p.versionId}.${extension}`}");
     expect(studio).toContain('variant="ghost" disabled={dirty} title={dirty ? "Save your edits first" : undefined}');
     expect(read("components/write/OutlineEditor.tsx")).toContain("disabled={!hasBrief || dirty}");
   });
@@ -256,7 +259,8 @@ describe("UX retest 4 fixes", () => {
     const form = read("components/write/BriefForm.tsx");
     expect(form).toContain("{p.briefId && can && <Button");
     expect(form).not.toContain("!p.isDraft && <Button");
-    expect(form).toMatch(/if \(p\.isDraft \|\| edited\.current\) \{\s+const s = await saveBrief\(p\.talkId, answers, true\);/);
+    // The save before the check goes through saveFinalBrief, which waits for draft saves and sends the latest text.
+    expect(form).toMatch(/if \(p\.isDraft \|\| edited\.current\) \{\s+const \{ r: s, current \} = await saveFinalBrief\(\);/);
     expect(read("app/(app)/write/actions.ts")).toContain("data: { chars, saved: finalSave, briefId }");
     // The save note sits after the buttons, so "draft saved" appearing cannot move a button mid-click.
     expect(form.indexOf("Check completeness</Button>")).toBeLessThan(form.indexOf("more before Save opens"));

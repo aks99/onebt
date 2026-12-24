@@ -18,8 +18,10 @@ export default async function MembersPage({ searchParams }: { searchParams: Prom
     return <AdminError title="Could not load members." message="A database request failed. Refresh to try again." />;
   }
   const rows = (data ?? []) as MemberRow[];
-  let timeline: { at: string; kind: string; label: string }[] = [];
-  let allowances: Record<string, number> = {};
+  // null: not loaded. Each part of the detail is kept or dropped on its own, so one failed request does not blank
+  // the other, and a part that failed is shown as failed, never as "nothing there" (Codex audit, finding 52).
+  let timeline: { at: string; kind: string; label: string }[] | null = null;
+  let allowances: Record<string, number> | null = null;
   let detailError: string | null = null;
   if (sp.u) {
     if (!UUID_RE.test(sp.u)) {
@@ -29,12 +31,13 @@ export default async function MembersPage({ searchParams }: { searchParams: Prom
         sb.rpc("admin_member_timeline", { p_user: sp.u }),
         sb.rpc("admin_member_allowances", { p_user: sp.u }),
       ]);
+      if (!tErr) timeline = (t ?? []) as { at: string; kind: string; label: string }[];
+      if (!aErr) allowances = (a ?? {}) as Record<string, number>;
       if (tErr || aErr) {
         reportError(tErr ?? aErr, "admin.members.detail");
-        detailError = "Could not load member details. Refresh to try again.";
-      } else {
-        timeline = (t ?? []) as any[];
-        allowances = (a ?? {}) as Record<string, number>;
+        detailError = tErr && aErr ? "Could not load member details. Refresh to try again."
+          : tErr ? "Could not load this member's timeline. Refresh to try again."
+          : "Could not load this member's allowances. Refresh to try again.";
       }
     }
   }

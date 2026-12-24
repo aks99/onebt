@@ -50,16 +50,18 @@ function ClaimItem({ claim: c, onDone }: { claim: Claim; onDone: () => void }) {
   return (
     <Card className="flex flex-col gap-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div><h3 className="t-title">{c.event_name ?? "Event"}</h3><p className="t-compact text-[var(--text-secondary)]">{c.claimant_name} · {c.claimant_role} · {c.claimant_email}</p></div>
-        <span className={cx("t-metadata rounded-full bg-[var(--surface-2)] px-2 py-1", "text-[var(--warning-text)]")}>
+        {/* min-w-0 lets this column shrink inside the row, and the text may break anywhere: an email address can be 254
+            characters with no space, which otherwise pushed the card wider than a phone screen (Codex audit, finding 50). */}
+        <div className="min-w-0 max-w-full"><h3 className="t-title [overflow-wrap:anywhere]">{c.event_name ?? "Event"}</h3><p className="t-compact text-[var(--text-secondary)] [overflow-wrap:anywhere]">{c.claimant_name} · {c.claimant_role} · {c.claimant_email}</p></div>
+        <span className={cx("t-metadata min-w-0 max-w-full rounded-[var(--radius)] bg-[var(--surface-2)] px-2 py-1 [overflow-wrap:anywhere]", "text-[var(--warning-text)]")}>
           {match == null ? "Domain not checked" : match ? `Claimant email domain appears to match (unverified${c.official_domain ? `: ${c.official_domain}` : ""})` : `Claimant email domain does not match${c.official_domain ? ` (official: ${c.official_domain})` : ""}`}
         </span>
       </div>
       <p className="t-metadata text-[var(--text-muted)]">The domain match is advisory only. Verify the claimant yourself before approving.</p>
-      {c.review_note && <p className="t-compact"><strong>Review note:</strong> {c.review_note}</p>}
-      <dl className="grid grid-cols-1 gap-y-1 t-compact sm:grid-cols-[160px_1fr]">
+      {c.review_note && <p className="t-compact [overflow-wrap:anywhere]"><strong>Review note:</strong> {c.review_note}</p>}
+      <dl className="grid grid-cols-1 gap-y-1 t-compact sm:grid-cols-[160px_minmax(0,1fr)]">
         {entries.length === 0 && <dd className="col-span-2 text-[var(--text-secondary)]">No updates proposed.</dd>}
-        {entries.map(([k, v]) => (<div key={k} className="contents"><dt className="text-[var(--text-muted)]">{LABELS[k] ?? k}</dt><dd className="break-words">{readableValue(v)}</dd></div>))}
+        {entries.map(([k, v]) => (<div key={k} className="contents"><dt className="min-w-0 text-[var(--text-muted)] [overflow-wrap:anywhere]">{LABELS[k] ?? k}</dt><dd className="min-w-0 [overflow-wrap:anywhere]">{readableValue(v)}</dd></div>))}
       </dl>
       <label className="flex flex-col t-metadata">Review note<input value={note} onChange={(e) => setNote(e.target.value)} className={inputClass} placeholder="What you checked, or why you are rejecting" /></label>
       {err && <p role="alert" className="t-compact text-[var(--danger-text)]">{err}</p>}

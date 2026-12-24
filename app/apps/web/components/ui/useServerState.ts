@@ -1,6 +1,6 @@
 "use client";
-import { useState, type Dispatch, type SetStateAction } from "react";
-import { fingerprint, mergeServerFields } from "@/lib/ui/serverState";
+import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { fingerprint, mergeServerFields, noteSentValue } from "@/lib/ui/serverState";
 
 // Local editing state that follows the server. See lib/ui/serverState.ts for the why.
 
@@ -27,10 +27,16 @@ export function useOnVersionChange(version: string | null, reset: () => void): v
   if (seen !== version) { setSeen(version); reset(); }
 }
 
-/** Field-by-field editors that save on blur: only the fields the server changed are replaced. */
-export function useServerFields(server: Record<string, string>): [Record<string, string>, Dispatch<SetStateAction<Record<string, string>>>] {
+/**
+ * Field-by-field editors that save on blur: only the fields the server changed are replaced. The third value,
+ * `noteSent(key, value)`, is called when a save of that field is sent: if the member goes on typing in the field
+ * before the saved value comes back with a refresh, the newer text is kept (see mergeServerFields).
+ */
+export function useServerFields(server: Record<string, string>): [Record<string, string>, Dispatch<SetStateAction<Record<string, string>>>, (key: string, value: string) => void] {
   const [value, setValue] = useState<Record<string, string>>(server);
   const [prev, setPrev] = useState<Record<string, string>>(server);
-  if (prev !== server && fingerprint(prev) !== fingerprint(server)) { setValue((local) => mergeServerFields(local, prev, server)); setPrev(server); }
-  return [value, setValue];
+  const sent = useRef<Record<string, string[]>>({});
+  const noteSent = useCallback((key: string, text: string) => { noteSentValue(sent.current, key, text); }, []);
+  if (prev !== server && fingerprint(prev) !== fingerprint(server)) { const mine = sent.current; setValue((local) => mergeServerFields(local, prev, server, mine)); setPrev(server); }
+  return [value, setValue, noteSent];
 }

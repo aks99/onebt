@@ -108,7 +108,8 @@ function fakeAi(opts: { lint?: unknown; reserveError?: string } = {}) {
 }
 const reservedFor = (ai: ReturnType<typeof fakeAi>, action: string) => ai.reserved.filter((r) => r.action === action).length;
 
-// save_application_answers as migration 33 defines it: lock, merge entry by entry, refuse a stale `expected`.
+// save_application_answers as migrations 33 and 34 define it: lock, merge entry by entry, refuse a stale `expected`,
+// and for source "auto" work the source out from the AI original stored at that moment.
 function saveApplicationAnswers({ p_application, p_entries, p_only_empty }: { p_application: string; p_entries: any[]; p_only_empty: boolean }) {
   const fail = (message: string) => ({ data: null, error: { message } });
   const app = (S.store.applications ?? []).find((a) => a.id === p_application && a.user_id === "u1");
@@ -120,8 +121,14 @@ function saveApplicationAnswers({ p_application, p_entries, p_only_empty }: { p_
     const present = answers[e.key] ?? "";
     if (p_only_empty && present.trim() !== "") continue;
     if ("expected" in e && present !== (e.expected ?? "") && present !== e.text) return fail("ANSWER_CONFLICT");
-    if (answers[e.key] === e.text && sources[e.key] === e.source && (e.ai_original == null || originals[e.key] === e.ai_original)) continue;
-    answers[e.key] = e.text; sources[e.key] = e.source; if (e.ai_original != null) originals[e.key] = e.ai_original;
+    let source = e.source;
+    if (source === "auto") {
+      const original = String(e.ai_original ?? originals[e.key] ?? "").trim();
+      source = !original ? "user" : e.text.trim() === original ? "llm" : "ai_assisted";
+      if (source === "llm" && app.events?.ai_policy === "prohibited") return fail("AI_PROHIBITED_BY_ORGANIZER");
+    }
+    if (answers[e.key] === e.text && sources[e.key] === source && (e.ai_original == null || originals[e.key] === e.ai_original)) continue;
+    answers[e.key] = e.text; sources[e.key] = source; if (e.ai_original != null) originals[e.key] = e.ai_original;
     changed++;
   }
   if (changed) {
@@ -170,7 +177,7 @@ describe("ASTRA-6 answers are merged in the database, and a stale tab gets a con
     expect(app().answer_sources).toEqual({ bio: "user", why_you: "user" });
     // Nothing writes a whole answers object or a status taken from an earlier read.
     expect(S.writes.filter((w) => w.table === "applications")).toEqual([]);
-    expect(S.rpcCalls.filter((c) => c.name === "save_application_answers")[0].args).toEqual({ p_application: "a1", p_entries: [{ key: "bio", text: ownBio, source: "user", expected: "" }], p_only_empty: false });
+    expect(S.rpcCalls.filter((c) => c.name === "save_application_answers")[0].args).toEqual({ p_application: "a1", p_entries: [{ key: "bio", text: ownBio, source: "auto", expected: "" }], p_only_empty: false });
   });
   it("a save from a tab that is behind is refused with the reload message and changes nothing", async () => {
     await saveAnswer("a1", "bio", "Written in the other tab.", "");
@@ -180,13 +187,14 @@ describe("ASTRA-6 answers are merged in the database, and a stale tab gets a con
     // Saving the value the server already holds is not a conflict (a retry of a save that did land).
     expect(await saveAnswer("a1", "bio", "Written in the other tab.", "")).toMatchObject({ ok: true });
   });
-  it("whether the text is the member's or an edited AI draft is decided from the originals the save returns", async () => {
-    // Read: no AI original yet. Before the save lands, another tab accepts an AI suggestion for this field.
-    S.after["applications:select"] = () => { Object.assign(app(), { answers: { bio: aiBio }, answer_sources: { bio: "llm" }, ai_originals: { bio: aiBio } }); };
+  it("whether the text is the member's or an edited AI draft is decided by the database, inside the one save", async () => {
+    // Another tab accepted an AI suggestion for this field a moment ago. This tab never read the originals.
+    Object.assign(app(), { answers: { bio: aiBio }, answer_sources: { bio: "llm" }, ai_originals: { bio: aiBio } });
     expect(await saveAnswer("a1", "bio", `${aiBio} I also teach.`)).toMatchObject({ ok: true });
     expect(app().answer_sources.bio).toBe("ai_assisted");
     const calls = S.rpcCalls.filter((c) => c.name === "save_application_answers");
-    expect(calls.map((c) => c.args.p_entries[0].source)).toEqual(["user", "ai_assisted"]);
+    // One call, with the source left to the database: there is no second write to correct it.
+    expect(calls.map((c) => c.args.p_entries[0].source)).toEqual(["auto"]);
     // Typed back to exactly the AI text, it is the AI's text again.
     expect(await saveAnswer("a1", "bio", aiBio)).toMatchObject({ ok: true });
     expect(app().answer_sources.bio).toBe("llm");

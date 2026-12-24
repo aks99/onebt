@@ -4,10 +4,10 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Card, RubricChip, cx } from "@onebigtalk/ui";
 import { archiveIdea, lockIdea, unlockIdea } from "@/app/(app)/find/idea-lab/actions";
-import { RUBRIC, lockCheck, totalScore, type Scorecard } from "@/lib/find/ideaRules";
+import { RUBRIC, lockCheck, rubricScores, totalScore, type StoredIdeaScore } from "@/lib/find/ideaRules";
 import { Gate, gateFor } from "@/components/Gate";
 
-export interface IdeaRow { id: string; talk_id: string; status: "candidate" | "locked" | "archived"; title_working: string | null; throughline: string | null; score: Scorecard | null; source: string; created_at: string; batch_id: string | null }
+export interface IdeaRow { id: string; talk_id: string; status: "candidate" | "locked" | "archived"; title_working: string | null; throughline: string | null; score: StoredIdeaScore | null; source: string; created_at: string; batch_id: string | null }
 
 // S3.1 idea grid: the locked idea pinned on a gold card, candidates below. Compare lets the member pick two.
 export function IdeaGrid({ ideas, compare }: { ideas: IdeaRow[]; compare?: boolean }) {
@@ -43,7 +43,7 @@ export function IdeaGrid({ ideas, compare }: { ideas: IdeaRow[]; compare?: boole
               <h3 className="t-section">{i.title_working}</h3>
               <p className="t-compact">{i.throughline}</p>
               <ul className="flex flex-col gap-1">
-                {RUBRIC.map((r) => { const l = i.score?.scores.find((s) => s.criterion === r.n)?.level; return <li key={r.n} className="flex items-center justify-between t-metadata"><span>{r.name}</span><span className="tabular">{l ? `L${l}` : "not scored"}</span></li>; })}
+                {RUBRIC.map((r) => { const l = rubricScores(i.score).find((s) => s.criterion === r.n)?.level; return <li key={r.n} className="flex items-center justify-between t-metadata"><span>{r.name}</span><span className="tabular">{l ? `L${l}` : "not scored"}</span></li>; })}
               </ul>
             </div>
           ))}
@@ -79,17 +79,19 @@ export function IdeaGrid({ ideas, compare }: { ideas: IdeaRow[]; compare?: boole
   );
 }
 
-export function ScoreLine({ score }: { score: Scorecard | null }) {
+export function ScoreLine({ score }: { score: StoredIdeaScore | null }) {
   const t = totalScore(score);
   if (!t) return <span className="t-metadata text-[var(--text-muted)]">not scored</span>;
   return <span className="t-compact tabular" aria-label={`Score ${t.total} of ${t.max}`}>{t.total}/{t.max}</span>;
 }
 
-export function RubricRow({ score }: { score: Scorecard | null }) {
-  if (!score) return null;
+export function RubricRow({ score }: { score: StoredIdeaScore | null }) {
+  // An unscored idea can still hold a score object (field authorship only): no chips then, and no crash.
+  const scores = rubricScores(score);
+  if (!scores.length) return null;
   return (
     <ul className="flex flex-wrap gap-1.5" aria-label="Scorecard">
-      {RUBRIC.map((r) => { const s = score.scores.find((x) => x.criterion === r.n); return s ? <li key={r.n}><RubricChip criterion={r.name} level={s.level} standard={r.standard} /></li> : null; })}
+      {RUBRIC.map((r) => { const s = scores.find((x) => x.criterion === r.n); return s ? <li key={r.n}><RubricChip criterion={r.name} level={s.level} standard={r.standard} /></li> : null; })}
     </ul>
   );
 }

@@ -59,10 +59,11 @@ export interface CheckoutDeps {
   // Atomically resolves `replace` (if given and still open) and claims the member's single open
   // reservation. Returns the claim token, or null when another checkout of this member is unresolved.
   claimCheckout(userId: string, replace: string | null): Promise<string | null>;
-  // Gives back a claim that has no session. True when the claim was still this request's.
-  abandonCheckout(userId: string, token: string): Promise<boolean>;
+  // Gives back a claim that has no session, and with it (releaseHold) the founding seat hold this request took.
+  // Both happen in one database step: the hold goes back only if the claim was still this request's, and never
+  // when a newer checkout has bound it to its own session. True when the claim was still this request's.
+  abandonCheckout(userId: string, token: string, releaseHold: boolean): Promise<boolean>;
   claimSeat(userId: string): Promise<Tier>;                                 // throws an Error starting FOUNDING_SEATS_HELD
-  releaseHold(userId: string): Promise<void>;
   priceIdFor(tier: Tier, period: Period): string;
   createSession(args: { userId: string; email: string; priceId: string; tier: Tier; period: Period; origin: string; idempotencyKey: string }): Promise<{ id: string; url: string; expiresAt: number }>;
   // Swaps the session id into the claim. False when the claim is gone.
@@ -142,12 +143,10 @@ export async function createPlanCheckoutWith(d: CheckoutDeps, userId: string, em
   if (!token) throw inProgress();
   const claim = token;
 
-  // Gives the claim back. The hold goes back with it only while the claim is still ours: if another
-  // request has taken the claim over, the hold now belongs to that request's checkout.
-  const giveBack = async (seatHeld: boolean) => {
-    const stillOurs = await d.abandonCheckout(userId, claim).catch(() => false);
-    if (stillOurs && seatHeld) await d.releaseHold(userId).catch(() => {});
-  };
+  // Gives the claim back, and the hold with it, in one step (Codex audit, finding 8). Done as two calls, a second
+  // request could take the freed claim and bind the hold to its own Stripe session in between, and the second call
+  // would then free the seat of a checkout that can still be paid.
+  const giveBack = async (seatHeld: boolean) => { await d.abandonCheckout(userId, claim, seatHeld).catch(() => false); };
 
   let tier: Tier;
   try { tier = foundingGrace ? "founding" : await d.claimSeat(userId); }
@@ -219,8 +218,8 @@ export function realCheckoutDeps(): CheckoutDeps {
       if (error) throw new Error(`Could not claim checkout: ${error.message}`);
       return (data as string | null) ?? null;
     },
-    async abandonCheckout(userId, token) {
-      const { data, error } = await db.rpc("abandon_plan_checkout", { p_user: userId, p_token: token });
+    async abandonCheckout(userId, token, releaseHold) {
+      const { data, error } = await db.rpc("give_back_plan_checkout", { p_user: userId, p_token: token, p_release_hold: releaseHold });
       if (error) throw new Error(`Could not give back checkout claim: ${error.message}`);
       return !!data;
     },
@@ -229,7 +228,6 @@ export function realCheckoutDeps(): CheckoutDeps {
       if (error) throw new Error(error.message);
       return ((data as Tier) ?? "regular");
     },
-    async releaseHold(userId) { await db.rpc("release_founding_hold", { p_user: userId, p_session: null }); },
     priceIdFor,
     async createSession({ userId, email, priceId, tier, period, origin, idempotencyKey }) {
       // Bounded well under PENDING_CLAIM_STALE_MS, so a claim is not taken over while this call is still running.

@@ -26,6 +26,10 @@ export function BriefForm(p: BriefProps) {
   const unsaved = useRef<Record<string, string> | null>(null);
   const edited = useRef(false);   // typed since the last full save
   const saveSeq = useRef(0);
+  // What is in the form now. A save that is sent after waiting (the final save waits for draft saves to finish)
+  // reads this, not the text from the render in which the button was clicked (Codex audit, finding 29).
+  const latest = useRef(p.initial);
+  const editSeq = useRef(0);      // goes up with every keystroke; tells a save whether the form changed while it ran
   const inflightDraft = useRef<Promise<unknown> | null>(null);
   const slotRef = useRef(p.slotMinutes);
   const wpmRef = useRef(p.targetWpm);
@@ -44,7 +48,7 @@ export function BriefForm(p: BriefProps) {
     });
   };
   function onChange(key: string, v: string) {
-    const next = { ...answers, [key]: v }; setAnswers(next); edited.current = true;
+    const next = { ...latest.current, [key]: v }; latest.current = next; editSeq.current += 1; setAnswers(next); edited.current = true;
     if (timer.current) clearTimeout(timer.current);
     unsaved.current = next;
     timer.current = setTimeout(() => saveDraft(next), 1500);
@@ -59,12 +63,17 @@ export function BriefForm(p: BriefProps) {
     inflightDraft.current = inflightDraft.current ? inflightDraft.current.then(() => gate) : gate;
     return release;
   };
+  // Waits until no draft save is on its way. The fields stay editable while this waits, so leaving a field can start
+  // another draft save in the meantime: the check is repeated until nothing is left, instead of waiting for the one
+  // save that was running when the button was clicked. Nothing is awaited between the last check and the caller's
+  // own save, so no draft save can be sent in between.
   const drainDrafts = async () => {
-    if (timer.current) { clearTimeout(timer.current); timer.current = null; }
-    unsaved.current = null;
-    saveSeq.current += 1;
-    if (inflightDraft.current) {
+    for (;;) {
+      if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+      unsaved.current = null;
+      saveSeq.current += 1;
       const waiting = inflightDraft.current;
+      if (!waiting) return;
       await waiting.catch(() => undefined);
       if (inflightDraft.current === waiting) inflightDraft.current = null;
     }
@@ -79,10 +88,20 @@ export function BriefForm(p: BriefProps) {
       if (seq === saveSeq.current) setSavedAt((cur) => cur === "saved" ? cur : r.ok ? "draft saved" : "draft not saved; check your connection");
     }).finally(release);
   }
+  // The full save. It is sent after every draft save, and with the text as it is at that moment: saves from one tab
+  // reach the server in the order they are sent and each writes the whole brief, so a final save holding older text
+  // would put it back over a newer draft save. `current` is false when the member typed again while it ran; the
+  // form then still has unsaved edits, which the draft autosave picks up.
   async function saveFinalBrief() {
     await drainDrafts();
-    return saveBrief(p.talkId, answers, true);
+    const seq = editSeq.current;
+    const r = await saveBrief(p.talkId, latest.current, true);
+    return { r, current: seq === editSeq.current };
   }
+  const noteFinalSaved = (current: boolean) => {
+    if (current) { edited.current = false; setSavedAt("saved"); }
+    else setSavedAt((cur) => (cur === "saved" ? null : cur));
+  };
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   const budget = wordBudget(p.slotMinutes, p.measuredWpm ?? p.targetWpm);
   const [sideMsg, setSideMsg] = useState<string | null>(null);
@@ -105,16 +124,15 @@ export function BriefForm(p: BriefProps) {
         )}
         {msg && (gateFor(msg.code, msg.message, "Idea Brief") ? <Gate {...gateFor(msg.code, msg.message, "Idea Brief")!} onNotNow={() => setMsg(null)} /> : <p role="alert" className="t-compact text-[var(--danger-text)]">{msg.message}</p>)}
         <div className="flex flex-wrap items-center gap-3">
-          <Button disabled={!can} loading={pending} onClick={() => start(async () => { const r = await saveFinalBrief(); if (!r.ok) setMsg(r); else { edited.current = false; setSavedAt("saved"); setMsg(null); router.refresh(); } })}>Save brief</Button>
+          <Button disabled={!can} loading={pending} onClick={() => start(async () => { const { r, current } = await saveFinalBrief(); if (!r.ok) setMsg(r); else { noteFinalSaved(current); setMsg(null); router.refresh(); } })}>Save brief</Button>
           {p.briefId && can && <Button variant="ghost" size="sm" loading={pending} onClick={() => start(async () => {
             // An edit turns the saved brief back into a draft (often a moment before this click lands). The check
             // reads the saved brief, so save what is in the form first; the button then always does what it says.
             let id = p.briefId!;
-            if (p.isDraft || edited.current) await drainDrafts();
             if (p.isDraft || edited.current) {
-              const s = await saveBrief(p.talkId, answers, true);
+              const { r: s, current } = await saveFinalBrief();
               if (!s.ok) { setMsg(s); return; }
-              edited.current = false; setSavedAt("saved"); if (s.data?.briefId) id = s.data.briefId;
+              noteFinalSaved(current); if (s.data?.briefId) id = s.data.briefId;
             }
             const r = await briefCompleteness(id); if (!r.ok) { setMsg(r); router.refresh(); } else { setMsg(null); router.refresh(); }
           })}>Check completeness</Button>}

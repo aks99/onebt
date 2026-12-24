@@ -279,9 +279,14 @@ describe("tour provider hardening", () => {
       expect(wheelInside.defaultPrevented).toBe(false);
     }
 
-    // Unmount teardown must not write seen state or emit skip
+    // The seen record is written when the tour opens (finding 36), so a refresh does not open it again.
+    expect(h.store.hasSeen("u1")).toBe(true);
+    // Unmount teardown itself writes nothing more and emits no skip or completion.
+    const markSeen = vi.spyOn(h.store, "markSeen");
     h.view.unmount();
-    expect(h.store.hasSeen("u1")).toBe(false);
+    expect(markSeen).not.toHaveBeenCalled();
+    expect(h.track.mock.calls.map((c) => c[0])).not.toContain("tour_skipped");
+    expect(h.track.mock.calls.map((c) => c[0])).not.toContain("tour_completed");
     expect(document.body.classList.contains("touring")).toBe(false);
   });
 });

@@ -6,6 +6,7 @@ import {
   firstNameOf,
   resolveStep,
   TOUR_BACK_LABEL,
+  TOUR_CLOSE_LABEL,
   TOUR_DIALOG_LABEL,
   TOUR_PREVIEW_LABEL,
   TOUR_REPLAY_ACTION,
@@ -59,8 +60,10 @@ describe("tour copy and dots contract", () => {
       expect(now).toBe(1);
       expect(hollow).toBe(6 - i);
       expect(r.label).toBe(i === 0 ? "Quick tour" : `${i} of 6`);
-      expect(r.showSkip).toBe(i < 6);
-      expect(r.showBack).toBe(i >= 1 && i <= 5);
+      // Every card can be left and every card after the first can go back, so touch needs no keyboard (finding 39).
+      expect(r.showSkip).toBe(true);
+      expect(r.skipLabel).toBe(i < 6 ? TOUR_SKIP_LABEL : TOUR_CLOSE_LABEL);
+      expect(r.showBack).toBe(i >= 1);
       expect(r.announce).not.toContain("Step 0");
       if (i === 0) expect(r.announce).not.toContain("Step ");
       else expect(r.announce).toContain(`Step ${i} of 6.`);
@@ -74,6 +77,7 @@ describe("tour copy and dots contract", () => {
     const strings = [
       TOUR_DIALOG_LABEL,
       TOUR_SKIP_LABEL,
+      TOUR_CLOSE_LABEL,
       TOUR_BACK_LABEL,
       TOUR_PREVIEW_LABEL,
       TOUR_REPLAY_HEADING,

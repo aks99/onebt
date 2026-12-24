@@ -67,7 +67,7 @@ function fakeDeps(seed: Partial<{ seatsRemaining: number; reservations: Record<s
       Object.assign(r, { resolution: dup ? "duplicate" : "paid", resolvedAt: now, subscription_id: subscriptionId });
       return r.resolution;
     },
-    refundDuplicateCheckout: async (c) => { if (state.refundFails) throw new Error("stripe refund failed"); state.duplicateRefunds.push(c); },
+    refundDuplicateCheckout: async (c) => { if (state.refundFails) throw new Error("stripe refund failed"); state.duplicateRefunds.push(c); return { status: "succeeded" as const, refundId: `re_${c.sessionId}` }; },
     isDuplicateSubscription: async (id) => Object.values(state.reservations).some((r: any) => r.subscription_id === id && r.resolution === "duplicate"),
     // Mirrors the real layer: the stored copy stops counting as active; the kept subscription is read from the provider.
     getPlanSubscription: async (userId, dupId) => {

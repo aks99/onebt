@@ -186,20 +186,26 @@ export async function refineThroughline(ideaId: string, steer: string, replaces?
 
 // Your words: track per-field provenance inside score.field_sources without flipping row-level source,
 // so untouched AI fields keep showing as ai_draft. (ideas has no dedicated field_sources column.)
-export async function updateIdeaField(ideaId: string, field: EditableField, value: string): Promise<ActionResult> {
+// `source` says where the text came from: "user" for words the member typed, "llm" for an AI suggestion they
+// accepted as it stands (the throughline builder's "Use"). An accepted suggestion is never recorded as the member's
+// own words (Codex audit, finding 47). Any other value counts as the member's words.
+// An idea that has not been scored keeps a score object without a `scores` list after an edit; every reader of
+// the scorecard goes through rubricScores (lib/find/ideaRules), which treats that as "not scored" (finding 5).
+export async function updateIdeaField(ideaId: string, field: EditableField, value: string, source: "user" | "llm" = "user"): Promise<ActionResult> {
   const { user, sb } = await me();
   if (!EDITABLE.includes(field)) return { ok: false, code: "BAD_FIELD", message: "That field cannot be edited." };
-  const v = field === "throughline" ? clampWords(value, 15) : value.slice(0, 2000);
+  const v = field === "throughline" ? clampWords(value, 15) : String(value ?? "").slice(0, 2000);
+  const fieldSource = source === "llm" ? "llm" : "user";
   for (let attempt = 0; attempt < 3; attempt++) {
     const { data: current } = await sb.from("ideas").select("score, updated_at").eq("id", ideaId).eq("user_id", user.id).maybeSingle();
     if (!current) return { ok: false, code: "NOT_FOUND", message: "That idea is not here." };
-    const prevScore = current.score && typeof current.score === "object" ? (current.score as Record<string, unknown>) : {};
-    const prevFieldSources = prevScore.field_sources && typeof prevScore.field_sources === "object" ? (prevScore.field_sources as Record<string, string>) : {};
-    const nextScore = { ...prevScore, field_sources: { ...prevFieldSources, [field]: "user" } };
+    const prevScore = current.score && typeof current.score === "object" && !Array.isArray(current.score) ? (current.score as Record<string, unknown>) : {};
+    const prevFieldSources = prevScore.field_sources && typeof prevScore.field_sources === "object" && !Array.isArray(prevScore.field_sources) ? (prevScore.field_sources as Record<string, string>) : {};
+    const nextScore = { ...prevScore, field_sources: { ...prevFieldSources, [field]: fieldSource } };
     const { data: updated, error } = await sb.from("ideas").update({ [field]: v, score: nextScore }).eq("id", ideaId).eq("user_id", user.id).eq("updated_at", current.updated_at).select("id").maybeSingle();
     if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save that edit." };
     if (updated) {
-      revalidatePath(`/find/idea-lab/${ideaId}`);
+      revalidatePath(`/find/idea-lab/${ideaId}`); revalidatePath("/find/idea-lab");
       return { ok: true };
     }
   }

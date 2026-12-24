@@ -1,4 +1,4 @@
-import { TOUR_VERSION, type TourSeenRecord, type TourStore } from "@/lib/tour/types";
+import { TOUR_VERSION, type TourSeenHow, type TourSeenRecord, type TourStore } from "@/lib/tour/types";
 
 // Versioned browser persistence for the Quick Tour.
 // Three tiers: localStorage, sessionStorage, and a module-level memory Set.
@@ -38,6 +38,19 @@ function safeSet(storage: Storage | null, key: string, value: string): void {
   }
 }
 
+const SEEN_HOW: readonly TourSeenHow[] = ["opened", "completed", "skipped", "escaped", "route"];
+
+// How a stored record says the tour was seen. null for anything that does not say (an older or foreign value).
+export function seenHowOf(raw: string | null | undefined): TourSeenHow | null {
+  if (!raw) return null;
+  try {
+    const how = (JSON.parse(raw) as { how?: unknown } | null)?.how;
+    return typeof how === "string" && (SEEN_HOW as readonly string[]).includes(how) ? (how as TourSeenHow) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function browserTourStore(): TourStore {
   return {
     hasSeen(userId: string): boolean {
@@ -61,7 +74,7 @@ export function browserTourStore(): TourStore {
       safeSet(readStorage("sessionStorage"), key, payload);
     },
 
-    subscribe(userId: string, onSeen: () => void): () => void {
+    subscribe(userId: string, onSeen: (how: TourSeenHow | null) => void): () => void {
       if (typeof window === "undefined") return () => {};
       const key = tourKey(userId);
       const handler = (event: StorageEvent) => {
@@ -69,7 +82,7 @@ export function browserTourStore(): TourStore {
         const ls = readStorage("localStorage");
         if (ls && event.storageArea !== null && event.storageArea !== ls) return;
         memorySeen.add(key);
-        onSeen();
+        onSeen(seenHowOf(event.newValue));
       };
       window.addEventListener("storage", handler);
       return () => window.removeEventListener("storage", handler);

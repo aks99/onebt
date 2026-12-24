@@ -1,3 +1,5 @@
+import { authorship } from "./rules";
+
 // Form Mapper (F1.3.2): maps an organizer's form fields onto the member's Pitch Pack so each answer is
 // pre-filled from the right source and trimmed to the field's limit. Works with the curator's per-event
 // `form_fields` ([{key,label,limit_type,limit,required}]) or a sensible default set when none is known.
@@ -68,13 +70,29 @@ export function overLimit(text: string, f: FormField) {
   return !!f.limit && !!f.limit_type && countFor(text, f) > f.limit;
 }
 
+// A pack field the member edited in Pitch Studio is marked "user" as a whole, whatever the size of the edit. It
+// counts as the member's own words only when less than this share of it is still the AI's wording, by the same
+// word-level measure the authorship meter uses. Texts that share nothing but everyday words stay well under it.
+export const OWN_WORDS_MAX_AI_SHARE = 0.25;
+/** Share (0 to 1) of `text` whose words are still present in the AI original. */
+export function aiShareKept(text: string, aiOriginal: string): number {
+  const t = (text ?? "").trim();
+  if (!t || !aiOriginal?.trim()) return 0;
+  const split = authorship({ field: t }, { field: "ai_assisted" }, { field: aiOriginal });
+  return split.ai_kept_chars / (split.ai_kept_chars + split.typed_chars);
+}
+
 // Pre-fills every form field from the pack. Fields with no source stay empty for the member.
-// Each answer keeps the authorship of the pack field it came from (ASTRA-18): a field the member wrote in Pitch
-// Studio (packSources says "user") is the member's own words and has no AI original; anything else is an AI draft
-// whose original is the pack's AI text, cut to the same limit, so the authorship meter measures against what the AI
-// actually wrote. A field marked "user" whose text is still exactly the AI text is the AI's text.
-export function prefill(fields: FormField[], pack: PitchFields, packSources?: Record<string, string> | null, aiFields?: PitchFields | null): { answers: Record<string, string>; sources: Record<string, "llm" | "user" | "empty">; originals: Record<string, string>; mapping: Record<string, Source> } {
-  const answers: Record<string, string> = {}, sources: Record<string, "llm" | "user" | "empty"> = {}, originals: Record<string, string> = {}, mapping: Record<string, Source> = {};
+// Each answer keeps the authorship of the pack field it came from (ASTRA-18):
+//  * a field the member wrote in Pitch Studio (packSources says "user", and it is not the AI's wording) is the
+//    member's own words and has no AI original;
+//  * a field marked "user" that is the AI text with edits is an edited AI draft ("ai_assisted") and keeps the pack's
+//    AI text as its original, so one changed word does not turn an AI answer into the member's (Codex audit,
+//    finding 11): the authorship meter measures it, and it is not copied where the organizer prohibits AI drafting;
+//  * anything else is an AI draft whose original is the pack's AI text.
+// The original is cut to the same limit as the answer, so the meter measures against what the AI actually wrote.
+export function prefill(fields: FormField[], pack: PitchFields, packSources?: Record<string, string> | null, aiFields?: PitchFields | null): { answers: Record<string, string>; sources: Record<string, PrefillSource>; originals: Record<string, string>; mapping: Record<string, Source> } {
+  const answers: Record<string, string> = {}, sources: Record<string, PrefillSource> = {}, originals: Record<string, string> = {}, mapping: Record<string, Source> = {};
   const read = (from: PitchFields | null | undefined, src: Source): string => {
     if (!from || src === "member" || src === "video_link") return "";
     const value = src === "titles" ? (from.titles ?? [])[0] : from[src];
@@ -86,12 +104,18 @@ export function prefill(fields: FormField[], pack: PitchFields, packSources?: Re
     answers[f.key] = text;
     if (!text) { sources[f.key] = "empty"; continue; }
     const ai = trimToLimit(read(aiFields, src), f);
-    if (packSources?.[src] === "user" && text !== ai) { sources[f.key] = "user"; continue; }
+    if (packSources?.[src] === "user" && text !== ai) {
+      if (aiShareKept(text, ai) < OWN_WORDS_MAX_AI_SHARE) { sources[f.key] = "user"; continue; }
+      sources[f.key] = "ai_assisted";
+      originals[f.key] = ai;
+      continue;
+    }
     sources[f.key] = "llm";
     originals[f.key] = ai || text;
   }
   return { answers, sources, originals, mapping };
 }
+export type PrefillSource = "llm" | "user" | "ai_assisted" | "empty";
 
 export function fieldsForEvent(formFields: unknown, savedAnswers?: Record<string, unknown> | null): FormField[] {
   const arr = Array.isArray(formFields) ? (formFields as FormField[]).filter((f) => f && f.key) : [];

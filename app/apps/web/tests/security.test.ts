@@ -49,10 +49,11 @@ function checkoutFake(opts: Partial<{ paid: boolean; foundingGrace: boolean; ope
       rows.push({ id: token, userId, tier: "regular", seatHeld: false, resolution: null, createdAt: Date.now() });
       return token;
     },
-    abandonCheckout: async (userId, token) => {
+    // One step, as in the database: the hold goes back only when the claim was still this request's.
+    abandonCheckout: async (userId, token, releaseHold) => {
       const i = rows.findIndex((x) => x.id === token && x.userId === userId && x.resolution === null);
       if (i < 0) return false;
-      rows.splice(i, 1); return true;
+      rows.splice(i, 1); if (releaseHold) state.holds.delete(userId); return true;
     },
     claimSeat: async (userId) => {
       if (state.holds.has(userId)) return "founding";
@@ -60,7 +61,6 @@ function checkoutFake(opts: Partial<{ paid: boolean; foundingGrace: boolean; ope
       if (state.sold >= state.total) return "regular";
       throw new Error("FOUNDING_SEATS_HELD: every remaining founding seat is in a checkout right now");
     },
-    releaseHold: async (userId) => { state.holds.delete(userId); },
     priceIdFor: (tier, period) => `price_${tier}_${period}`,
     createSession: async ({ priceId, idempotencyKey }) => {
       await tick();

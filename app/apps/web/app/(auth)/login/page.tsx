@@ -5,16 +5,22 @@ import { sendMagicLink } from "./actions";
 import { Button } from "@onebigtalk/ui";
 import { PortalButton } from "@/components/PlanButtons";
 import { currentUser } from "@/lib/supabase/server";
-import { safeNextPath } from "@/lib/security/safePath";
+import { firstParam, safeNextPath } from "@/lib/security/safePath";
+import { PENDING_LOGIN_PARAM, pendingLoginCookieName, pendingLoginId } from "@/lib/security/pendingLogin";
 
-const PENDING_EMAIL_COOKIE = "obt_login_email";
+type Param = string | string[] | undefined;
 
 // S0.4 Log in or start free. Passwordless. Same message whether or not the address exists.
-export default async function LoginPage({ searchParams }: { searchParams: Promise<{ sent?: string; next?: string; error?: string; access?: string; out?: string }> }) {
-  const sp = await searchParams;
+// A search parameter given twice arrives as an array; each one is read as its first value, so a link such as
+// /login?next=/today&next=/journey shows the form instead of failing (Codex audit, finding 45).
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ sent?: Param; next?: Param; error?: Param; access?: Param; out?: Param; p?: Param }> }) {
+  const raw = await searchParams;
+  const sp = { sent: firstParam(raw.sent), next: firstParam(raw.next), error: firstParam(raw.error), access: firstParam(raw.access), out: firstParam(raw.out) };
   const nextPath = safeNextPath(sp.next, "");
   const isSent = sp.sent === "1";
-  const pendingEmail = isSent ? (await cookies()).get(PENDING_EMAIL_COOKIE)?.value ?? "" : "";
+  // The address this confirmation is for: the one stored under the id in this page's own URL (finding 19).
+  const pending = isSent ? pendingLoginId(firstParam(raw[PENDING_LOGIN_PARAM])) : "";
+  const pendingEmail = pending ? (await cookies()).get(pendingLoginCookieName(pending))?.value ?? "" : "";
   // Someone already signed in (a bookmark, the Back button) gets a way straight in instead of a second link.
   const signOutFailed = sp.out === "error";
   const signedIn = !sp.access && !isSent && (!sp.out || signOutFailed) ? await currentUser().catch(() => null) : null;
@@ -39,6 +45,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           {sp.error === "rate" && <p role="alert" className="mt-2 t-compact text-[var(--danger-text)]">{errorMessage}</p>}
           <form action={sendMagicLink} className="mt-3">
             <input type="hidden" name="resend" value="1" />
+            <input type="hidden" name={PENDING_LOGIN_PARAM} value={pending} />
             <input type="hidden" name="next" value={nextPath} />
             <div className="flex flex-wrap items-center gap-2">
               {pendingEmail && <Button variant="ghost" size="sm" type="submit">Send it again</Button>}

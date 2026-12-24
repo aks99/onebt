@@ -1,6 +1,6 @@
 "use client";
 import { Button } from "@onebigtalk/ui";
-import { TOUR_BACK_LABEL, TOUR_SKIP_LABEL } from "@/lib/tour/copy";
+import { TOUR_BACK_LABEL } from "@/lib/tour/copy";
 import type { TourCardProps } from "@/lib/tour/types";
 
 interface PositionedTourCardProps extends TourCardProps {
@@ -54,7 +54,7 @@ export function TourCard({
               onClick={onSkip}
               className="mr-auto inline-flex min-h-11 items-center t-compact text-[var(--text-secondary)] underline underline-offset-2 hover:text-[var(--text)]"
             >
-              {TOUR_SKIP_LABEL}
+              {step.skipLabel}
             </button>
           )}
           {step.showBack && (

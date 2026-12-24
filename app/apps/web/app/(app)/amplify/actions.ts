@@ -2,7 +2,7 @@
 import { revalidatePath } from "next/cache";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { attemptToken, complianceNotice, generationId, runActionForUser, profileText } from "@/lib/ai/server";
-import { STANDARD_PLAN, complianceFlags, datePlan, hasKitCopy, insertLink, isOfficialUrl, nextMondayOrTuesday, normalizeWhen, officialVideoUrl, type ComplianceFlag, type CopyKit, type PlanItem, type PublicationState, type UploadPack } from "@/lib/amplify/rules";
+import { STANDARD_PLAN, complianceFlags, datePlan, hasKitCopy, insertLink, isOfficialUrl, nextMondayOrTuesday, normalizeWhen, officialVideoUrl, planDateEdits, type ComplianceFlag, type CopyKit, type PlanItem, type PublicationState, type UploadPack } from "@/lib/amplify/rules";
 import { parseDateRange } from "@/lib/amplify/dateRange";
 import type { ScriptDoc } from "@/lib/write/rules";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
@@ -53,7 +53,11 @@ async function context(userId: string, talkId: string) {
 // F4.1 Publication tracker
 // The publication is saved first. Dating the plan and putting the link into the copy follow, and each is checked: if
 // one fails the member is told and saves again (ASTRA-34). Saving again is safe: the plan is dated only while it is
-// still relative, and the copy kit remembers which link it carries, so nothing is dated or linked twice.
+// still relative, and the copy kit remembers which link it carries, so nothing is dated or linked twice. A kit saved
+// before it remembered its link is given the link being replaced by set_publication itself, in the same transaction
+// as the new link (migration 34), so a second save after a failed copy update still takes the old link out.
+// Dating sends only each item's new day (save_launch_plan_dates): a tick or a wording edit saved in another tab
+// while this runs is not overwritten.
 export async function setPublication(talkId: string, input: { state: PublicationState; url?: string | null; organizerTimeline?: string | null; windowStart?: string | null; windowEnd?: string | null; eventName?: string | null }): Promise<ActionResult<{ published: boolean }>> {
   const { user, sb } = await me();
   const url = input.url?.trim() || null;
@@ -68,8 +72,9 @@ export async function setPublication(talkId: string, input: { state: Publication
     const { data: lp, error: readError } = await sb.from("launch_plans").select("plan, copy_kit").eq("talk_id", talkId).eq("user_id", user.id).maybeSingle();
     if (readError) partial = true;
     const plan = ((lp?.plan as PlanItem[] | null) ?? []);
-    if (plan.length && plan.some((i) => /^launch day/i.test(i.when))) {
-      const { error: planError } = await sb.rpc("save_launch_plan", { p_talk: talkId, p_items: datePlan(plan, nextMondayOrTuesday(new Date())) });
+    const dates = planDateEdits(plan, nextMondayOrTuesday(new Date()));
+    if (dates.length) {
+      const { error: planError } = await sb.rpc("save_launch_plan_dates", { p_talk: talkId, p_dates: dates });
       if (planError) partial = true;
     }
     const kit = (lp?.copy_kit as CopyKit | null) ?? {};
@@ -163,8 +168,15 @@ export async function datePlanFromLaunch(talkId: string, launchIso: string): Pro
   const plan = (lp?.plan as PlanItem[] | null) ?? [];
   if (!plan.length) return { ok: false, code: "NO_PLAN", message: "Make a plan first." };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(launchIso)) return { ok: false, code: "BAD_DATE", message: "Pick a launch date." };
-  const { error } = await sb.rpc("save_launch_plan", { p_talk: talkId, p_items: datePlan(plan, launchIso) });
-  if (error) return { ok: false, code: codeOf(error.message), message: "Could not date the plan." };
+  // Only the days are sent, by item id (Codex audit, finding 17). The plan itself is not written back, so a tick or
+  // a wording edit saved in another tab since the read above stays as it is.
+  const dates = planDateEdits(plan, launchIso);
+  if (dates.length) {
+    const { data, error } = await sb.rpc("save_launch_plan_dates", { p_talk: talkId, p_dates: dates });
+    if (error) return { ok: false, code: codeOf(error.message), message: "Could not date the plan." };
+    // None of the items is in the stored plan with the day this tab saw: it was dated or replaced elsewhere.
+    if (Number(data ?? 0) === 0) return { ok: false, code: "PLAN_CHANGED", message: "The plan changed since you opened it. Reload the page, then date it again." };
+  }
   bump();
   return { ok: true };
 }

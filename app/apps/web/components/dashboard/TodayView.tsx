@@ -1,6 +1,6 @@
 import { Card, DeadlineChip, StatusBadge } from "@onebigtalk/ui";
 import type { JourneyStage, NextAction } from "@/lib/journey/recommender";
-import { pillarProgress, summarizePath, upNext, type PipelineGroup, type ReadinessItem } from "@/lib/journey/progress";
+import { pillarProgress, summarizePath, upNext, type PipelineGroup, type ReadinessItem, type UpNextItem } from "@/lib/journey/progress";
 import { WeekControls } from "@/components/today/WeekControls";
 import { CelebrationBanner } from "@/components/celebrations/CelebrationBanner";
 import { GuidedHint } from "@/components/ui/GuidedHint";
@@ -21,7 +21,9 @@ export interface DeadlineRow {
   deadlineTime: string | null;
   timezone: string | null;
   timezoneStatus: "stated" | "inferred" | "unknown";
-  verifiedAt: string;
+  // When a curator last verified the deadline. null when no verification date is recorded: the chip then says
+  // "verification date unknown" instead of calling the deadline verified today (Codex audit, finding 34).
+  verifiedAt: string | null;
 }
 
 export interface TodayViewProps {
@@ -33,12 +35,34 @@ export interface TodayViewProps {
   deadlines: DeadlineRow[];
   deadlinesHidden: boolean;
   deadlinesError?: boolean;
+  // Part of the member's progress (journey, last week, access) could not be read, so what is shown may be
+  // incomplete. Said at the top of the page, above the next step it may have affected (finding 33).
   loadError?: boolean;
   savedTargetsCount: number; // target_list rows only (Review #10)
+  // The saved-target count could not be read. 0 then means "unknown", not "none": the deadlines panel must not
+  // send a member who has saved events off to find new ones (finding 57).
+  savedTargetsError?: boolean;
   trackedEvents: number;
   pipeline: PipelineGroup[];
   applicationsCount: number;
   readiness: ReadinessItem[] | null; // null hides the card
+}
+
+// "Up next" previews the stages after this one. On a wide screen it sits in a row of three above the panels. On a
+// phone the same three cards stack, and above the panels they pushed This Week and Deadlines a full screen down
+// (finding 55). So it is placed twice and shown once: above the panels from the lg breakpoint up, and after
+// Deadlines below it. The hidden copy is display: none, so it is out of the tab order and the reading order too.
+function UpNextSection({ items, slot }: { items: UpNextItem[]; slot: "wide" | "narrow" }) {
+  if (items.length === 0) return null;
+  return (
+    <section
+      data-up-next-slot={slot}
+      className={slot === "wide" ? "hidden flex-col gap-3 lg:flex" : "flex flex-col gap-2 sm:gap-3 lg:hidden"}
+    >
+      <SectionHeader title="Up next" note="After this step" />
+      <UpNext items={items} />
+    </section>
+  );
 }
 
 export function TodayView(p: TodayViewProps) {
@@ -48,6 +72,11 @@ export function TodayView(p: TodayViewProps) {
     <div className="flex flex-col gap-4 sm:gap-6" data-dashboard="today">
       <section className="flex flex-col gap-3 sm:gap-4">
         <h1 className="t-page-title">Today</h1>
+        {p.loadError && (
+          <p role="alert" data-today-load-error className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-2)] p-3 t-compact text-[var(--danger-text)]">
+            Some of your progress could not be loaded right now, so this page may be incomplete. Your work is saved. Refresh the page in a moment before acting on the next step.
+          </p>
+        )}
         <NextStepCard action={p.action} />
         <PathStrip stages={p.stages} summary={summary} />
         <CelebrationBanner talkId={p.talkId} items={p.celebrations} />
@@ -56,12 +85,7 @@ export function TodayView(p: TodayViewProps) {
         </GuidedHint>
       </section>
 
-      {next.length > 0 && (
-        <section className="flex flex-col gap-2 sm:gap-3">
-          <SectionHeader title="Up next" note="After this step" />
-          <UpNext items={next} />
-        </section>
-      )}
+      <UpNextSection items={next} slot="wide" />
 
       <div className="grid gap-4 sm:gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] lg:gap-4">
         <section className="flex min-w-0 flex-col gap-3 sm:gap-4">
@@ -82,7 +106,11 @@ export function TodayView(p: TodayViewProps) {
             {p.deadlinesError ? (
               <p role="alert" className="t-compact text-[var(--danger-text)]">Could not load your upcoming deadlines right now. Refresh in a moment.</p>
             ) : p.deadlines.length === 0 ? (
-              p.savedTargetsCount > 0 ? (
+              p.savedTargetsError ? (
+                <EmptyAction href="/find/targets" action="Open Targets">
+                  No open deadlines to show. Your saved events could not be counted right now, so open Targets to check them.
+                </EmptyAction>
+              ) : p.savedTargetsCount > 0 ? (
                 <EmptyAction href="/find/targets" action="Open Targets">
                   Deadlines show here once you start an application. You have {p.savedTargetsCount} saved{" "}
                   {p.savedTargetsCount === 1 ? "event" : "events"}.
@@ -118,6 +146,8 @@ export function TodayView(p: TodayViewProps) {
               </ul>
             )}
           </Card>
+
+          <UpNextSection items={next} slot="narrow" />
 
           <Card data-panel="pipeline">
             <h2 className="t-label mb-3 text-[var(--text-muted)]">PIPELINE</h2>

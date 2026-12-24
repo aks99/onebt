@@ -6,7 +6,7 @@ import { Button, Card, cx } from "@onebigtalk/ui";
 import { startTalk, logExistingApplication, trackEvent } from "@/app/onboarding/actions";
 import { pickIdea } from "@/app/(app)/find/idea-lab/actions";
 import { validateThreeQuestions, validateExistingApplication, todayIso, type OnboardingPath, type ThreeQuestions, type ExistingApplication } from "@/lib/onboarding/validate";
-import { totalScore, type Scorecard } from "@/lib/find/ideaRules";
+import { totalScore, type StoredIdeaScore } from "@/lib/find/ideaRules";
 import { Gate, gateFor } from "@/components/Gate";
 import { COUNTRIES } from "@/lib/onboarding/countries";
 
@@ -82,7 +82,8 @@ function Field({ label, error, children }: { label: string; error?: string; chil
 }
 
 export interface MatchRow { id: string; name: string; city: string | null; country_code: string | null; theme: string | null; application_deadline: string | null; event_date: string | null; reasons: string[]; tracked: boolean }
-export interface OnboardingIdea { id: string; title_working: string | null; throughline: string | null; score: Scorecard | null }
+// A stored score is not always a full scorecard: an unscored idea that was edited holds only field authorship.
+export interface OnboardingIdea { id: string; title_working: string | null; throughline: string | null; score: StoredIdeaScore | null }
 
 // S1.4: pick one idea (no lock yet), see three matches, track, log applications already sent.
 export function PickAndMatch({ talkId, ideas, matches, showDeadlines, path, today, initialPicked = null }: { talkId: string; ideas: OnboardingIdea[]; matches: MatchRow[]; showDeadlines: boolean; path: OnboardingPath; today?: string; initialPicked?: string | null }) {

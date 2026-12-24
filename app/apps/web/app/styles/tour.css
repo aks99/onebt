@@ -33,16 +33,23 @@
   padding: 18px 18px 16px;
   box-shadow: 0 20px 60px color-mix(in srgb, var(--accent-foreground) 35%, transparent);
   transition: opacity 0.12s;
+  /* The card never grows past the visible viewport. When its controls cannot fit inside it (deep pinch zoom wraps
+     them onto separate rows), the card itself scrolls, so every control stays within reach of a finger. */
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 .obt-tour[data-moving] .obt-tour-card {
   opacity: 0;
   pointer-events: none;
 }
+/* The text scrolls on its own while the controls stay pinned below it. It keeps a readable minimum height:
+   below that the whole card scrolls instead (see .obt-tour-card), and a scroll that reaches the end of the text
+   carries on into the card. */
 .obt-tour-text {
   flex: 1 1 auto;
-  min-height: 0;
+  min-height: 40px;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: auto;
   overflow-wrap: anywhere;
 }
 .obt-tour-foot {

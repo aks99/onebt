@@ -1,5 +1,5 @@
 "use client";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { Button, Card } from "@onebigtalk/ui";
 import { GuidedHint } from "@/components/ui/GuidedHint";
 import { LinterNotice, MsgBanner, Notice, PageHead, inputClass, taClass, type LinterFlagItem, type Msg } from "@/components/amplify/shared";
@@ -45,11 +45,22 @@ export function StoryBank({ talkId, initial, lockedIdea }: { talkId: string; ini
       setOk(`${saved.length} story card${saved.length === 1 ? "" : "s"} added. Edit them to sound like you.`);
     }
   }); };
-  const save = () => { if (!editing) return; setMsg(null); setOk(null); start(async () => {
-    const r = await postPhase2b<StoryCard>({ kind: "story_save", talkId, ...editing });
-    if (!r.ok) return fail(r.message, r.code);
-    const saved = { ...editing, ...(r.data ?? {}) } as StoryCard;
-    setCards((c) => editing.id ? c.map((x) => x.id === editing.id ? saved : x) : [saved, ...c]); setEditing(null); setOk("Story saved.");
+  // The editor's fields are locked while a story is being saved (Codex audit, finding 30). The save sends the card
+  // as it was at the click and then closes the editor, so anything typed in between was dropped without a word.
+  // As a second guard the editor is closed only if it still holds the card that was saved; if it somehow changed,
+  // it stays open with the newer text, now pointing at the saved row, so the next save updates it.
+  const [savingStory, setSavingStory] = useState(false);
+  const editingRef = useRef<StoryCard | null>(null);
+  editingRef.current = editing;
+  const save = () => { if (!editing || savingStory) return; const sent = editing; setMsg(null); setOk(null); setSavingStory(true); start(async () => {
+    try {
+      const r = await postPhase2b<StoryCard>({ kind: "story_save", talkId, ...sent });
+      if (!r.ok) return fail(r.message, r.code);
+      const saved = { ...sent, ...(r.data ?? {}) } as StoryCard;
+      setCards((c) => sent.id ? c.map((x) => x.id === sent.id ? saved : x) : [saved, ...c]);
+      if (editingRef.current === sent) { setEditing(null); setOk("Story saved."); }
+      else { setEditing((e) => (e ? { ...e, id: saved.id } : e)); setOk("Story saved. The editor has newer changes that are not saved yet."); }
+    } finally { setSavingStory(false); }
   }); };
   const del = (c: StoryCard) => { if (!window.confirm(`Delete the story "${c.title || "Untitled"}"? This cannot be undone.`)) return; if (!c.id) return setCards((x) => x.filter((y) => y !== c)); start(async () => {
     const r = await postPhase2b({ kind: "story_delete", talkId, id: c.id }); if (!r.ok) return fail(r.message, r.code);
@@ -69,7 +80,7 @@ export function StoryBank({ talkId, initial, lockedIdea }: { talkId: string; ini
         <label className="flex flex-col gap-1 t-compact">Your raw notes<textarea className={taClass} rows={6} value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
         <div className="flex flex-wrap gap-2">
           <Button loading={pending} loadingLabel="Extracting" disabled={notes.trim().length < 20} onClick={extract}>Extract story cards with AI</Button>
-          <Button variant="secondary" onClick={() => setEditing(blank(promptKey, notes))}>Add a card by hand</Button>
+          <Button variant="secondary" disabled={savingStory} onClick={() => setEditing(blank(promptKey, notes))}>Add a card by hand</Button>
         </div>
         {notes.trim().length < 20 && notes.length > 0 && <p className="t-metadata text-[var(--text-muted)]">Write a few more words (20 characters or more).</p>}
       </Card>
@@ -78,14 +89,17 @@ export function StoryBank({ talkId, initial, lockedIdea }: { talkId: string; ini
       {editing && (
         <Card className="flex flex-col gap-2">
           <h2 className="t-section">{editing.id ? "Edit story" : "New story"}</h2>
-          <label className="flex flex-col gap-1 t-compact">Title<input className={inputClass} value={editing.title} onChange={(e) => set("title", e.target.value)} /></label>
-          <label className="flex flex-col gap-1 t-compact">The moment<textarea className={taClass} rows={3} value={editing.moment} onChange={(e) => set("moment", e.target.value)} /></label>
-          <label className="flex flex-col gap-1 t-compact">Turning point<textarea className={taClass} rows={2} value={editing.turning_point} onChange={(e) => set("turning_point", e.target.value)} /></label>
-          <label className="flex flex-col gap-1 t-compact">Takeaway<textarea className={taClass} rows={2} value={editing.takeaway} onChange={(e) => set("takeaway", e.target.value)} /></label>
-          <label className="flex flex-col gap-1 t-compact">Placement
-            <select className={inputClass} value={editing.placement} onChange={(e) => set("placement", e.target.value as Placement)}>{PLACEMENTS.map((p) => <option key={p} value={p}>{PLACEMENT_LABELS[p]}</option>)}</select>
-          </label>
-          <div className="flex gap-2"><Button disabled={pending || !editing.title.trim()} loading={pending} loadingLabel="Saving" onClick={save}>Save story</Button><Button variant="ghost" onClick={() => setEditing(null)}>Cancel</Button></div>
+          <fieldset disabled={savingStory} className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
+            <legend className="sr-only">Story details</legend>
+            <label className="flex flex-col gap-1 t-compact">Title<input className={inputClass} value={editing.title} onChange={(e) => set("title", e.target.value)} /></label>
+            <label className="flex flex-col gap-1 t-compact">The moment<textarea className={taClass} rows={3} value={editing.moment} onChange={(e) => set("moment", e.target.value)} /></label>
+            <label className="flex flex-col gap-1 t-compact">Turning point<textarea className={taClass} rows={2} value={editing.turning_point} onChange={(e) => set("turning_point", e.target.value)} /></label>
+            <label className="flex flex-col gap-1 t-compact">Takeaway<textarea className={taClass} rows={2} value={editing.takeaway} onChange={(e) => set("takeaway", e.target.value)} /></label>
+            <label className="flex flex-col gap-1 t-compact">Placement
+              <select className={inputClass} value={editing.placement} onChange={(e) => set("placement", e.target.value as Placement)}>{PLACEMENTS.map((p) => <option key={p} value={p}>{PLACEMENT_LABELS[p]}</option>)}</select>
+            </label>
+          </fieldset>
+          <div className="flex gap-2"><Button disabled={pending || !editing.title.trim()} loading={pending} loadingLabel="Saving" onClick={save}>Save story</Button><Button variant="ghost" disabled={savingStory} onClick={() => setEditing(null)}>Cancel</Button></div>
         </Card>
       )}
       {cards.length === 0 && !editing ? <Card><p className="t-body text-[var(--text-secondary)]">No stories yet. Start with the turning point prompt.</p></Card> : (
@@ -96,7 +110,7 @@ export function StoryBank({ talkId, initial, lockedIdea }: { talkId: string; ini
               {c.moment && <p className="t-compact">{c.moment}</p>}
               {c.turning_point && <p className="t-compact text-[var(--text-secondary)]"><strong>Turning point:</strong> {c.turning_point}</p>}
               {c.takeaway && <p className="t-compact text-[var(--text-secondary)]"><strong>Takeaway:</strong> {c.takeaway}</p>}
-              <div className="mt-auto flex gap-1"><Button size="sm" variant="ghost" className="min-h-11" onClick={() => setEditing(c)}>Edit</Button><Button size="sm" variant="ghost" className="min-h-11" onClick={() => del(c)}>Delete</Button></div>
+              <div className="mt-auto flex gap-1"><Button size="sm" variant="ghost" className="min-h-11" disabled={savingStory} onClick={() => setEditing(c)}>Edit</Button><Button size="sm" variant="ghost" className="min-h-11" onClick={() => del(c)}>Delete</Button></div>
             </Card></li>
           ))}
         </ul>

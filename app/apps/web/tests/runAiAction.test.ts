@@ -56,9 +56,11 @@ function fake(opts: { flags?: Record<string, boolean>; allowanceFails?: boolean;
       const row = state.reserved.find((x) => x.id === id);
       if (row?.allowanceTaken && row.request.allowanceScope) state.scopes.delete(row.request.allowanceScope);
     },
+    // Mirrors finish_ai_call (migration 34): the delivered call's log entry, the charge and the saved result are one write.
     finishUsage: async (done) => {
       state.finished.push(done);
-      if (done.ledgerId !== null) state.settled.push({ id: done.ledgerId, llm: done.llmCallId });
+      if (!state.logs.some((row) => row.id === done.call.id)) state.logs.push(done.call);
+      if (done.ledgerId !== null) state.settled.push({ id: done.ledgerId, llm: done.call.id });
       if (done.cacheKey) state.cache.set(`${done.userId}:${done.cacheKey}`, done.result);
     },
     callModel: async (model, _system, _user, schema) => {
@@ -308,7 +310,7 @@ describe("runAiAction credits and allowances", () => {
     await runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true, talkId: "t1" }, "k15one", deps);
     expect(reserve).toHaveBeenCalledOnce();
     expect(reserve.mock.calls[0][0]).toMatchObject({ userId: "u1", action: "outline", credits: 20, talkId: "t1", allowanceKey: "outline", allowanceScope: undefined });
-    expect(state.finished).toEqual([{ userId: "u1", ledgerId: 1, llmCallId: expect.any(String), cacheKey: null, result: null }]);
+    expect(state.finished).toEqual([{ userId: "u1", ledgerId: 1, call: expect.objectContaining({ id: expect.any(String), actionKey: "outline", status: "ok", creditsCharged: 20, creditsLedgerId: 1 }), cacheKey: null, result: null }]);
     for (const gone of ["consumeAllowance", "consumeAllowanceOnce", "consumeFairUse", "refundAllowance", "refundFairUse", "reserveCredits", "settleCredits", "releaseCredits", "putCachedResult"]) expect(deps).not.toHaveProperty(gone);
   });
   it("a failed first section frees the draft, so the retry is still the same one draft", async () => {

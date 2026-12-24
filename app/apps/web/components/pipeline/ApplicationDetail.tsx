@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AIDraftBlock, Button, Card, LinterFlag, RubricChip, StatusBadge, type PipelineStatus } from "@onebigtalk/ui";
-import { acceptVariantField, dismissVariantField, authorshipNoteFor, checkReadiness, draftFollowUp, logOutcome, markFeedbackRequested, markFollowUpSent, moveStatus, personalize, prefillFromPack, saveAnswer, saveResearch, updateDates } from "@/app/(app)/find/applications/actions";
+import { acceptVariantField, applyReadinessFix, dismissVariantField, authorshipNoteFor, checkReadiness, draftFollowUp, logOutcome, markFeedbackRequested, markFollowUpSent, moveStatus, personalize, prefillFromPack, saveAnswer, saveResearch, updateDates } from "@/app/(app)/find/applications/actions";
 import { APPLICATION_RUBRIC, FOLLOW_UP_REASONS, RESEARCH_MIN, RESEARCH_QUESTIONS, aiDraftingProhibited, authorship, followUpAllowed, readinessPanel, researchComplete, type FollowUpVerdict, type Readiness } from "@/lib/pipeline/rules";
 import { expectedAnswer, knownAnswers, noteSaved, noteServer } from "@/lib/pipeline/answerSync";
 import { countFor, overLimit, type FormField } from "@/lib/pipeline/formMapper";
@@ -27,9 +27,13 @@ const input = "w-full rounded-[var(--radius)] border border-[var(--input)] bg-[v
 // S3.7 Application detail: Step 1 research, Step 2 fields from the Pitch Pack with personalization and the
 // readiness panel, Step 3 submit assist and follow-up, then the outcome. The product never submits.
 export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasMemberAccess, savedVariant = null }: { app: AppDetail; ev: AppEvent; fields: FormField[]; hasPack: boolean; tailoredLeft: number | null; hasMemberAccess: boolean; savedVariant?: { fields: { key: string; text: string }[]; what_changed: string[]; cautions: string[] } | null }) {
-  const [research, setResearch] = useState<Record<string, string>>(app.research_answers ?? {});
+  // Research notes follow the server field by field too, so a note saved in another tab shows here after a refresh
+  // and is not sent back as old text. Each note is saved on its own (Codex audit, finding 23).
+  const [research, setResearch, noteResearchSent] = useServerFields(app.research_answers ?? EMPTY);
   // Follows the server field by field: answers filled from the Pitch Pack show at once, and typing elsewhere is kept.
-  const [drafts, setDrafts] = useServerFields(app.answers ?? EMPTY);
+  // Each save is noted (the third value), so text typed in a field while its last save is still on its way is not
+  // replaced by that saved text when the page refreshes (finding 27).
+  const [drafts, setDrafts, noteAnswerSent] = useServerFields(app.answers ?? EMPTY);
   // Starts from the saved personalization, if any of its suggestions still differs from the member's answer.
   const [variant, setVariant] = useState<{ fields: { key: string; text: string }[]; what_changed: string[]; cautions: string[]; notice?: string | null } | null>(() => savedVariant && savedVariant.fields.some((x) => fields.some((f) => f.key === x.key) && x.text.trim() !== String(app.answers?.[x.key] ?? "").trim()) ? savedVariant : null);
   const [msg, setMsg] = useState<Msg>(null);
@@ -51,7 +55,7 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
     event_date: app.event_date ?? "",
     notes: app.notes ?? "",
   }), [app.applied_at, app.follow_up_at, app.decision_date, app.event_date, app.notes]);
-  const [dateDrafts, setDateDrafts] = useServerFields(serverDates);
+  const [dateDrafts, setDateDrafts, noteDateSent] = useServerFields(serverDates);
   const [noEnquiries, setNoEnquiries] = useServerState(!!app.no_enquiries);
   const formUrl = safeHttpUrl(ev.form_url);
   const researchDone = researchComplete(research);
@@ -64,7 +68,13 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
   // What this tab last knew the server to hold for each answer; sent with every save so a stale tab cannot overwrite newer work.
   const known = useRef(knownAnswers(app.answers));
   noteServer(known.current, app.answers);
-  const saveField = (key: string, text: string) => { const expected = expectedAnswer(known.current, key); return async () => { const r = await saveAnswer(app.id, key, text, expected); if (r.ok) noteSaved(known.current, key, text); return r; }; };
+  const saveField = (key: string, text: string) => { const expected = expectedAnswer(known.current, key); noteAnswerSent(key, text); return async () => { const r = await saveAnswer(app.id, key, text, expected); if (r.ok) noteSaved(known.current, key, text); return r; }; };
+  // "Use this" on a readiness flag puts model-written wording into an answer. It is saved as AI-assisted text through
+  // its own action, which refuses it where the organizer prohibits AI drafting (finding 26).
+  const applyFix = (key: string, text: string, fix: string) => { const expected = expectedAnswer(known.current, key); noteAnswerSent(key, text); return async () => { const r = await applyReadinessFix(app.id, key, text, fix, expected); if (r.ok) noteSaved(known.current, key, text); return r; }; };
+  // Accepting a suggestion replaces the answer, so it carries the same guard as a typed edit (Codex audit, finding 10):
+  // if another tab has saved a newer answer since this one last heard from the server, nothing is replaced.
+  const acceptField = (key: string, text: string) => { const expected = expectedAnswer(known.current, key); return async () => { const r = await acceptVariantField(app.id, key, text, expected); if (r.ok) noteSaved(known.current, key, text); return r; }; };
   const fu: FollowUpVerdict = followUpAllowed({ status: app.status, appliedAt: app.applied_at, followUpSentAt: app.follow_up_sent_at, decisionDate: app.decision_date, noEnquiries: app.no_enquiries, hasPublicForm: !!ev.form_url?.trim() });
   const sent = ["applied", "follow_up_due", "interview", "accepted", "declined", "reapply"].includes(app.status);
 
@@ -95,7 +105,7 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
             <p className="t-compact text-[var(--text-secondary)]">Three short notes in your own words, from the organizer's page. {formUrl && <a className="underline" href={formUrl} target="_blank" rel="noreferrer">Open their page</a>}</p>
             {RESEARCH_QUESTIONS.map((q) => (
               <label key={q.key} className="flex flex-col gap-1 t-compact">{q.label}<span className="text-[var(--text-muted)]">{q.help}</span>
-                <textarea rows={2} value={research[q.key] ?? ""} onChange={(e) => setResearch({ ...research, [q.key]: e.target.value })} onBlur={() => { if ((research[q.key] ?? "") !== (app.research_answers?.[q.key] ?? "")) run("Research", () => saveResearch(app.id, research)); }} className={input} />
+                <textarea rows={2} value={research[q.key] ?? ""} onChange={(e) => { const v = e.target.value; setResearch((r) => ({ ...r, [q.key]: v })); }} onBlur={(e) => { const v = e.target.value; if (v !== (app.research_answers?.[q.key] ?? "")) { noteResearchSent(q.key, v.slice(0, 2000)); run("Research", () => saveResearch(app.id, { [q.key]: v })); } }} className={input} />
                 <span className="t-metadata tabular text-[var(--text-muted)]">{(research[q.key] ?? "").trim().length} / {RESEARCH_MIN} minimum</span>
               </label>
             ))}
@@ -132,7 +142,7 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
                     <div className="mt-2 rounded-[var(--radius)] border border-[var(--accent-outline)] bg-[var(--surface)] p-2">
                       <p className="t-metadata text-[var(--ai-text)]">Personalized for {ev.name}</p>
                       <p className="t-compact whitespace-pre-wrap">{pv.text}</p>
-                      <div className="mt-1 flex gap-2"><Button size="sm" onClick={() => run("Accept", async () => { const r = await acceptVariantField(app.id, f.key, pv.text); if (r.ok) noteSaved(known.current, f.key, pv.text); return r; }, () => setDrafts((d) => ({ ...d, [f.key]: pv.text })))}>Accept</Button><Button size="sm" variant="ghost" onClick={() => { setVariant((x) => x ? { ...x, fields: x.fields.filter((y) => y.key !== f.key) } : x); run("Keep mine", () => dismissVariantField(app.id, f.key)); }}>Keep mine</Button></div>
+                      <div className="mt-1 flex gap-2"><Button size="sm" onClick={() => run("Accept", acceptField(f.key, pv.text), () => setDrafts((d) => ({ ...d, [f.key]: pv.text })))}>Accept</Button><Button size="sm" variant="ghost" onClick={() => { setVariant((x) => x ? { ...x, fields: x.fields.filter((y) => y.key !== f.key) } : x); run("Keep mine", () => dismissVariantField(app.id, f.key)); }}>Keep mine</Button></div>
                     </div>
                   )}
                 </AIDraftBlock>
@@ -166,10 +176,10 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
                 {panel.state === "out_of_date" && <p role="status" className="t-compact text-[var(--warning-text)]">{panel.reason}</p>}
                 <ul className="flex flex-wrap gap-1.5">{APPLICATION_RUBRIC.map((c) => { const s = app.readiness!.scores.find((x) => x.criterion === c.n); return s ? <li key={c.n}><RubricChip criterion={c.name} level={s.level} standard={c.standard} gated={[1, 4, 8].includes(c.n)} /></li> : null; })}</ul>
                 {app.readiness.organizer_eyes && <p className="t-compact text-[var(--text-secondary)]"><strong>Through an organizer's eyes:</strong> {app.readiness.organizer_eyes}</p>}
-                {app.readiness.linter?.flags?.map((fl, i) => <LinterFlag key={i} flag={fl} onApplyFix={(fix) => { if (!fl.quote) return; const key = fields.find((f) => (drafts[f.key] ?? "").includes(fl.quote))?.key; if (key) { const nv = (drafts[key] ?? "").replace(fl.quote, fix); setDrafts((d) => ({ ...d, [key]: nv })); run("Edit", saveField(key, nv)); } }} />)}
+                {app.readiness.linter?.flags?.map((fl, i) => <LinterFlag key={i} flag={fl} onApplyFix={aiOff ? undefined : (fix) => { if (!fl.quote || !fix.trim()) return; const key = fields.find((f) => (drafts[f.key] ?? "").includes(fl.quote))?.key; if (key) { const nv = (drafts[key] ?? "").replace(fl.quote, () => fix); setDrafts((d) => ({ ...d, [key]: nv })); run("Edit", applyFix(key, nv, fix)); } }} />)}
                 {app.readiness.rewrites?.length > 0 && !aiOff && (
                   <details className="t-compact"><summary className="cursor-pointer py-3">Suggested rewrites ({app.readiness.rewrites.length})</summary>
-                    <ul className="mt-2 flex flex-col gap-2">{app.readiness.rewrites.map((rw, i) => <li key={i} className="rounded-[var(--radius)] bg-[var(--ai-bg)] p-2"><span className="t-metadata text-[var(--ai-text)]">{rw.field}</span><p className="whitespace-pre-wrap">{rw.text}</p><Button size="sm" variant="ghost" onClick={() => run("Accept", async () => { const r = await acceptVariantField(app.id, rw.field, rw.text); if (r.ok) noteSaved(known.current, rw.field, rw.text); return r; }, () => setDrafts((d) => ({ ...d, [rw.field]: rw.text })))}>Use this</Button></li>)}</ul></details>
+                    <ul className="mt-2 flex flex-col gap-2">{app.readiness.rewrites.map((rw, i) => <li key={i} className="rounded-[var(--radius)] bg-[var(--ai-bg)] p-2"><span className="t-metadata text-[var(--ai-text)]">{rw.field}</span><p className="whitespace-pre-wrap">{rw.text}</p><Button size="sm" variant="ghost" onClick={() => run("Accept", acceptField(rw.field, rw.text), () => setDrafts((d) => ({ ...d, [rw.field]: rw.text })))}>Use this</Button></li>)}</ul></details>
                 )}
                 <details className="t-compact"><summary className="cursor-pointer py-3">Why these scores</summary><ul className="mt-1 flex flex-col gap-1">{app.readiness.scores.map((s) => <li key={s.criterion}><strong>{APPLICATION_RUBRIC[s.criterion - 1]?.name}</strong> L{s.level}: {s.reason}</li>)}</ul></details>
               </>
@@ -181,12 +191,12 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
 
           <Card className="flex flex-col gap-2 t-compact">
             <h2 className="t-section">Dates</h2>
-            <label>Applied on<input type="date" className={input} value={dateDrafts.applied_at ?? ""} onChange={(e) => setDateDrafts((d) => ({ ...d, applied_at: e.target.value }))} onBlur={(e) => { const v = e.target.value; if (v !== (app.applied_at ?? "")) run("Dates", () => updateDates(app.id, { appliedAt: v })); }} /></label>
-            <label>Follow-up on<input type="date" className={input} value={dateDrafts.follow_up_at ?? ""} onChange={(e) => setDateDrafts((d) => ({ ...d, follow_up_at: e.target.value }))} onBlur={(e) => { const v = e.target.value; if (v !== (app.follow_up_at ?? "")) run("Dates", () => updateDates(app.id, { followUpAt: v })); }} /></label>
-            <label>Organizer's decision date (if stated)<input type="date" className={input} value={dateDrafts.decision_date ?? ""} onChange={(e) => setDateDrafts((d) => ({ ...d, decision_date: e.target.value }))} onBlur={(e) => { const v = e.target.value; if (v !== (app.decision_date ?? "")) run("Dates", () => updateDates(app.id, { decisionDate: v })); }} /></label>
+            <label>Applied on<input type="date" className={input} value={dateDrafts.applied_at ?? ""} onChange={(e) => setDateDrafts((d) => ({ ...d, applied_at: e.target.value }))} onBlur={(e) => { const v = e.target.value; if (v !== (app.applied_at ?? "")) { noteDateSent("applied_at", v); run("Dates", () => updateDates(app.id, { appliedAt: v })); } }} /></label>
+            <label>Follow-up on<input type="date" className={input} value={dateDrafts.follow_up_at ?? ""} onChange={(e) => setDateDrafts((d) => ({ ...d, follow_up_at: e.target.value }))} onBlur={(e) => { const v = e.target.value; if (v !== (app.follow_up_at ?? "")) { noteDateSent("follow_up_at", v); run("Dates", () => updateDates(app.id, { followUpAt: v })); } }} /></label>
+            <label>Organizer's decision date (if stated)<input type="date" className={input} value={dateDrafts.decision_date ?? ""} onChange={(e) => setDateDrafts((d) => ({ ...d, decision_date: e.target.value }))} onBlur={(e) => { const v = e.target.value; if (v !== (app.decision_date ?? "")) { noteDateSent("decision_date", v); run("Dates", () => updateDates(app.id, { decisionDate: v })); } }} /></label>
             <label className="flex items-center gap-2"><input type="checkbox" className="h-6 w-6" checked={noEnquiries} onChange={(e) => { const checked = e.target.checked; setNoEnquiries(checked); run("Dates", () => updateDates(app.id, { noEnquiries: checked })); }} /> Their page says not to enquire</label>
-            <label>Event date<input type="date" className={input} value={dateDrafts.event_date ?? ""} onChange={(e) => setDateDrafts((d) => ({ ...d, event_date: e.target.value }))} onBlur={(e) => { const v = e.target.value; if (v !== (app.event_date ?? "")) run("Dates", () => updateDates(app.id, { eventDate: v })); }} /></label>
-            <label>Notes<textarea rows={3} className={input} value={dateDrafts.notes ?? ""} onChange={(e) => setDateDrafts((d) => ({ ...d, notes: e.target.value }))} onBlur={(e) => { const v = e.target.value; if (v !== (app.notes ?? "")) run("Dates", () => updateDates(app.id, { notes: v })); }} /></label>
+            <label>Event date<input type="date" className={input} value={dateDrafts.event_date ?? ""} onChange={(e) => setDateDrafts((d) => ({ ...d, event_date: e.target.value }))} onBlur={(e) => { const v = e.target.value; if (v !== (app.event_date ?? "")) { noteDateSent("event_date", v); run("Dates", () => updateDates(app.id, { eventDate: v })); } }} /></label>
+            <label>Notes<textarea rows={3} className={input} value={dateDrafts.notes ?? ""} onChange={(e) => setDateDrafts((d) => ({ ...d, notes: e.target.value }))} onBlur={(e) => { const v = e.target.value; if (v !== (app.notes ?? "")) { noteDateSent("notes", v.slice(0, 5000)); run("Dates", () => updateDates(app.id, { notes: v })); } }} /></label>
           </Card>
 
           <Card className="flex flex-col gap-2 t-compact">

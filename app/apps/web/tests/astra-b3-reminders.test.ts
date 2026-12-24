@@ -4,9 +4,12 @@ import { deadlineReminderText, reapplyReminderText, scriptDeadlineReminderText }
 
 // ASTRA-21: the two reminders the screens promise (re-apply after a decline, and a week before the date an organizer
 // asked for the script) are sent by the daily run, once per date, and logged only when the send succeeded.
+// Since migration 34 each reminder is claimed in the database before it is sent and the claim is ended afterwards
+// (claim_member_reminder, finish_member_reminder); the fake below keeps the claims and the log the way those do.
 
 const mocks = vi.hoisted(() => ({
   rpcs: {} as Record<string, { data: unknown; error: unknown }>, rpcCalls: [] as string[],
+  claims: new Set<string>(), log: [] as { kind: string; subject_id: string; due_on: string; user_id: string }[],
   inserts: [] as { table: string; row: any }[], insertError: {} as Record<string, { message: string; code?: string } | undefined>,
   emails: {} as Record<string, string | null>, sent: [] as { to: string; subject: string; text: string; kind: string; userId: string }[], sendFails: [] as string[],
   notices: [] as string[], reportError: vi.fn(), authorized: { current: true },
@@ -21,7 +24,22 @@ vi.mock("@/lib/email/send", async (load) => ({
 }));
 vi.mock("@/lib/supabase/admin", () => ({
   supabaseAdmin: () => ({
-    rpc: (name: string) => { mocks.rpcCalls.push(name); return Promise.resolve(mocks.rpcs[name] ?? { data: [], error: null }); },
+    rpc: (name: string, args?: { p_kind: string; p_subject: string; p_due: string; p_user: string; p_sent?: boolean }) => {
+      mocks.rpcCalls.push(name);
+      if (mocks.rpcs[name]) return Promise.resolve(mocks.rpcs[name]);
+      const key = args ? `${args.p_kind}:${args.p_subject}:${args.p_due}` : "";
+      if (name === "claim_member_reminder") {
+        const free = !mocks.claims.has(key) && !mocks.log.some((r) => `${r.kind}:${r.subject_id}:${r.due_on}` === key);
+        if (free) mocks.claims.add(key);
+        return Promise.resolve({ data: free, error: null });
+      }
+      if (name === "finish_member_reminder") {
+        if (args!.p_sent) mocks.log.push({ kind: args!.p_kind, subject_id: args!.p_subject, due_on: args!.p_due, user_id: args!.p_user });
+        mocks.claims.delete(key);
+        return Promise.resolve({ data: null, error: null });
+      }
+      return Promise.resolve({ data: [], error: null });
+    },
     from(table: string) {
       const result = { data: table === "memberships" ? [{ user_id: "trial-1", trial_ends_at: "2026-12-24T00:00:00Z" }] : null, error: null as unknown };
       const b: any = { select: () => b, eq: () => b, gt: () => b, lte: () => b, limit: () => b, maybeSingle: () => Promise.resolve({ data: { founding_seats_remaining: 3 }, error: null }),
@@ -35,10 +53,10 @@ vi.mock("@/lib/supabase/admin", () => ({
 const run = () => runReminders(new Request("https://example.org/api/cron/reminders"));
 const reapplyRow = { user_id: "u1", application_id: "app-1", event_name: "TEDxPune", reapply_at: "2026-12-20" };
 const scriptRow = { user_id: "u2", script_id: "script-1", talk_title: "The stop rule", deadline: "2026-12-28" };
-const logged = () => mocks.inserts.filter((i) => i.table === "member_reminder_log").map((i) => i.row);
+const logged = () => mocks.log;
 
 beforeEach(() => {
-  mocks.rpcs = { mark_follow_ups_due: { data: 0, error: null } }; mocks.rpcCalls = []; mocks.inserts = []; mocks.insertError = {};
+  mocks.rpcs = { mark_follow_ups_due: { data: 0, error: null } }; mocks.rpcCalls = []; mocks.inserts = []; mocks.insertError = {}; mocks.claims = new Set(); mocks.log = [];
   mocks.emails = { u1: "u1@example.org", u2: "u2@example.org" }; mocks.sent = []; mocks.sendFails = []; mocks.notices = []; mocks.reportError.mockReset(); mocks.authorized.current = true;
   process.env.NEXT_PUBLIC_SITE_URL = "https://onebigtalk.test";
 });
@@ -50,7 +68,8 @@ describe("ASTRA-21 the promised reminders are sent and recorded", () => {
     const res = await run();
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ reapply: { due: 1, sent: 1, failed: 0, noAddress: 0 }, scriptDeadlines: { due: 1, sent: 1, failed: 0, noAddress: 0 }, trialNotices: 1 });
-    expect(mocks.rpcCalls).toEqual(["mark_follow_ups_due", "deadline_reminders_due", "reapply_reminders_due", "script_deadline_reminders_due"]);
+    expect(mocks.rpcCalls).toEqual(["mark_follow_ups_due", "deadline_reminders_due", "reapply_reminders_due", "claim_member_reminder", "finish_member_reminder",
+      "script_deadline_reminders_due", "claim_member_reminder", "finish_member_reminder"]);
     expect(mocks.sent.map((m) => [m.to, m.kind, m.userId])).toEqual([["u1@example.org", "reapply_reminder", "u1"], ["u2@example.org", "script_deadline_reminder", "u2"]]);
     expect(mocks.sent[0].subject).toBe("TEDxPune: time to look at applying again");
     expect(mocks.sent[1].text).toContain('"The stop rule" by 28 December 2026');
@@ -84,15 +103,17 @@ describe("ASTRA-21 the promised reminders are sent and recorded", () => {
     // The other reminder and the trial notices were not held back by the one that failed.
     expect(mocks.sent).toHaveLength(1); expect(mocks.notices).toEqual(["trial-1"]); expect(body.trialNotices).toBe(1);
   });
-  it("a sent reminder that could not be recorded is reported; one that is already recorded is not", async () => {
+  it("a sent reminder that could not be recorded is reported; one that is already recorded is not sent again", async () => {
     mocks.rpcs.reapply_reminders_due = { data: [reapplyRow], error: null };
-    mocks.insertError.member_reminder_log = { message: "insert failed", code: "08006" };
+    mocks.rpcs.finish_member_reminder = { data: null, error: { message: "insert failed" } };
     expect((await run()).status).toBe(200);
+    expect(mocks.sent).toHaveLength(1);
     expect(mocks.reportError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: "insert failed" }), "member_reminder_log", { kind: "reapply" });
-    mocks.reportError.mockReset();
-    mocks.insertError.member_reminder_log = { message: "duplicate key value violates unique constraint", code: "23505" };
-    await run();
-    expect(mocks.reportError).not.toHaveBeenCalled();
+    mocks.reportError.mockReset(); mocks.sent = []; delete mocks.rpcs.finish_member_reminder; mocks.claims = new Set();
+    // Recorded by another run in the meantime: the claim is refused, so nothing is sent and nothing is reported.
+    mocks.log = [{ kind: "reapply", subject_id: "app-1", due_on: "2026-12-20", user_id: "u1" }];
+    expect(await (await run()).json()).toMatchObject({ reapply: { due: 1, sent: 0, failed: 0, skipped: 1 } });
+    expect(mocks.sent).toEqual([]); expect(mocks.reportError).not.toHaveBeenCalled();
   });
   it("nothing due sends nothing, and an unauthorized caller reaches nothing", async () => {
     expect(await (await run()).json()).toMatchObject({ reapply: { due: 0, sent: 0, failed: 0, noAddress: 0 }, scriptDeadlines: { due: 0, sent: 0, failed: 0, noAddress: 0 } });

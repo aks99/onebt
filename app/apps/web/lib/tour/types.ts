@@ -61,7 +61,10 @@ export interface ResolvedStep {
   emphasis: string | null; // next-step title on the finish card
   announce: string; // live-region text; never contains "Step 0"
   primary: string;
+  // Every card can be dismissed by touch (finding 39). The control reads "Skip tour" until the last card, where
+  // the tour is over and it reads "Close tour": it closes without opening the next step.
   showSkip: boolean;
+  skipLabel: string;
   showBack: boolean;
   // Bar contract across all 7 cards (indices 0..6):
   // bars with i < dotsOn are done (data-on), bar with i === dotsNow is current (data-now),
@@ -71,17 +74,22 @@ export interface ResolvedStep {
   dotsTotal: number;
 }
 
+// "opened" is written the moment the tour opens, so a refresh or a second tab does not open it again before the
+// member has dismissed it (finding 36). The way it ended replaces it when the tour closes.
+export type TourSeenHow = Exclude<TourCloseReason, "synced"> | "opened";
+
 export interface TourSeenRecord {
   v: number;
   at: number;
-  how: Exclude<TourCloseReason, "synced">;
+  how: TourSeenHow;
   step: number;
 }
 
 export interface TourStore {
   hasSeen(userId: string): boolean;
   markSeen(userId: string, record: Omit<TourSeenRecord, "v">): void;
-  subscribe(userId: string, onSeen: () => void): () => void;
+  // onSeen receives how the other tab's record says the tour was seen, or null when the record does not say.
+  subscribe(userId: string, onSeen: (how: TourSeenHow | null) => void): () => void;
 }
 
 export interface Rect {

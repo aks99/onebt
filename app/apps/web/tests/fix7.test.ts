@@ -74,7 +74,9 @@ describe("failed outline generation (bug 4)", () => {
     expect(call).toBeGreaterThan(0);
     expect(failed).toBeGreaterThan(call);
     expect(make).toBeGreaterThan(failed);
-    expect(gen).toContain('if (createdHere) await sb.from("outlines").delete()');
+    // The row this call made is removed only while it has no version (it may be shared with another request).
+    expect(gen).toContain('if (createdHere) await sb.rpc("delete_outline_if_empty", { p_outline: outlineId });');
+    expect(gen).not.toContain('sb.from("outlines").delete()');
   });
 });
 

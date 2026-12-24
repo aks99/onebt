@@ -5,8 +5,8 @@ import { checkOutput } from "./outputChecks";
 // The one door every AI action goes through (blueprint 12.10, 12.4):
 //   plan and flag checks -> gates -> prompt (preamble + versioned body) -> saved result for a retry
 //   -> one reservation (allowance, fair use and credits together) -> model with a structured output
-//   -> schema and completeness checks -> linter -> llm_calls log -> finish (charge and saved result together)
-//   or release (everything the reservation took) -> structured result.
+//   -> schema and completeness checks -> linter -> finish (the delivered call's log entry, the charge and the saved
+//   result, in one database transaction) or release (everything the reservation took) -> structured result.
 // A generation the linter blocks is never returned: it is released, not charged, and reported as COMPLIANCE_BLOCKED.
 // The database and the model are injected so every rule below is unit-tested without either.
 
@@ -60,11 +60,13 @@ export interface AiDeps {
   reserveUsage(request: UsageRequest): Promise<UsageReservation>;
   // Gives back everything the reservation took, in the month it was taken (release_ai_usage). Safe to repeat.
   releaseUsage(ledgerId: number, note: string): Promise<void>;
-  // Charges the reservation and saves the result for a retry in one step (finish_ai_generation). Either part may be absent.
-  finishUsage(done: { userId: string; ledgerId: number | null; llmCallId: string | null; cacheKey: string | null; result: AiResult | null }): Promise<void>;
+  // Writes the delivered call's log entry, charges the reservation and saves the result for a retry, all in one
+  // database transaction (finish_ai_call). The charge and the saved result may each be absent; the log entry never
+  // is. `call.id` is made here, so repeating the step after a lost answer writes nothing twice.
+  finishUsage(done: { userId: string; ledgerId: number | null; call: CallRow & { id: string }; cacheKey: string | null; result: AiResult | null }): Promise<void>;
   activePromptVersion?(actionKey: string): Promise<string | null>;
   callModel(modelId: string, system: string, user: string, schema: Record<string, unknown>, maxTokens: number): Promise<ModelResult>;
-  logCall(row: { userId: string; talkId?: string; actionKey: string; model: string; promptVersion: string; inputTokens: number; outputTokens: number; cacheReadTokens: number; costUsd: number; latencyMs: number; creditsCharged: number; status: string; errorCode?: string; creditsLedgerId?: number }): Promise<string>;
+  logCall(row: CallRow): Promise<string>;
   // Problems the member is not shown but the team must see: a ledger write that failed, a prompt version that did not run.
   reportIssue?(error: unknown, where: "ai_ledger" | "ai_prompt_fallback", facts: Record<string, string | number>): void;
   // Public actions only: true when this caller is still under the limit. The route supplies it; without it a public action is refused.
@@ -74,6 +76,9 @@ export interface AiDeps {
   claimAction?(userId: string, idempotencyKey: string): Promise<boolean>;
   releaseAction?(userId: string, idempotencyKey: string): Promise<void>;
 }
+
+// One row of llm_calls. `id` is given only when the caller has already made it (see finishUsage).
+export interface CallRow { id?: string; userId: string; talkId?: string; actionKey: string; model: string; promptVersion: string; inputTokens: number; outputTokens: number; cacheReadTokens: number; costUsd: number; latencyMs: number; creditsCharged: number; status: string; errorCode?: string; creditsLedgerId?: number }
 
 export interface AiResult<T = unknown> {
   output: T;
@@ -214,7 +219,7 @@ async function runAiActionCore<T = unknown>(
       credits = ledgerId === null ? 0 : reservation.credits;
     }
   }
-  const release = async (note: string) => { if (ledgerId !== null) { const id = ledgerId; await finishReservation(deps, actionKey, () => deps.releaseUsage(id, note)); } };
+  const release = async (note: string) => { if (ledgerId !== null) { const id = ledgerId; await ledgerStep(deps, actionKey, () => deps.releaseUsage(id, note)); } };
   const usage = (r: ModelResult) => ({ inputTokens: r.inputTokens, outputTokens: r.outputTokens, cacheReadTokens: r.cacheReadTokens ?? 0, latencyMs: r.latencyMs });
 
   // 5. The model
@@ -270,12 +275,23 @@ async function runAiActionCore<T = unknown>(
     throw new AiActionError("COMPLIANCE_BLOCKED", `This draft did not pass the content guidelines check${first ? ` (${first.rule}: ${first.fix})` : ""}. It was not saved and you were not charged. Try again.`, { flags });
   }
 
-  // 9. Log, then charge and save the result together, so a retry finds the result it was charged for.
-  const llmCallId = await deps.logCall({ ...call, ...usage(res), costUsd, creditsCharged: credits, status: "ok", creditsLedgerId: ledgerId ?? undefined });
+  // 9. The delivered call is logged, charged and saved for a retry in one transaction (Codex audit, finding 3). A
+  //    log entry that says "delivered" and names the reservation is what lease recovery charges from, so it must
+  //    never exist without the charge and the saved result beside it. Written first and on its own, it let a retry
+  //    after a failed finish reserve and charge again while the first reservation was still collected later.
+  //    If the finish cannot be written the member still gets the work. The call is then logged as not charged and
+  //    without its reservation, which lease recovery gives back: a retry is the only charge.
+  const delivered = { ...call, ...usage(res), costUsd, creditsCharged: credits, status: "ok" };
+  if (ledgerId === null && !caching) {
+    const llmCallId = await deps.logCall(delivered);
+    return { output, flags, blocking: false, linterRan, llmCallId, promptVersion: version, model: model.id, creditsCharged: credits };
+  }
+  const llmCallId = randomUUID();
   const result: AiResult<T> = { output, flags, blocking: false, linterRan, llmCallId, promptVersion: version, model: model.id, creditsCharged: credits };
-  if (ledgerId !== null || caching)
-    await finishReservation(deps, actionKey, () => deps.finishUsage({ userId, ledgerId, llmCallId: llmCallId || null, cacheKey: caching ? cacheKey : null, result: caching ? result : null }));
-  return result;
+  const finished = await ledgerStep(deps, actionKey, () => deps.finishUsage({ userId, ledgerId, call: { ...delivered, id: llmCallId, creditsLedgerId: ledgerId ?? undefined }, cacheKey: caching ? cacheKey : null, result: caching ? result : null }));
+  if (finished) return result;
+  try { await deps.logCall({ ...delivered, id: llmCallId, creditsCharged: 0 }); } catch { /* the ledger failure is already reported */ }
+  return { ...result, creditsCharged: 0 };
 }
 
 async function resolveActiveVersion(deps: AiDeps, actionKey: string): Promise<string | null> {
@@ -284,12 +300,13 @@ async function resolveActiveVersion(deps: AiDeps, actionKey: string): Promise<st
 }
 
 // Finishing and releasing are safe to repeat. If the ledger stays down, the member still gets the finished work (or
-// the real error): the failure is reported and the reservation's lease lets the database settle or release it later.
-async function finishReservation(deps: AiDeps, action: string, step: () => Promise<void>): Promise<void> {
+// the real error): the failure is reported and the reservation's lease lets the database release it later.
+// True when the step was written.
+async function ledgerStep(deps: AiDeps, action: string, step: () => Promise<void>): Promise<boolean> {
   for (let attempt = 1; ; attempt++) {
-    try { return await step(); }
+    try { await step(); return true; }
     catch (error) {
-      if (attempt === 3) { deps.reportIssue?.(error, "ai_ledger", { action }); return; }
+      if (attempt === 3) { deps.reportIssue?.(error, "ai_ledger", { action }); return false; }
       await new Promise((resolve) => setTimeout(resolve, 100 * attempt));
     }
   }

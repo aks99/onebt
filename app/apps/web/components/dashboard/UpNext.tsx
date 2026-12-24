@@ -1,7 +1,7 @@
 import type { UpNextItem } from "@/lib/journey/progress";
 import { LinkCard } from "./links";
 
-// Uses compact LinkCard padding so mobile (375px) keeps THIS WEEK and DEADLINES closer to the fold.
+// Compact LinkCard padding. Where the list sits on each screen size is decided by TodayView (finding 55).
 export function UpNext({ items }: { items: UpNextItem[] }) {
   if (items.length === 0) return null;
   return (

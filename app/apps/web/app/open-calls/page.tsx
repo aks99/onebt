@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Card } from "@onebigtalk/ui";
-import { supabasePublic } from "@/lib/supabase/public";
+import { PublicDataUnavailable, isBuildPrerender, supabasePublic } from "@/lib/supabase/public";
 import { PRODUCT_NAME } from "@/lib/product";
 
 export const revalidate = 3600;
@@ -21,6 +21,10 @@ export default async function OpenCallsPage() {
       ];
   const { data: calls, error: callsError } = callsRes;
   const { data: counts, error: countsError } = countsRes;
+  // This page is regenerated hourly. A database read that fails during a regeneration must not be stored as the
+  // page: throwing keeps the last good page in the cache and retries on the next visit (Codex audit, finding 20).
+  // Missing configuration (an env-less build) and the build's own prerender still render the fallback below.
+  if (sb && (callsError || countsError) && !isBuildPrerender()) throw new PublicDataUnavailable("open calls", callsError ?? countsError);
   const total = !countsError && counts?.open_calls != null ? Number(counts.open_calls) : 0;
   return (
     <main className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-4 py-10">

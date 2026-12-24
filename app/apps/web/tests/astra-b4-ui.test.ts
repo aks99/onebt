@@ -20,6 +20,12 @@ vi.mock("react", async (load) => ({
     return [hooks.slots[slot], (next: T | ((old: T) => T)) => { hooks.slots[slot] = typeof next === "function" ? (next as (old: T) => T)(hooks.slots[slot] as T) : next; }];
   },
   useMemo: <T>(getValue: () => T) => getValue(),
+  // Launch keeps the latest kit and pack in refs (Codex audit, finding 31); a ref is one more slot here.
+  useRef<T>(initial: T) {
+    const slot = hooks.cursor++;
+    if (!Object.hasOwn(hooks.slots, slot)) hooks.slots[slot] = { current: initial };
+    return hooks.slots[slot];
+  },
   useEffect(effect: () => void | (() => void), deps: unknown[]) {
     const slot = hooks.cursor++;
     const last = hooks.slots[slot] as { deps: unknown[] } | undefined;

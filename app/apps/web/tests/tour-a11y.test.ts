@@ -83,9 +83,20 @@ describe("tour accessibility", () => {
       });
     }
 
-    // Finish card has 1 control; Tab & Shift+Tab keep focus on Let's go
+    // Finish card has 3 controls (finding 39): Close tour, Back, Let's go. Focus starts on Let's go and Tab wraps.
     const letsGo = screen.getByRole("button", { name: "Let's go" });
+    const closeTour = screen.getByRole("button", { name: "Close tour" });
+    const back = screen.getByRole("button", { name: "Back" });
+    expect(screen.queryByRole("button", { name: "Skip tour" })).toBeNull();
     expect(document.activeElement).toBe(letsGo);
+    act(() => {
+      fireEvent.keyDown(document, { key: "Tab" });
+    });
+    expect(document.activeElement).toBe(closeTour);
+    act(() => {
+      fireEvent.keyDown(document, { key: "Tab" });
+    });
+    expect(document.activeElement).toBe(back);
     act(() => {
       fireEvent.keyDown(document, { key: "Tab" });
     });
@@ -93,7 +104,7 @@ describe("tour accessibility", () => {
     act(() => {
       fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
     });
-    expect(document.activeElement).toBe(letsGo);
+    expect(document.activeElement).toBe(back);
   });
 
   it("traps Tab across 2 controls and 3 controls, and does not close on background click", () => {

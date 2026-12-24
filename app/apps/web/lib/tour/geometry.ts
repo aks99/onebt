@@ -7,6 +7,8 @@ export const PAD = 6;
 export const RING_OUTSET = 4;
 export const GAP = 12;
 export const MARGIN = 16;
+// The gap kept from the viewport edge when there is no room for the full margin (finding 40).
+export const MARGIN_TIGHT = 4;
 export const CARD_COMFORT = 200;
 export const CARD_MIN = 148;
 export const CARD_MAX_WIDTH = 370;
@@ -79,11 +81,18 @@ export function holeFor(subject: Rect, viewport: Rect): Rect {
   };
 }
 
+// The margin kept on each side of one viewport axis. A roomy viewport keeps the full 16px. A viewport pinched
+// down by zoom gives its margin up before the card is squeezed below its minimum size, down to 4px (finding 40):
+// at 5x zoom on a phone the full margin took 32 of the 75 visible pixels.
+export function edgeMargin(extent: number): number {
+  return Math.max(MARGIN_TIGHT, Math.min(MARGIN, (extent - CARD_MIN) / 2));
+}
+
 // Review #2: clamp card maxWidth and maxHeight strictly to visualViewport V (not 100vw/100dvh).
 export function cardMaxBounds(viewport: Rect): Size {
   return {
-    width: Math.max(0, Math.min(CARD_MAX_WIDTH, viewport.width - 2 * MARGIN)),
-    height: Math.max(0, viewport.height - 2 * MARGIN),
+    width: Math.max(0, Math.min(CARD_MAX_WIDTH, viewport.width - 2 * edgeMargin(viewport.width))),
+    height: Math.max(0, viewport.height - 2 * edgeMargin(viewport.height)),
   };
 }
 
@@ -112,12 +121,12 @@ function centerCardLayout(
   const effH = Math.min(card.height > 0 ? card.height : bounds.height, bounds.height);
   const left = clamp(
     viewport.left + (viewport.width - effW) / 2,
-    viewport.left + Math.min(MARGIN, Math.max(0, (viewport.width - effW) / 2)),
+    viewport.left + Math.min(edgeMargin(viewport.width), Math.max(0, (viewport.width - effW) / 2)),
     rectRight(viewport) - effW,
   );
   const top = clamp(
     viewport.top + (viewport.height - effH) / 2,
-    viewport.top + Math.min(MARGIN, Math.max(0, (viewport.height - effH) / 2)),
+    viewport.top + Math.min(edgeMargin(viewport.height), Math.max(0, (viewport.height - effH) / 2)),
     rectBottom(viewport) - effH,
   );
   return {
@@ -136,8 +145,8 @@ function centerCardLayout(
 }
 
 function availableHeightOnSide(side: Side, hole: Rect, viewport: Rect): number {
-  const vTop = viewport.top + MARGIN;
-  const vBottom = rectBottom(viewport) - MARGIN;
+  const vTop = viewport.top + edgeMargin(viewport.height);
+  const vBottom = rectBottom(viewport) - edgeMargin(viewport.height);
   if (side === "bottom") return vBottom - (rectBottom(hole) + GAP);
   if (side === "top") return hole.top - GAP - vTop;
   // For left/right sides, the card gets the full clamped viewport height (crucial for desktop pillars on 768x320 / 1024x320).
@@ -145,8 +154,8 @@ function availableHeightOnSide(side: Side, hole: Rect, viewport: Rect): number {
 }
 
 function availableWidthOnSide(side: Side, hole: Rect, viewport: Rect): number {
-  const vLeft = viewport.left + MARGIN;
-  const vRight = rectRight(viewport) - MARGIN;
+  const vLeft = viewport.left + edgeMargin(viewport.width);
+  const vRight = rectRight(viewport) - edgeMargin(viewport.width);
   if (side === "right") return vRight - (rectRight(hole) + GAP);
   if (side === "left") return hole.left - GAP - vLeft;
   return vRight - vLeft;
@@ -184,10 +193,10 @@ export function placeCard(
   allowConstrained: boolean,
 ): CardPlacement | null {
   const bounds = cardMaxBounds(viewport);
-  const vLeft = viewport.left + MARGIN;
-  const vTop = viewport.top + MARGIN;
-  const vRight = rectRight(viewport) - MARGIN;
-  const vBottom = rectBottom(viewport) - MARGIN;
+  const vLeft = viewport.left + edgeMargin(viewport.width);
+  const vTop = viewport.top + edgeMargin(viewport.height);
+  const vRight = rectRight(viewport) - edgeMargin(viewport.width);
+  const vBottom = rectBottom(viewport) - edgeMargin(viewport.height);
   const sides = orderedSides(prefer);
 
   if (bounds.width <= 0 || bounds.height <= 0) return null;
@@ -263,9 +272,23 @@ export function placeCard(
   return null;
 }
 
+// Enough of the subject is on screen to light it: on both axes, the whole of it or at least 44px (finding 53).
+// A check on height alone lit a target that had been panned out of view sideways, with a hole of no width.
 function visibleEnough(original: Rect, clipped: Rect | null): clipped is Rect {
   if (!clipped) return false;
-  return clipped.height >= Math.min(original.height, 44);
+  return (
+    clipped.height >= Math.min(original.height, 44) &&
+    clipped.width >= Math.min(original.width, 44)
+  );
+}
+
+const NO_INSETS: Insets = { top: 0, bottom: 0 };
+
+// The part of a subject the member can see. Page content is clipped to the band between the top and bottom
+// chrome. Fixed chrome (the navigation itself) sits inside those insets, so it is clipped to the viewport alone:
+// pinching or panning away from it must not leave its step lit with nothing to show (finding 53).
+function visiblePart(rect: Rect, viewport: Rect, insets: Insets, scroll: boolean): Rect | null {
+  return clipToBand(rect, viewport, scroll ? insets : NO_INSETS);
 }
 
 export function layoutSpotlight(
@@ -277,9 +300,7 @@ export function layoutSpotlight(
     return centerCardLayout(viewport, card, "no-target");
   }
 
-  const effectiveSubject = options.scroll
-    ? clipToBand(target, viewport, insets)
-    : target;
+  const effectiveSubject = visiblePart(target, viewport, insets, options.scroll);
   if (!visibleEnough(target, effectiveSubject)) {
     return centerCardLayout(viewport, card, "no-target");
   }
@@ -315,7 +336,7 @@ export function layoutSpotlight(
 
   // Tiers 3 & 4: compact sub-target
   if (compact && compact.width > 0 && compact.height > 0) {
-    const compactClipped = options.scroll ? clipToBand(compact, viewport, insets) : compact;
+    const compactClipped = visiblePart(compact, viewport, insets, options.scroll);
     if (visibleEnough(compact, compactClipped)) {
       const compactHole = holeFor(compactClipped, viewport);
       const t3 = placeCard(compactHole, compactClipped, viewport, card, preferOrder, CARD_MIN, false);

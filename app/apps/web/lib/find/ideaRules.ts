@@ -22,9 +22,28 @@ export type LockVerdict =
   | { ok: false; code: "IDEA_GATE_FAILED"; message: string; criteria: number[] }
   | { ok: false; code: "IDEA_NEEDS_WORK"; message: string; criteria: number[]; overridable: true };
 
-export function lockCheck(score: Scorecard | null | undefined, overrideReason?: string): LockVerdict {
-  if (!score || !Array.isArray(score.scores) || score.scores.length === 0) return { ok: false, code: "IDEA_NOT_SCORED", message: "Score this idea before locking it." };
-  const level = (n: number) => score.scores.find((s) => s.criterion === n)?.level ?? 1;
+// What ideas.score can hold. A scored idea holds the scorecard, with the linter's flags and the time it was scored.
+// An idea that was edited before it was scored holds only `field_sources`. So every part is optional.
+export type StoredIdeaScore = Partial<Scorecard> & {
+  field_sources?: Record<string, "user" | "llm">;
+  flags?: { rule: string; quote: string; why: string; fix: string }[];
+  scored_at?: string;
+};
+
+// The criterion scores of a stored scorecard, or an empty list. ideas.score is null until the idea is scored, and
+// after a field edit it can be an object that carries only `field_sources` (Idea Lab keeps per-field authorship
+// there), so a score that is not null does not always have a `scores` list (Codex audit, finding 5). Everything
+// that shows or checks the rubric reads it through here.
+export function rubricScores(score: unknown): CriterionScore[] {
+  const scores = (score as { scores?: unknown } | null | undefined)?.scores;
+  if (!Array.isArray(scores)) return [];
+  return scores.filter((s): s is CriterionScore => !!s && typeof s === "object" && Number.isFinite((s as CriterionScore).criterion) && Number.isFinite((s as CriterionScore).level));
+}
+
+export function lockCheck(score: StoredIdeaScore | null | undefined, overrideReason?: string): LockVerdict {
+  const scores = rubricScores(score);
+  if (scores.length === 0) return { ok: false, code: "IDEA_NOT_SCORED", message: "Score this idea before locking it." };
+  const level = (n: number) => scores.find((s) => s.criterion === n)?.level ?? 1;
   const hard = [1, 4].filter((n) => level(n) < 2);
   if (hard.length) return { ok: false, code: "IDEA_GATE_FAILED", criteria: hard, message: `This reads as a ${hard.includes(1) ? "topic" : "statement nobody would argue with"} rather than an idea. Fix ${hard.map((n) => RUBRIC[n - 1].name).join(" and ")} first; this one cannot be locked yet.` };
   const soft = [1, 4, 5].filter((n) => level(n) < 3);
@@ -32,9 +51,10 @@ export function lockCheck(score: Scorecard | null | undefined, overrideReason?: 
   return { ok: true };
 }
 
-export function totalScore(score: Scorecard | null | undefined) {
-  if (!score?.scores?.length) return null;
-  return { total: score.scores.reduce((n, s) => n + s.level, 0), max: 36 };
+export function totalScore(score: StoredIdeaScore | null | undefined) {
+  const scores = rubricScores(score);
+  if (!scores.length) return null;
+  return { total: scores.reduce((n, s) => n + s.level, 0), max: 36 };
 }
 
 const STOP = new Set(["that","this","with","from","when","what","your","they","them","have","will","about","into","than","then","there","their","which","would","could","should","where","while","being","these","those","because","through","every","other","after","before","between","under","over","talk","talks","speak","speaking","how","why","not"]);

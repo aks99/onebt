@@ -9,6 +9,7 @@ import { UiModeToggle } from "@/components/me/UiModeToggle";
 import { currentTalk } from "@/lib/talks";
 import { safeSelect } from "@/lib/phase2-server";
 import { isFoundingGrace, preferredSubscription } from "@/lib/billing/subscription-selection";
+import { moneyBackUntil } from "@/lib/billing/moneyBack";
 import { signOut } from "@/app/(auth)/login/actions";
 import { Button } from "@onebigtalk/ui";
 import { TOUR_REPLAY_ACTION, TOUR_REPLAY_BODY, TOUR_REPLAY_HEADING } from "@/lib/tour/copy";
@@ -28,12 +29,13 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
     sb.from("public_counts").select("*").maybeSingle(),
     sb.rpc("ready_applications_sent", { p_user: user.id }),
     readAllowances(user.id),
+    // The first purchase: the earliest subscription invoice that was paid, including one refunded since. Refunds
+    // are looked at afterwards (moneyBackUntil), so a refunded first purchase never hands the offer to a later one.
     sb.from("invoices").select("paid_at, refunded_cents, status")
       .eq("user_id", user.id)
       .not("subscription_id", "is", null)
-      .eq("status", "paid")
-      .eq("refunded_cents", 0)
       .not("paid_at", "is", null)
+      .gt("amount_paid_cents", 0)
       .order("paid_at", { ascending: true })
       .limit(1)
       .maybeSingle(),
@@ -60,7 +62,7 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
   const price = m?.plan === "founding"
     ? (billingPeriod && billingPeriod in foundingPrices ? foundingPrices[billingPeriod] : null)
     : PRICING.regular.monthly;
-  const moneyBackUntil = inv?.paid_at ? new Date(new Date(inv.paid_at).getTime() + 30 * 86400000) : null;
+  const moneyBackDeadline = moneyBackUntil(inv);
   const dunning = sub?.status === "past_due";
   return (
     <div className="mx-auto max-w-3xl">
@@ -106,7 +108,7 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
             <div className="mt-4 flex flex-wrap gap-2">
               <PortalButton label="Change period" /><PortalButton label="Pause" /><PortalButton label="Cancel" variant="ghost" />
             </div>
-            {moneyBackUntil && moneyBackUntil > new Date() && <p className="t-metadata mt-2 text-[var(--text-muted)]">Money-back until {moneyBackUntil.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}. Write to us and it is done.</p>}
+            {moneyBackDeadline && moneyBackDeadline > new Date() && <p className="t-metadata mt-2 text-[var(--text-muted)]">Money-back until {moneyBackDeadline.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}. Write to us and it is done.</p>}
           </>
         ) : extensionActive ? (
           <>
