@@ -129,7 +129,8 @@ describe("ASTRA-39 the outline is recommended only once the brief is saved", () 
     mocks.rpc.mockReturnValue(table({ data: null }));
     expect(await loadJourneyInput("member", talk)).toMatchObject({ briefChars: 640, briefSaved: false });
     expect(briefs.order).toHaveBeenCalledWith("version", { ascending: false });
-    expect(read("app/(app)/today/page.tsx")).toContain("<Ready ok={briefReady(input)}");
+    expect(read("lib/journey/progress.ts")).toContain("ok: briefReady(s)");
+    expect(read("app/(app)/today/page.tsx")).toContain("readinessItems(input)");
   });
 });
 
@@ -187,7 +188,7 @@ describe("ASTRA-37 signing out ends this device's session only, and says so only
     const page = read("app/(auth)/login/page.tsx");
     expect(page).toContain("We could not sign you out. Try again.");
     expect(page).toContain('const signOutFailed = sp.out === "error";');
-    expect(page).toContain("{sp.out && !signOutFailed && !sp.sent &&");
+    expect(page).toContain("{sp.out && !signOutFailed && !isSent &&");
   });
 });
 

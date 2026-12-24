@@ -194,7 +194,7 @@ export function Launch(p: LaunchProps) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="t-section">Copy kit</h2>
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant={hasKitCopy(p.kit) ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={() => { if (kitDirty && !confirm("Regenerate and lose unsaved edits?")) return; setKitDirty(false); run(() => generateCopyKit(p.talkId, refused.kit), () => setKitDirty(false), "kit"); }}>{hasKitCopy(p.kit) ? "Regenerate (15 credits)" : "Write the kit (15 credits)"}</Button>
+              <Button size="sm" variant={hasKitCopy(p.kit) ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={() => { if (kitDirty && !confirm("Regenerate and lose unsaved edits?")) return; run(() => generateCopyKit(p.talkId, refused.kit), () => setKitDirty(false), "kit"); }}>{hasKitCopy(p.kit) ? "Regenerate (15 credits)" : "Write the kit (15 credits)"}</Button>
               {kitDirty && <Button size="sm" loading={pending} disabled={kitFlags.some((f) => f.blocking)} onClick={() => run(() => saveCopyKit(p.talkId, kit), () => setKitDirty(false))}>Save edits</Button>}
               {hasKitCopy(kit) && <Copy text={kitText(kit)} label="Copy all" />}
             </div>
@@ -225,7 +225,7 @@ export function Launch(p: LaunchProps) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="t-section">Upload pack for the organizer</h2>
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant={pack.titles?.length ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={() => { if (packDirty && !confirm("Regenerate and lose unsaved edits?")) return; setPackDirty(false); run(() => generateUploadPack(p.talkId, refused.pack), () => setPackDirty(false), "pack"); }}>{pack.titles?.length ? "Regenerate (5 credits)" : "Write the pack (5 credits)"}</Button>
+              <Button size="sm" variant={pack.titles?.length ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={() => { if (packDirty && !confirm("Regenerate and lose unsaved edits?")) return; run(() => generateUploadPack(p.talkId, refused.pack), () => setPackDirty(false), "pack"); }}>{pack.titles?.length ? "Regenerate (5 credits)" : "Write the pack (5 credits)"}</Button>
               {packDirty && <Button size="sm" loading={pending} onClick={() => run(() => saveUploadPack(p.talkId, pack), () => setPackDirty(false))}>Save edits</Button>}
               {pack.titles?.length ? <Copy text={uploadPackText(pack)} label="Copy all" /> : null}
             </div>
