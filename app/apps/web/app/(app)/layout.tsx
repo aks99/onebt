@@ -6,6 +6,8 @@ import { currentRole } from "@/lib/roles";
 import { supabaseServer } from "@/lib/supabase/server";
 import { safeSelect } from "@/lib/phase2-server";
 import { UiModeProvider } from "@/components/ui/GuidedHint";
+import { TourProvider } from "@/components/tour";
+import { firstNameOf } from "@/lib/tour/copy";
 import { headers } from "next/headers";
 
 export const dynamic = "force-dynamic";
@@ -36,7 +38,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const requiredFlags = flagByPath[path];
   if (requiredFlags && !requiredFlags.some((requiredFlag) => enabledFlags?.some((f) => f.key === requiredFlag))) redirect("/today");
   const { data: memberAccess } = await sb.rpc("has_member_access", { p_user: user.id });
-  const prof = await safeSelect<any>(sb.from("profiles").select("ui_mode").eq("user_id", user.id).maybeSingle());
+  const prof = await safeSelect<any>(sb.from("profiles").select("ui_mode, display_name").eq("user_id", user.id).maybeSingle());
   const uiMode = prof?.ui_mode === "expert" ? "expert" : "guided";
-  return <UiModeProvider mode={uiMode}><AppShell talkTitle={talk?.title ?? null} staff={staff || undefined} admin={r?.role === "admin" || undefined} featureFlags={(enabledFlags ?? []).map((f) => f.key)} memberAccess={!!memberAccess}>{children}</AppShell></UiModeProvider>;
+  return <UiModeProvider mode={uiMode}><TourProvider user={{ id: user.id, firstName: firstNameOf(prof?.display_name) }}><AppShell talkTitle={talk?.title ?? null} staff={staff || undefined} admin={r?.role === "admin" || undefined} featureFlags={(enabledFlags ?? []).map((f) => f.key)} memberAccess={!!memberAccess}>{children}</AppShell></TourProvider></UiModeProvider>;
 }

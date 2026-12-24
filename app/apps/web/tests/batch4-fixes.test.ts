@@ -1,5 +1,4 @@
 import { createElement, isValidElement } from "react";
-// @ts-expect-error -- @types/react-dom is not installed in workspace devDependencies
 import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

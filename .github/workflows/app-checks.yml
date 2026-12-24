@@ -3,7 +3,7 @@ on:
   push:
     paths: ["app/apps/**", "app/packages/ui/**", "app/packages/prompts/**", "app/tools/**", "app/package.json", "app/pnpm-lock.yaml", ".github/workflows/app-checks.yml"]
   pull_request:
-    paths: ["app/apps/**", "app/packages/ui/**", "app/tools/**"]
+    paths: ["app/apps/**", "app/packages/ui/**", "app/packages/prompts/**", "app/tools/**", "app/package.json", "app/pnpm-lock.yaml", ".github/workflows/app-checks.yml"]
 jobs:
   checks:
     runs-on: ubuntu-latest

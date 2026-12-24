@@ -1,5 +1,4 @@
 import { createElement } from "react";
-// @ts-expect-error -- @types/react-dom is not installed in workspace devDependencies
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { supabasePublic } from "@/lib/supabase/public";
