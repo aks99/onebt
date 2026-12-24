@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { PageViews } from "@/components/analytics/PageViews";
 import type { Metadata } from "next";
 import { DISCLAIMER, PRODUCT_NAME } from "@/lib/product";
@@ -18,7 +19,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <footer className="t-metadata" style={{ padding: "24px 16px", color: "var(--text-muted)", background: "var(--bg)" }}>
           <p>{DISCLAIMER}</p>
           <nav aria-label="Legal" style={{ display: "flex", flexWrap: "wrap", gap: "4px 16px", marginTop: 8 }}>
-            {LEGAL_LINKS.map((l) => <a key={l.href} href={l.href} style={{ textDecoration: "underline" }}>{l.label}</a>)}
+            {LEGAL_LINKS.map((l) => <Link key={l.href} href={l.href} style={{ textDecoration: "underline" }}>{l.label}</Link>)}
           </nav>
         </footer>
       </body>

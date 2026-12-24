@@ -17,13 +17,15 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
+const FIXED_NOW = new Date("2026-11-01T12:00:00Z");
+
 export default function ComponentsPreview() {
   const [brief, setBrief] = React.useState("");
   const [dark, setDark] = React.useState(false);
   const [drillResult, setDrillResult] = React.useState<string>("");
   const [timerResult, setTimerResult] = React.useState<string>("");
   React.useEffect(() => { document.documentElement.className = dark ? "dark" : "light"; }, [dark]);
-  const today = new Date();
+  const today = FIXED_NOW;
   const iso = (d: number) => new Date(today.getTime() + d * 86400000).toISOString().slice(0, 10);
 
   return (
@@ -47,10 +49,10 @@ export default function ComponentsPreview() {
       </Section>
 
       <Section title="Deadline chips (provenance on every deadline)">
-        <DeadlineChip deadline={iso(9)} deadlineTime="23:59" organizerTimezone="Europe/London" timezoneStatus="stated" verifiedAt={new Date(today.getTime() - 4 * 86400000).toISOString()} sourceType="organizer_site" />
-        <DeadlineChip deadline={iso(21)} timezoneStatus="unknown" verifiedAt={today.toISOString()} sourceType="google_sheet" />
-        <DeadlineChip deadline={iso(9)} timezoneStatus="stated" verifiedAt={today.toISOString()} sourceType="curator" hidden />
-        <DeadlineChip deadline={iso(-3)} timezoneStatus="inferred" verifiedAt={new Date(today.getTime() - 40 * 86400000).toISOString()} sourceType="ted_directory" />
+        <DeadlineChip now={FIXED_NOW} deadline={iso(9)} deadlineTime="23:59" organizerTimezone="Europe/London" timezoneStatus="stated" verifiedAt={new Date(today.getTime() - 4 * 86400000).toISOString()} sourceType="organizer_site" />
+        <DeadlineChip now={FIXED_NOW} deadline={iso(21)} timezoneStatus="unknown" verifiedAt={today.toISOString()} sourceType="google_sheet" />
+        <DeadlineChip now={FIXED_NOW} deadline={iso(9)} timezoneStatus="stated" verifiedAt={today.toISOString()} sourceType="curator" hidden />
+        <DeadlineChip now={FIXED_NOW} deadline={iso(-3)} timezoneStatus="inferred" verifiedAt={new Date(today.getTime() - 40 * 86400000).toISOString()} sourceType="ted_directory" />
       </Section>
 
       <Section title="Rubric chips and linter flags">

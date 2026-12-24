@@ -154,18 +154,19 @@ export function WeekDots({ completed, target, paused = false, onPause, onResume 
   // Past the target the count stays at "3 of 3" and the surplus is named, so it never reads "9 of 3 blocks".
   const extra = Math.max(0, completed - target);
   const count = extra > 0 ? `${target} of ${target} blocks, plus ${extra} extra` : `${completed} of ${target} blocks`;
+  const dotCount = Math.max(1, target, completed);
   return (
     <div className="flex flex-wrap items-center gap-3">
       <div className="flex gap-1.5" role="img" aria-label={`${count} this week`}>
-        {Array.from({ length: 7 }).map((_, i) => (
+        {Array.from({ length: dotCount }).map((_, i) => (
           <span key={i} aria-hidden="true" className={cx("block h-3 w-3 rounded-full",
             i < completed ? "bg-[var(--accent-solid)]" : "border border-[var(--border)] bg-transparent")} />
         ))}
       </div>
       <span className="t-compact text-[var(--text-secondary)] tabular">{count}</span>
       {paused
-        ? <Button size="sm" variant="ghost" onClick={onResume}>Resume week</Button>
-        : <Button size="sm" variant="ghost" onClick={onPause}>Pause week</Button>}
+        ? onResume && <Button size="sm" variant="ghost" onClick={onResume}>Resume week</Button>
+        : onPause && <Button size="sm" variant="ghost" onClick={onPause}>Pause week</Button>}
     </div>
   );
 }

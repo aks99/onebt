@@ -1,7 +1,8 @@
 import { supabaseServer } from "@/lib/supabase/server";
 import { planLabel } from "@/lib/admin/labels";
-import { Stat, Table, money, td, when } from "@/components/admin/ui";
+import { AdminError, Stat, Table, money, td, when } from "@/components/admin/ui";
 import { PRICING } from "@/lib/product";
+import { reportError } from "@/lib/errors/report";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +16,11 @@ export const dynamic = "force-dynamic";
 const invoiceStatus = (status: unknown) => String(status ?? "").replace(/_/g, " ");
 export default async function BillingPage() {
   const sb = await supabaseServer();
-  const { data } = await sb.rpc("admin_billing");
+  const { data, error } = await sb.rpc("admin_billing");
+  if (error) {
+    reportError(error, "admin.billing");
+    return <AdminError title="Could not load billing data." message="A database request failed. Refresh to try again." />;
+  }
   const b = (data ?? {}) as any;
   const subs = (b.subscriptions ?? []) as any[]; const inv = (b.invoices ?? []) as any[]; const addons = (b.addons ?? []) as any[];
   const overlapping = (Array.isArray(b.overlapping_subscriptions) ? b.overlapping_subscriptions : []) as any[];

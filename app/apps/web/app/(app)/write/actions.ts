@@ -346,6 +346,9 @@ export async function scoreScript(versionId: string): Promise<ActionResult<Scrip
   // let the editor and the lock gate read the same score differently.
   if (saved === "invalid_rubric") return { ok: false, code: "INVALID_RUBRIC", message: "The score came back incomplete. Score it again." };
   if (saved === "settings_changed") return { ok: false, code: "SETTINGS_CHANGED", message: "The talk length or pace changed while this was being scored. Score it again." };
+  if (saved === "invalid_rubric") return { ok: false, code: "INVALID_RUBRIC", message: "The rubric score was incomplete and could not be saved. Score it again." };
+  if (saved === "superseded") return { ok: false, code: "SUPERSEDED", message: "A newer score was saved while this one was running. Refresh to view it." };
+  if (saved !== "saved") return { ok: false, code: "SAVE_FAILED", message: "The score was calculated but could not be saved." };
   bump();
   return { ok: true, data: r.result.output };
 }

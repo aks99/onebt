@@ -38,7 +38,7 @@ export function EventCard({ ev, match, state, showDeadline }: { ev: EventCardDat
       </div>
       <div className="flex flex-wrap items-center gap-2 t-compact">
         <span className={cx("rounded-full border px-2 py-0.5 font-medium", ev.application_status === "open" ? "border-[var(--accent-outline)]" : "border-[var(--border-subtle)] text-[var(--text-secondary)]")}>{ev.expired ? "EVENT CANCELLED OR PAST" : STATUS_LABEL[ev.application_status] ?? ev.application_status}</span>
-        {ev.application_deadline && !ev.expired && <DeadlineChip deadline={ev.application_deadline} deadlineTime={ev.deadline_time} organizerTimezone={ev.deadline_timezone} timezoneStatus={ev.deadline_timezone_status} verifiedAt={ev.last_verified_at ?? new Date().toISOString()} sourceType={ev.source === "google_sheet" ? "google_sheet" : "curator"} hidden={!showDeadline} memberTimezone={memberTz} />}
+        {ev.application_deadline && !ev.expired && <DeadlineChip deadline={ev.application_deadline} deadlineTime={ev.deadline_time} organizerTimezone={ev.deadline_timezone} timezoneStatus={ev.deadline_timezone_status} verifiedAt={ev.last_verified_at} sourceType={ev.source === "google_sheet" ? "google_sheet" : "curator"} hidden={!showDeadline} memberTimezone={memberTz} />}
         {verifiedDays !== null && verifiedDays > 60 && <span className="rounded-full border border-[var(--warning-text)] px-2 py-0.5 text-[var(--warning-text)]">verify: last checked {verifiedDays} d ago</span>}
       </div>
       {match && (

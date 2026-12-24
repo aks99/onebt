@@ -64,36 +64,53 @@ export async function generatePack(steer?: string): Promise<ActionResult<{ versi
   return { ok: true, data: { version, flags: r.result.flags.length, notice: complianceNotice(r.result) } };
 }
 
+const EDITABLE_PACK_KEYS = new Set<keyof PackFields>(["titles", "one_sentence", "idea_statement", "why_now", "why_you", "accomplishment", "bio_150", "bio_250", "youtube_bio", "pitch_video_script_90s", "links", "experience_summary"]);
+const CONFLICT_MSG = "Another tab just updated this pack. Please try saving again.";
+
 export async function updatePackField(packId: string, key: keyof PackFields, value: string | string[]): Promise<ActionResult> {
   const { user, sb } = await me();
-  const { data: pack } = await sb.from("pitch_packs").select("fields, field_sources").eq("id", packId).eq("user_id", user.id).maybeSingle();
-  if (!pack) return { ok: false, code: "NOT_FOUND", message: "That pack is not here." };
-  const fields = { ...normalizePackFields(pack.fields as PackFields), [key]: key === "titles" ? (Array.isArray(value) ? value.slice(0, 5) : String(value).split("\n").map((s) => s.trim()).filter(Boolean).slice(0, 5)) : String(value).slice(0, 20000) };
-  const sources = { ...(pack.field_sources as Record<string, string>), [key]: "user" };
-  const { error } = await sb.from("pitch_packs").update({ fields, field_sources: sources }).eq("id", packId);
-  if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save." };
-  bump();
-  return { ok: true };
+  if (!EDITABLE_PACK_KEYS.has(key)) return { ok: false, code: "BAD_FIELD", message: "That field cannot be edited." };
+  const cleanValue = key === "titles" ? (Array.isArray(value) ? value.slice(0, 5) : String(value).split("\n").map((s) => s.trim()).filter(Boolean).slice(0, 5)) : String(value).slice(0, 20000);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { data: pack } = await sb.from("pitch_packs").select("fields, field_sources, updated_at").eq("id", packId).eq("user_id", user.id).maybeSingle();
+    if (!pack) return { ok: false, code: "NOT_FOUND", message: "That pack is not here." };
+    const fields = { ...normalizePackFields(pack.fields as PackFields), [key]: cleanValue };
+    const sources = { ...(pack.field_sources as Record<string, string>), [key]: "user" };
+    const { data: updated, error } = await sb.from("pitch_packs").update({ fields, field_sources: sources }).eq("id", packId).eq("user_id", user.id).eq("updated_at", pack.updated_at).select("id").maybeSingle();
+    if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save." };
+    if (updated) {
+      bump();
+      return { ok: true };
+    }
+  }
+  return { ok: false, code: "CONFLICT", message: CONFLICT_MSG };
 }
 
 export async function resetPackField(packId: string, key: keyof PackFields): Promise<ActionResult> {
   const { user, sb } = await me();
-  const { data: pack } = await sb.from("pitch_packs").select("fields, ai_fields, field_sources").eq("id", packId).eq("user_id", user.id).maybeSingle();
-  if (!pack) return { ok: false, code: "NOT_FOUND", message: "That pack is not here." };
-  const ai = normalizePackFields(pack.ai_fields as PackFields)[key];
-  if (ai === undefined) return { ok: false, code: "NO_AI_VERSION", message: "There is no AI version of this field." };
-  const { error } = await sb.from("pitch_packs").update({ fields: { ...normalizePackFields(pack.fields as PackFields), [key]: ai }, field_sources: { ...(pack.field_sources as Record<string, string>), [key]: "llm" } }).eq("id", packId);
-  if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not reset." };
-  bump();
-  return { ok: true };
+  if (!EDITABLE_PACK_KEYS.has(key)) return { ok: false, code: "BAD_FIELD", message: "That field cannot be reset." };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { data: pack } = await sb.from("pitch_packs").select("fields, ai_fields, field_sources, updated_at").eq("id", packId).eq("user_id", user.id).maybeSingle();
+    if (!pack) return { ok: false, code: "NOT_FOUND", message: "That pack is not here." };
+    const ai = normalizePackFields(pack.ai_fields as PackFields)[key];
+    if (ai === undefined) return { ok: false, code: "NO_AI_VERSION", message: "There is no AI version of this field." };
+    const { data: updated, error } = await sb.from("pitch_packs").update({ fields: { ...normalizePackFields(pack.fields as PackFields), [key]: ai }, field_sources: { ...(pack.field_sources as Record<string, string>), [key]: "llm" } }).eq("id", packId).eq("user_id", user.id).eq("updated_at", pack.updated_at).select("id").maybeSingle();
+    if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not reset." };
+    if (updated) {
+      bump();
+      return { ok: true };
+    }
+  }
+  return { ok: false, code: "CONFLICT", message: CONFLICT_MSG };
 }
 
 // F1.4.2 text-only kit: the chosen length, the shot checklist ticks and the typed self-review after filming.
 export async function savePitchKit(packId: string, kit: { lengthSeconds: 60 | 90 | 120 | 180; checklist: Record<string, boolean>; selfReview: Record<string, string>; linkPasted?: string }): Promise<ActionResult> {
   const { user, sb } = await me();
   if (kit.linkPasted && !/^https?:\/\/\S+$/i.test(kit.linkPasted)) return { ok: false, code: "INVALID", message: "Paste a link (an unlisted YouTube or Vimeo URL), not a file." };
-  const { error } = await sb.from("pitch_packs").update({ pitch_kit: { length_seconds: kit.lengthSeconds, checklist: kit.checklist, self_review: Object.fromEntries(Object.entries(kit.selfReview).map(([k, v]) => [k, String(v).slice(0, 1000)])), link: kit.linkPasted ?? null, saved_at: new Date().toISOString() } }).eq("id", packId).eq("user_id", user.id);
+  const { data, error } = await sb.from("pitch_packs").update({ pitch_kit: { length_seconds: kit.lengthSeconds, checklist: kit.checklist, self_review: Object.fromEntries(Object.entries(kit.selfReview).map(([k, v]) => [k, String(v).slice(0, 1000)])), link: kit.linkPasted ?? null, saved_at: new Date().toISOString() } }).eq("id", packId).eq("user_id", user.id).select("id").maybeSingle();
   if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save." };
+  if (!data) return { ok: false, code: "NOT_FOUND", message: "That pack is not here." };
   bump();
   return { ok: true };
 }

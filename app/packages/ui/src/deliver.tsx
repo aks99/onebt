@@ -166,7 +166,12 @@ export function PracticeTimer(p: PracticeTimerProps) {
   }, [running, tick]);
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.code === "Space") { e.preventDefault(); setRunning((r) => !r); }
+      if (e.code === "Space") {
+        const target = e.target;
+        if (target instanceof HTMLElement && (target.isContentEditable || target.closest("button, a, input, textarea, select, [contenteditable]"))) return;
+        e.preventDefault();
+        setRunning((r) => !r);
+      }
       if (e.key === "Escape") p.onExit?.();
     };
     window.addEventListener("keydown", onKey);

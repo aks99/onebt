@@ -25,7 +25,7 @@ export function CelebrationBanner({ talkId, items }: { talkId: string; items: Ce
   if (!shown.length && !error) return null;
   return (
     <section aria-label="Milestones" className="flex flex-col gap-2">
-      {error && <p role="alert" className="t-compact text-[var(--danger,#b00020)]">{error}</p>}
+      {error && <p role="alert" className="t-compact text-[var(--danger-text)]">{error}</p>}
       {shown.map((c) => (
         <Card key={c.key} milestone className="flex flex-col gap-2">
           <h2 className="t-title">{c.title}</h2>

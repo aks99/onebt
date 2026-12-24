@@ -22,14 +22,29 @@ export default async function CuratePage({ searchParams }: { searchParams: Promi
   const sp = await searchParams;
   const tab = (TABS.some(([k]) => k === sp.tab) ? sp.tab : "sources") as Tab;
   const db = supabaseAdmin();
-  const [{ data: source }, { data: runs }, { data: counts }] = await Promise.all([
+  const [
+    { data: source, error: sourceErr },
+    { data: runs, error: runsErr },
+    { data: counts, error: countsErr },
+    { count: pendingCount, error: pendingErr },
+    { count: queueCount, error: queueErr },
+    { count: ticketCount, error: ticketErr },
+  ] = await Promise.all([
     db.from("import_sources").select("*").eq("kind", "google_sheet").order("created_at", { ascending: false }).limit(1).maybeSingle(),
     db.from("crawler_runs").select("*").order("started_at", { ascending: false }).limit(12),
     db.from("public_counts").select("*").maybeSingle(),
+    db.from("import_diffs").select("id", { count: "exact", head: true }).eq("status", "pending"),
+    db.from("verify_queue").select("id", { count: "exact", head: true }),
+    db.from("event_reports").select("id", { count: "exact", head: true }).eq("status", "open"),
   ]);
-  const { count: pendingCount } = await db.from("import_diffs").select("id", { count: "exact", head: true }).eq("status", "pending");
-  const { count: queueCount } = await db.from("verify_queue").select("id", { count: "exact", head: true });
-  const { count: ticketCount } = await db.from("event_reports").select("id", { count: "exact", head: true }).eq("status", "open");
+  const loadProblems = [
+    sourceErr ? "import source" : null,
+    runsErr ? "import runs" : null,
+    countsErr ? "open-call count" : null,
+    pendingErr ? "pending diff count" : null,
+    queueErr ? "verify queue count" : null,
+    ticketErr ? "ticket count" : null,
+  ].filter((x): x is string => !!x);
   const badge: Partial<Record<Tab, number | null>> = { diff: pendingCount, verify: queueCount, tickets: ticketCount };
   // "The latest run" is the latest one that imported something. Runs recorded for a rejected upload (a wrong header
   // row, nothing imported) stay in the list, marked as rejected, but never stand in for the last real run.
@@ -41,6 +56,9 @@ export default async function CuratePage({ searchParams }: { searchParams: Promi
         <div><h1 className="t-page-title">Curator Console</h1><p className="t-compact text-[var(--text-secondary)]">{counts?.open_calls ?? 0} open calls published to members. The app never crawls; it reads what you maintain.</p></div>
         <Link href="/find/events" className="inline-flex min-h-11 items-center t-compact underline">See the Event Finder as a member</Link>
       </div>
+      {loadProblems.length > 0 && (
+        <p role="alert" className="rounded-[var(--radius)] border border-[var(--danger-text)] p-3 t-compact">Could not load: {loadProblems.join(", ")}. Refresh to try again.</p>
+      )}
       <nav aria-label="Console tabs" className="-mx-4 overflow-x-auto px-4 [scrollbar-width:none]">
         <ul className="flex gap-1">
           {TABS.map(([k, label]) => (
@@ -79,65 +97,116 @@ export default async function CuratePage({ searchParams }: { searchParams: Promi
 
 type Db = ReturnType<typeof supabaseAdmin>;
 
+function TabError({ what }: { what: string }) {
+  return <Card><p role="alert" className="t-compact text-[var(--danger-text)]">Could not load {what}. Refresh to try again.</p></Card>;
+}
+
 async function DiffTab({ db, runId }: { db: Db; runId: string | null }) {
   const q = db.from("import_diffs").select("*").eq("status", "pending").order("created_at", { ascending: false }).limit(300);
   // With no run chosen the tab lists every pending change, so it always matches the number on the tab. Opening a
   // run from Import runs narrows it to that run.
-  const { data } = runId ? await q.eq("run_id", runId) : await q;
+  const { data, error } = runId ? await q.eq("run_id", runId) : await q;
+  if (error) return <TabError what="pending changes" />;
   // "Accept all high-confidence" works on one run: offer it when the list is one run's changes.
   const runsShown = Array.from(new Set((data ?? []).map((d) => d.run_id)));
   if (!runId && runsShown.length === 1) runId = runsShown[0] as string;
   const keys = Array.from(new Set((data ?? []).filter((d) => d.entity === "event").map((d) => d.record_key)));
-  const { data: names } = keys.length ? await db.from("events").select("tedx_event_id, name").in("tedx_event_id", keys) : { data: [] as any[] };
+  const { data: names, error: namesErr } = keys.length ? await db.from("events").select("tedx_event_id, name").in("tedx_event_id", keys) : { data: [] as any[], error: null };
+  if (namesErr) return <TabError what="event names" />;
   const nameBy = new Map((names ?? []).map((n: any) => [n.tedx_event_id, n.name]));
   const rows: DiffRow[] = (data ?? []).map((d) => ({ ...d, name: nameBy.get(d.record_key) ?? null }));
   return <DiffPanel runId={runId} rows={rows} />;
 }
 
 async function VerifyTab({ db }: { db: Db }) {
-  const { data } = await db.from("verify_queue").select("*").order("interest", { ascending: false }).order("stale_days", { ascending: false }).limit(100);
+  const { data, error } = await db.from("verify_queue").select("*").order("interest", { ascending: false }).order("stale_days", { ascending: false }).limit(100);
+  if (error) return <TabError what="the verify queue" />;
   const ids = (data ?? []).map((r) => r.id);
-  const { data: extra } = ids.length ? await db.from("events").select("id, event_url, form_url, status_source_url").in("id", ids) : { data: [] as any[] };
+  const { data: extra, error: extraErr } = ids.length ? await db.from("events").select("id, event_url, form_url, status_source_url").in("id", ids) : { data: [] as any[], error: null };
+  if (extraErr) return <TabError what="event links" />;
   const by = new Map((extra ?? []).map((e: any) => [e.id, e]));
   const rows: VerifyRow[] = (data ?? []).map((r) => ({ ...r, event_url: by.get(r.id)?.event_url ?? null, form_url: by.get(r.id)?.form_url ?? null, status_source_url: by.get(r.id)?.status_source_url ?? null }));
   return <VerifyPanel rows={rows} />;
 }
 
 async function DedupTab({ db }: { db: Db }) {
-  const { data: flagged } = await db.from("events").select("id, name, city, event_date").eq("expired", false).eq("needs_review", true).limit(60);
+  const { data: flagged, error } = await db.from("events").select("id, name, city, event_date").eq("expired", false).eq("needs_review", true).limit(60);
+  if (error) return <TabError what="possible duplicates" />;
+  const flaggedList = flagged ?? [];
+  if (!flaggedList.length) return <DedupPanel rows={[]} />;
+  const candResults = await Promise.all(flaggedList.map(async (e) => ({ e, ...(await db.rpc("event_dedup_candidates", { p_event: e.id })) })));
+  if (candResults.some((r) => r.error)) return <TabError what="duplicate candidates" />;
+  const candidateIds = Array.from(new Set(candResults.flatMap((r) => ((r.data ?? []) as any[]).map((c) => String(c.candidate_id)))));
+  const { data: candEvents, error: candErr } = candidateIds.length
+    ? await db.from("events").select("id, name, city, event_date, expired").in("id", candidateIds).eq("expired", false)
+    : { data: [] as any[], error: null };
+  if (candErr) return <TabError what="candidate events" />;
+  const byId = new Map((candEvents ?? []).map((ce: any) => [ce.id, ce]));
   const rows: DedupRow[] = [];
-  for (const e of flagged ?? []) {
-    const { data: cands } = await db.rpc("event_dedup_candidates", { p_event: e.id });
+  for (const { e, data: cands } of candResults) {
     for (const c of (cands ?? []) as any[]) {
-      const { data: ce } = await db.from("events").select("id, name, city, event_date, expired").eq("id", c.candidate_id).maybeSingle();
-      if (ce && !ce.expired) rows.push({ id: e.id, name: e.name, city: e.city, event_date: e.event_date, candidate_id: ce.id, candidate_name: ce.name, candidate_city: ce.city, candidate_date: ce.event_date, similarity: Number(c.similarity), km: c.km, days_apart: c.days_apart });
+      const ce = byId.get(c.candidate_id);
+      if (ce) rows.push({ id: e.id, name: e.name, city: e.city, event_date: e.event_date, candidate_id: ce.id, candidate_name: ce.name, candidate_city: ce.city, candidate_date: ce.event_date, similarity: Number(c.similarity), km: c.km, days_apart: c.days_apart });
     }
   }
   return <DedupPanel rows={rows} />;
 }
 
 async function OrganizersTab({ db }: { db: Db }) {
-  const [{ data: orgs }, { data: contacts }, { data: evs }] = await Promise.all([
-    db.from("organizers").select("id, name, website_domain, city, country_code, removal_requested_at, removal_due_at").order("removal_requested_at", { ascending: false, nullsFirst: false }).order("name").limit(200),
-    db.from("organizer_contacts").select("organizer_id, public_contact_email, public_contact_role, contact_source_url, contact_seen_at, lawful_basis_note"),
-    db.from("events").select("organizer_id").eq("expired", false),
-  ]);
-  const contactBy = new Map((contacts ?? []).map((c) => [c.organizer_id, c]));
-  const count = new Map<string, number>(); for (const e of evs ?? []) if (e.organizer_id) count.set(e.organizer_id, (count.get(e.organizer_id) ?? 0) + 1);
-  const rows: OrganizerRow[] = (orgs ?? []).map((o) => ({ ...o, contact: (contactBy.get(o.id) as any) ?? null, events: count.get(o.id) ?? 0 }));
+  const { data: orgs, error: orgsErr } = await db.from("organizers").select("id, name, website_domain, city, country_code, removal_requested_at, removal_due_at").order("removal_requested_at", { ascending: false, nullsFirst: false }).order("name").limit(200);
+  if (orgsErr) return <TabError what="organizers" />;
+  const orgList = orgs ?? [];
+  const orgIds = orgList.map((o) => o.id);
+  const { data: contacts, error: contactsErr } = orgIds.length
+    ? await db.from("organizer_contacts").select("organizer_id, public_contact_email, public_contact_role, contact_source_url, contact_seen_at, lawful_basis_note").in("organizer_id", orgIds)
+    : { data: [] as any[], error: null };
+  if (contactsErr) return <TabError what="organizer contacts" />;
+  const count = new Map<string, number>();
+  if (orgIds.length) {
+    const pageSize = 1000;
+    for (let from = 0; ; from += pageSize) {
+      const { data: evs, error: evsErr } = await db.from("events").select("organizer_id").eq("expired", false).in("organizer_id", orgIds).range(from, from + pageSize - 1);
+      if (evsErr) return <TabError what="organizer event counts" />;
+      for (const e of evs ?? []) if (e.organizer_id) count.set(e.organizer_id, (count.get(e.organizer_id) ?? 0) + 1);
+      if ((evs ?? []).length < pageSize) break;
+    }
+  }
+  const contactBy = new Map((contacts ?? []).map((c: any) => [c.organizer_id, c]));
+  const rows: OrganizerRow[] = orgList.map((o) => ({ ...o, contact: (contactBy.get(o.id) as any) ?? null, events: count.get(o.id) ?? 0 }));
   return <OrganizersPanel rows={rows} />;
 }
 
 async function TicketsTab({ db }: { db: Db }) {
-  const { data } = await db.from("event_reports").select("id, kind, url, note, created_at, event_id, events(name)").eq("status", "open").order("created_at", { ascending: false }).limit(100);
+  const { data, error } = await db.from("event_reports").select("id, kind, url, note, created_at, event_id, events(name)").eq("status", "open").order("created_at", { ascending: false }).limit(100);
+  if (error) return <TabError what="tickets" />;
   const rows: TicketRow[] = ((data ?? []) as any[]).map((t) => ({ id: t.id, kind: t.kind, url: t.url, note: t.note, created_at: t.created_at, event_id: t.event_id, event_name: t.events?.name ?? null }));
   return <TicketsPanel rows={rows} />;
 }
 
 async function TagsTab({ db }: { db: Db }) {
-  const { data: pending } = await db.from("event_topics").select("event_id, tag, accepted").eq("accepted", false).limit(400);
-  const ids = Array.from(new Set((pending ?? []).map((p) => p.event_id))).slice(0, 40);
-  const { data: evs } = ids.length ? await db.from("events").select("id, name, theme").in("id", ids) : { data: [] as any[] };
-  const rows: TagRow[] = (evs ?? []).map((e: any) => ({ event_id: e.id, name: e.name, theme: e.theme, tags: (pending ?? []).filter((p) => p.event_id === e.id).map((p) => ({ tag: p.tag, accepted: p.accepted })) }));
+  const pickedIds: string[] = [];
+  const seen = new Set<string>();
+  const pageSize = 500;
+  for (let from = 0; pickedIds.length < 40; from += pageSize) {
+    const { data: page, error: pageErr } = await db.from("event_topics").select("event_id").eq("accepted", false).order("event_id").range(from, from + pageSize - 1);
+    if (pageErr) return <TabError what="pending tags" />;
+    for (const p of page ?? []) {
+      if (!seen.has(p.event_id)) { seen.add(p.event_id); pickedIds.push(p.event_id); if (pickedIds.length >= 40) break; }
+    }
+    if ((page ?? []).length < pageSize) break;
+  }
+  if (!pickedIds.length) return <TagsPanel rows={[]} />;
+  const [{ data: pending, error: pendingErr }, { data: evs, error: evsErr }] = await Promise.all([
+    db.from("event_topics").select("event_id, tag, accepted").eq("accepted", false).in("event_id", pickedIds),
+    db.from("events").select("id, name, theme").in("id", pickedIds),
+  ]);
+  if (pendingErr || evsErr) return <TabError what="pending tags" />;
+  const tagsByEvent = new Map<string, { tag: string; accepted: boolean }[]>();
+  for (const p of pending ?? []) {
+    const list = tagsByEvent.get(p.event_id) ?? [];
+    list.push({ tag: p.tag, accepted: p.accepted });
+    tagsByEvent.set(p.event_id, list);
+  }
+  const rows: TagRow[] = (evs ?? []).map((e: any) => ({ event_id: e.id, name: e.name, theme: e.theme, tags: tagsByEvent.get(e.id) ?? [] }));
   return <TagsPanel rows={rows} />;
 }

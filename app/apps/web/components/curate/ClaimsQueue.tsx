@@ -57,7 +57,7 @@ function ClaimItem({ claim: c, onDone }: { claim: Claim; onDone: () => void }) {
       </div>
       <p className="t-metadata text-[var(--text-muted)]">The domain match is advisory only. Verify the claimant yourself before approving.</p>
       {c.review_note && <p className="t-compact"><strong>Review note:</strong> {c.review_note}</p>}
-      <dl className="grid grid-cols-[160px_1fr] gap-y-1 t-compact">
+      <dl className="grid grid-cols-1 gap-y-1 t-compact sm:grid-cols-[160px_1fr]">
         {entries.length === 0 && <dd className="col-span-2 text-[var(--text-secondary)]">No updates proposed.</dd>}
         {entries.map(([k, v]) => (<div key={k} className="contents"><dt className="text-[var(--text-muted)]">{LABELS[k] ?? k}</dt><dd className="break-words">{readableValue(v)}</dd></div>))}
       </dl>

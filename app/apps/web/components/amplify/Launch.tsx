@@ -4,6 +4,8 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Card, cx } from "@onebigtalk/ui";
 import { useServerState } from "@/components/ui/useServerState";
+import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
+import { onRadioGroupKeyDown, radioTabIndex } from "@/lib/ui/radiogroup";
 import { fingerprint } from "@/lib/ui/serverState";
 import { datePlanFromLaunch, generateCopyKit, generatePlan, generateUploadPack, saveCopyKit, savePlanText, saveUploadPack, setItemDoneById, setPublication, updateBio, useStandardPlan } from "@/app/(app)/amplify/actions";
 import { KIT_BLOCKS, PHASE_LABEL, PUBLICATION, SECOND_TALK_GUARD, bioLine, complianceFlags, dueNow, hasKitCopy, isDatedWhen, isOfficialUrl, isRelative, kitText, nextMondayOrTuesday, planProgress, uploadPackChecks, uploadPackText, whenLabel, type CopyKit, type PlanItem, type PublicationState, type UploadPack } from "@/lib/amplify/rules";
@@ -87,6 +89,8 @@ export function Launch(p: LaunchProps) {
   const [pack, setPack] = useServerState<UploadPack>(p.pack);
   const [packDirty, setPackDirty] = useState(false);
   const packChecks = useMemo(() => uploadPackChecks(pack, p.displayName, eventName || p.eventName), [pack, p.displayName, eventName, p.eventName]);
+  const planDirty = editingPlan && planEdits.length > 0;
+  useUnsavedWarning(planDirty || kitDirty || packDirty);
 
   // --- Bio updater ---
   const [bioIn, setBioIn] = useState({ linkedin_about: "", website_bio: "", signature_line: "" });
@@ -108,7 +112,21 @@ export function Launch(p: LaunchProps) {
       <Card className="flex flex-col gap-3">
         <h2 className="t-section">Publication</h2>
         <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Publication state">
-          {PUBLICATION.map((s) => <button key={s.key} role="radio" aria-checked={state === s.key} onClick={() => setState(s.key)} className={cx("min-h-11 rounded-[var(--radius)] border px-3 t-compact", state === s.key ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--border)]")}>{s.label}</button>)}
+          {(() => {
+            const opts = PUBLICATION.map((item) => ({ value: item.key }));
+            return PUBLICATION.map((s) => (
+              <button
+                key={s.key}
+                type="button"
+                role="radio"
+                aria-checked={state === s.key}
+                tabIndex={radioTabIndex(opts, state, s.key)}
+                onClick={() => setState(s.key)}
+                onKeyDown={(e) => onRadioGroupKeyDown(e, opts, state, setState)}
+                className={cx("min-h-11 rounded-[var(--radius)] border px-3 t-compact", state === s.key ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--border)]")}
+              >{s.label}</button>
+            ));
+          })()}
         </div>
         <p className="t-compact text-[var(--text-secondary)]">{stateCopy.copy}</p>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -122,7 +140,7 @@ export function Launch(p: LaunchProps) {
         <div className="flex flex-wrap items-center gap-2">
           <Button loading={pending} disabled={state === "published" && !isOfficialUrl(url)} onClick={() => run(() => setPublication(p.talkId, { state, url: url || null, organizerTimeline: timeline || null, windowStart: ws || null, windowEnd: we || null, eventName: eventName || null }), () => setPubSaved(true))}>Save publication</Button>
           {pubSaved && <span role="status" className="t-compact text-[var(--accent-text)]">Publication details saved.</span>}
-          {p.publishedAt && <span className="t-metadata text-[var(--text-muted)]">Link logged {new Date(p.publishedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}. The plan and the copy kit carry it.</span>}
+          {p.publishedAt && <span className="t-metadata text-[var(--text-muted)]">Link logged {new Date(p.publishedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })}. The plan and the copy kit carry it.</span>}
         </div>
       </Card>
 
@@ -207,7 +225,7 @@ export function Launch(p: LaunchProps) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="t-section">Upload pack for the organizer</h2>
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant={pack.titles?.length ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={() => run(() => generateUploadPack(p.talkId, refused.pack), () => setPackDirty(false), "pack")}>{pack.titles?.length ? "Regenerate (5 credits)" : "Write the pack (5 credits)"}</Button>
+              <Button size="sm" variant={pack.titles?.length ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={() => { if (packDirty && !confirm("Regenerate and lose unsaved edits?")) return; setPackDirty(false); run(() => generateUploadPack(p.talkId, refused.pack), () => setPackDirty(false), "pack"); }}>{pack.titles?.length ? "Regenerate (5 credits)" : "Write the pack (5 credits)"}</Button>
               {packDirty && <Button size="sm" loading={pending} onClick={() => run(() => saveUploadPack(p.talkId, pack), () => setPackDirty(false))}>Save edits</Button>}
               {pack.titles?.length ? <Copy text={uploadPackText(pack)} label="Copy all" /> : null}
             </div>

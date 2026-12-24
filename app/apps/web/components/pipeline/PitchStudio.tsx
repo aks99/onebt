@@ -11,7 +11,7 @@ import { useServerFields } from "@/components/ui/useServerState";
 export interface PackRow { id: string; version: number; fields: PackFields; ai_fields: PackFields; field_sources: Record<string, string>; stale: boolean; pitch_kit: { length_seconds?: number; checklist?: Record<string, boolean>; self_review?: Record<string, string>; link?: string | null } | null; created_at: string }
 
 const BLOCKS: { key: keyof PackFields; title: string; hint: string; rows?: number }[] = [
-  { key: "titles", title: "Titles (3)", hint: "Specific, verb-driven, searchable, 60 characters at most, no generic praise. One per line.", rows: 3 },
+  { key: "titles", title: "Titles (up to 5)", hint: "Specific, verb-driven, searchable, 60 characters at most, no generic praise. One per line.", rows: 3 },
   { key: "one_sentence", title: "One-sentence idea", hint: "15 words or fewer, a claim someone could disagree with.", rows: 2 },
   { key: "idea_statement", title: "Idea statement", hint: "180 to 230 words: surprising claim, belief it challenges, evidence, why now, who it helps.", rows: 8 },
   { key: "why_now", title: "Why now", hint: "90 to 130 words.", rows: 4 },
@@ -82,7 +82,7 @@ export function PitchStudio({ pack, hasLockedIdea, hasSample, packsLeft }: { pac
             );
           })}
           {(pack.fields.needs_source ?? []).length > 0 && <Card><h2 className="t-section">Claims that need a source</h2><ul className="list-disc pl-5 t-compact">{pack.fields.needs_source!.map((c, i) => <li key={i}>{c}</li>)}</ul></Card>}
-          <PitchKit pack={pack} onSave={(kit) => run("Pitch kit", () => savePitchKit(pack.id, kit))} pending={pending} />
+          <PitchKit key={pack.id} pack={pack} onSave={(kit) => run("Pitch kit", () => savePitchKit(pack.id, kit))} pending={pending} />
         </>
       )}
     </div>
@@ -133,6 +133,7 @@ function Pacer({ text, seconds }: { text: string; seconds: number }) {
   const [t, setT] = useState(0);
   const ref = useRef<ReturnType<typeof setInterval> | null>(null);
   useEffect(() => { if (running) ref.current = setInterval(() => setT((x) => Math.min(seconds, x + 1)), 1000); return () => { if (ref.current) clearInterval(ref.current); }; }, [running, seconds]);
+  useEffect(() => { setT((x) => Math.min(seconds, x)); }, [seconds]);
   useEffect(() => { if (t >= seconds) setRunning(false); }, [t, seconds]);
   const wordsArr = text.split(/\s+/).filter(Boolean);
   const pos = Math.floor((t / seconds) * wordsArr.length);

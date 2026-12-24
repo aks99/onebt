@@ -19,7 +19,11 @@ async function call(fn: string, args: Record<string, unknown>): Promise<ActionRe
 }
 export async function setRole(userId: string, role: "member" | "coach" | "curator" | "admin", access: "invited" | "active" | "paused" | "removed") { return call("admin_set_role", { p_user: userId, p_role: role, p_access: access }); }
 export async function setPlan(userId: string, plan: "spark" | "founding" | "regular", period: "monthly" | "six_month" | "twelve_month" | null, founding: boolean | null, endsAt: string | null, note: string) { return call("admin_set_plan", { p_user: userId, p_plan: plan, p_period: period, p_founding: founding, p_ends_at: endsAt, p_note: note }); }
-export async function grantExtension(userId: string, until: string) { return call("admin_grant_extension", { p_user: userId, p_until: until }); }
+export async function grantExtension(userId: string, until: string) {
+  const trimmed = until.trim();
+  const endOfDayUtc = /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? `${trimmed}T23:59:59.999Z` : trimmed;
+  return call("admin_grant_extension", { p_user: userId, p_until: endOfDayUtc });
+}
 export async function setFlag(key: string, enabled: boolean) { return call("admin_set_flag", { p_key: key, p_enabled: enabled }); }
 export async function activatePrompt(action: string, version: string): Promise<ActionResult> {
   const { userId } = await assertAdmin();

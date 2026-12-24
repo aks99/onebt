@@ -5,6 +5,7 @@ import { AIDraftBlock, Button, Card } from "@onebigtalk/ui";
 import { checkOverlap, deleteStage, generateExperienceSummary, generateFraming, saveStage } from "@/app/(app)/find/prior-stages/actions";
 import { validateStage, type StageInput } from "@/lib/find/priorStages";
 import { OVERLAP_THRESHOLD, topicOverlap } from "@/lib/find/ideaRules";
+import { safeHttpUrl } from "@/lib/security/safeUrl";
 import { Gate, gateFor } from "@/components/Gate";
 import { CopyButton } from "@/components/amplify/shared";
 
@@ -50,7 +51,7 @@ export function PriorStages({ talkId, stages, lockedIdeaText, hasMemberAccess, o
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <p className="t-body">
                     <span className="text-[var(--text-secondary)]">{s.month ? `${MONTHS[s.month - 1]} ` : ""}{s.year ?? ""}{s.city ? ` · ${s.city}` : ""}</span> · {s.organization}{s.audience_size ? ` · ${s.audience_size} people` : ""} · {s.topic}{s.result_line ? <span className="text-[var(--text-secondary)]"> · "{s.result_line}"</span> : null}
-                    {s.link && <> · <a href={s.link} target="_blank" rel="noreferrer" className="underline">public link</a></>}
+                    {safeHttpUrl(s.link) && <> · <a href={safeHttpUrl(s.link)!} target="_blank" rel="noreferrer" className="underline">public link</a></>}
                   </p>
                   <div className="flex gap-1"><Button size="sm" variant="ghost" onClick={() => setEditing(s)}>Edit</Button>{removing === s.id
                     ? <><Button size="sm" variant="secondary" loading={pending} onClick={() => run("Remove", async () => { const r = await deleteStage(s.id); setRemoving(null); if (r.ok) router.refresh(); return r; })}>Yes, remove it</Button><Button size="sm" variant="ghost" onClick={() => setRemoving(null)}>Keep</Button></>
@@ -114,8 +115,17 @@ function toInput(s: StageRow): StageInput {
   return { month: s.month, year: s.year, city: s.city ?? "", countryCode: s.country_code, organization: s.organization, audienceSize: s.audience_size, topic: s.topic, resultLine: s.result_line ?? "", link: s.link ?? "" };
 }
 
+function parseOptionalNumber(raw: string): number | null {
+  const t = raw.trim();
+  if (!t) return null;
+  const n = Number(t);
+  return Number.isFinite(n) ? n : Number.NaN;
+}
+
 function StageForm({ initial, id, lockedIdeaText, onClose }: { initial: StageInput; id?: string; lockedIdeaText: string | null; onClose: () => void }) {
   const [v, setV] = useState<StageInput>(initial);
+  const [yearText, setYearText] = useState(initial.year === null ? "" : String(initial.year));
+  const [audienceText, setAudienceText] = useState(initial.audienceSize === null ? "" : String(initial.audienceSize));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [serverMsg, setServerMsg] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -125,15 +135,17 @@ function StageForm({ initial, id, lockedIdeaText, onClose }: { initial: StageInp
   return (
     <Card>
       <form className="grid gap-3 sm:grid-cols-2" onSubmit={(e) => {
-        e.preventDefault(); const errs = validateStage(v); setErrors(errs); if (Object.keys(errs).length) return;
-        start(async () => { const r = await saveStage(v, id); if (!r.ok) { setServerMsg(r.message); if (r.detail) setErrors(r.detail as Record<string, string>); } else onClose(); });
+        e.preventDefault();
+        const candidate: StageInput = { ...v, year: parseOptionalNumber(yearText), audienceSize: parseOptionalNumber(audienceText) };
+        const errs = validateStage(candidate); setErrors(errs); if (Object.keys(errs).length) return;
+        start(async () => { const r = await saveStage(candidate, id); if (!r.ok) { setServerMsg(r.message); if (r.detail) setErrors(r.detail as Record<string, string>); } else onClose(); });
       }}>
         <h2 className="t-section sm:col-span-2">{id ? "Edit stage" : "Add a stage"}</h2>
         <label className="t-compact">Month<select className={inputCls} value={v.month ?? ""} onChange={(e) => set("month", e.target.value ? Number(e.target.value) : null)}><option value="">Not sure</option>{MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}</select></label>
-        <label className="t-compact">Year<input className={inputCls} inputMode="numeric" value={v.year ?? ""} onChange={(e) => set("year", e.target.value ? Number(e.target.value) : null)} />{errors.year && <span className="text-[var(--danger-text)]"> {errors.year}</span>}</label>
+        <label className="t-compact">Year<input className={inputCls} inputMode="numeric" value={yearText} onChange={(e) => { setYearText(e.target.value); set("year", parseOptionalNumber(e.target.value)); }} />{errors.year && <span className="text-[var(--danger-text)]"> {errors.year}</span>}</label>
         <label className="t-compact">City<input className={inputCls} value={v.city} onChange={(e) => set("city", e.target.value)} /></label>
         <label className="t-compact">Organization or event<input className={inputCls} value={v.organization} onChange={(e) => set("organization", e.target.value)} required />{errors.organization && <span className="text-[var(--danger-text)]"> {errors.organization}</span>}</label>
-        <label className="t-compact">Approximate audience size<input className={inputCls} inputMode="numeric" value={v.audienceSize ?? ""} onChange={(e) => set("audienceSize", e.target.value ? Number(e.target.value) : null)} /></label>
+        <label className="t-compact">Approximate audience size<input className={inputCls} inputMode="numeric" value={audienceText} onChange={(e) => { setAudienceText(e.target.value); set("audienceSize", parseOptionalNumber(e.target.value)); }} />{errors.audienceSize && <span className="text-[var(--danger-text)]"> {errors.audienceSize}</span>}</label>
         <label className="t-compact sm:col-span-2">What you spoke about (one line)<input className={inputCls} value={v.topic} onChange={(e) => set("topic", e.target.value)} required maxLength={200} />{errors.topic && <span className="text-[var(--danger-text)]"> {errors.topic}</span>}
           {live && live.score >= OVERLAP_THRESHOLD && <span className="block pt-1 text-[var(--warning-text)]">This looks like your locked idea. Describe what was different about that talk, so the TEDx idea stays fresh.</span>}
         </label>

@@ -29,5 +29,5 @@ export default async function OutlinePage({ searchParams }: { searchParams: Prom
   }
   // The editor binds its text to versionId: showing another version starts it again from that version's saved text,
   // so what is on screen is always what Save and Finalize act on (ASTRA-7).
-  return <OutlineEditor talkId={talk.id} versionId={current?.id ?? null} doc={(current?.doc as OutlineDoc) ?? null} status={current?.status ?? null} versions={versions} slotMinutes={talk.slot_minutes} hasBrief={!!brief && !brief.is_draft} briefUnsaved={!!brief && brief.is_draft && brief.char_count >= 500} outlinesLeft={allowance ? Math.max(0, allowance.outlines_allowed - allowance.outlines_used) : null} hasScript={hasScript} />;
+  return <OutlineEditor talkId={talk.id} versionId={current?.id ?? null} doc={(current?.doc as OutlineDoc) ?? null} status={current?.status ?? null} versions={versions} slotMinutes={talk.slot_minutes} wpm={talk.measured_wpm ?? talk.target_wpm ?? 150} hasBrief={!!brief && !brief.is_draft} briefUnsaved={!!brief && brief.is_draft && brief.char_count >= 500} outlinesLeft={allowance ? Math.max(0, allowance.outlines_allowed - allowance.outlines_used) : null} hasScript={hasScript} />;
 }

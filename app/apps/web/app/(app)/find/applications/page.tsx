@@ -45,7 +45,7 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
         </div>
       </div>
       <GuidedHint title="How the board works">Track each application from planned to a decision. You write and submit on the organizer's own form, then mark it applied here.</GuidedHint>
-      {activeDrafts >= 5 && <div role="status" className="rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface-2)] p-3 t-compact">You have 5 applications in Drafting or Ready. Finish or park one before starting another. Organizers get better applications that way.</div>}
+      {activeDrafts >= 5 && <div role="status" className="rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface-2)] p-3 t-compact">You have {activeDrafts} applications in Drafting or Ready. Finish or park one before starting another. Organizers get better applications that way.</div>}
       {!access && cards.length >= 1 && <div role="status" className="rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface-2)] p-3 t-compact">The free plan keeps one application record. Members keep every application, personalize each one and see the Readiness Review.</div>}
       <Card className="flex flex-col gap-2">
         <h2 className="t-section">Already applied somewhere?</h2>

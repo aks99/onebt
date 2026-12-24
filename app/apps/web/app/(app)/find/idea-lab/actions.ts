@@ -30,16 +30,25 @@ async function dossierFor(sb: Awaited<ReturnType<typeof supabaseServer>>, userId
   return created;
 }
 
-// F1.1.1: one answer at a time, autosaved. Short answers are saved as drafts but reported back as incomplete.
+// F1.1.1: one answer at a time, autosaved. Optimistic concurrency via updated_at prevents concurrent tabs
+// from silently erasing each other's answers to other prompts.
+const CONFLICT_MSG = "Another tab just updated this. Please try saving again.";
+
 export async function saveInterviewAnswer(talkId: string, key: string, text: string): Promise<ActionResult<{ complete: boolean }>> {
   const { user, sb } = await me();
   if (!INTERVIEW_PROMPTS.some((p) => p.key === key)) return { ok: false, code: "BAD_KEY", message: "Unknown prompt." };
-  const d = await dossierFor(sb, user.id, talkId);
-  const answers = { ...((d.answers as Answers) ?? {}), [key]: text.slice(0, 4000) };
-  const { error } = await sb.from("idea_dossiers").update({ answers }).eq("id", d.id);
-  if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save. Your text is still in the box; try again." };
-  const problem = validateAnswer(key, text);
-  return { ok: true, data: { complete: problem === null } };
+  const clean = text.slice(0, 4000);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const d = await dossierFor(sb, user.id, talkId);
+    const answers = { ...((d.answers as Answers) ?? {}), [key]: clean };
+    const { data: updated, error } = await sb.from("idea_dossiers").update({ answers }).eq("id", d.id).eq("user_id", user.id).eq("updated_at", d.updated_at).select("id").maybeSingle();
+    if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save. Your text is still in the box; try again." };
+    if (updated) {
+      const problem = validateAnswer(key, text);
+      return { ok: true, data: { complete: problem === null } };
+    }
+  }
+  return { ok: false, code: "CONFLICT", message: CONFLICT_MSG };
 }
 
 export async function savePastedMaterial(talkId: string, text: string): Promise<ActionResult> {
@@ -114,12 +123,21 @@ async function scoreIdeaInternal(ideaId: string): Promise<ActionResult<Scorecard
   if (!idea) return { ok: false, code: "NOT_FOUND", message: "That idea is not here." };
   const r = await runActionForUser<Scorecard>("idea_scorecard", { talkId: idea.talk_id, idempotencyKey: `scorecard:${idea.id}`, vars: { idea_json: ideaJson(idea) } });
   if (!r.ok) return r;
-  const score = { ...r.result.output, flags: r.result.flags, scored_at: new Date().toISOString() };
-  const { error } = await sb.from("ideas").update({ score }).eq("id", ideaId);
-  if (error) return { ok: false, code: "SAVE_FAILED", message: "The score was calculated but could not be saved." };
-  const { error: activityError } = await sb.rpc("log_activity", { p_kind: "idea_scored", p_talk: idea.talk_id });
-  if (activityError) return { ok: false, code: "SAVE_FAILED", message: "The score was saved, but activity could not be recorded." };
-  return { ok: true, data: r.result.output };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { data: latest } = await sb.from("ideas").select("score, updated_at").eq("id", ideaId).eq("user_id", user.id).maybeSingle();
+    if (!latest) return { ok: false, code: "NOT_FOUND", message: "That idea is not here." };
+    const existingFieldSources = (latest.score as Record<string, unknown> | null)?.field_sources;
+    const score: Record<string, unknown> = { ...r.result.output, flags: r.result.flags, scored_at: new Date().toISOString() };
+    if (existingFieldSources && typeof existingFieldSources === "object") score.field_sources = existingFieldSources;
+    const { data: updated, error } = await sb.from("ideas").update({ score }).eq("id", ideaId).eq("user_id", user.id).eq("updated_at", latest.updated_at).select("id").maybeSingle();
+    if (error) return { ok: false, code: "SAVE_FAILED", message: "The score was calculated but could not be saved." };
+    if (updated) {
+      const { error: activityError } = await sb.rpc("log_activity", { p_kind: "idea_scored", p_talk: idea.talk_id });
+      if (activityError) return { ok: false, code: "SAVE_FAILED", message: "The score was saved, but activity could not be recorded." };
+      return { ok: true, data: r.result.output };
+    }
+  }
+  return { ok: false, code: "CONFLICT", message: CONFLICT_MSG };
 }
 
 export async function rescoreIdea(ideaId: string) {
@@ -166,15 +184,26 @@ export async function refineThroughline(ideaId: string, steer: string, replaces?
   return { ok: true, data: { recommended: clampWords(r.result.output.recommended, 15), alternatives: r.result.output.alternatives.map((a) => clampWords(a, 15)), generation: generationId(r.result, replaces), notice: complianceNotice(r.result) } };
 }
 
-// Your words: any field can be edited; the edit is the member's and is labelled so.
+// Your words: track per-field provenance inside score.field_sources without flipping row-level source,
+// so untouched AI fields keep showing as ai_draft. (ideas has no dedicated field_sources column.)
 export async function updateIdeaField(ideaId: string, field: EditableField, value: string): Promise<ActionResult> {
   const { user, sb } = await me();
   if (!EDITABLE.includes(field)) return { ok: false, code: "BAD_FIELD", message: "That field cannot be edited." };
   const v = field === "throughline" ? clampWords(value, 15) : value.slice(0, 2000);
-  const { error } = await sb.from("ideas").update({ [field]: v, source: "user" }).eq("id", ideaId).eq("user_id", user.id);
-  if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save that edit." };
-  revalidatePath(`/find/idea-lab/${ideaId}`);
-  return { ok: true };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { data: current } = await sb.from("ideas").select("score, updated_at").eq("id", ideaId).eq("user_id", user.id).maybeSingle();
+    if (!current) return { ok: false, code: "NOT_FOUND", message: "That idea is not here." };
+    const prevScore = current.score && typeof current.score === "object" ? (current.score as Record<string, unknown>) : {};
+    const prevFieldSources = prevScore.field_sources && typeof prevScore.field_sources === "object" ? (prevScore.field_sources as Record<string, string>) : {};
+    const nextScore = { ...prevScore, field_sources: { ...prevFieldSources, [field]: "user" } };
+    const { data: updated, error } = await sb.from("ideas").update({ [field]: v, score: nextScore }).eq("id", ideaId).eq("user_id", user.id).eq("updated_at", current.updated_at).select("id").maybeSingle();
+    if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save that edit." };
+    if (updated) {
+      revalidatePath(`/find/idea-lab/${ideaId}`);
+      return { ok: true };
+    }
+  }
+  return { ok: false, code: "CONFLICT", message: CONFLICT_MSG };
 }
 
 // F1.1.9 Idea Lock. The database function is the authority; lockCheck gives the same answer early.

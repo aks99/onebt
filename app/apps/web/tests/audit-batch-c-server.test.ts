@@ -37,7 +37,7 @@ vi.mock("@/lib/feature-flags", () => ({ requireFlag: async () => undefined }));
 vi.mock("@/components/amplify/PressKit", () => ({ PressKit: () => null }));
 vi.mock("@/components/deliver/TimerScreen", () => ({ TimerScreen: () => null }));
 vi.mock("@/components/find/CohortStatsPanel", () => ({ CohortStatsPanel: () => null }));
-vi.mock("@/components/admin/ui", () => ({ Stat: () => null, Table: () => null, td: "" }));
+vi.mock("@/components/admin/ui", () => ({ AdminError: () => null, Stat: () => null, Table: () => null, td: "" }));
 
 function query(data: unknown = null, error: unknown = null) {
   const result = { data, error };

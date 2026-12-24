@@ -158,7 +158,13 @@ export function computeJourney(s: JourneyInput): JourneyStage[] {
     apply: skipsFind || accepted,
     write: s.scriptLocked,
     rehearse: s.fitToTime === true && s.beatsTotal > 0 && s.beatsMastered >= s.beatsTotal,
-    perform: !!s.eventDate && new Date(s.eventDate) < (s.now ?? new Date()),
+    perform: (() => {
+      if (!s.eventDate) return false;
+      const now = s.now ?? new Date();
+      // A date-only event day (YYYY-MM-DD) is not complete until the end of that day.
+      const d = /^\d{4}-\d{2}-\d{2}$/.test(s.eventDate) ? new Date(s.eventDate + "T23:59:59.999Z") : new Date(s.eventDate);
+      return !Number.isNaN(d.getTime()) && d < now;
+    })(),
     amplify: s.published && s.launchSteps >= 5,
   };
   const skipNote = s.path === "published" ? "skipped (talk published)" : "skipped (invited)";

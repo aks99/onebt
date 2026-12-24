@@ -25,7 +25,24 @@ export function BriefForm(p: BriefProps) {
 
   const unsaved = useRef<Record<string, string> | null>(null);
   const edited = useRef(false);   // typed since the last full save
-  const saveDraft = (next: Record<string, string>) => { timer.current = null; unsaved.current = null; start(async () => { const r = await saveBrief(p.talkId, next, false); setSavedAt(r.ok ? "draft saved" : "draft not saved; check your connection"); }); };
+  const saveSeq = useRef(0);
+  const inflightDraft = useRef<Promise<unknown> | null>(null);
+  const slotRef = useRef(p.slotMinutes);
+  const wpmRef = useRef(p.targetWpm);
+  useEffect(() => { slotRef.current = p.slotMinutes; }, [p.slotMinutes]);
+  useEffect(() => { wpmRef.current = p.targetWpm; }, [p.targetWpm]);
+  const saveDraft = (next: Record<string, string>) => {
+    timer.current = null;
+    unsaved.current = null;
+    const seq = ++saveSeq.current;
+    start(async () => {
+      const req = saveBrief(p.talkId, next, false);
+      const tracked = req.catch(() => ({ ok: false as const }));
+      inflightDraft.current = inflightDraft.current ? inflightDraft.current.then(() => tracked) : tracked;
+      const r = await req;
+      if (seq === saveSeq.current) setSavedAt((cur) => cur === "saved" ? cur : r.ok ? "draft saved" : "draft not saved; check your connection");
+    });
+  };
   function onChange(key: string, v: string) {
     const next = { ...answers, [key]: v }; setAnswers(next); edited.current = true;
     if (timer.current) clearTimeout(timer.current);
@@ -36,18 +53,42 @@ export function BriefForm(p: BriefProps) {
   // are not lost when the member moves on before the autosave delay runs out.
   // This save runs outside the pending state on purpose: the blur comes just before the click on "Save brief",
   // and a button that turned busy in between would swallow that click.
+  const trackInflight = () => {
+    let release!: () => void;
+    const gate = new Promise<void>((res) => { release = res; });
+    inflightDraft.current = inflightDraft.current ? inflightDraft.current.then(() => gate) : gate;
+    return release;
+  };
+  const drainDrafts = async () => {
+    if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+    unsaved.current = null;
+    saveSeq.current += 1;
+    if (inflightDraft.current) {
+      const waiting = inflightDraft.current;
+      await waiting.catch(() => undefined);
+      if (inflightDraft.current === waiting) inflightDraft.current = null;
+    }
+  };
   function flushDraft() {
     if (!timer.current || !unsaved.current) return;
     clearTimeout(timer.current); timer.current = null;
     const next = unsaved.current; unsaved.current = null;
-    void saveBrief(p.talkId, next, false).then((r) => setSavedAt((cur) => cur === "saved" ? cur : r.ok ? "draft saved" : "draft not saved; check your connection"));
+    const seq = ++saveSeq.current;
+    const release = trackInflight();
+    void saveBrief(p.talkId, next, false).then((r) => {
+      if (seq === saveSeq.current) setSavedAt((cur) => cur === "saved" ? cur : r.ok ? "draft saved" : "draft not saved; check your connection");
+    }).finally(release);
+  }
+  async function saveFinalBrief() {
+    await drainDrafts();
+    return saveBrief(p.talkId, answers, true);
   }
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   const budget = wordBudget(p.slotMinutes, p.measuredWpm ?? p.targetWpm);
   const [sideMsg, setSideMsg] = useState<string | null>(null);
   // Talk length, pace and structure save as soon as they change; a failure is said, not swallowed.
   const blurSave = useBlurSave();
-  const side = (fn: () => Promise<{ ok: boolean; message?: string }>) => { setSideMsg(null); blurSave.save(async () => { const r = await fn(); if (!r.ok) setSideMsg(r.message ?? "Could not save that. Try again."); else router.refresh(); }); };
+  const side = (fn: () => Promise<{ ok: boolean; message?: string }>, onFail?: () => void) => { setSideMsg(null); blurSave.save(async () => { const r = await fn(); if (!r.ok) { onFail?.(); setSideMsg(r.message ?? "Could not save that. Try again."); } else router.refresh(); }); };
 
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
@@ -64,11 +105,12 @@ export function BriefForm(p: BriefProps) {
         )}
         {msg && (gateFor(msg.code, msg.message, "Idea Brief") ? <Gate {...gateFor(msg.code, msg.message, "Idea Brief")!} onNotNow={() => setMsg(null)} /> : <p role="alert" className="t-compact text-[var(--danger-text)]">{msg.message}</p>)}
         <div className="flex flex-wrap items-center gap-3">
-          <Button disabled={!can} loading={pending} onClick={() => start(async () => { const r = await saveBrief(p.talkId, answers, true); if (!r.ok) setMsg(r); else { edited.current = false; setSavedAt("saved"); setMsg(null); router.refresh(); } })}>Save brief</Button>
+          <Button disabled={!can} loading={pending} onClick={() => start(async () => { const r = await saveFinalBrief(); if (!r.ok) setMsg(r); else { edited.current = false; setSavedAt("saved"); setMsg(null); router.refresh(); } })}>Save brief</Button>
           {p.briefId && can && <Button variant="ghost" size="sm" loading={pending} onClick={() => start(async () => {
             // An edit turns the saved brief back into a draft (often a moment before this click lands). The check
             // reads the saved brief, so save what is in the form first; the button then always does what it says.
             let id = p.briefId!;
+            if (p.isDraft || edited.current) await drainDrafts();
             if (p.isDraft || edited.current) {
               const s = await saveBrief(p.talkId, answers, true);
               if (!s.ok) { setMsg(s); return; }
@@ -84,8 +126,8 @@ export function BriefForm(p: BriefProps) {
       <aside className="flex flex-col gap-4">
         <Card className="flex flex-col gap-2 t-compact">
           <h2 className="t-section">Talk length and pace</h2>
-          <label>Slot (minutes)<input type="number" min={3} max={18} defaultValue={p.slotMinutes} className="mt-1 h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3" onBlur={(e) => { const n = Number(e.target.value); if (n !== p.slotMinutes) side(() => setTalkLength(p.talkId, n, p.targetWpm)); }} /></label>
-          <label>Target pace (words a minute, 130 to 160)<input type="number" min={110} max={190} defaultValue={p.targetWpm} className="mt-1 h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3" onBlur={(e) => { const n = Number(e.target.value); if (n !== p.targetWpm) side(() => setTalkLength(p.talkId, p.slotMinutes, n)); }} /></label>
+          <label>Slot (minutes)<input type="number" min={3} max={18} defaultValue={p.slotMinutes} className="mt-1 h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3" onBlur={(e) => { const n = Number(e.target.value); if (n !== slotRef.current) { const prev = slotRef.current; slotRef.current = n; side(() => setTalkLength(p.talkId, n, wpmRef.current), () => { slotRef.current = prev; }); } }} /></label>
+          <label>Target pace (words a minute, 130 to 160)<input type="number" min={110} max={190} defaultValue={p.targetWpm} className="mt-1 h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3" onBlur={(e) => { const n = Number(e.target.value); if (n !== wpmRef.current) { const prev = wpmRef.current; wpmRef.current = n; side(() => setTalkLength(p.talkId, slotRef.current, n), () => { wpmRef.current = prev; }); } }} /></label>
           {sideMsg && <p role="alert" className="text-[var(--danger-text)]">{sideMsg}</p>}
           <p>Word budget: <strong className="tabular">{budget.low.toLocaleString()} to {budget.high.toLocaleString()}</strong>, aim for about <strong className="tabular">{budget.target.toLocaleString()}</strong> with a {Math.round(budget.bufferSeconds / 6) / 10}-minute buffer.</p>
           <p className="text-[var(--text-muted)]">{p.measuredWpm ? `Using your measured pace of ${p.measuredWpm} words a minute.` : `Assumed ${p.targetWpm} words a minute until three timed runs measure your pace.`}</p>

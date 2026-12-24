@@ -103,7 +103,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ action:
   deps.publicRateLimit = () => visitorUnderLimit(db, req, `ai:${action}`, LIMITS.ideaTestPerAddress, LIMITS.ideaTestAll);
   try {
     const result = await runAiAction(action, vars, null, {}, randomUUID(), deps);
-    return NextResponse.json({ output: result.output });
+    return NextResponse.json({ output: result.output, linterRan: result.linterRan, flags: result.flags });
   } catch (e) {
     if (e instanceof AiActionError) {
       const status = e.code === "FEATURE_OFF" ? 404 : e.code === "INPUT_TOO_LARGE" ? 413 : e.code === "RATE_LIMITED" ? 429 : e.code === "COMPLIANCE_BLOCKED" ? 422 : e.code === "TRY_AGAIN" ? 503 : 502;

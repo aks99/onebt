@@ -102,7 +102,7 @@ export const DRILLS: { key: DrillKind; name: string; how: string; source: string
 ];
 export function drillQueue(rows: BeatRow[], onlyDue: boolean) {
   const ordered = [...rows].sort((a, b) => a.order - b.order);
-  if (onlyDue) { const due = ordered.filter((r) => r.due); return due.length ? due : ordered; }
+  if (onlyDue) return ordered.filter((r) => r.due);
   const rank = (r: BeatRow) => (r.due ? 0 : r.state === "new" ? 1 : 2);
   return ordered.sort((a, b) => rank(a) - rank(b) || a.order - b.order);
 }
@@ -121,7 +121,7 @@ export function blankFill(text: string, percent: number, seed = 1): { tokens: { 
   const tokens = words.map((word, i) => ({ word, blank: blanks.has(i) }));
   return { tokens, answers: tokens.filter((t) => t.blank).map((t) => t.word) };
 }
-const plain = (w: string) => w.toLowerCase().replace(/[^a-z0-9]/g, "");
+const plain = (w: string) => w.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]/gu, "").trim();
 export function scoreTyped(answers: string[], typed: string): { correct: number; total: number; hit: boolean } {
   const typedWords = normalizeWs(typed).split(" ").map(plain).filter(Boolean);
   const pool = new Map<string, number>();

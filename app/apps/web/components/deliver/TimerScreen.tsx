@@ -1,12 +1,13 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Card, PracticeTimer, cx } from "@onebigtalk/ui";
+import { Gate, gateFor } from "@/components/Gate";
+import { onRadioGroupKeyDown, radioTabIndex } from "@/lib/ui/radiogroup";
 import { saveRun, setTargetWpm } from "@/app/(app)/deliver/actions";
 import { MIN_RUN_THROUGH_SECONDS, TOO_SHORT_RUN_NOTE, checkpoints, cumulative, isRunThrough, runPace, runPaceNote, runVerdict, type Beat } from "@/lib/deliver/rules";
 import { formatClock, paceLine, type ScriptDoc } from "@/lib/write/rules";
-import { Gate, gateFor } from "@/components/Gate";
 
 // S5.3 Practice timer: count-up to learn the real length, count-down to the slot with 6-minute checkpoints and the
 // ending points, the beat the speaker should be on, space to pause, Esc to leave. Finish saves the duration to
@@ -24,11 +25,23 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
   const [reduced, setReduced] = useState(false);
   const [pending, start] = useTransition();
   const router = useRouter();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const wasOpen = useRef(false);
   useEffect(() => { try { setReduced(window.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch { /* fine */ } }, []);
   useEffect(() => {
-    if (!open) return;
-    const prev = document.body.style.overflow; document.body.style.overflow = "hidden";
-    return () => { document.body.style.overflow = prev; };
+    if (open) {
+      wasOpen.current = true;
+      openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const prev = document.body.style.overflow; document.body.style.overflow = "hidden";
+      const firstFocusable = dialogRef.current?.querySelector<HTMLElement>("button, [href], [tabindex]:not([tabindex='-1'])");
+      (firstFocusable ?? dialogRef.current)?.focus();
+      return () => { document.body.style.overflow = prev; };
+    }
+    if (wasOpen.current) {
+      wasOpen.current = false;
+      openerRef.current?.focus();
+    }
   }, [open]);
 
   const cps = useMemo(() => checkpoints(beats, doc, slotMinutes), [beats, doc, slotMinutes]);
@@ -56,7 +69,7 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
 
   if (open) {
     return (
-      <div className="fixed inset-0 z-50 flex flex-col bg-[var(--bg)]" role="dialog" aria-label="Practice timer, full screen">
+      <div ref={dialogRef} tabIndex={-1} className="fixed inset-0 z-50 flex flex-col bg-[var(--bg)]" role="dialog" aria-modal="true" aria-label="Practice timer, full screen">
         <PracticeTimer slotSeconds={slotMinutes * 60} mode={mode} beats={timerBeats} endingPoints={endings} checkpointLabels={labels} onFinish={finish} onExit={() => setOpen(false)} reducedMotion={reduced} />
       </div>
     );
@@ -70,7 +83,21 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
       </div>
       <Card className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2" role="radiogroup" aria-label="Mode">
-          {(["count_up", "count_down"] as const).map((m) => <button key={m} role="radio" aria-checked={mode === m} onClick={() => setMode(m)} className={cx("min-h-11 rounded-[var(--radius)] border px-3 t-compact", mode === m ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--border)]")}>{m === "count_up" ? "Count-up" : `Count-down to ${slotMinutes}:00`}</button>)}
+          {(() => {
+            const opts = [{ value: "count_up" as const }, { value: "count_down" as const }];
+            return (["count_up", "count_down"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                role="radio"
+                aria-checked={mode === m}
+                tabIndex={radioTabIndex(opts, mode, m)}
+                onClick={() => setMode(m)}
+                onKeyDown={(e) => onRadioGroupKeyDown(e, opts, mode, setMode)}
+                className={cx("min-h-11 rounded-[var(--radius)] border px-3 t-compact", mode === m ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--border)]")}
+              >{m === "count_up" ? "Count-up" : `Count-down to ${slotMinutes}:00`}</button>
+            ));
+          })()}
           <Button variant="milestone" onClick={() => { setSaved(null); setOpen(true); }}>Open the timer</Button>
         </div>
         <ul className="flex flex-wrap gap-x-4 gap-y-1 t-compact text-[var(--text-secondary)]">
@@ -79,7 +106,7 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
         </ul>
         <p className="t-compact">{wordCount > 0 ? pace.text : "No locked script yet, so there is no length estimate and no pace. Use count-up to time yourself speaking from notes."}</p>
         {!sample && (
-          <form className="flex flex-wrap items-end gap-2 t-compact" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); start(async () => { const r = await setTargetWpm(talkId, Number(f.get("wpm"))); if (!r.ok) setErr(r.message); else router.refresh(); }); }}>
+          <form className="flex flex-wrap items-end gap-2 t-compact" onSubmit={(e) => { e.preventDefault(); setErr(null); const f = new FormData(e.currentTarget); start(async () => { const r = await setTargetWpm(talkId, Number(f.get("wpm"))); if (!r.ok) { const g = gateFor(r.code, r.message, "Target pace"); if (g) setGate(g); else setErr(r.message); } else { setErr(null); router.refresh(); } }); }}>
             <label className="flex flex-col t-metadata">Target pace (words a minute, 110 to 190)<input name="wpm" type="number" min={110} max={190} defaultValue={targetWpm} className="h-10 w-28 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 t-compact" /></label>
             <Button size="sm" type="submit" variant="secondary" loading={pending}>Save</Button>
             {measuredWpm !== null && <span className="t-metadata text-[var(--text-muted)]">Your measured pace is {measuredWpm} wpm from your timer runs; it is what the estimates use now.</span>}
@@ -97,7 +124,7 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
           <ol className="flex flex-col gap-1 t-compact">
             {runs.map((r) => (
               <li key={r.id} className="flex flex-wrap items-center gap-3">
-                <span className="w-28 text-[var(--text-muted)]">{new Date(r.started_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</span>
+                <span className="w-28 text-[var(--text-muted)]">{new Date(r.started_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}</span>
                 <span className={cx("tabular font-medium", !isRunThrough(r.duration_s) ? "text-[var(--text-muted)]" : r.under_slot ? "text-[var(--accent-text)]" : "text-[var(--warning-text)]")}>{formatClock(r.duration_s)}</span>
                 <span className="h-2 flex-1 rounded-full bg-[var(--surface-2)]" aria-hidden="true"><span className={cx("block h-2 rounded-full", r.under_slot ? "bg-[var(--accent-solid)]" : "bg-[var(--warning-text)]")} style={{ width: `${Math.min(100, (r.duration_s / (slotMinutes * 60)) * 100)}%` }} /></span>
                 <span className="t-metadata text-[var(--text-muted)]">{[r.beat_reached ? `reached beat ${r.beat_reached}` : "", !isRunThrough(r.duration_s) ? TOO_SHORT_RUN_NOTE : runPaceNote(r.word_count, r.duration_s)].filter(Boolean).join(" · ")}</span>

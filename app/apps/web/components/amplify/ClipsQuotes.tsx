@@ -1,10 +1,11 @@
 "use client";
 import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
 import { fingerprint } from "@/lib/ui/serverState";
+import { onRadioGroupKeyDown, radioTabIndex } from "@/lib/ui/radiogroup";
 import { useMemo, useState, useTransition } from "react";
 import { Button, Card, cx } from "@onebigtalk/ui";
 import { DEFAULT_QUOTE_THEME, MAX_CLIP_SECONDS, QUOTE_THEMES, buildQuoteCardSvg, clipProblems, clipsValid, emptyClip, postAi, postAmplify, svgDataUrl, svgToPngBlob, type CarouselSlide, type Clip, type Quote, type QuoteThemeKey } from "@/lib/phase2-client";
-import { ComplianceNote, CopyButton, MsgBanner, Notice, PageHead, inputClass, taClass, type Msg } from "./shared";
+import { ComplianceNote, CopyButton, LinterNotice, MsgBanner, Notice, PageHead, inputClass, taClass, type LinterFlagItem, type Msg } from "./shared";
 
 // F4.5 Clip Plan (cues and captions only; the member cuts with their own tools) and F4.6 Quote Cards + 7-slide carousel.
 // The saved plan this editor shows. Every save and every clear names it and its revision, so the one plan is changed
@@ -14,6 +15,7 @@ export interface ClipsQuotesProps { talkId: string; initialClips: Clip[]; initia
 
 export function ClipsQuotes(p: ClipsQuotesProps) {
   const [msg, setMsg] = useState<Msg>(null); const [ok, setOk] = useState<string | null>(null);
+  const [lint, setLint] = useState<{ linterRan?: boolean; flags?: LinterFlagItem[] } | null>(null);
   const [pending, start] = useTransition();
   const [source, setSource] = useState<"script" | "paste">(p.scriptText ? "script" : "paste");
   const [pasted, setPasted] = useState("");
@@ -27,8 +29,10 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
   const run = (fn: () => Promise<void>) => { setMsg(null); setOk(null); start(fn); };
 
   const genClips = () => run(async () => {
+    setLint(null);
     const r = await postAi("clip_plan", p.talkId, { source: source === "script" ? "locked_script" : "transcript", transcript: source === "paste" ? pasted : "" });
     if (!r.ok) return fail(r);
+    setLint({ linterRan: r.linterRan, flags: r.flags });
     const out = (r.output?.clips ?? []) as Clip[]; setClips(out); setOk(`${out.length} clips drafted. Check each one against the ${MAX_CLIP_SECONDS}-second cap, then save.`);
   });
   const [savedClips, setSavedClips] = useState(() => fingerprint(p.initialClips));
@@ -41,8 +45,10 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
     setPlan({ id: r.data?.id ?? null, revision: r.data?.revision ?? null }); setSavedClips(fingerprint(clips)); setOk("Clip plan saved.");
   });
   const genQuotes = () => run(async () => {
+    setLint(null);
     const r = await postAi("quote_carousel", p.talkId, { source: source === "script" ? "locked_script" : "transcript", transcript: source === "paste" ? pasted : "" });
     if (!r.ok) return fail(r);
+    setLint({ linterRan: r.linterRan, flags: r.flags });
     setQuotes((r.output?.quotes ?? []) as Quote[]); setCarousel((r.output?.carousel ?? []) as CarouselSlide[]); setSel(0); setOk("Quotes and carousel drafted. Edit, then save.");
   });
   const saveKit = () => run(async () => {
@@ -71,12 +77,30 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
       <ComplianceNote />
       <MsgBanner msg={msg} what="Clip and quote tools" onClear={() => setMsg(null)} />
       <Notice text={ok} />
+      {lint && <LinterNotice linterRan={lint.linterRan} flags={lint.flags} />}
 
       <Card className="flex flex-col gap-3">
         <h2 className="t-section">Source text</h2>
         <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Source">
-          <button role="radio" aria-checked={source === "script"} disabled={!p.scriptText} onClick={() => setSource("script")} className={cx("min-h-11 rounded-[var(--radius)] border px-3 t-compact disabled:opacity-60", source === "script" ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--border)]")}>{p.scriptLocked ? "Locked script" : "Latest script"}</button>
-          <button role="radio" aria-checked={source === "paste"} onClick={() => setSource("paste")} className={cx("min-h-11 rounded-[var(--radius)] border px-3 t-compact", source === "paste" ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--border)]")}>Paste a transcript</button>
+          {(() => {
+            const opts = [
+              { value: "script" as const, disabled: !p.scriptText, label: p.scriptLocked ? "Locked script" : "Latest script" },
+              { value: "paste" as const, disabled: false, label: "Paste a transcript" },
+            ];
+            return opts.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                role="radio"
+                aria-checked={source === opt.value}
+                disabled={opt.disabled}
+                tabIndex={radioTabIndex(opts, source, opt.value)}
+                onClick={() => setSource(opt.value)}
+                onKeyDown={(e) => onRadioGroupKeyDown(e, opts, source, setSource)}
+                className={cx("min-h-11 rounded-[var(--radius)] border px-3 t-compact disabled:opacity-60", source === opt.value ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--border)]")}
+              >{opt.label}</button>
+            ));
+          })()}
         </div>
         {source === "paste" ? <textarea value={pasted} onChange={(e) => setPasted(e.target.value)} rows={6} className={taClass} aria-label="Transcript" placeholder="Paste the transcript of your talk" />
           : <p className="t-compact text-[var(--text-secondary)]">{p.scriptText ? `Using your ${p.scriptLocked ? "locked" : "latest"} script (${p.scriptText.split(/\s+/).length.toLocaleString("en-US")} words).` : "No script yet. Paste a transcript instead."}</p>}
@@ -141,11 +165,23 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
                 <div className="flex flex-col gap-1" role="radiogroup" aria-label="Card theme">
                   <span className="t-metadata">Theme</span>
                   <div className="flex flex-wrap gap-2">
-                    {QUOTE_THEMES.map((t) => (
-                      <button key={t.key} type="button" role="radio" aria-checked={theme === t.key} onClick={() => setTheme(t.key)} className={cx("inline-flex min-h-11 items-center gap-2 rounded-[var(--radius)] border px-3 t-compact", theme === t.key ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--border)]")}>
-                        <span aria-hidden className="inline-block size-4 rounded-full border border-[var(--border)]" style={{ background: `linear-gradient(135deg, ${t.bg} 50%, ${t.accent} 50%)` }} />{t.label}
-                      </button>
-                    ))}
+                    {(() => {
+                      const opts = QUOTE_THEMES.map((item) => ({ value: item.key }));
+                      return QUOTE_THEMES.map((t) => (
+                        <button
+                          key={t.key}
+                          type="button"
+                          role="radio"
+                          aria-checked={theme === t.key}
+                          tabIndex={radioTabIndex(opts, theme, t.key)}
+                          onClick={() => setTheme(t.key)}
+                          onKeyDown={(e) => onRadioGroupKeyDown(e, opts, theme, setTheme)}
+                          className={cx("inline-flex min-h-11 items-center gap-2 rounded-[var(--radius)] border px-3 t-compact", theme === t.key ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--border)]")}
+                        >
+                          <span aria-hidden className="inline-block size-4 rounded-full border border-[var(--border)]" style={{ background: `linear-gradient(135deg, ${t.bg} 50%, ${t.accent} 50%)` }} />{t.label}
+                        </button>
+                      ));
+                    })()}
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2">

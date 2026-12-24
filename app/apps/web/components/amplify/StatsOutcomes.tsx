@@ -20,11 +20,24 @@ export function StatsOutcomes({ talkId, sourceUrl, todayIso, initialStats, initi
   const run = (fn: () => Promise<void>) => { setMsg(null); setOk(null); start(fn); };
   const trend = useMemo(() => formatStatsTrend(stats), [stats]);
   const totals = useMemo(() => outcomeTotals(outcomes), [outcomes]);
-  const num = (s: string) => (s.trim() === "" ? null : Math.max(0, Math.round(Number(s)) || 0));
+  const parseCount = (s: string, label: string): { ok: true; value: number | null } | { ok: false; message: string } => {
+    const trimmed = s.trim();
+    if (trimmed === "") return { ok: true, value: null };
+    if (!/^\d+$/.test(trimmed)) return { ok: false, message: `Enter ${label} as a whole number (no commas, decimals or text).` };
+    const value = Number(trimmed);
+    if (!Number.isSafeInteger(value) || value < 0) return { ok: false, message: `Enter ${label} as a valid non-negative whole number.` };
+    return { ok: true, value };
+  };
 
   const logStat = () => run(async () => {
-    if (num(form.views) == null && num(form.likes) == null && num(form.comments) == null) return fail({ message: "Enter at least one number (views, likes or comments) for this reading." });
-    const row = { on_date: form.on_date, views: num(form.views), likes: num(form.likes), comments: num(form.comments), source_url: url.trim() || null };
+    const views = parseCount(form.views, "views");
+    if (!views.ok) return fail({ code: "INVALID", message: views.message });
+    const likes = parseCount(form.likes, "likes");
+    if (!likes.ok) return fail({ code: "INVALID", message: likes.message });
+    const comments = parseCount(form.comments, "comments");
+    if (!comments.ok) return fail({ code: "INVALID", message: comments.message });
+    if (views.value == null && likes.value == null && comments.value == null) return fail({ message: "Enter at least one number (views, likes or comments) for this reading." });
+    const row = { on_date: form.on_date, views: views.value, likes: likes.value, comments: comments.value, source_url: url.trim() || null };
     const r = await postAmplify("talk_stat", talkId, row); if (!r.ok) return fail(r);
     setStats((s) => [...s.filter((x) => x.on_date !== row.on_date), { on_date: row.on_date, views: row.views, likes: row.likes, comments: row.comments }]); setOk("Reading logged.");
   });

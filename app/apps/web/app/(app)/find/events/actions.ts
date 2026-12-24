@@ -62,9 +62,9 @@ export async function trackEvent(eventId: string): Promise<ActionResult<{ applic
   const { data: appAllowed } = await sb.rpc("trial_limit_check", { p_user: user.id, p_kind: "application" });
   if (appAllowed === false) return { ok: false, code: "TRIAL_LIMIT", message: "Your Spark plan includes one application record. Become a member to track more." };
   if (!(await trialAllows(sb, user.id, eventId))) return { ok: false, code: "TRIAL_LIMIT", message: "Your trial covers three events. Become a member to track more." };
-  const { data: ev } = await sb.rpc("finder_event_by_id", { p_event: eventId }).maybeSingle<{ application_status: string; event_date: string | null }>();
+  const { data: ev } = await sb.rpc("finder_event_by_id", { p_event: eventId }).maybeSingle<{ application_status: string; event_date: string | null; expired?: boolean }>();
   if (!ev) return { ok: false, code: "NOT_FOUND", message: "That event is not available." };
-  if (ev.application_status === "invitation_only" || ev.application_status === "nomination") return { ok: false, code: "NOT_OPEN_CALL", message: "This event does not take applications. You can watch it instead." };
+  if (ev.expired || ev.application_status === "closed" || ev.application_status === "invitation_only" || ev.application_status === "nomination") return { ok: false, code: "NOT_OPEN_CALL", message: "This event does not take applications. You can watch it instead." };
   const { data, error } = await sb.from("applications").insert({ user_id: user.id, talk_id: talk.id, event_id: eventId, status: "planned", event_date: ev.event_date }).select("id").single();
   if (error || !data) return { ok: false, code: "SAVE_FAILED", message: /one_per_cycle/.test(error?.message ?? "") ? "You already have an application for this event this year." : "Could not track it. Try again." };
   await sb.from("target_list").upsert({ user_id: user.id, event_id: eventId, talk_id: talk.id }, { onConflict: "user_id,event_id" });
@@ -93,6 +93,6 @@ export async function calendarUrl(): Promise<ActionResult<{ url: string }>> {
   const { sb } = await me();
   const { data, error } = await sb.rpc("my_calendar_token");
   if (error || !data) return { ok: false, code: "TOKEN_FAILED", message: "Could not create your calendar link." };
-  const site = process.env.NEXT_PUBLIC_SITE_URL ?? "";
+  const site = (process.env.NEXT_PUBLIC_SITE_URL ?? "").replace(/\/+$/, "");
   return { ok: true, data: { url: `${site}/api/calendar/${data}.ics` } };
 }

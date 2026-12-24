@@ -1,19 +1,51 @@
 "use server";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { supabaseServer } from "@/lib/supabase/server";
 import { safeNextPath } from "@/lib/security/safePath";
 
+const PENDING_EMAIL_COOKIE = "obt_login_email";
+
+function loginUrl(params: Record<string, string>) {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v) qs.set(k, v);
+  }
+  const s = qs.toString();
+  return s ? `/login?${s}` : "/login";
+}
+
 // Sends the magic link. Supabase rate-limits link requests (configured to 5 per hour per address in
 // the project settings, blueprint 12.8). The response is the same whether or not the address exists.
 export async function sendMagicLink(form: FormData) {
-  const email = String(form.get("email") ?? "").trim().toLowerCase();
   const next = safeNextPath(String(form.get("next") ?? ""), "");
-  if (!email || email.length > 254 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) redirect("/login?error=1");
+  const store = await cookies();
+  const isResend = form.get("resend") === "1";
+  const rawEmail = String(form.get("email") ?? "").trim().toLowerCase();
+  const email = rawEmail || (isResend ? String(store.get(PENDING_EMAIL_COOKIE)?.value ?? "").trim().toLowerCase() : "");
+
+  if (!email || email.length > 254 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+    redirect(loginUrl({ error: "1", next }));
+  }
+
   const sb = await supabaseServer();
   const site = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
   const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: `${site}/auth/callback?next=${encodeURIComponent(next || "/today")}` } });
-  if (error && !/rate/i.test(error.message)) redirect("/login?error=1");
-  redirect(`/login?sent=${encodeURIComponent(email)}&next=${encodeURIComponent(next)}`);
+  if (error) {
+    if (/rate/i.test(error.message)) {
+      redirect(loginUrl({ error: "rate", sent: isResend ? "1" : "", next }));
+    }
+    redirect(loginUrl({ error: "1", next }));
+  }
+
+  store.set(PENDING_EMAIL_COOKIE, email, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/login",
+    maxAge: 900,
+  });
+  redirect(loginUrl({ sent: "1", next }));
 }
 
 // Ends the session on this device only and returns to the login page, which says so. The scope is stated: without

@@ -25,13 +25,31 @@ async function loadApp(sb: Awaited<ReturnType<typeof supabaseServer>>, userId: s
   return data as any | null;
 }
 
+const CONFLICT_MSG = "Another tab just updated this application. Please try saving again.";
+
+async function resolveEventAiPolicy(app: any): Promise<string> {
+  if (app?.events?.ai_policy != null) return String(app.events.ai_policy);
+  if (!app?.event_id) return "unknown";
+  // tracked_catalogue_events masks ai_policy for expired-trial members; read only the policy after RLS ownership check.
+  const { data } = await supabaseAdmin().from("events").select("ai_policy").eq("id", app.event_id).eq("curator_verified", true).maybeSingle();
+  return data?.ai_policy ? String(data.ai_policy) : "unknown";
+}
+
 export async function saveResearch(appId: string, answers: Record<string, string>): Promise<ActionResult<{ complete: boolean }>> {
   const { user, sb } = await me();
-  const clean = Object.fromEntries(Object.entries(answers).map(([k, v]) => [k, String(v ?? "").slice(0, 2000)]));
-  const { error } = await sb.from("applications").update({ research_answers: clean }).eq("id", appId).eq("user_id", user.id);
-  if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save your research notes." };
-  bump(appId);
-  return { ok: true, data: { complete: researchComplete(clean) } };
+  const patch = Object.fromEntries(Object.entries(answers).map(([k, v]) => [k, String(v ?? "").slice(0, 2000)]));
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { data: current } = await sb.from("applications").select("research_answers, updated_at").eq("id", appId).eq("user_id", user.id).maybeSingle();
+    if (!current) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
+    const merged = { ...((current.research_answers as Record<string, string> | null) ?? {}), ...patch };
+    const { data: updated, error } = await sb.from("applications").update({ research_answers: merged }).eq("id", appId).eq("user_id", user.id).eq("updated_at", current.updated_at).select("id").maybeSingle();
+    if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save your research notes." };
+    if (updated) {
+      bump(appId);
+      return { ok: true, data: { complete: researchComplete(merged) } };
+    }
+  }
+  return { ok: false, code: "CONFLICT", message: CONFLICT_MSG };
 }
 
 // Answers are written only through save_application_answers (migration 33, ASTRA-6). It locks the application and
@@ -63,11 +81,14 @@ export async function prefillFromPack(appId: string): Promise<ActionResult<{ fil
   const { user, sb } = await me();
   const app = await loadApp(sb, user.id, appId);
   if (!app) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
-  const { data: pack } = await sb.from("pitch_packs").select("fields, ai_fields, field_sources").eq("talk_id", app.talk_id).order("version", { ascending: false }).limit(1).maybeSingle();
+  const [{ data: pack }, aiPolicy] = await Promise.all([
+    sb.from("pitch_packs").select("fields, ai_fields, field_sources").eq("talk_id", app.talk_id).order("version", { ascending: false }).limit(1).maybeSingle(),
+    resolveEventAiPolicy(app),
+  ]);
   if (!pack) return { ok: false, code: "NO_PACK", message: "Build your Pitch Pack first (about 8 minutes)." };
   const fields = fieldsForEvent(app.events?.form_fields);
   const pre = prefill(fields, normalizePackFields(pack.fields as PitchFields), (pack.field_sources ?? {}) as Record<string, string>, normalizePackFields(pack.ai_fields as PitchFields));
-  const prohibited = aiDraftingProhibited(app.events);
+  const prohibited = aiDraftingProhibited({ ai_policy: aiPolicy });
   const entries: AnswerEntry[] = [];
   for (const f of fields) {
     const text = pre.answers[f.key], source = pre.sources[f.key];
@@ -144,10 +165,10 @@ export async function personalize(appId: string): Promise<ActionResult<{ variant
 // the organizer prohibits AI drafting, here and again in the database.
 export async function acceptVariantField(appId: string, key: string, text: string): Promise<ActionResult> {
   const { user, sb } = await me();
-  if (typeof key !== "string" || !key.trim() || key.length > 200) return { ok: false, code: "INVALID", message: "That field is not here." };
   const app = await loadApp(sb, user.id, appId);
   if (!app) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
-  if (aiDraftingProhibited(app.events)) return { ok: false, code: "AI_PROHIBITED_BY_ORGANIZER", message: AI_PROHIBITED_MESSAGE };
+  const aiPolicy = await resolveEventAiPolicy(app);
+  if (aiDraftingProhibited({ ai_policy: aiPolicy })) return { ok: false, code: "AI_PROHIBITED_BY_ORGANIZER", message: AI_PROHIBITED_MESSAGE };
   const value = String(text ?? "").slice(0, MAX_ANSWER_CHARS);
   const r = await saveAnswers(sb, appId, [{ key, text: value, source: "llm", ai_original: value }]);
   if (!r.ok) return r;
@@ -159,24 +180,31 @@ const DISMISSED_KEY = "__dismissed";
 
 // "Keep mine" on one personalized suggestion: remember the dismissal on the saved personalization, so the
 // suggestion stays hidden on the next visit instead of coming back until the application is sent.
-// The dismissed keys live in the variant's own fields object under a reserved key whose value is a list,
-// which every reader of the suggestions skips because it only takes text values.
+// Uses optimistic jsonb equality on fields (pitch_variants has no updated_at column) with bounded retry.
 export async function dismissVariantField(appId: string, key: string): Promise<ActionResult> {
   const { user, sb } = await me();
   if (typeof key !== "string" || !key || key.length > 80 || key === DISMISSED_KEY) return { ok: false, code: "INVALID", message: "That suggestion is not here." };
   const app = await loadApp(sb, user.id, appId);
   if (!app) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
   if (!app.pitch_variant_id) return { ok: true };
-  const { data: pv } = await sb.from("pitch_variants").select("fields").eq("id", app.pitch_variant_id).eq("user_id", user.id).maybeSingle();
-  if (!pv) return { ok: true };
-  const fields = { ...((pv.fields ?? {}) as Record<string, unknown>) };
-  const prev = Array.isArray(fields[DISMISSED_KEY]) ? (fields[DISMISSED_KEY] as unknown[]).filter((k): k is string => typeof k === "string") : [];
-  if (prev.includes(key)) return { ok: true };
-  fields[DISMISSED_KEY] = [...prev, key];
-  const { error } = await sb.from("pitch_variants").update({ fields }).eq("id", app.pitch_variant_id).eq("user_id", user.id);
-  if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save that choice." };
-  bump(appId);
-  return { ok: true };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { data: pv } = await sb.from("pitch_variants").select("fields").eq("id", app.pitch_variant_id).eq("user_id", user.id).maybeSingle();
+    if (!pv) return { ok: true };
+    const rawFields = (pv.fields ?? {}) as Record<string, unknown>;
+    const prev = Array.isArray(rawFields[DISMISSED_KEY]) ? (rawFields[DISMISSED_KEY] as unknown[]).filter((k): k is string => typeof k === "string") : [];
+    if (prev.includes(key)) return { ok: true };
+    const fields = { ...rawFields, [DISMISSED_KEY]: [...prev, key] };
+    const serialized = JSON.stringify(rawFields);
+    let q = sb.from("pitch_variants").update({ fields }).eq("id", app.pitch_variant_id).eq("user_id", user.id);
+    if (serialized.length <= 6000) q = q.eq("fields", serialized);
+    const { data: updated, error } = await q.select("id").maybeSingle();
+    if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save that choice." };
+    if (updated) {
+      bump(appId);
+      return { ok: true };
+    }
+  }
+  return { ok: false, code: "CONFLICT", message: CONFLICT_MSG };
 }
 
 // F1.3.4 Readiness Review (Haiku scores; rewrites are offered, never applied silently).
@@ -247,8 +275,9 @@ export async function updateDates(appId: string, patch: { appliedAt?: string | n
   if (patch.noEnquiries !== undefined) row.no_enquiries = patch.noEnquiries;
   if (patch.eventDate !== undefined) row.event_date = patch.eventDate || null;
   if (patch.notes !== undefined) row.notes = patch.notes.slice(0, 5000);
-  const { error } = await sb.from("applications").update(row).eq("id", appId).eq("user_id", user.id);
+  const { data, error } = await sb.from("applications").update(row).eq("id", appId).eq("user_id", user.id).select("id").maybeSingle();
   if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save." };
+  if (!data) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
   bump(appId);
   return { ok: true };
 }
@@ -323,8 +352,9 @@ export async function authorshipNoteFor(appId: string): Promise<ActionResult<{ n
 
 export async function archiveApplication(appId: string): Promise<ActionResult> {
   const { user, sb } = await me();
-  const { error } = await sb.from("applications").update({ status: "withdrawn", outcome: "withdrawn" }).eq("id", appId).eq("user_id", user.id).in("status", ["planned", "researching", "drafting", "ready"]);
+  const { data, error } = await sb.from("applications").update({ status: "withdrawn", outcome: "withdrawn" }).eq("id", appId).eq("user_id", user.id).in("status", ["planned", "researching", "drafting", "ready"]).select("id").maybeSingle();
   if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not park it." };
+  if (!data) return { ok: false, code: "NOT_FOUND", message: "That application could not be parked. It may already be sent or missing." };
   bump(appId);
   return { ok: true };
 }

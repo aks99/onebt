@@ -18,8 +18,8 @@ export function LegalPage({ doc }: { doc: LegalDoc }) {
           {s.paragraphs.map((p, i) => <p key={i} className="t-body">{p}</p>)}
         </section>
       ))}
-      <nav aria-label="Legal" className="t-compact flex flex-wrap gap-x-4 gap-y-1 text-[var(--text-secondary)]">
-        {LEGAL_LINKS.map((l) => <Link key={l.href} href={l.href} className="inline-flex min-h-6 items-center underline">{l.label}</Link>)}
+      <nav aria-label="Legal documents" className="t-compact flex flex-wrap gap-x-4 gap-y-1 text-[var(--text-secondary)]">
+        {LEGAL_LINKS.map((l) => <Link key={l.href} href={l.href} className="inline-flex min-h-11 items-center underline">{l.label}</Link>)}
       </nav>
     </main>
   );

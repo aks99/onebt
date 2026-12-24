@@ -1,9 +1,9 @@
 import { supabaseServer } from "@/lib/supabase/server";
-import { Stat, Table, td } from "@/components/admin/ui";
-import { safeSelect } from "@/lib/phase2-server";
+import { AdminError, Stat, Table, td } from "@/components/admin/ui";
 import { CohortStatsPanel } from "@/components/find/CohortStatsPanel";
 import { cohortRows } from "@/lib/phase2b-server";
 import { planLabel } from "@/lib/admin/labels";
+import { reportError } from "@/lib/errors/report";
 import type { AdminReportsV2 } from "@/lib/phase2b-client";
 
 export const dynamic = "force-dynamic";
@@ -14,8 +14,12 @@ const usd = (n: number) => `$${Number(n).toFixed(2)}`;
 // cohort stats for members are shown only when the cohort is 20 or more (F1.3.10 rule), so small numbers stay private.
 export default async function ReportsPage() {
   const sb = await supabaseServer();
-  const { data } = await sb.rpc("admin_reports");
-  const v2 = (await safeSelect<AdminReportsV2>(sb.rpc("admin_reports_v2"))) ?? {};
+  const [{ data, error }, { data: v2Data, error: v2Error }] = await Promise.all([sb.rpc("admin_reports"), sb.rpc("admin_reports_v2")]);
+  if (error || v2Error) {
+    reportError(error ?? v2Error, "admin.reports");
+    return <AdminError title="Could not load admin reports." message="A database request failed. Refresh to try again." />;
+  }
+  const v2 = (v2Data ?? {}) as AdminReportsV2;
   const cohort = await cohortRows(sb);
   const fn = v2.funnel ?? {}; const ai = v2.ai_usage ?? {}; const byAction = ai.by_action ?? [];
   const r = (data ?? {}) as any;

@@ -4,7 +4,7 @@ import { fingerprint } from "@/lib/ui/serverState";
 import { useState, useTransition } from "react";
 import { Button, Card } from "@onebigtalk/ui";
 import { GuidedHint } from "@/components/ui/GuidedHint";
-import { MsgBanner, Notice, PageHead, inputClass, taClass, type Msg } from "@/components/amplify/shared";
+import { LinterNotice, MsgBanner, Notice, PageHead, inputClass, taClass, type LinterFlagItem, type Msg } from "@/components/amplify/shared";
 import { TEDX_REMINDER, callPhase2bAi, postPhase2b, type TitleCandidate } from "@/lib/phase2b-client";
 
 // F2.14 Catchphrase & title workshop. Compliance reminder is always visible, in either UI mode.
@@ -13,19 +13,35 @@ export function TitleWorkshop({ talkId, lockedIdea, initialCandidates, initialWi
   const [winner, setWinner] = useState(initialWinner);
   const [audience, setAudience] = useState(""); const [notes, setNotes] = useState("");
   const [msg, setMsg] = useState<Msg>(null); const [ok, setOk] = useState<string | null>(null);
+  const [lint, setLint] = useState<{ linterRan?: boolean; flags?: LinterFlagItem[] } | null>(null);
   const [pending, start] = useTransition();
   const fail = (m: string, code = "ERROR") => setMsg({ code, message: m });
-  const [saved, setSaved] = useState(() => fingerprint(initialCandidates));
-  const dirty = fingerprint(cands) !== saved;
+  const [saved, setSaved] = useState(() => fingerprint({ cands: initialCandidates, winner: initialWinner }));
+  const dirty = fingerprint({ cands, winner }) !== saved;
   useUnsavedWarning(dirty);
-  const upd = (i: number, patch: Partial<TitleCandidate>) => setCands((c) => c.map((x, j) => j === i ? { ...x, ...patch } : x));
-  const persist = (list: TitleCandidate[], w: { title: string; catchphrase: string } | null, done: string) => start(async () => {
-    const r = await postPhase2b({ kind: "title_save", talkId, candidates: list, winner_title: w?.title ?? "", winner_catchphrase: w?.catchphrase ?? "" });
-    if (!r.ok) return fail(r.message, r.code); setSaved(fingerprint(list)); setOk(done);
-  });
-  const generate = () => { setMsg(null); setOk(null); start(async () => {
+  const upd = (i: number, patch: Partial<TitleCandidate>) => {
+    const cur = cands[i];
+    const next = cands.map((x, j) => j === i ? { ...x, ...patch } : x);
+    setCands(next);
+    if (cur && winner && winner.title === cur.title && winner.catchphrase === cur.catchphrase) {
+      const updated = next[i];
+      setWinner({ title: updated.title, catchphrase: updated.catchphrase });
+    }
+  };
+  const persist = (list: TitleCandidate[], w: { title: string; catchphrase: string } | null, done: string, onSuccess?: () => void) => {
+    setMsg(null); setOk(null);
+    start(async () => {
+      const r = await postPhase2b({ kind: "title_save", talkId, candidates: list, winner_title: w?.title ?? "", winner_catchphrase: w?.catchphrase ?? "" });
+      if (!r.ok) return fail(r.message, r.code);
+      onSuccess?.();
+      setSaved(fingerprint({ cands: list, winner: w }));
+      setOk(done);
+    });
+  };
+  const generate = () => { setMsg(null); setOk(null); setLint(null); start(async () => {
     const r = await callPhase2bAi<{ candidates: TitleCandidate[] }>("title_workshop", talkId, { locked_idea: lockedIdea, audience, notes });
     if (!r.ok) return fail(r.message, r.code);
+    setLint({ linterRan: r.linterRan, flags: r.flags });
     const list = r.data?.candidates ?? []; if (!list.length) return fail("No ideas came back. Add an audience or angle note and try again.");
     setCands(list); setOk("Ideas ready. Edit freely, then pick a winner.");
   }); };
@@ -42,6 +58,7 @@ export function TitleWorkshop({ talkId, lockedIdea, initialCandidates, initialWi
         <div><Button loading={pending} loadingLabel="Generating" disabled={!lockedIdea} onClick={generate}>Generate title & catchphrase ideas</Button></div>
       </Card>
       <MsgBanner msg={msg} what="Title workshop" onClear={() => setMsg(null)} /><Notice text={ok} />
+      {lint && <LinterNotice linterRan={lint.linterRan} flags={lint.flags} />}
       {winner && <Card milestone><p className="t-label text-[var(--text-muted)]">WINNER</p><p className="t-title">{winner.title}</p><p className="t-body text-[var(--text-secondary)]">{winner.catchphrase}</p></Card>}
       {cands.length > 0 && (
         <>
@@ -56,8 +73,8 @@ export function TitleWorkshop({ talkId, lockedIdea, initialCandidates, initialWi
                   <p className={`t-metadata ${c.tedx_compliant ? "text-[var(--success-text)]" : "text-[var(--danger-text)]"}`}>{c.tedx_compliant ? "✓ Fits TEDx naming guidance" : "! Check TEDx naming guidance before using"}</p>
                   {c.notes && <p className="t-metadata text-[var(--text-muted)]">{c.notes}</p>}
                   <div className="mt-auto flex gap-1">
-                    <Button size="sm" variant={isWin ? "milestone" : "secondary"} className="min-h-11" onClick={() => { const w = { title: c.title, catchphrase: c.catchphrase }; setWinner(w); persist(cands, w, "Winner saved."); }}>{isWin ? "Winner" : "Select as winner"}</Button>
-                    <Button size="sm" variant="ghost" className="min-h-11" onClick={() => setCands((l) => l.filter((_, j) => j !== i))}>Remove</Button>
+                    <Button size="sm" variant={isWin ? "milestone" : "secondary"} className="min-h-11" disabled={pending} onClick={() => { const w = { title: c.title, catchphrase: c.catchphrase }; persist(cands, w, "Winner saved.", () => setWinner(w)); }}>{isWin ? "Winner" : "Select as winner"}</Button>
+                    <Button size="sm" variant="ghost" className="min-h-11" onClick={() => { setCands((l) => l.filter((_, j) => j !== i)); if (isWin) setWinner(null); }}>Remove</Button>
                   </div>
                 </Card></li>
               );

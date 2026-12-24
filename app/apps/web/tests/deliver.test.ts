@@ -55,7 +55,7 @@ describe("spaced schedule (F3.6)", () => {
     const rows = [row(1, "known", false), row(2, "new", true), row(3, "learning", true), row(4, "cold", false)];
     expect(drillQueue(rows, true).map((r) => r.order)).toEqual([2, 3]);
     expect(drillQueue(rows, false).map((r) => r.order)).toEqual([2, 3, 1, 4]);
-    expect(drillQueue([row(1, "cold", false)], true).map((r) => r.order)).toEqual([1]);
+    expect(drillQueue([row(1, "cold", false)], true)).toEqual([]);
   });
 });
 
@@ -75,6 +75,14 @@ describe("drills (F3.3 to F3.5)", () => {
     expect(scoreTyped(["junior", "room", "surgeon", "skipped", "written"], "Junior, room, SURGEON. skipped written")).toEqual({ correct: 5, total: 5, hit: true });
     expect(scoreTyped(["junior", "room", "surgeon", "skipped", "written"], "junior room").hit).toBe(false);
     expect(scoreTyped(["junior", "room", "surgeon", "skipped", "written"], "junior room surgeon skipped").hit).toBe(true);
+  });
+  it("typed answers support accented Latin and non-Latin Unicode scripts", () => {
+    expect(scoreTyped(["café", "naïve", "résumé"], "café naïve résumé".normalize("NFD"))).toEqual({ correct: 3, total: 3, hit: true });
+    expect(scoreTyped(["идея", "сцена", "голос"], "Идея, сцена! голос")).toEqual({ correct: 3, total: 3, hit: true });
+    expect(scoreTyped(["नमस्ते", "भारत"], "नमस्ते भारत")).toEqual({ correct: 2, total: 2, hit: true });
+    expect(scoreTyped(["想法", "舞台"], "想法 舞台")).toEqual({ correct: 2, total: 2, hit: true });
+    expect(scoreTyped(["الفكرة", "المسرح"], "الفكرة المسرح")).toEqual({ correct: 2, total: 2, hit: true });
+    expect(scoreTyped(["café", "сцена"], "wrong answer")).toEqual({ correct: 0, total: 2, hit: false });
   });
   it("chaining starts at the last beat and adds the previous one each round", () => {
     expect(chainingRounds([{ order: 1 }, { order: 2 }, { order: 3 }])).toEqual([[3], [2, 3], [1, 2, 3]]);
