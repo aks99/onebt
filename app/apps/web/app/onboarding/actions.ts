@@ -3,6 +3,7 @@ import { trackLater } from "@/lib/analytics/server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
+import { postOnboardingLanding } from "@/lib/onboarding/landing";
 import { validateExistingApplication, validateThreeQuestions, statusForOutcome, type ExistingApplication, type OnboardingPath, type ThreeQuestions } from "@/lib/onboarding/validate";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
 
@@ -74,5 +75,5 @@ export async function acknowledgeExpectations(): Promise<ActionResult> {
   const { data, error } = await sb.from("profiles").update({ expectation_acknowledged_at: new Date().toISOString() }).eq("user_id", user.id).select("user_id").maybeSingle();
   if (error || !data) return { ok: false, code: "SAVE_FAILED", message: "Could not save your acknowledgement. Please try again." };
   trackLater("onboarding_completed", user.id);
-  redirect("/journey");
+  redirect(postOnboardingLanding(user.created_at));
 }

@@ -1,11 +1,13 @@
-import { Card } from "@onebigtalk/ui";
 import { AppShell } from "@/components/AppShell";
 import { IdeaGrid, type IdeaRow } from "@/components/idea-lab/IdeaGrid";
 import { InterviewForm } from "@/components/idea-lab/InterviewForm";
 import { PriorStages, type StageRow } from "@/components/prior-stages/PriorStages";
 import { PathAndQuestions, PickAndMatch } from "@/components/onboarding/Steps";
-import { WeekControls } from "@/components/today/WeekControls";
-import { nextBestAction, weekMessage, type JourneyInput } from "@/lib/journey/recommender";
+import { TodayView } from "@/components/dashboard/TodayView";
+import { JourneyView } from "@/components/dashboard/JourneyView";
+import { TourPreviewControls, TourProvider } from "@/components/tour";
+import { computeJourney, nextBestAction, weekMessage, type JourneyInput } from "@/lib/journey/recommender";
+import { pipelineGroups, readinessItems } from "@/lib/journey/progress";
 import { EventCard, type EventCardData } from "@/components/events/EventCard";
 import { VerifyPanel, DiffPanel } from "@/components/curate/CuratorControls";
 import { scoreEvent } from "@/lib/catalogue/matching";
@@ -49,19 +51,42 @@ const match = scoreEvent({ title: "Hospital checklists fail without a stop rule"
 
 export default function DevScreens() {
   const action = nextBestAction(input);
+  const journeyStages = computeJourney(input);
   return (
-    <AppShell talkTitle="Checklists">
-      <div className="flex flex-col gap-10">
-        <section id="today" className="flex flex-col gap-4">
-          <h1 className="t-page-title">Today</h1>
-          <Card className="flex flex-col gap-3 border-[var(--border-strong)]">
-            <div className="flex items-center justify-between"><span className="t-label text-[var(--text-muted)]">NEXT</span><span className="t-metadata tabular text-[var(--text-muted)]">{action.minutes} min</span></div>
-            <h2 className="t-title">{action.title}</h2>
-            <p className="t-body text-[var(--text-secondary)]">{action.reason}</p>
-            <div className="flex flex-wrap items-center gap-3"><a href="#" className="inline-flex h-11 items-center rounded-[var(--radius)] bg-[var(--primary)] px-5 font-medium text-[var(--primary-foreground)]">Start</a>{action.alt && <span className="t-compact text-[var(--text-secondary)]">or: {action.alt.title} ({action.alt.minutes} min)</span>}</div>
-          </Card>
-          <Card><h2 className="t-label mb-3 text-[var(--text-muted)]">THIS WEEK</h2><WeekControls completed={2} target={3} paused={false} message={weekMessage(input, false)} /></Card>
-        </section>
+    <TourProvider mode="preview" route="/dev/screens" user={{ id: "dev-preview", firstName: "Ash" }}>
+      <AppShell talkTitle="Checklists">
+        <div className="flex flex-col gap-10">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span className="t-metadata text-[var(--text-muted)]">Dev screens preview</span>
+            <TourPreviewControls />
+          </div>
+          <section id="today" className="flex flex-col gap-4">
+            <TodayView
+              talkId="t"
+              action={action}
+              stages={journeyStages}
+              celebrations={[]}
+              week={{ completed: input.weekCompleted, target: input.weekTarget, paused: input.weekPaused, message: weekMessage(input, false) }}
+              deadlines={[{ id: "a1", name: "TEDxWilson Park", deadline: "2026-11-10", deadlineTime: "23:59", timezone: "Europe/London", timezoneStatus: "stated", verifiedAt: "2026-10-30T00:00:00Z" }]}
+              deadlinesHidden={false}
+              savedTargetsCount={1}
+              trackedEvents={input.trackedEvents}
+              pipeline={pipelineGroups(input.applications)}
+              applicationsCount={input.applications.length}
+              readiness={readinessItems(input)}
+            />
+          </section>
+          <section id="journey" className="flex flex-col gap-4">
+            <JourneyView
+              talkId="t"
+              action={action}
+              stages={journeyStages}
+              celebrations={[]}
+              milestones={[{ key: "idea_locked", label: "Idea locked", date: "1 Nov" }]}
+              milestoneEmpty={{ text: "Your first milestone is a locked idea. It is earned, not ticked.", href: "/find/idea-lab", action: "Open the Idea Lab" }}
+              applications={input.applications.map((a, i) => ({ id: `dev-app-${i}`, line: `${a.eventName}: ${a.status.replace(/_/g, " ")}` }))}
+            />
+          </section>
         <section id="idea-lab" className="flex flex-col gap-4"><h1 className="t-page-title">Idea Lab</h1><IdeaGrid ideas={ideas} /></section>
         <section id="interview"><InterviewForm talkId="t" initial={{ controversy: "Surgeons say checklists slow them down; nurses say the checklist is the only moment they are allowed to speak. The disagreement is about who may stop the room." }} /></section>
         <section id="prior-stages"><PriorStages talkId="t" stages={stages} lockedIdeaText="Hospital checklists fail without a stop rule" hasMemberAccess overlaps={{ s2: { score: 0.52, isOverlap: true, sharedWords: ["checklists", "fail"] } }} /></section>
@@ -108,6 +133,7 @@ export default function DevScreens() {
         <section id="onboarding-path"><PathAndQuestions /></section>
         <section id="onboarding-pick"><PickAndMatch talkId="t" path="apply" showDeadlines={false} ideas={ideas.map((i) => ({ id: i.id, title_working: i.title_working, throughline: i.throughline, score: i.score }))} matches={[{ id: "e1", name: "TEDxWilson Park", city: "Edinburgh", country_code: "GB", theme: "Thresholds", application_deadline: "2026-12-09", event_date: "2027-03-14", tracked: false, reasons: ["theme \"Thresholds\"", "accepts applications from your region", "event Mar 2027"] }, { id: "e2", name: "TEDxPune", city: "Pune", country_code: "IN", theme: null, application_deadline: "2027-01-15", event_date: "2027-05-02", tracked: true, reasons: ["open call", "in your country", "event May 2027"] }]} /></section>
       </div>
-    </AppShell>
+      </AppShell>
+    </TourProvider>
   );
 }

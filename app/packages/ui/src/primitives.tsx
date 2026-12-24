@@ -55,6 +55,31 @@ export function Card({ className, milestone = false, ...rest }: React.HTMLAttrib
 }
 
 // ---------------------------------------------------------------
+// LinkCard: a whole-card link ending in an arrow. Explicit compact variant avoids conflicting Tailwind classes.
+// ---------------------------------------------------------------
+export function linkCardClass({ current = false, compact = false, className }: { current?: boolean; compact?: boolean; className?: string } = {}) {
+  return cx(
+    "flex h-full min-h-11 gap-3 rounded-[var(--radius-card)] border bg-[var(--surface)] hover:bg-[var(--surface-2)]",
+    compact ? "items-center px-4 py-3" : "items-start p-4",
+    current ? "border-[var(--border-strong)]" : "border-[var(--border-subtle)]",
+    className,
+  );
+}
+export interface LinkCardProps extends Omit<React.AnchorHTMLAttributes<HTMLAnchorElement>, "href"> {
+  href: string;
+  current?: boolean;
+  compact?: boolean;
+}
+export function LinkCard({ href, current = false, compact = false, className, children, ...rest }: LinkCardProps) {
+  return (
+    <a href={href} data-link-card className={linkCardClass({ current, compact, className })} {...rest}>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">{children}</span>
+      <span aria-hidden="true" data-arrow className="shrink-0 self-center text-[var(--text-muted)]">→</span>
+    </a>
+  );
+}
+
+// ---------------------------------------------------------------
 // StatusBadge: pipeline statuses. Colour never carries the meaning alone: every badge has a label
 // and a glyph (blueprint 11.3 "always with a non-color cue").
 // ---------------------------------------------------------------

@@ -1,0 +1,97 @@
+/* Quick Tour: hand-written, no tour library. Colours come from tokens only. */
+.obt-tour {
+  --tour-scrim: color-mix(in srgb, var(--accent-foreground) 74%, transparent);
+  --tour-ring: var(--accent-solid);
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+}
+.obt-tour-hole {
+  position: fixed;
+  border-radius: calc(var(--radius-card) + 2px);
+  box-shadow: 0 0 0 9999px var(--tour-scrim);
+  outline: 2px solid var(--tour-ring);
+  outline-offset: 2px;
+  transition: top 0.22s, left 0.22s, width 0.22s, height 0.22s;
+  pointer-events: none;
+}
+.obt-tour-hole[data-none] {
+  outline: 0;
+}
+.obt-tour-card {
+  position: fixed;
+  box-sizing: border-box;
+  width: 370px;
+  max-width: calc(100% - 32px);
+  max-height: calc(100% - 32px);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-modal);
+  padding: 18px 18px 16px;
+  box-shadow: 0 20px 60px color-mix(in srgb, var(--accent-foreground) 35%, transparent);
+  transition: opacity 0.12s;
+}
+.obt-tour[data-moving] .obt-tour-card {
+  opacity: 0;
+  pointer-events: none;
+}
+.obt-tour-text {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.obt-tour-foot {
+  flex: 0 0 auto;
+  margin-top: 12px;
+}
+.obt-tour-label {
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+}
+.obt-tour-next {
+  font-weight: 600;
+  color: var(--text);
+}
+.obt-tour-dots {
+  display: flex;
+  gap: 5px;
+  margin-top: 10px;
+}
+.obt-tour-dots i {
+  box-sizing: border-box;
+  width: 18px;
+  height: 6px;
+  border-radius: 3px;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+}
+.obt-tour-dots i[data-on] {
+  border-color: var(--accent-outline);
+  background: var(--accent-solid);
+}
+.obt-tour-dots i[data-now] {
+  border-color: var(--text);
+  background: var(--text);
+}
+.obt-tour[data-instant] .obt-tour-hole {
+  transition: none;
+}
+html:has(body.touring) {
+  overscroll-behavior: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .obt-tour-hole,
+  .obt-tour-card {
+    transition: none;
+  }
+}

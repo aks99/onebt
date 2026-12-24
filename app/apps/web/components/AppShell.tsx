@@ -8,14 +8,14 @@ import { PRODUCT_NAME } from "@/lib/product";
 // (Today, Journey, Find, Write, Deliver, Amplify; Reviews and Me in the header). Built phone-first: 16px gutters, 44px targets,
 // no horizontal scroll. The rail shows under md (768px) as tabs.
 
-interface Item { href: string; label: string; short: string; glyph: string }
+interface Item { href: string; label: string; short: string; glyph: string; tour?: "journey" | "pillars" }
 const ITEMS: Item[] = [
   { href: "/today", label: "Today", short: "Today", glyph: "◎" },
-  { href: "/journey", label: "Journey", short: "Journey", glyph: "⟶" },
-  { href: "/find/idea-lab", label: "FIND", short: "Find", glyph: "◇" },
-  { href: "/write/brief", label: "WRITE", short: "Write", glyph: "✎" },
-  { href: "/deliver/memorize", label: "DELIVER", short: "Deliver", glyph: "▷" },
-  { href: "/amplify/launch", label: "AMPLIFY", short: "Amplify", glyph: "↗" },
+  { href: "/journey", label: "Journey", short: "Journey", glyph: "⟶", tour: "journey" },
+  { href: "/find/idea-lab", label: "FIND", short: "Find", glyph: "◇", tour: "pillars" },
+  { href: "/write/brief", label: "WRITE", short: "Write", glyph: "✎", tour: "pillars" },
+  { href: "/deliver/memorize", label: "DELIVER", short: "Deliver", glyph: "▷", tour: "pillars" },
+  { href: "/amplify/launch", label: "AMPLIFY", short: "Amplify", glyph: "↗", tour: "pillars" },
 ];
 const SUB: Record<string, { href: string; label: string }[]> = {
   "/find": [
@@ -54,14 +54,14 @@ export function AppShell({ children, talkTitle, rings, staff, admin, featureFlag
   return (
     <div data-app-shell className="min-h-dvh bg-[var(--bg)] text-[var(--text)]">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded focus:bg-[var(--surface)] focus:p-2">Skip to content</a>
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface)] px-4 md:pl-[calc(var(--rail)+16px)]">
+      <header data-tour-chrome="top" className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface)] px-4 md:pl-[calc(var(--rail)+16px)]">
         <div className="flex min-w-0 items-center gap-3">
           <Link href="/today" className="t-title shrink-0 whitespace-nowrap md:hidden">{PRODUCT_NAME}</Link>
           {talkTitle && <span className="t-compact truncate text-[var(--text-secondary)]">Talk: {talkTitle}</span>}
         </div>
         <div className="flex items-center">
           <Link href="/reviews" aria-current={path.startsWith("/reviews") ? "page" : undefined} className="flex h-11 min-w-11 items-center justify-center rounded-[var(--radius)] px-3 t-compact hover:bg-[var(--surface-2)] md:hidden">Reviews</Link>
-          <Link href="/me/plan" aria-current={path.startsWith("/me") ? "page" : undefined} className={cx("flex h-11 min-w-11 items-center justify-center rounded-[var(--radius)] px-3 t-compact hover:bg-[var(--surface-2)]", path.startsWith("/me") && "bg-[var(--surface-2)] font-medium")} aria-label="Me: plan, settings and log out">Me</Link>
+          <Link href="/me/plan" data-tour="me" aria-current={path.startsWith("/me") ? "page" : undefined} className={cx("flex h-11 min-w-11 items-center justify-center rounded-[var(--radius)] px-3 t-compact hover:bg-[var(--surface-2)]", path.startsWith("/me") && "bg-[var(--surface-2)] font-medium")} aria-label="Me: plan, settings and log out">Me</Link>
         </div>
       </header>
 
@@ -73,7 +73,7 @@ export function AppShell({ children, talkTitle, rings, staff, admin, featureFlag
           const ringKey = it.href.split("/")[1] as keyof NonNullable<typeof rings>;
           const ring = rings?.[ringKey];
           return (
-            <Link key={it.href} href={it.href} aria-current={active ? "page" : undefined}
+            <Link key={it.href} href={it.href} data-tour={it.tour} aria-current={active ? "page" : undefined}
               className={cx("mb-1 flex h-11 items-center justify-between rounded-[var(--radius)] px-3 t-body", active ? "bg-[var(--surface-2)] font-medium" : "hover:bg-[var(--surface-2)]")}>
               <span className="flex items-center gap-2"><span aria-hidden>{it.glyph}</span>{it.label}</span>
               {typeof ring === "number" && <span className="t-metadata tabular text-[var(--text-muted)]" aria-label={`${ring}% complete`}>{ring}%</span>}
@@ -110,11 +110,11 @@ export function AppShell({ children, talkTitle, rings, staff, admin, featureFlag
       </main>
 
       {/* Phone tab bar */}
-      <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-6 border-t border-[var(--border-subtle)] bg-[var(--surface)] pb-[env(safe-area-inset-bottom)] md:hidden">
+      <nav aria-label="Main" data-tour-chrome="bottom" className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-6 border-t border-[var(--border-subtle)] bg-[var(--surface)] pb-[env(safe-area-inset-bottom)] md:hidden">
         {ITEMS.map((it) => {
           const active = activeFor(path, it);
           return (
-            <Link key={it.href} href={it.href} aria-current={active ? "page" : undefined}
+            <Link key={it.href} href={it.href} data-tour={it.tour} aria-current={active ? "page" : undefined}
               className={cx("flex h-14 min-w-0 flex-col items-center justify-center gap-0.5 t-metadata", active ? "text-[var(--text)] font-medium" : "text-[var(--text-secondary)]")}>
               <span aria-hidden className="text-[18px] leading-none">{it.glyph}</span>{it.short}
             </Link>

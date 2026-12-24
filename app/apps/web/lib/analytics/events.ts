@@ -6,7 +6,48 @@ export type EventName =
   | "event_tracked" | "application_ready" | "application_sent" | "outcome_logged"
   | "run_logged" | "drill_completed"
   | "plan_upgraded" | "plan_ended" | "addon_purchased"
-  | "ai_action";
+  | "ai_action"
+  | "tour_started" | "tour_step_viewed" | "tour_skipped" | "tour_completed";
+
+// Fixed union for tour_completed handoff destination so analytics never carries free text or UUIDs.
+// Note: client PostHog runs with persistence: "memory" and no identify(), so client tour events
+// stay unlinked to server user-ID events across full reloads by design.
+export type TourDestination =
+  | "idea_lab"
+  | "events"
+  | "targets"
+  | "applications"
+  | "pitch"
+  | "prior_stages"
+  | "brief"
+  | "outline"
+  | "script"
+  | "memorize"
+  | "drill"
+  | "timer"
+  | "launch"
+  | "today"
+  | "other";
+
+export function tourDestFromHref(href: string | null | undefined): TourDestination {
+  if (!href) return "today";
+  const p = href.split(/[?#]/)[0] || "/";
+  if (p.startsWith("/find/idea-lab")) return "idea_lab";
+  if (p.startsWith("/find/events")) return "events";
+  if (p.startsWith("/find/targets")) return "targets";
+  if (p.startsWith("/find/applications")) return "applications";
+  if (p.startsWith("/find/pitch")) return "pitch";
+  if (p.startsWith("/find/prior-stages")) return "prior_stages";
+  if (p.startsWith("/write/brief")) return "brief";
+  if (p.startsWith("/write/outline")) return "outline";
+  if (p.startsWith("/write/script")) return "script";
+  if (p.startsWith("/deliver/memorize")) return "memorize";
+  if (p.startsWith("/deliver/drill")) return "drill";
+  if (p.startsWith("/deliver/timer")) return "timer";
+  if (p.startsWith("/amplify/launch")) return "launch";
+  if (p === "/today") return "today";
+  return "other";
+}
 
 // Keeps a property only when it is a number, a boolean or a short plain string. Long text, objects and
 // arrays are dropped, so a member's brief, script or application can never reach the analytics service

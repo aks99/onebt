@@ -31,7 +31,7 @@ export function CelebrationBanner({ talkId, items }: { talkId: string; items: Ce
           <h2 className="t-title">{c.title}</h2>
           <p className="t-body text-[var(--text-secondary)]">{c.body}</p>
           <div className="flex flex-wrap items-center gap-3">
-            <Link href={c.href} className="inline-flex h-11 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-4 t-compact">{c.cta}</Link>
+            <Link href={c.href} className="inline-flex h-11 items-center gap-2 rounded-[var(--radius)] border border-[var(--border-strong)] px-4 t-compact">{c.cta}<span aria-hidden="true">→</span></Link>
             <Button variant="ghost" className="min-h-11" onClick={() => dismiss()}>Dismiss</Button>
           </div>
         </Card>

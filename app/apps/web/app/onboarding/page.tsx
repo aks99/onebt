@@ -10,6 +10,7 @@ import { PathAndQuestions, PickAndMatch, type MatchRow, type OnboardingIdea } fr
 import { acknowledgeExpectations } from "./actions";
 import { signOut } from "@/app/(auth)/login/actions";
 import { ExpectationsAck } from "@/components/onboarding/ExpectationsAck";
+import { postOnboardingLanding } from "@/lib/onboarding/landing";
 
 export const dynamic = "force-dynamic";
 
@@ -111,7 +112,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
               <p className="t-compact text-[var(--text-secondary)]">{THE_PROMISE}</p>
             </Card>
             <div className="flex flex-wrap items-center gap-3">
-              <ExpectationsAck action={acknowledgeExpectations} />
+              <ExpectationsAck action={acknowledgeExpectations} landing={postOnboardingLanding(user.created_at)} />
               {!profile?.expectation_acknowledged_at && <Link href="/onboarding" className="inline-flex min-h-11 items-center px-2 t-compact underline">Back</Link>}
             </div>
           </div>

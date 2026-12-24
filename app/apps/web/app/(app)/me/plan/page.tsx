@@ -11,6 +11,7 @@ import { safeSelect } from "@/lib/phase2-server";
 import { isFoundingGrace, preferredSubscription } from "@/lib/billing/subscription-selection";
 import { signOut } from "@/app/(auth)/login/actions";
 import { Button } from "@onebigtalk/ui";
+import { TOUR_REPLAY_ACTION, TOUR_REPLAY_BODY, TOUR_REPLAY_HEADING } from "@/lib/tour/copy";
 
 export const dynamic = "force-dynamic";
 
@@ -31,7 +32,7 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
     sb.rpc("has_paid_plan", { p_user: user.id }),
   ]);
   // Phase 2A: profiles.ui_mode may not exist before the migration lands; default to guided.
-  const prof = await safeSelect<any>(sb.from("profiles").select("ui_mode").eq("user_id", user.id).maybeSingle());
+  const prof = await safeSelect<any>(sb.from("profiles").select("ui_mode, expectation_acknowledged_at").eq("user_id", user.id).maybeSingle());
   const uiMode = prof?.ui_mode === "expert" ? "expert" : "guided";
   const talk = await currentTalk(user.id);
   const seats = counts?.founding_seats_remaining == null ? null : Number(counts.founding_seats_remaining);
@@ -45,7 +46,22 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
   const dunning = sub?.status === "past_due";
   return (
     <div className="mx-auto max-w-3xl">
-      <h1 className="t-page-title mb-6">Me: plan and settings</h1>
+      <h1 className="t-page-title mb-4">Me: plan and settings</h1>
+      {talk && prof?.expectation_acknowledged_at && (
+        <Card className="mb-4 flex flex-wrap items-center justify-between gap-3 p-3 sm:p-4" data-tour-replay-card>
+          <div className="min-w-0">
+            <h2 className="t-body font-medium">{TOUR_REPLAY_HEADING}</h2>
+            <p className="t-compact text-[var(--text-secondary)]">{TOUR_REPLAY_BODY}</p>
+          </div>
+          <Link
+            href="/today?tour=1"
+            className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-[var(--radius)] border border-[var(--border-strong)] px-4 t-compact font-medium hover:bg-[var(--surface-2)]"
+          >
+            {TOUR_REPLAY_ACTION}
+            <span aria-hidden="true">→</span>
+          </Link>
+        </Card>
+      )}
       {/* Back from Stripe: say what happened. The plan itself is switched on by Stripe's confirmation, which can take a moment. */}
       {sp.purchased === "1" && (
         <div role="status" className="mb-4 rounded-[var(--radius)] border border-[var(--accent-outline)] bg-[var(--surface-2)] p-3 t-compact">
