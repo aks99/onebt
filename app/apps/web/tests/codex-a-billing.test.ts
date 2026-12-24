@@ -276,7 +276,8 @@ describe("finding 2: a refund counts only when Stripe says it succeeded", () => 
       expect(await realDeps().recordDuplicateRefund!({ sessionId: "cs_1", refundId: "re_1", status: "succeeded" }))
         .toEqual({ sessionId: "cs_1", userId: "u1", subscriptionId: "sub_1", reason: "founding_over_capacity", announce: true, reopened: false, refundStatus: "succeeded" });
       // Migration 35: the refund's age and the event that announces go with it (the Loop 3 tests cover both).
-      expect(rpcCalls("note_duplicate_refund")).toEqual([{ p_session: "cs_1", p_refund: "re_1", p_status: "succeeded", p_refund_created: null, p_claim: null }]);
+      // Since migration 36 the news is a list, one entry per payment (Loop 3b, Medium 4).
+      expect(rpcCalls("note_duplicate_refund")).toEqual([{ p_session: "cs_1", p_news: [{ refund: "re_1", status: "succeeded", created: null, payment: null }], p_claim: null }]);
       mocks.rpc.mockResolvedValue({ data: null, error: null });
       expect(await realDeps().recordDuplicateRefund!({ sessionId: null, refundId: "re_unknown", status: "failed" })).toBeNull();
     });

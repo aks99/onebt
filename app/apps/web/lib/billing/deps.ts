@@ -3,7 +3,7 @@ import Stripe from "stripe";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { notifyMember } from "@/lib/email/notify";
 import { reportError } from "@/lib/errors/report";
-import { idOf, businessDaysFrom, isHeldSubscriptionStatus, HELD_SUBSCRIPTION_STATUSES, OVERLAP_REFUND_PENDING, OVERLAP_REFUNDED, type BillingDeps, type DuplicateRefundLookup, type DuplicateRefundRecord, type OverlappingSubscription, type RefundOutcome, type SubscriptionMirror, type Period, type Tier } from "./webhook";
+import { idOf, businessDaysFrom, isHeldSubscriptionStatus, HELD_SUBSCRIPTION_STATUSES, OVERLAP_REFUND_PENDING, OVERLAP_REFUNDED, type BillingDeps, type DuplicateRefundLookup, type DuplicateRefundRecord, type OverlappingSubscription, type RefundOutcome, type RefundPart, type SubscriptionMirror, type Period, type Tier } from "./webhook";
 
 // Real implementations of BillingDeps against Supabase (service role) and the Stripe price map in env.
 
@@ -37,21 +37,27 @@ export function priceIdFor(tier: Tier, period: Period): string {
   return id;
 }
 
-async function readStripeSubscription(id: string, userId: string, founding: boolean | null): Promise<SubscriptionMirror | null> {
-  const observedAt = new Date().toISOString();
-  const sub = await stripe().subscriptions.retrieve(id);
-  const item = sub.items.data[0];
+// A subscription as Stripe reports it, in the shape the database stores. observedAt is when the reading began.
+// Null when its price is not one of the plans.
+function mirrorOf(sub: Stripe.Subscription, userId: string, founding: boolean | null, observedAt: string): SubscriptionMirror | null {
+  const item = sub.items?.data?.[0];
   const info = item?.price?.id ? priceToPlan(item.price.id) : null;
   if (!info || "addon" in info) return null;
   const end = item?.current_period_end ?? (sub as { current_period_end?: number }).current_period_end;
   const isFounding = founding ?? info.tier === "founding";
   const iso = (seconds: number | null | undefined) => seconds ? new Date(seconds * 1000).toISOString() : null;
   return {
-    id, user_id: userId, stripe_customer_id: idOf(sub.customer)!, status: sub.status,
+    id: sub.id, user_id: userId, stripe_customer_id: idOf(sub.customer)!, status: sub.status,
     plan: isFounding ? "founding" : "regular", billing_period: info.period, founding_price: isFounding,
     price_id: item.price.id, amount_cents: info.amountCents, current_period_end: iso(end),
     cancel_at: iso(sub.cancel_at), canceled_at: iso(sub.canceled_at), last_event_created: null, observed_at: observedAt,
   };
+}
+async function readStripeSubscription(id: string, userId: string, founding: boolean | null): Promise<SubscriptionMirror | null> {
+  const observedAt = new Date().toISOString();
+  const sub = await stripe().subscriptions.retrieve(id);
+  const mirror = mirrorOf(sub, userId, founding, observedAt);
+  return mirror && { ...mirror, id };
 }
 
 export function invoicePaymentAllocations(payments: readonly Stripe.InvoicePayment[]) {
@@ -97,6 +103,10 @@ async function successfulChargeRefunds(chargeId: string): Promise<{ listedAt: st
 // Over all payments: "failed" if any failed, else "pending" if any is on its way or still short, else "succeeded".
 // The refund named in the answer is the one that decides it (newest first), with the time Stripe created it.
 // Each refund carries the session it is for, so its later events find the reservation again.
+// Loop 3b, Medium 4. When more than one payment paid, the answer also says where each payment stands (`parts`), by
+// the same three states and naming that payment's own deciding refund. The refunds of one payment are attempts made
+// one after another; those of two payments are not, so the database keeps and orders them payment by payment. The
+// last failed attempt on one payment is then never taken for old news because another payment's refund is newer.
 export const MAX_REFUND_ATTEMPTS = 3;
 export interface RefundRow { id: string; status: string | null; amount: number; created?: number | null }
 export interface RefundApi {
@@ -111,40 +121,49 @@ const waitingRefund = (status: string | null) => status === "pending" || status 
 const newestFirst = (a: RefundRow, b: RefundRow) => (b.created ?? 0) - (a.created ?? 0);
 export async function settleDuplicateRefund(api: RefundApi, c: { sessionId: string; payments: readonly PaidPayment[] }): Promise<RefundOutcome> {
   const succeeded: RefundRow[] = []; const waiting: RefundRow[] = []; const failed: RefundRow[] = [];
+  const parts: RefundPart[] = [];
   let short = false;
+  // The newest of the rows decides, for the whole and for one payment alike.
+  const named = (rows: readonly RefundRow[]) => {
+    const row = [...rows].sort(newestFirst)[0];
+    return { refundId: row?.id ?? null, ...(row?.created ? { refundCreated: new Date(row.created * 1000) } : {}) };
+  };
   for (const payment of c.payments) {
+    const part = (status: RefundPart["status"], rows: readonly RefundRow[]) => { parts.push({ paymentId: payment.id, status, ...named(rows) }); };
     let refunds = await api.list(payment.id);
-    const returned = () => refunds.filter((r) => r.status === "succeeded").reduce((sum, r) => sum + r.amount, 0);
+    const done = () => refunds.filter((r) => r.status === "succeeded");
+    const returned = () => done().reduce((sum, r) => sum + r.amount, 0);
     const covered = () => payment.amountPaid !== null && returned() >= payment.amountPaid;
     const pending = refunds.filter((r) => waitingRefund(r.status));
     const attempts = refunds.filter((r) => failedRefund(r.status));
     if (!covered() && !pending.length) {
-      if (attempts.length >= MAX_REFUND_ATTEMPTS) { failed.push(...attempts); continue; }
+      if (attempts.length >= MAX_REFUND_ATTEMPTS) { failed.push(...attempts); part("failed", attempts); continue; }
       const key = `duplicate-checkout-refund:${c.sessionId}${c.payments.length > 1 ? `:${payment.id}` : ""}${attempts.length ? `:retry-${attempts.length}` : ""}`;
       try {
         const made = await api.create(payment.id, key, { refund_for: c.sessionId });
         // A repeated request is answered with the first reply: the list read just now is the newer word on it.
         if (!refunds.some((r) => r.id === made.id)) refunds = [made, ...refunds];
         const now = refunds.find((r) => r.id === made.id)!;
-        if (failedRefund(now.status)) { failed.push(now); continue; }
-        if (now.status !== "succeeded") { waiting.push(now); continue; }
+        if (failedRefund(now.status)) { failed.push(now); part("failed", [now]); continue; }
+        if (now.status !== "succeeded") { waiting.push(now); part("pending", [now]); continue; }
       } catch (e) {
         if ((e as { code?: string })?.code !== "charge_already_refunded") throw e;
         // Nothing is left to refund: Stripe says the whole payment has already gone back.
         refunds = await api.list(payment.id);
-        succeeded.push(...refunds.filter((r) => r.status === "succeeded"));
+        succeeded.push(...done());
+        part("succeeded", done());
         continue;
       }
     }
-    succeeded.push(...refunds.filter((r) => r.status === "succeeded"));
+    succeeded.push(...done());
     waiting.push(...pending);
     // Still short with nothing on its way: the refund just made was smaller than what the payment took.
-    if (!pending.length && payment.amountPaid !== null && !covered()) short = true;
+    const stillShort = !pending.length && payment.amountPaid !== null && !covered();
+    if (stillShort) short = true;
+    part(pending.length || stillShort ? "pending" : "succeeded", pending.length ? pending : done());
   }
-  const answer = (status: RefundOutcome["status"], rows: RefundRow[]): RefundOutcome => {
-    const row = [...rows].sort(newestFirst)[0];
-    return { status, refundId: row?.id ?? null, ...(row?.created ? { refundCreated: new Date(row.created * 1000) } : {}) };
-  };
+  const answer = (status: RefundOutcome["status"], rows: RefundRow[]): RefundOutcome =>
+    ({ status, ...named(rows), ...(c.payments.length > 1 ? { parts } : {}) });
   if (failed.length) return answer("failed", failed);
   if (waiting.length) return answer("pending", waiting);
   return answer(short ? "pending" : "succeeded", succeeded);
@@ -213,15 +232,19 @@ export function realDeps(): BillingDeps {
       const s = stripe();
       const sub = c.subscriptionId ? await s.subscriptions.retrieve(c.subscriptionId) : null;
       const running = !!sub && sub.status !== "canceled" && sub.status !== "incomplete_expired";
-      // Marked first, so the subscription events that follow are recognised whatever order they arrive in. The mark
-      // takes nothing from the member.
-      if (running && sub.metadata?.duplicate_checkout !== "1") await s.subscriptions.update(c.subscriptionId!, { metadata: { duplicate_checkout: "1" } });
       // Loop 3, High 2. The money first: what was paid is looked up and its refund settled before anything is
       // canceled. No payment found throws, and a refund that is pending or failed leaves the subscription running.
       const payments = await paymentsOfDuplicate(c);
+      if (!payments.length && c.amountTotal > 0) throw new Error(`Duplicate checkout ${c.sessionId}: no payment found to refund yet`);
+      // Loop 3b, Medium 2. The subscription is marked at Stripe only now, when its payments are known and the
+      // refund or the cancellation is about to be asked for. Marked before that, a lookup that threw left the mark
+      // on a subscription nothing had been done about; if its retirement was then taken back, every later event of
+      // the member's one running subscription was ignored. The database knows the subscription as a duplicate from
+      // the moment it is retired, so its events are recognised without the mark in the meantime. The mark takes
+      // nothing from the member, and comes before the refund so the events that follow it carry it.
+      if (running && sub.metadata?.duplicate_checkout !== "1") await s.subscriptions.update(c.subscriptionId!, { metadata: { duplicate_checkout: "1" } });
       let outcome: RefundOutcome;
       if (!payments.length) {
-        if (c.amountTotal > 0) throw new Error(`Duplicate checkout ${c.sessionId}: no payment found to refund yet`);
         outcome = { status: "none", refundId: null };
       } else {
         const refundOf = (paymentId: string) => paymentId.startsWith("pi_") ? { payment_intent: paymentId } : { charge: paymentId };
@@ -239,8 +262,12 @@ export function realDeps(): BillingDeps {
       return outcome;
     },
     async recordDuplicateRefund(c) {
-      const row = await checked(db.rpc("note_duplicate_refund", { p_session: c.sessionId, p_refund: c.refundId, p_status: c.status,
-        p_refund_created: c.refundCreated?.toISOString() ?? null, p_claim: c.claim ?? null })) as
+      // Loop 3b, Medium 4. Each piece of news names the payment its refund is of. A settlement that read several
+      // payments sends one piece per payment, and the database records them in one step.
+      const news = c.parts?.length
+        ? c.parts.map((p) => ({ refund: p.refundId, status: p.status, created: p.refundCreated?.toISOString() ?? null, payment: p.paymentId }))
+        : [{ refund: c.refundId, status: c.status, created: c.refundCreated?.toISOString() ?? null, payment: c.paymentId ?? null }];
+      const row = await checked(db.rpc("note_duplicate_refund", { p_session: c.sessionId, p_news: news, p_claim: c.claim ?? null })) as
         { session?: string; user_id?: string; subscription_id?: string | null; refund_reason?: string | null; refund_status?: DuplicateRefundRecord["refundStatus"]; announce?: boolean; reopened?: boolean } | null;
       if (!row?.user_id || !row.session) return null;
       const record: DuplicateRefundRecord = { sessionId: row.session, userId: row.user_id, subscriptionId: row.subscription_id ?? null, reason: row.refund_reason ?? null,
@@ -326,8 +353,26 @@ export function realDeps(): BillingDeps {
     async markSubscriptionDuplicate(userId, subscriptionId, reason) {
       return !!await checked(db.rpc("mark_subscription_duplicate", { p_user: userId, p_subscription: subscriptionId, p_reason: reason }));
     },
-    async releaseSubscriptionDuplicate(userId, subscriptionId) {
-      return !!await checked(db.rpc("release_subscription_duplicate", { p_user: userId, p_subscription: subscriptionId }));
+    async releaseSubscriptionDuplicate(userId, subscriptionId, kept) {
+      const s = stripe();
+      const observedAt = new Date().toISOString();
+      const sub = await s.subscriptions.retrieve(subscriptionId);
+      // Loop 3b, Medium 2. The mark at Stripe goes first. If the step after it fails, the event is delivered again
+      // and finds the subscription still retired here, so this runs again; the other order could leave the mark on
+      // a subscription that is no longer retired, with nothing left to bring the event back to it. A subscription
+      // that turns out to stay retired (a refund is on record) is still known as a duplicate by the database, and
+      // is marked again when its refund is next settled. One that Stripe has ended in the meantime sends no more
+      // events that could be ignored, and is left alone.
+      const ended = sub.status === "canceled" || sub.status === "incomplete_expired";
+      if (!ended && sub.metadata?.duplicate_checkout) await s.subscriptions.update(subscriptionId, { metadata: { duplicate_checkout: "" } });
+      // Loop 3b, Medium 1. The subscription as Stripe reports it now goes with the request, and the kept one that
+      // has ended: the database stores both, takes the mark back and puts the member's plan back in one step.
+      const stored = await checked(db.from("subscriptions").select("founding_price").eq("id", subscriptionId).eq("user_id", userId).maybeSingle());
+      const current = mirrorOf(sub, userId, stored ? !!stored.founding_price : null, observedAt);
+      const row = await checked(db.rpc("release_subscription_duplicate", {
+        p_user: userId, p_subscription: subscriptionId, p_current: current && { ...current, id: subscriptionId }, p_kept: kept ?? null,
+      })) as { released?: boolean; restored?: boolean } | null;
+      return { released: !!row?.released, planRestored: !!row?.restored };
     },
     async closeOtherCheckouts(userId, paidSessionId) {
       const rows = await checked(db.from("founding_seat_reservations").select("checkout_session_id").eq("user_id", userId).is("resolution", null).neq("checkout_session_id", paidSessionId));

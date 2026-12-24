@@ -136,11 +136,12 @@ function billing(opts: { refunds?: RefundOutcome[]; overCapacity?: string[] } = 
       row.refund_reason = reason;
       return true;
     },
+    // Loop 3b: the answer also says whether the plan was put back. This fake keeps no plan (see loop3b-regressions).
     releaseSubscriptionDuplicate: async (userId, id) => {
       const row = state.reservations[`sub:${id}`];
-      if (!row || row.user_id !== userId || row.refund_reason !== OVERLAP_REFUND_PENDING || row.refund_id || row.refund_status) return false;
+      if (!row || row.user_id !== userId || row.refund_reason !== OVERLAP_REFUND_PENDING || row.refund_id || row.refund_status) return { released: false, planRestored: false };
       delete state.reservations[`sub:${id}`];
-      return true;
+      return { released: true, planRestored: false };
     },
     foundingSeatPaid: async () => {}, releaseFoundingHold: async () => {},
     getSubscription: async (id) => (state.subs[id] ? mirror(id, state.subs[id].user_id) : null),
@@ -248,12 +249,16 @@ describe("High 1: an overlapping subscription is canceled only while the kept on
     expect(stateOf(state, "sub:sub_b")).toEqual({ refund_reason: OVERLAP_REFUNDED, refund_status: "succeeded", told: true });
   });
 
+  // Loop 3b changed this call: it carries what Stripe says about the subscription and answers with two facts
+  // (the plan put back as well). What it sends is checked in loop3b-regressions.test.ts.
   it("the data layer takes a retirement back through the database, under the member's lock", async () => {
-    mocks.rpc.mockResolvedValue({ data: true, error: null });
-    expect(await realDeps().releaseSubscriptionDuplicate!("u1", "sub_b")).toBe(true);
-    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith("release_subscription_duplicate", { p_user: "u1", p_subscription: "sub_b" });
-    mocks.rpc.mockResolvedValue({ data: false, error: null });
-    expect(await realDeps().releaseSubscriptionDuplicate!("u1", "sub_b")).toBe(false);
+    mocks.stripe.subscriptions.retrieve.mockResolvedValue({ id: "sub_b", status: "active" });
+    mocks.from.mockImplementation(() => { const q: Record<string, any> = { then: (resolve: (v: unknown) => unknown) => Promise.resolve({ data: null, error: null }).then(resolve) }; for (const m of ["select", "eq", "maybeSingle"]) q[m] = () => q; return q; });
+    mocks.rpc.mockResolvedValue({ data: { released: true, restored: false }, error: null });
+    expect(await realDeps().releaseSubscriptionDuplicate!("u1", "sub_b", null)).toEqual({ released: true, planRestored: false });
+    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith("release_subscription_duplicate", { p_user: "u1", p_subscription: "sub_b", p_current: null, p_kept: null });
+    mocks.rpc.mockResolvedValue({ data: { released: false, restored: false }, error: null });
+    expect(await realDeps().releaseSubscriptionDuplicate!("u1", "sub_b", null)).toEqual({ released: false, planRestored: false });
   });
 });
 const stateOf = (state: { reservations: Record<string, Row> }, key: string) => { const r = state.reservations[key]; return { refund_reason: r.refund_reason, refund_status: r.refund_status, told: !!r.told }; };
@@ -287,7 +292,8 @@ describe("High 2: the duplicate subscription is canceled after its payment is ve
   it("looks up the payment and settles the refund first, and cancels last", async () => {
     const order = stripeWorld({ payments: onePayment });
     expect(await realDeps().refundDuplicateCheckout(overlap)).toEqual({ status: "succeeded", refundId: "re_pi_b", refundCreated: new Date(t0 * 1000) });
-    expect(order).toEqual(["retrieve", "mark", "payments", "refunds", "refund", "cancel"]);
+    // Loop 3b, Medium 2: the mark at Stripe comes after the payments are found, and still before the refund.
+    expect(order).toEqual(["retrieve", "payments", "mark", "refunds", "refund", "cancel"]);
     expect(mocks.stripe.subscriptions.cancel).toHaveBeenCalledExactlyOnceWith("sub_b", { invoice_now: false, prorate: false });
   });
 
@@ -543,7 +549,8 @@ describe("High 4: old news of a refund succeeding cannot undo a newer failure", 
   it("the data layer sends when Stripe created the refund and which event is handling it", async () => {
     mocks.rpc.mockResolvedValue({ data: { session: "cs_1", user_id: "u1", subscription_id: "sub_1", refund_reason: null, refund_status: "failed", announce: false, reopened: false, applied: false }, error: null });
     const record = await realDeps().recordDuplicateRefund!({ sessionId: "cs_1", refundId: "re_1", status: "succeeded", refundCreated: new Date(t0 * 1000), claim: "evt_1" });
-    expect(rpcCalls("note_duplicate_refund")).toEqual([{ p_session: "cs_1", p_refund: "re_1", p_status: "succeeded", p_refund_created: "2026-01-01T00:00:00.000Z", p_claim: "evt_1" }]);
+    // Loop 3b, Medium 4: the news is sent as a list, one entry per payment, each naming its payment when known.
+    expect(rpcCalls("note_duplicate_refund")).toEqual([{ p_session: "cs_1", p_news: [{ refund: "re_1", status: "succeeded", created: "2026-01-01T00:00:00.000Z", payment: null }], p_claim: "evt_1" }]);
     // The answer carries the state on record, which here is ahead of the news.
     expect(record).toEqual({ sessionId: "cs_1", userId: "u1", subscriptionId: "sub_1", reason: null, announce: false, reopened: false, refundStatus: "failed" });
     expect(rpcCalls("record_duplicate_refund")).toEqual([]);
@@ -556,7 +563,8 @@ describe("High 4: old news of a refund succeeding cannot undo a newer failure", 
     const record = deps.recordDuplicateRefund!;
     deps.recordDuplicateRefund = async (c) => { seen.push(c); return record(c); };
     await handleStripeEvent(ev("evt_fail", "refund.failed", { id: "re_f", status: "failed", amount: 1700, charge: "ch_1", created: t0 + 30, metadata: { refund_for: "cs_f" } }, t0 + 300), deps);
-    expect(seen).toEqual([{ sessionId: "cs_f", refundId: "re_f", status: "failed", refundCreated: new Date((t0 + 30) * 1000), claim: "evt_fail" }]);
+    // Loop 3b, Medium 4: and the payment the refund is of, as its charge names it.
+    expect(seen).toEqual([{ sessionId: "cs_f", refundId: "re_f", status: "failed", refundCreated: new Date((t0 + 30) * 1000), claim: "evt_fail", paymentId: "pi_of_ch_1" }]);
     expect(state.reservations.cs_f.refund_status).toBe("failed");
   });
 });

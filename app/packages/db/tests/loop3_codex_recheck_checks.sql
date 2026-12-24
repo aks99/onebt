@@ -482,8 +482,10 @@ begin
       and not has_function_privilege('anon', v_fn, 'execute') and not has_function_privilege('public', v_fn, 'execute'));
   end loop;
 end $$;
+-- Eight functions in 0035. 0036 adds three with longer or other parameter lists (duplicate_refund_step,
+-- note_duplicate_refund and release_subscription_duplicate); the same rule holds for them.
 select tests.check('LOOP3-B1 contract: every security definer function of this migration pins its search path',
-  (select count(*) = 8 and bool_and(p.prosecdef and coalesce(p.proconfig::text, '') like '%search_path=public%') from pg_proc p
+  (select count(*) = 11 and bool_and(p.prosecdef and coalesce(p.proconfig::text, '') like '%search_path=public%') from pg_proc p
     where p.pronamespace = 'public'::regnamespace
       and p.proname in ('duplicate_refund_step', 'record_duplicate_refund', 'note_duplicate_refund', 'confirm_duplicate_refund_told',
         'mark_subscription_duplicate', 'release_subscription_duplicate', 'record_payment_refunds')));
