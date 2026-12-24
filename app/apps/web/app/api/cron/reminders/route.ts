@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { cronAuthorized } from "@/lib/security/cron";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -23,6 +24,9 @@ interface Tally { due: number; sent: number; failed: number; noAddress: number; 
 // both see it as due, but only the one that gets the claim sends; the other skips it. The claim is ended after the
 // send: recorded as sent, or given back when the send failed. The message also carries one key per reminder and
 // date, so the mail service itself refuses a second copy.
+// A claim has an owner (migration 35). A claim older than 15 minutes can be taken over by a later run while this one
+// is still sending; the token made here goes with the claim and with its end, so this run can only end its own
+// claim and never the one of the run that took over.
 async function sendMemberReminders<Row extends { user_id: string }>(db: Db, rpc: string, kind: "reapply" | "script_deadline", describe: (row: Row) => { subjectId: string; dueOn: string; copy: { subject: string; text: string } }): Promise<{ tally: Tally; error: string | null }> {
   const tally: Tally = { due: 0, sent: 0, failed: 0, noAddress: 0, skipped: 0 };
   const { data, error } = await db.rpc(rpc);
@@ -33,7 +37,7 @@ async function sendMemberReminders<Row extends { user_id: string }>(db: Db, rpc:
     const email = await memberEmail(db, row.user_id);
     if (!email) { tally.noAddress++; continue; }
     const { subjectId, dueOn, copy } = describe(row);
-    const claim = { p_kind: kind, p_subject: subjectId, p_due: dueOn, p_user: row.user_id };
+    const claim = { p_kind: kind, p_subject: subjectId, p_due: dueOn, p_user: row.user_id, p_token: randomUUID() };
     const { data: claimed, error: claimError } = await db.rpc("claim_member_reminder", claim);
     // No claim, no send: either another run is sending this one, or the database could not say. It is due again next run.
     if (claimError) { tally.failed++; reportError(new Error(claimError.message), "member_reminder_log", { kind }); continue; }

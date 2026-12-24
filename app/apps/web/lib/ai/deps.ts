@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { reportError } from "@/lib/errors/report";
-import type { AiDeps, AiResult, ModelResult } from "./runAiAction";
+import type { AiDeps, AiResult, CallRow, ModelResult } from "./runAiAction";
 
 // Real dependencies: Supabase (service role, after the caller has verified the member) and the Claude API
 // with structured output through a single forced tool whose input schema is the action's output schema.
@@ -35,6 +35,19 @@ export async function callClaude(modelId: string, system: string, user: string, 
     cacheReadTokens: usage.cache_read_input_tokens ?? 0,
     latencyMs: Date.now() - t0,
   };
+}
+
+// A delivered call as finish_ai_call and resolve_ai_call take it (p_call).
+function callJson(call: CallRow & { id: string }) {
+  return { id: call.id, talk_id: call.talkId ?? null, action_key: call.actionKey, model: call.model, prompt_version: call.promptVersion,
+    input_tokens: call.inputTokens, output_tokens: call.outputTokens, cache_read_tokens: call.cacheReadTokens, cost_usd: call.costUsd,
+    latency_ms: call.latencyMs, credits_charged: call.creditsCharged };
+}
+// The credits a finish or resolve answer says were charged. An answer without the number is not an answer.
+function chargedIn(data: unknown, step: string): number {
+  const charged = (data as { charged?: unknown } | null)?.charged;
+  if (typeof charged !== "number" || !Number.isFinite(charged)) throw new Error(`The database did not say what ${step} charged.`);
+  return charged;
 }
 
 export function realAiDeps(): AiDeps {
@@ -71,20 +84,28 @@ export function realAiDeps(): AiDeps {
     async releaseUsage(ledgerId, note) { const { error } = await db.rpc("release_ai_usage", { p_ledger_id: ledgerId, p_note: note }); if (error) throw new Error(error.message); },
     // The delivered call's log entry, the charge and the saved result are written in one transaction (migration 34),
     // so a retry always finds the result it was charged for and a charge never waits on a log entry alone.
-    async finishUsage({ userId, ledgerId, call, cacheKey, result }) {
+    // The same step decides whether this call is the one to charge (migration 35): not when the request lost its
+    // claim to a retry, and not when another call already saved a result under the key. Its answer says what was
+    // charged, and carries the saved result when there is one.
+    async finishUsage({ userId, ledgerId, call, cacheKey, result, claim }) {
       if (userId === "public") {
         // A visitor has no ledger and no saved results in the database: the call is logged, the result kept here.
         await logCall(call);
         if (cacheKey && result) publicCache.set(cacheKey, result);
         return;
       }
-      const { error } = await db.rpc("finish_ai_call", {
-        p_user: userId, p_ledger_id: ledgerId, p_cache_key: cacheKey, p_result: cacheKey ? result : null,
-        p_call: { id: call.id, talk_id: call.talkId ?? null, action_key: call.actionKey, model: call.model, prompt_version: call.promptVersion,
-          input_tokens: call.inputTokens, output_tokens: call.outputTokens, cache_read_tokens: call.cacheReadTokens, cost_usd: call.costUsd,
-          latency_ms: call.latencyMs, credits_charged: call.creditsCharged },
+      const { data, error } = await db.rpc("finish_ai_call", {
+        p_user: userId, p_ledger_id: ledgerId, p_cache_key: cacheKey, p_result: cacheKey ? result : null, p_call: callJson(call),
+        p_claim_key: claim?.key ?? null, p_claim_token: claim?.token ?? null,
       });
       if (error) throw new Error(error.message);
+      return { creditsCharged: chargedIn(data, "the finish step"), result: ((data as { result?: AiResult | null }).result) ?? null };
+    },
+    // What the ledger holds for a call whose finish step never answered (migration 35).
+    async resolveUsage({ userId, ledgerId, call }) {
+      const { data, error } = await db.rpc("resolve_ai_call", { p_user: userId, p_ledger_id: ledgerId, p_call: callJson(call) });
+      if (error) throw new Error(error.message);
+      return { creditsCharged: chargedIn(data, "the call") };
     },
     reportIssue: reportError,
     async activePromptVersion(actionKey) {
@@ -103,11 +124,12 @@ export function realAiDeps(): AiDeps {
       if (error) throw new Error(error.message);
       return (data as AiResult | null) ?? null;
     },
-    async claimAction(userId, key) {
-      const { data, error } = await db.rpc("ai_action_claim", { p_user: userId, p_key: key });
+    // The claim names its holder (migration 35): the token goes to the claim, the finish step and the release.
+    async claimAction(userId, key, token) {
+      const { data, error } = await db.rpc("ai_action_claim", { p_user: userId, p_key: key, p_token: token });
       if (error) throw new Error(error.message);
       return data === true;
     },
-    async releaseAction(userId, key) { await db.rpc("ai_action_release", { p_user: userId, p_key: key }); },
+    async releaseAction(userId, key, token) { await db.rpc("ai_action_release", { p_user: userId, p_key: key, p_token: token }); },
   };
 }

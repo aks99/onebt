@@ -37,7 +37,8 @@ beforeEach(() => {
 //  * settle_plan_checkout: a second running subscription of the member makes the checkout a duplicate;
 //  * mark_subscription_duplicate (migration 34): decided under the member's lock, so a subscription is retired
 //    only while another running one is left;
-//  * record_duplicate_refund (migration 34): the state of a refund, told to the member once.
+//  * note_duplicate_refund and confirm_duplicate_refund_told (migration 35): the state of a refund, and "told" stored
+//    only once the telling is done.
 interface Reservation { user_id: string; resolution: string | null; refund_reason: string | null; subscription_id: string | null; refund_status?: string; refund_id?: string | null; told?: boolean; claimed_tier: "founding" | "regular" }
 function billing(opts: { refunds?: RefundOutcome[]; overCapacity?: string[]; duringKeptCheck?: () => Promise<unknown> } = {}) {
   const state = {
@@ -71,10 +72,17 @@ function billing(opts: { refunds?: RefundOutcome[]; overCapacity?: string[]; dur
       if (!key || !r || r.resolution !== "duplicate") return null;
       const announce = status === "succeeded" && !r.told;
       const reopened = status === "failed" && r.refund_status !== "failed";
-      Object.assign(r, { refund_status: status, refund_id: refundId ?? r.refund_id, told: r.told || announce,
+      Object.assign(r, { refund_status: status, refund_id: refundId ?? r.refund_id,
         refund_reason: status !== "succeeded" && r.refund_reason === OVERLAP_REFUNDED ? OVERLAP_REFUND_PENDING : r.refund_reason });
-      return { sessionId: key, userId: r.user_id, subscriptionId: r.subscription_id, reason: r.refund_reason, announce, reopened };
+      return { sessionId: key, userId: r.user_id, subscriptionId: r.subscription_id, reason: r.refund_reason, announce, reopened, refundStatus: status };
     },
+    findDuplicateRefund: async ({ sessionId, refundId }) => {
+      const key = sessionId ?? Object.keys(state.reservations).find((k) => state.reservations[k].refund_id === refundId);
+      const r = key ? state.reservations[key] : undefined;
+      if (!key || !r || r.resolution !== "duplicate") return null;
+      return { sessionId: key, userId: r.user_id, subscriptionId: r.subscription_id, reason: r.refund_reason, settled: r.refund_status === "succeeded" && (!!r.told || r.refund_reason === OVERLAP_REFUNDED) };
+    },
+    confirmRefundAnnounced: async (sessionId) => { state.reservations[sessionId].told = true; },
     isDuplicateSubscription: async (id) => retired(id),
     // The kept subscription as Stripe reports it. The real one calls Stripe here, which is where another webhook
     // handler gets its turn.
@@ -153,7 +161,7 @@ describe("finding 2: a refund counts only when Stripe says it succeeded", () => 
   it("an over-capacity founding payment whose refund is pending is not announced until the refund succeeds, then once", async () => {
     const { deps, state } = billing({ overCapacity: ["cs_f"], refunds: [{ status: "pending", refundId: "re_f" }] });
     const r = await handleStripeEvent(checkoutEvent("cs_f", "sub_f", "price_f_m"), deps);
-    expect(r.note).toBe("founding seat no longer available: subscription canceled, refund not confirmed yet");
+    expect(r.note).toBe("founding seat no longer available: refund not confirmed yet; the subscription is canceled once the payment is returned");
     expect(state.notices).toEqual([]);
     expect(state.reservations.cs_f).toMatchObject({ refund_status: "pending", refund_id: "re_f" });
     expect(state.logs.map((l) => l.a)).toEqual(["founding_seat_over_capacity", "duplicate_refund_pending"]);
@@ -182,7 +190,7 @@ describe("finding 2: a refund counts only when Stripe says it succeeded", () => 
     state.subs.sub_a = { id: "sub_a", user_id: "u1", status: "active", created: t0 - 120 };
     state.subs.sub_b = { id: "sub_b", user_id: "u1", status: "active", created: t0 - 60 };
     const first = await handleStripeEvent(subEvent("sub_b"), deps);
-    expect(first.note).toBe("overlapping subscription canceled; its refund is not confirmed yet");
+    expect(first.note).toBe("overlapping subscription retired; it is canceled once its refund is confirmed");
     // Still owed: it is not written down as refunded, so it stays in the list of refunds to finish.
     expect(state.reservations["sub:sub_b"]).toMatchObject({ refund_reason: OVERLAP_REFUND_PENDING, refund_status: "pending" });
     expect(state.logs.map((l) => l.a)).not.toContain("overlapping_subscription_refunded");
@@ -219,11 +227,11 @@ describe("finding 2: a refund counts only when Stripe says it succeeded", () => 
 
   describe("asking Stripe for the refund", () => {
     const api = (existing: { id: string; status: string | null; amount: number }[], made: { id: string; status: string | null } | Error = { id: "re_new", status: "succeeded" }) => {
-      const create = vi.fn(async () => { if (made instanceof Error) throw made; return made; });
+      const create = vi.fn(async () => { if (made instanceof Error) throw made; return { amount: 9700, ...made }; });
       const refundApi: RefundApi = { list: async () => existing, create };
       return { refundApi, create };
     };
-    const payment = { sessionId: "cs_1", paymentIntentId: "pi_1", amountTotal: 9700 };
+    const payment = { sessionId: "cs_1", payments: [{ id: "pi_1", amountPaid: 9700 }] };
 
     it("reports the state Stripe gives for a new refund instead of assuming it is done", async () => {
       for (const [status, expected] of [["succeeded", "succeeded"], ["pending", "pending"], ["requires_action", "pending"], ["failed", "failed"], ["canceled", "failed"]] as const) {
@@ -257,16 +265,18 @@ describe("finding 2: a refund counts only when Stripe says it succeeded", () => 
     });
     it("the real adapter returns the state, and records it on the reservation", async () => {
       mocks.stripe.subscriptions.retrieve.mockResolvedValue({ status: "canceled" });
+      mocks.stripe.invoicePayments.list.mockImplementation(() => listOf([]));   // the payment intent belongs to no invoice
       mocks.stripe.refunds.list.mockReturnValue(listOf([]));
       mocks.stripe.refunds.create.mockResolvedValue({ id: "re_1", status: "pending" });
       expect(await realDeps().refundDuplicateCheckout({ sessionId: "cs_1", subscriptionId: "sub_1", invoiceId: null, paymentIntentId: "pi_1", amountTotal: 9700 })).toEqual({ status: "pending", refundId: "re_1" });
       // Nothing was charged: there is no refund to wait for.
       expect(await realDeps().refundDuplicateCheckout({ sessionId: "cs_2", subscriptionId: null, invoiceId: null, paymentIntentId: null, amountTotal: 0 })).toEqual({ status: "none", refundId: null });
 
-      mocks.rpc.mockResolvedValue({ data: { session: "cs_1", user_id: "u1", subscription_id: "sub_1", refund_reason: "founding_over_capacity", announce: true, reopened: false }, error: null });
+      mocks.rpc.mockResolvedValue({ data: { session: "cs_1", user_id: "u1", subscription_id: "sub_1", refund_reason: "founding_over_capacity", refund_status: "succeeded", announce: true, reopened: false }, error: null });
       expect(await realDeps().recordDuplicateRefund!({ sessionId: "cs_1", refundId: "re_1", status: "succeeded" }))
-        .toEqual({ sessionId: "cs_1", userId: "u1", subscriptionId: "sub_1", reason: "founding_over_capacity", announce: true, reopened: false });
-      expect(rpcCalls("record_duplicate_refund")).toEqual([{ p_session: "cs_1", p_refund: "re_1", p_status: "succeeded" }]);
+        .toEqual({ sessionId: "cs_1", userId: "u1", subscriptionId: "sub_1", reason: "founding_over_capacity", announce: true, reopened: false, refundStatus: "succeeded" });
+      // Migration 35: the refund's age and the event that announces go with it (the Loop 3 tests cover both).
+      expect(rpcCalls("note_duplicate_refund")).toEqual([{ p_session: "cs_1", p_refund: "re_1", p_status: "succeeded", p_refund_created: null, p_claim: null }]);
       mocks.rpc.mockResolvedValue({ data: null, error: null });
       expect(await realDeps().recordDuplicateRefund!({ sessionId: null, refundId: "re_unknown", status: "failed" })).toBeNull();
     });
@@ -348,7 +358,7 @@ describe("finding 13: each refund is booked on the day Stripe made it", () => {
     expect(rpcCalls("record_payment_refunds")).toEqual([{ p_invoice: "in_1", p_payment_intent: "pi_1", p_refunds: [
       { id: "re_jan", amount: 300, refunded_at: "2027-01-05T00:00:00.000Z" },
       { id: "re_dec", amount: 400, refunded_at: "2026-12-20T00:00:00.000Z" },
-    ] }]);
+    ], p_listed_at: expect.any(String) }]);   // when the list was read (migration 35)
     // The total-and-one-date call is not used when the charge's own refunds can be read.
     expect(rpcCalls("record_payment_refund")).toEqual([]);
   });

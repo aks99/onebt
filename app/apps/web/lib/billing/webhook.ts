@@ -24,6 +24,15 @@
 //    handlers can never retire one each (Codex audit, finding 1);
 //  * a refund counts as made only when Stripe reports it succeeded. While it is pending nothing is announced and
 //    the refund stays on record as owed; one that fails later is reopened and reported (finding 2).
+//
+// Loop 3 (Codex recheck of the above):
+//  * an overlapping subscription is canceled only while Stripe, asked again after the mark, still reports the
+//    kept subscription as running. Otherwise the retirement is taken back and nothing is canceled (High 1);
+//  * a duplicate subscription is canceled after its payment is verified as returned, not before (High 2);
+//  * "returned" means the succeeded refunds add up to everything that was paid, over every payment of the
+//    invoice. The event of one refund succeeding only makes Stripe be asked for the whole picture (High 3);
+//  * "the member was told" is stored after the audit entry and the notice, so a delivery that fails in between
+//    announces again when it is repeated (Medium 2).
 
 export type Period = "monthly" | "six_month" | "twelve_month";
 export type Tier = "founding" | "regular";
@@ -48,13 +57,20 @@ export interface BillingDeps {
   // payment beside another paid checkout ("duplicate"), or a founding payment whose seat was sold to someone
   // else before it arrived ("over_capacity"). The same session always gets the same answer.
   settlePlanCheckout(c: { userId: string; sessionId: string; sessionCreated: Date; tier: Tier; subscriptionId: string | null }): Promise<CheckoutVerdict>;
-  // Cancels the duplicate subscription and asks Stripe to refund its payment. Throws when the cancellation or the
-  // refund request is not confirmed, so the event is retried. The answer says how far the refund itself has got:
-  // only "succeeded" (or "none", when nothing was charged) means the money is back.
+  // Asks Stripe to refund everything that was paid for the duplicate, and cancels its subscription once that is
+  // verified (High 2): the subscription is canceled only on "succeeded" (the succeeded refunds cover all that was
+  // paid) or "none" (nothing was charged). While the refund is pending or failed, or when no payment is found
+  // (which throws, so the event is retried), the subscription is left running. Safe to repeat.
   refundDuplicateCheckout(c: { sessionId: string; subscriptionId: string | null; invoiceId: string | null; paymentIntentId: string | null; amountTotal: number }): Promise<RefundOutcome>;
   // Keeps the state of that refund on the reservation it belongs to (found by its session, or by the refund's id).
   // Null when the refund is not one of these.
-  recordDuplicateRefund?(c: { sessionId: string | null; refundId: string | null; status: "pending" | "succeeded" | "failed" }): Promise<DuplicateRefundRecord | null>;
+  // refundCreated (when Stripe created the refund) orders the attempts; claim names the event being handled, which
+  // is the one event allowed to announce until confirmRefundAnnounced is called.
+  recordDuplicateRefund?(c: { sessionId: string | null; refundId: string | null; status: "pending" | "succeeded" | "failed"; refundCreated?: Date | null; claim?: string | null }): Promise<DuplicateRefundRecord | null>;
+  // The reservation a refund belongs to, without recording anything. Null when the refund is not one of these.
+  findDuplicateRefund?(c: { sessionId: string | null; refundId: string | null }): Promise<DuplicateRefundLookup | null>;
+  // Stores that the refund was announced. Called after the audit entry and the member's notice (Medium 2).
+  confirmRefundAnnounced?(sessionId: string): Promise<void>;
   isDuplicateSubscription(subscriptionId: string): Promise<boolean>;
   // The kept checkout's subscription, as Stripe currently reports it.
   getPlanSubscription(userId: string, duplicateSubscriptionId: string): Promise<SubscriptionMirror | null>;
@@ -69,7 +85,10 @@ export interface BillingDeps {
   // Records a subscription as a duplicate to refund, with the reason. The database decides under the member's lock:
   // false when it is not this member's, or when it is no longer a subscription beyond the one that carries the plan
   // (another handler has settled the pair in the meantime).
+  // Marking it as refunded is also refused (false) while the refund on record is pending or failed (High 5).
   markSubscriptionDuplicate?(userId: string, subscriptionId: string, reason: OverlapReason): Promise<boolean>;
+  // Takes back a retirement nothing has been done about yet (no refund asked for). False when it cannot be.
+  releaseSubscriptionDuplicate?(userId: string, subscriptionId: string): Promise<boolean>;
   closeOtherCheckouts?(userId: string, paidSessionId: string): Promise<void>;
   foundingSeatPaid(userId: string, checkoutSessionId: string): Promise<void>;
   releaseFoundingHold(userId: string, checkoutSessionId: string): Promise<void>;
@@ -94,12 +113,17 @@ export type CheckoutVerdict = "paid" | "duplicate" | "over_capacity";
 
 // How far Stripe has got with a refund. "none": there was no payment to refund.
 export type RefundStatus = "succeeded" | "pending" | "failed" | "none";
-export interface RefundOutcome { status: RefundStatus; refundId: string | null }
+export interface RefundOutcome { status: RefundStatus; refundId: string | null; refundCreated?: Date | null }
 export interface DuplicateRefundRecord {
   sessionId: string; userId: string; subscriptionId: string | null;
   reason: string | null;       // founding_over_capacity, overlapping_plan, overlapping_plan_refunded, or null for a plain duplicate
-  announce: boolean;           // true once: the first time the refund is recorded as succeeded
+  announce: boolean;           // this event is the one to announce a succeeded refund; it confirms once it has
   reopened: boolean;           // true when a refund that was pending or made is now recorded as failed
+  refundStatus?: "pending" | "succeeded" | "failed" | null;   // the state on record after this call (it can be ahead of the news)
+}
+export interface DuplicateRefundLookup {
+  sessionId: string; userId: string; subscriptionId: string | null; reason: string | null;
+  settled: boolean;            // the refund is on record as succeeded and has been announced: nothing is left to do
 }
 
 export interface OverlappingSubscription {
@@ -109,6 +133,7 @@ export interface OverlappingSubscription {
   latestInvoiceId: string | null;
   amountPaidCents: number;               // what that invoice took
   refundPending: boolean;                // already retired here, refund not confirmed
+  ended?: boolean;                       // Stripe has already ended it, so there is nothing left to cancel
 }
 
 // Stored on the reservation row that retires the subscription. A refund that failed is found again by the first.
@@ -204,23 +229,24 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
         // The plan is put right first, so it does not wait on the refund.
         if (subscriptionId) await restorePlanAfterDuplicate(d, userId, subscriptionId, created);
         const refund = await d.refundDuplicateCheckout({ sessionId: o.id, subscriptionId, invoiceId: idOf(o.invoice), paymentIntentId: idOf(o.payment_intent), amountTotal: Number(o.amount_total ?? 0) });
-        const money = await noteDuplicateRefund(d, o.id, refund);
+        const money = await noteDuplicateRefund(d, o.id, refund, ev.id);
         if (verdict === "over_capacity") await d.log("founding_seat_over_capacity", { userId, sessionId: o.id, subscriptionId, period: info.period });
         if (!money.confirmed) {
-          // Stripe has not returned the money yet, or the refund failed. Nothing is announced as refunded. The
-          // refund's own event finishes this when it succeeds, and a failure is reported for a person.
-          await d.log(refund.status === "failed" ? "duplicate_refund_failed" : "duplicate_refund_pending", { userId, sessionId: o.id, subscriptionId, refundId: refund.refundId, verdict });
-          note = `${verdict === "over_capacity" ? "founding seat no longer available" : "duplicate checkout"}: subscription canceled, refund ${refund.status === "failed" ? "failed" : "not confirmed yet"}`;
+          // Stripe has not returned the money yet, or the refund failed. Nothing is announced as refunded and the
+          // subscription is not canceled yet (High 2). The refund's own event finishes this when it succeeds, and a
+          // failure is reported for a person.
+          await d.log(money.status === "failed" ? "duplicate_refund_failed" : "duplicate_refund_pending", { userId, sessionId: o.id, subscriptionId, refundId: refund.refundId, verdict });
+          note = `${verdict === "over_capacity" ? "founding seat no longer available" : "duplicate checkout"}: refund ${money.status === "failed" ? "failed" : "not confirmed yet"}; the subscription is canceled once the payment is returned`;
           break;
         }
-        if (verdict === "over_capacity") {
-          // Last, so the member is told about the refund only once Stripe has confirmed it, and only once.
-          if (money.announce) await d.notify(userId, { kind: "founding_seat_unavailable" });
-          note = "founding seat no longer available: subscription canceled and payment refunded";
-          break;
+        // Last, so the member is told about the refund only once Stripe has confirmed it. "Told" is stored after
+        // the telling (Medium 2): if either step throws, the event is delivered again and announces again.
+        if (money.announce) {
+          if (verdict === "over_capacity") await d.notify(userId, { kind: "founding_seat_unavailable" });
+          else await d.log("duplicate_checkout_refunded", { userId, sessionId: o.id, subscriptionId, tier, period: info.period });
+          if (money.recorded) await d.confirmRefundAnnounced?.(o.id);
         }
-        await d.log("duplicate_checkout_refunded", { userId, sessionId: o.id, subscriptionId, tier, period: info.period });
-        note = "duplicate checkout: subscription canceled and payment refunded";
+        note = `${verdict === "over_capacity" ? "founding seat no longer available" : "duplicate checkout"}: subscription canceled and payment refunded`;
         break;
       }
       if (!subscriptionId) throw new Error(`Plan checkout ${o.id} has no subscription`);
@@ -257,7 +283,7 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
         // A subscription retired as an overlap whose refund failed reaches this point when Stripe sends its
         // event again. The refund is finished here.
         const owner: string | undefined = o.metadata?.user_id ?? (d.overlappingSubscriptions ? (await d.getSubscription(o.id))?.user_id : undefined);
-        if (owner) await resolveOverlappingSubscriptions(d, owner, created);
+        if (owner) await resolveOverlappingSubscriptions(d, owner, created, ev.id);
         break;
       }
       const existing = await d.getSubscription(o.id);
@@ -295,9 +321,9 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
         note = "duplicate checkout subscription undone";
       }
       // ASTRA-3: whatever let two subscriptions run for one member, it is caught here, where both are on record.
-      const overlap = await resolveOverlappingSubscriptions(d, userId, created);
+      const overlap = await resolveOverlappingSubscriptions(d, userId, created, ev.id);
       if (overlap.refunded.includes(o.id)) note = "overlapping subscription canceled and refunded";
-      else if (overlap.owed.includes(o.id)) note = "overlapping subscription canceled; its refund is not confirmed yet";
+      else if (overlap.owed.includes(o.id)) note = "overlapping subscription retired; it is canceled once its refund is confirmed";
       break;
     }
     case "invoice.paid":
@@ -330,30 +356,52 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
       const state = refundState(o.status);
       const chargeId = idOf(o.charge);
       // A refund that failed after it had been counted must stop counting, so a failure is recorded as well.
+      const charge = chargeId && (state === "succeeded" || state === "failed") ? await d.getCharge(chargeId) : null;
       if (chargeId && (state === "succeeded" || state === "failed")) {
-        const charge = await d.getCharge(chargeId);
         await d.recordRefund({ chargeId, invoiceId: charge?.invoiceId ?? null,
           paymentIntentId: charge?.paymentIntentId ?? idOf(o.payment_intent), amountRefunded: state === "succeeded" ? Number(o.amount ?? 0) : 0,
           refundedAt: o.created ? new Date(Number(o.created) * 1000) : created });
       }
       note = "refund status recorded";
+      if (!state || !d.recordDuplicateRefund) break;
       // Finding 2: the refund of a retired payment. Its state decides whether the money counts as returned.
-      const ours = state && d.recordDuplicateRefund
-        ? await d.recordDuplicateRefund({ sessionId: typeof o.metadata?.refund_for === "string" && o.metadata.refund_for ? o.metadata.refund_for : null, refundId: o.id ? String(o.id) : null, status: state })
-        : null;
-      if (!ours) break;
-      const facts = { userId: ours.userId, sessionId: ours.sessionId, subscriptionId: ours.subscriptionId, refundId: o.id ?? null };
+      const ref = { sessionId: typeof o.metadata?.refund_for === "string" && o.metadata.refund_for ? o.metadata.refund_for as string : null, refundId: o.id ? String(o.id) : null };
       if (state === "succeeded") {
-        // An overlapping subscription whose refund was still owed is finished here, now that Stripe has confirmed it.
-        if (ours.reason === OVERLAP_REFUND_PENDING) await resolveOverlappingSubscriptions(d, ours.userId, created);
-        else if (ours.announce) {
+        // High 3. One refund succeeding does not say the whole payment is back: it can be a part, one of several
+        // payments of the invoice, or old news about a refund that has failed since (High 4). So the event records
+        // nothing itself. Stripe is asked for every refund of everything that was paid, and what it reports now is
+        // what goes on record. The subscription is canceled in the same step, once the money is verified (High 2).
+        const ours = await d.findDuplicateRefund?.(ref) ?? null;
+        if (!ours) break;
+        note = "refund of a retired payment confirmed";
+        if (ours.settled) break;
+        if (ours.reason === OVERLAP_REFUND_PENDING || ours.reason === OVERLAP_REFUNDED) {
+          const overlap = await resolveOverlappingSubscriptions(d, ours.userId, created, ev.id);
+          if (!ours.subscriptionId || !overlap.refunded.includes(ours.subscriptionId)) note = "refund of a retired payment is not complete yet";
+          break;
+        }
+        const refund = await d.refundDuplicateCheckout({ sessionId: ours.sessionId, subscriptionId: ours.subscriptionId, invoiceId: charge?.invoiceId ?? null,
+          paymentIntentId: charge?.paymentIntentId ?? idOf(o.payment_intent), amountTotal: Number(charge?.amount ?? o.amount ?? 0) });
+        const money = await noteDuplicateRefund(d, ours.sessionId, refund, ev.id);
+        const facts = { userId: ours.userId, sessionId: ours.sessionId, subscriptionId: ours.subscriptionId, refundId: refund.refundId };
+        if (!money.confirmed) {
+          if (money.reopened) await d.log("duplicate_refund_failed", facts);
+          note = money.status === "failed" ? "refund of a retired payment failed; it is owed again" : "refund of a retired payment is not complete yet";
+          break;
+        }
+        if (money.announce) {
           await d.log("duplicate_checkout_refunded", facts);
           if (ours.reason === "founding_over_capacity") await d.notify(ours.userId, { kind: "founding_seat_unavailable" });
+          // Medium 2: stored last. If the audit entry or the notice throws, the event comes again and announces again.
+          if (money.recorded) await d.confirmRefundAnnounced?.(ours.sessionId);
         }
-        note = "refund of a retired payment confirmed";
-      } else if (state === "failed") {
+        break;
+      }
+      const ours = await d.recordDuplicateRefund({ ...ref, status: state, refundCreated: o.created ? new Date(Number(o.created) * 1000) : null, claim: ev.id });
+      if (!ours) break;
+      if (state === "failed") {
         // The refund is owed again. A person looks at it: a failed refund usually needs another way to pay it out.
-        if (ours.reopened) await d.log("duplicate_refund_failed", facts);
+        if (ours.reopened) await d.log("duplicate_refund_failed", { userId: ours.userId, sessionId: ours.sessionId, subscriptionId: ours.subscriptionId, refundId: o.id ?? null });
         note = "refund of a retired payment failed; it is owed again";
       } else note = "refund of a retired payment is pending";
       break;
@@ -396,17 +444,24 @@ function refundState(status: unknown): "pending" | "succeeded" | "failed" | null
   return null;
 }
 
-// Finding 2. Records how far the refund of a retired payment has got. `confirmed` is true only when the money is
-// back (or there was none to return); `announce` is true only the first time that is recorded.
-async function noteDuplicateRefund(d: BillingDeps, sessionId: string, refund: RefundOutcome): Promise<{ confirmed: boolean; announce: boolean }> {
-  const confirmed = refund.status === "succeeded" || refund.status === "none";
-  const recorded = refund.status === "none" ? null : await d.recordDuplicateRefund?.({ sessionId, refundId: refund.refundId, status: refund.status }) ?? null;
-  return { confirmed, announce: confirmed && (recorded ? recorded.announce : true) };
+// Finding 2. Records how far the refund of a retired payment has got, as Stripe reports it now.
+//   confirmed: the money is back (or there was none to return), and the record agrees. The record can be ahead of
+//     what was just read: a failure booked in the meantime is not undone by an older "succeeded" (High 4).
+//   announce: this event is the one to tell about it. It tells, then confirms (Medium 2).
+//   recorded: there is a refund on record to confirm ("none" records nothing).
+async function noteDuplicateRefund(d: BillingDeps, sessionId: string, refund: RefundOutcome, claim: string):
+  Promise<{ confirmed: boolean; announce: boolean; recorded: boolean; reopened: boolean; status: RefundStatus }> {
+  const recorded = refund.status === "none" ? null
+    : await d.recordDuplicateRefund?.({ sessionId, refundId: refund.refundId, status: refund.status, refundCreated: refund.refundCreated ?? null, claim }) ?? null;
+  const status: RefundStatus = recorded?.refundStatus ?? refund.status;
+  const confirmed = (refund.status === "succeeded" || refund.status === "none") && (status === "succeeded" || status === "none");
+  return { confirmed, announce: confirmed && (recorded ? recorded.announce : true), recorded: !!recorded, reopened: !!recorded?.reopened, status };
 }
 
-// The database retires the duplicate and restores the kept subscription under the same plan lock.
-async function restorePlanAfterDuplicate(d: BillingDeps, userId: string, duplicateSubscriptionId: string, now: Date): Promise<void> {
-  const kept = await d.getPlanSubscription(userId, duplicateSubscriptionId);
+// The database retires the duplicate and restores the kept subscription under the same plan lock. `seen` is the kept
+// subscription when the caller has just read it from Stripe.
+async function restorePlanAfterDuplicate(d: BillingDeps, userId: string, duplicateSubscriptionId: string, now: Date, seen?: SubscriptionMirror | null): Promise<void> {
+  const kept = seen !== undefined ? seen : await d.getPlanSubscription(userId, duplicateSubscriptionId);
   const restored = await d.restoreDuplicatePlan(userId, duplicateSubscriptionId, kept, now);
   if (restored === null) return;   // the refunded subscription was never stored, so it never granted anything
   // An over-capacity founding payment has no other subscription to go back to. If its own events granted
@@ -433,7 +488,13 @@ async function restorePlanAfterDuplicate(d: BillingDeps, userId: string, duplica
 // is therefore decided in the database, under the lock (finding 1). When it says no, nothing is canceled or refunded.
 // A refund that Stripe has not confirmed yet leaves the subscription marked as owed (finding 2): it is finished by
 // the refund's own event, or the next time this runs for the member.
-async function resolveOverlappingSubscriptions(d: BillingDeps, userId: string, now: Date): Promise<{ refunded: string[]; reported: string[]; owed: string[] }> {
+// High 1. The kept subscription can end between the first look and the cancellation. So Stripe is asked again after
+// the mark, and that answer gates everything that cannot be undone: while the extra subscription is still running,
+// it is refunded and canceled only if the kept one is running too. If it is not (or there is none), the extra one
+// is the member's last running subscription: nothing is canceled or refunded. The retirement is taken back where
+// nothing has been done about it yet; where a refund is already on its way it is reported for a person. If Stripe
+// cannot be read, that throws and the event is retried.
+async function resolveOverlappingSubscriptions(d: BillingDeps, userId: string, now: Date, claim: string): Promise<{ refunded: string[]; reported: string[]; owed: string[] }> {
   const refunded: string[] = []; const reported: string[] = []; const owed: string[] = [];
   if (!d.overlappingSubscriptions || !d.markSubscriptionDuplicate) return { refunded, reported, owed };
   for (const extra of await d.overlappingSubscriptions(userId)) {
@@ -448,17 +509,32 @@ async function resolveOverlappingSubscriptions(d: BillingDeps, userId: string, n
         continue;
       }
     }
-    await restorePlanAfterDuplicate(d, userId, extra.id, now);
-    // Throws until Stripe confirms the cancellation and accepts the refund, so the event is delivered again.
+    let kept: SubscriptionMirror | null | undefined;
+    if (!extra.ended) {
+      kept = await d.getPlanSubscription(userId, extra.id);
+      if (!isHeldSubscriptionStatus(kept?.status)) {
+        const released = await d.releaseSubscriptionDuplicate?.(userId, extra.id) ?? false;
+        await d.log("overlapping_subscription_keeper_ended", { userId, subscriptionId: extra.id, keptSubscriptionId: kept?.id ?? null, keptStatus: kept?.status ?? null, released });
+        // Taken back: the member has one running subscription again. Not taken back: a refund is already on its way.
+        if (!released) reported.push(extra.id);
+        continue;
+      }
+    }
+    await restorePlanAfterDuplicate(d, userId, extra.id, now, kept);
+    // Throws while no payment is found to refund, so the event is delivered again. The subscription is canceled
+    // inside this step, and only once the refund is verified (High 2).
     const refund = await d.refundDuplicateCheckout({ sessionId: `sub:${extra.id}`, subscriptionId: extra.id, invoiceId: extra.latestInvoiceId, paymentIntentId: null, amountTotal: extra.amountPaidCents });
-    const money = await noteDuplicateRefund(d, `sub:${extra.id}`, refund);
+    const money = await noteDuplicateRefund(d, `sub:${extra.id}`, refund, claim);
     if (!money.confirmed) {
-      await d.log(refund.status === "failed" ? "duplicate_refund_failed" : "duplicate_refund_pending", { userId, subscriptionId: extra.id, invoiceId: extra.latestInvoiceId, refundId: refund.refundId });
+      await d.log(money.status === "failed" ? "duplicate_refund_failed" : "duplicate_refund_pending", { userId, subscriptionId: extra.id, invoiceId: extra.latestInvoiceId, refundId: refund.refundId });
       owed.push(extra.id);
       continue;
     }
-    await d.markSubscriptionDuplicate(userId, extra.id, OVERLAP_REFUNDED);
+    // High 5: the database refuses this while the refund on record is pending or failed (a failure can arrive
+    // between the two steps). The subscription then stays owed.
+    if (!(await d.markSubscriptionDuplicate(userId, extra.id, OVERLAP_REFUNDED))) { owed.push(extra.id); continue; }
     await d.log("overlapping_subscription_refunded", { userId, subscriptionId: extra.id, invoiceId: extra.latestInvoiceId });
+    if (money.recorded) await d.confirmRefundAnnounced?.(`sub:${extra.id}`);
     refunded.push(extra.id);
   }
   if (reported.length) await d.log("overlapping_subscriptions_detected", { userId, subscriptionIds: reported });

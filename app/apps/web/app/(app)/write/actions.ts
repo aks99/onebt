@@ -109,8 +109,22 @@ export async function generateOutline(talkId: string): Promise<ActionResult<{ ve
   if (!r.ok) return r;
   // The outline row is made only now, after the draft exists. Making it before the model call left an empty
   // outline behind whenever the generation failed.
+  // The row is added only if the talk still has none (insert, or nothing on conflict), and the database says which
+  // happened: a row comes back only when this request added it. While the draft was being written another tab may
+  // have saved a structure. That outline is the member's: it is used as it is (its template is not overwritten with
+  // the one read before the model call) and it is never this request's to clean up (Codex recheck, Medium 4).
   let createdHere = false;
-  if (!outlineId) { const made = await setStructure(talkId, template); if (!made.ok || !made.data) return { ok: false, code: "SAVE_FAILED", message: "Generated but not saved. Try again; you were charged once." }; outlineId = made.data.outlineId; createdHere = true; }
+  if (!outlineId) {
+    const notSaved = { ok: false as const, code: "SAVE_FAILED", message: "Generated but not saved. Try again; you were charged once." };
+    const { data: made, error: makeError } = await sb.from("outlines").upsert({ user_id: user.id, talk_id: talkId, structure_template: template, brief_id: brief.id }, { onConflict: "talk_id", ignoreDuplicates: true }).select("id").maybeSingle();
+    if (makeError) return notSaved;
+    if (made) { outlineId = made.id as string; createdHere = true; }
+    else {
+      const { data: theirs, error: theirsError } = await sb.from("outlines").select("id").eq("talk_id", talkId).eq("user_id", user.id).limit(1).maybeSingle();
+      if (theirsError || !theirs) return notSaved;
+      outlineId = theirs.id as string;
+    }
+  }
   // Fill any missing time budgets from the template so every section carries one (7.1 principle 3).
   const defaults = defaultSections(template, talk.slot_minutes, (talk as any).target_wpm ?? 150);
   const doc: OutlineDoc = { sections: r.result.output.sections.map((s, i) => ({ ...s, id: s.id || `s${i + 1}`, target_seconds: s.target_seconds || defaults[Math.min(i, defaults.length - 1)].target_seconds, target_words: s.target_words || defaults[Math.min(i, defaults.length - 1)].target_words, ending_point: !!s.ending_point, talking_points: (s.talking_points ?? []).map((p, j) => ({ ...p, id: p.id || `${s.id || `s${i + 1}`}-p${j + 1}` })) })) };
@@ -126,7 +140,8 @@ export async function generateOutline(talkId: string): Promise<ActionResult<{ ve
   if (!v) {
     // Do not leave the row this call made without a version. The outline may be shared with a request that has just
     // saved its own version, so it is removed only while it has none (Codex audit, finding 4): the database checks
-    // that under a lock. A row that was already there holds the member's structure choice and stays.
+    // that under a lock. A row that was already there, or that another tab made while this draft was being written,
+    // holds the member's structure choice and stays: createdHere is true only for a row this request inserted.
     if (createdHere) await sb.rpc("delete_outline_if_empty", { p_outline: outlineId });
     return { ok: false, code: "SAVE_FAILED", message: "Generated but not saved. Try again; you were charged once." };
   }

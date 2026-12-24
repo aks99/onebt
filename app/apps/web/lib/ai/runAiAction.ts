@@ -8,6 +8,11 @@ import { checkOutput } from "./outputChecks";
 //   -> schema and completeness checks -> linter -> finish (the delivered call's log entry, the charge and the saved
 //   result, in one database transaction) or release (everything the reservation took) -> structured result.
 // A generation the linter blocks is never returned: it is released, not charged, and reported as COMPLIANCE_BLOCKED.
+// One result is charged once. A member's request holds a claim on its action; the claim can be taken over after ten
+// minutes, so two requests for the same result can be running. The finish step, in the database, charges only the
+// request that still holds the claim, and only while no other call has saved a result under the same key; the
+// other request's reservation is given back and it hands out what was saved. `creditsCharged` is what the
+// database says was charged, also when the finish step's own answer was lost.
 // The database and the model are injected so every rule below is unit-tested without either.
 
 export type ErrorCode =
@@ -52,6 +57,13 @@ export interface UsageRequest {
 }
 // ledgerId is null when the request used nothing (a later section of a script draft that is already paid for).
 export interface UsageReservation { ledgerId: number | null; credits: number; allowanceTaken: boolean; fairUseTaken: boolean }
+// The claim a request holds on its action: the action's key and the token this request made for it.
+export interface ActionClaim { key: string; token: string }
+// What the finish step did. creditsCharged is what the member was charged for this call: 0 when another request
+// was the one to charge (this one lost its claim, or a result was already saved under the key). `result` is the
+// result that request saved, when there is one: it is what a retry would get, so it is what this request returns.
+export interface UsageOutcome { creditsCharged: number; result?: AiResult | null }
+export interface FinishedCall { userId: string; ledgerId: number | null; call: CallRow & { id: string }; cacheKey: string | null; result: AiResult | null; claim?: ActionClaim | null }
 
 export interface AiDeps {
   flagEnabled(key: string): Promise<boolean>;
@@ -63,7 +75,12 @@ export interface AiDeps {
   // Writes the delivered call's log entry, charges the reservation and saves the result for a retry, all in one
   // database transaction (finish_ai_call). The charge and the saved result may each be absent; the log entry never
   // is. `call.id` is made here, so repeating the step after a lost answer writes nothing twice.
-  finishUsage(done: { userId: string; ledgerId: number | null; call: CallRow & { id: string }; cacheKey: string | null; result: AiResult | null }): Promise<void>;
+  // Answers with what was charged. No answer (a dependency that keeps no ledger) means: charged as reserved.
+  finishUsage(done: FinishedCall): Promise<UsageOutcome | void>;
+  // Asked when finishUsage failed every time: the step may have been written and only its answer lost. Says what
+  // the ledger holds for this call (resolve_ai_call). If the step was not written it is closed here, for good: the
+  // reservation is given back and the call is logged as delivered and not charged. Throws when it cannot say.
+  resolveUsage?(done: Pick<FinishedCall, "userId" | "ledgerId" | "call">): Promise<{ creditsCharged: number }>;
   activePromptVersion?(actionKey: string): Promise<string | null>;
   callModel(modelId: string, system: string, user: string, schema: Record<string, unknown>, maxTokens: number): Promise<ModelResult>;
   logCall(row: CallRow): Promise<string>;
@@ -73,8 +90,10 @@ export interface AiDeps {
   publicRateLimit?(actionKey: string): Promise<boolean>;
   // Throws when the saved results cannot be read: the request then stops before anything is reserved or sent.
   getCachedResult?(userId: string, idempotencyKey: string): Promise<AiResult | null>;
-  claimAction?(userId: string, idempotencyKey: string): Promise<boolean>;
-  releaseAction?(userId: string, idempotencyKey: string): Promise<void>;
+  // One request at a time per member and action. `token` names this request as the holder: a claim that was taken
+  // over (after ten minutes) answers to the new holder's token only, in the finish step and in the release.
+  claimAction?(userId: string, idempotencyKey: string, token: string): Promise<boolean>;
+  releaseAction?(userId: string, idempotencyKey: string, token: string): Promise<void>;
 }
 
 // One row of llm_calls. `id` is given only when the caller has already made it (see finishUsage).
@@ -108,13 +127,17 @@ export async function runAiAction<T = unknown>(
   actionKey: string, vars: Record<string, unknown>, member: Member | null, ctx: GateContext, idempotencyKey: string, deps: AiDeps,
 ): Promise<AiResult<T>> {
   const userId = member?.id ?? "public";
-  if (member && deps.claimAction && !(await deps.claimAction(userId, idempotencyKey))) throw new AiActionError("IN_PROGRESS", "This request is already running. Wait a moment and check again.");
-  try { return await runAiActionCore<T>(actionKey, vars, member, ctx, idempotencyKey, deps); }
-  finally { if (member) await deps.releaseAction?.(userId, idempotencyKey); }
+  // The token is this request's name as the holder of the claim. If the claim is taken over while this request is
+  // still running, the finish step refuses to charge under this token and the release leaves the new holder's
+  // claim in place (Codex recheck, High 6).
+  const claim: ActionClaim | null = member && deps.claimAction ? { key: idempotencyKey, token: randomUUID() } : null;
+  if (claim && !(await deps.claimAction!(userId, claim.key, claim.token))) throw new AiActionError("IN_PROGRESS", "This request is already running. Wait a moment and check again.");
+  try { return await runAiActionCore<T>(actionKey, vars, member, ctx, idempotencyKey, deps, claim); }
+  finally { if (claim) await deps.releaseAction?.(userId, claim.key, claim.token); }
 }
 
 async function runAiActionCore<T = unknown>(
-  actionKey: string, vars: Record<string, unknown>, member: Member | null, ctx: GateContext, idempotencyKey: string, deps: AiDeps,
+  actionKey: string, vars: Record<string, unknown>, member: Member | null, ctx: GateContext, idempotencyKey: string, deps: AiDeps, claim: ActionClaim | null,
 ): Promise<AiResult<T>> {
   const spec = actionSpec(actionKey);
 
@@ -279,8 +302,10 @@ async function runAiActionCore<T = unknown>(
   //    log entry that says "delivered" and names the reservation is what lease recovery charges from, so it must
   //    never exist without the charge and the saved result beside it. Written first and on its own, it let a retry
   //    after a failed finish reserve and charge again while the first reservation was still collected later.
-  //    If the finish cannot be written the member still gets the work. The call is then logged as not charged and
-  //    without its reservation, which lease recovery gives back: a retry is the only charge.
+  //    The finish step also decides whether this call is the one to charge (Codex recheck, High 6). When another
+  //    request delivered the same result first, or took this request's claim over, this call's reservation is given
+  //    back in the same transaction. The member is then handed the result that was saved, as a retry would be, or
+  //    this result at no charge when nothing was saved.
   const delivered = { ...call, ...usage(res), costUsd, creditsCharged: credits, status: "ok" };
   if (ledgerId === null && !caching) {
     const llmCallId = await deps.logCall(delivered);
@@ -288,8 +313,24 @@ async function runAiActionCore<T = unknown>(
   }
   const llmCallId = randomUUID();
   const result: AiResult<T> = { output, flags, blocking: false, linterRan, llmCallId, promptVersion: version, model: model.id, creditsCharged: credits };
-  const finished = await ledgerStep(deps, actionKey, () => deps.finishUsage({ userId, ledgerId, call: { ...delivered, id: llmCallId, creditsLedgerId: ledgerId ?? undefined }, cacheKey: caching ? cacheKey : null, result: caching ? result : null }));
-  if (finished) return result;
+  const done: FinishedCall = { userId, ledgerId, call: { ...delivered, id: llmCallId, creditsLedgerId: ledgerId ?? undefined }, cacheKey: caching ? cacheKey : null, result: caching ? result : null, ...(claim ? { claim } : {}) };
+  const finished = await ledgerStep(deps, actionKey, () => deps.finishUsage(done));
+  if (finished.ok) {
+    const outcome = finished.value;
+    if (!outcome) return result;
+    if (outcome.result && !outcome.result.blocking) return outcome.result as AiResult<T>;
+    return { ...result, creditsCharged: outcome.creditsCharged };
+  }
+  // The finish step failed every time it was tried. That does not say it was not written: the database may have
+  // committed the charge and lost the answer (Codex recheck, Medium 3). So the database is asked what the ledger
+  // holds for this call, and the member is told that. If the step was not written, the same question closes it:
+  // the reservation is given back and the call is logged as delivered and not charged, so a retry is the only charge.
+  if (deps.resolveUsage) {
+    const resolved = await ledgerStep(deps, actionKey, () => deps.resolveUsage!({ userId, ledgerId, call: done.call }));
+    if (resolved.ok) return { ...result, creditsCharged: resolved.value.creditsCharged };
+  }
+  // Nothing can be read or written. The call is logged, if that works, as not charged and without its reservation,
+  // which lease recovery gives back. Both failures are reported.
   try { await deps.logCall({ ...delivered, id: llmCallId, creditsCharged: 0 }); } catch { /* the ledger failure is already reported */ }
   return { ...result, creditsCharged: 0 };
 }
@@ -299,14 +340,14 @@ async function resolveActiveVersion(deps: AiDeps, actionKey: string): Promise<st
   catch (error) { deps.reportIssue?.(error, "ai_prompt_fallback", { action: actionKey, active: "unknown" }); return null; }
 }
 
-// Finishing and releasing are safe to repeat. If the ledger stays down, the member still gets the finished work (or
-// the real error): the failure is reported and the reservation's lease lets the database release it later.
-// True when the step was written.
-async function ledgerStep(deps: AiDeps, action: string, step: () => Promise<void>): Promise<boolean> {
+// Finishing, resolving and releasing are safe to repeat. If the ledger stays down, the member still gets the finished
+// work (or the real error): the failure is reported and the reservation's lease lets the database release it later.
+// ok with the step's answer when the step was written.
+async function ledgerStep<R>(deps: AiDeps, action: string, step: () => Promise<R>): Promise<{ ok: true; value: R } | { ok: false }> {
   for (let attempt = 1; ; attempt++) {
-    try { await step(); return true; }
+    try { return { ok: true, value: await step() }; }
     catch (error) {
-      if (attempt === 3) { deps.reportIssue?.(error, "ai_ledger", { action }); return false; }
+      if (attempt === 3) { deps.reportIssue?.(error, "ai_ledger", { action }); return { ok: false }; }
       await new Promise((resolve) => setTimeout(resolve, 100 * attempt));
     }
   }

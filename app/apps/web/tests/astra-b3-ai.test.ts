@@ -201,10 +201,14 @@ describe("ASTRA-11 a retry of the same attempt is not charged again", () => {
 
     const result = { output: {}, flags: [], blocking: false, linterRan: true, llmCallId: "c1", promptVersion: "v", model: "m", creditsCharged: 15 };
     const call = { id: "c1", userId: "u1", talkId: "t1", actionKey: "personalization", model: "m", promptVersion: "v", inputTokens: 10, outputTokens: 20, cacheReadTokens: 5, costUsd: 0.001, latencyMs: 900, creditsCharged: 15, status: "ok", creditsLedgerId: 41 };
-    await deps.finishUsage({ userId: "u1", ledgerId: 41, call, cacheKey: "ck", result });
-    // One database call carries the delivered call's log entry, the charge and the saved result (migration 34).
+    // The finish step answers with what it charged (migration 35); the adapter hands that on.
+    mocks.rpcs.finish_ai_call = { data: { call_id: "c1", outcome: "charged", charged: 15, result: null }, error: null };
+    expect(await deps.finishUsage({ userId: "u1", ledgerId: 41, call, cacheKey: "ck", result })).toEqual({ creditsCharged: 15, result: null });
+    // One database call carries the delivered call's log entry, the charge and the saved result (migration 34). A
+    // request with no claim sends none.
     expect(mocks.rpcCalls.at(-1)).toEqual({ name: "finish_ai_call", args: { p_user: "u1", p_ledger_id: 41, p_cache_key: "ck", p_result: result,
-      p_call: { id: "c1", talk_id: "t1", action_key: "personalization", model: "m", prompt_version: "v", input_tokens: 10, output_tokens: 20, cache_read_tokens: 5, cost_usd: 0.001, latency_ms: 900, credits_charged: 15 } } });
+      p_call: { id: "c1", talk_id: "t1", action_key: "personalization", model: "m", prompt_version: "v", input_tokens: 10, output_tokens: 20, cache_read_tokens: 5, cost_usd: 0.001, latency_ms: 900, credits_charged: 15 },
+      p_claim_key: null, p_claim_token: null } });
     await deps.releaseUsage(41, "model failed");
     expect(mocks.rpcCalls.at(-1)).toEqual({ name: "release_ai_usage", args: { p_ledger_id: 41, p_note: "model failed" } });
     mocks.rpcs.finish_ai_call = { data: null, error: { message: "ledger down" } };

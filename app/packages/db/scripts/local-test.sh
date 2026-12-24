@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 DB="${1:-obt_test}"
 scripts/local-apply.sh "$DB" >/dev/null
-for test_file in tests/rls_and_gates.sql tests/dec23_checks.sql tests/phase2_checks.sql tests/phase2b_checks.sql tests/checkout_checks.sql tests/recheck_pass_2a.sql tests/recheck_pass_2b.sql tests/astra_audit_checks.sql tests/codex_integrated_audit_checks.sql tests/codex_batch_b_checks.sql; do
+for test_file in tests/rls_and_gates.sql tests/dec23_checks.sql tests/phase2_checks.sql tests/phase2b_checks.sql tests/checkout_checks.sql tests/recheck_pass_2a.sql tests/recheck_pass_2b.sql tests/astra_audit_checks.sql tests/codex_integrated_audit_checks.sql tests/codex_batch_b_checks.sql tests/loop3_codex_recheck_checks.sql; do
   echo "Running $test_file"
   psql -v ON_ERROR_STOP=1 -q -d "$DB" -f "$test_file"
 done

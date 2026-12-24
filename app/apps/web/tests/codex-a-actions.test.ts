@@ -417,8 +417,10 @@ describe("finding 41: two runs at the same moment send one reminder", () => {
     await run();
     const order = mocks.adminRpc.mock.calls.map(([name]) => name).filter((name) => /member_reminder/.test(name));
     expect(order).toEqual(["claim_member_reminder", "finish_member_reminder"]);
-    expect(rpcCalls("claim_member_reminder", mocks.adminRpc)).toEqual([{ p_kind: "reapply", p_subject: "app-1", p_due: "2026-12-20", p_user: "u1" }]);
-    expect(rpcCalls("finish_member_reminder", mocks.adminRpc)).toEqual([{ p_kind: "reapply", p_subject: "app-1", p_due: "2026-12-20", p_user: "u1", p_sent: true }]);
+    // Since migration 35 the claim names its owner: one token per reminder, given to the claim and to its end.
+    const [claimed] = rpcCalls("claim_member_reminder", mocks.adminRpc) as { p_token: string }[];
+    expect(claimed).toEqual({ p_kind: "reapply", p_subject: "app-1", p_due: "2026-12-20", p_user: "u1", p_token: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+    expect(rpcCalls("finish_member_reminder", mocks.adminRpc)).toEqual([{ p_kind: "reapply", p_subject: "app-1", p_due: "2026-12-20", p_user: "u1", p_token: claimed.p_token, p_sent: true }]);
     expect(state.sent).toEqual([{ to: "u1@example.org", idempotencyKey: "reapply-reminder:app-1:2026-12-20" }]);
   });
   it("a failed send gives the claim back, and a claim that cannot be made sends nothing", async () => {

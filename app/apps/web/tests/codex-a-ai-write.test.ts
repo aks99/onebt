@@ -135,14 +135,16 @@ function outlineStore(opts: { together?: boolean; insertError?: (attempt: number
   const client = {
     from(table: string) {
       const filters: Record<string, unknown> = {};
-      let inserting: any = null, upserting: any = null, deleting = false;
+      let inserting: any = null, upserting: any = null, deleting = false, ignoring = false;
       const result = async () => {
         if (table === "idea_briefs") return { data: { id: "brief", answers: { idea: "x".repeat(600) } }, error: null };
         if (table === "ideas") return { data: { id: "idea", title_working: "Stop the room" }, error: null };
         if (table === "outlines") {
           if (deleting) { state.outlineDeletes++; state.outlines = state.outlines.filter((o) => o.id !== filters.id); state.versions = state.versions.filter((v) => v.outline_id !== filters.id); return { data: null, error: null }; }
           if (upserting) {
+            // "Insert, or nothing on conflict" (ignoreDuplicates) gives a row back only to the request that added it.
             let row = state.outlines.find((o) => o.talk_id === upserting.talk_id);
+            if (row && ignoring) return { data: null, error: null };
             if (!row) { row = { id: "outline-1", talk_id: upserting.talk_id, structure_template: upserting.structure_template }; state.outlines.push(row); }
             return { data: { id: row.id }, error: null };
           }
@@ -167,7 +169,7 @@ function outlineStore(opts: { together?: boolean; insertError?: (attempt: number
       for (const m of ["select", "order", "limit"]) b[m] = () => b;
       b.eq = (column: string, value: unknown) => { filters[column] = value; return b; };
       b.insert = (row: unknown) => { inserting = row; return b; };
-      b.upsert = (row: unknown) => { upserting = row; return b; };
+      b.upsert = (row: unknown, options?: { ignoreDuplicates?: boolean }) => { upserting = row; ignoring = !!options?.ignoreDuplicates; return b; };
       b.delete = () => { deleting = true; return b; };
       b.maybeSingle = result; b.single = result;
       b.then = (done: (v: unknown) => unknown, fail: (e: unknown) => unknown) => result().then(done, fail);
@@ -219,8 +221,9 @@ describe("finding 4: a failed first outline generation never takes another tab's
     const results = await Promise.all([generateOutline("talk"), generateOutline("talk")]);
     expect(results.filter((r) => r.ok)).toHaveLength(1);
     expect(results.find((r) => !r.ok)).toMatchObject({ ok: false, code: "SAVE_FAILED", message: "Generated but not saved. Try again; you were charged once." });
-    // The loser asked the database to remove the outline only if it was empty. It was not: the winner's version is there.
-    expect(state.emptyChecks).toEqual(["outline-1"]);
+    // The request that could not save did not add the outline row (the other one did), so it has nothing to clean
+    // up: it does not even ask (Codex recheck, Medium 4). The winner's version and the outline are there.
+    expect(state.emptyChecks).toEqual([]);
     expect(state.outlineDeletes).toBe(0);
     expect(state.outlines).toHaveLength(1);
     expect(state.versions).toEqual([{ id: "ov1", outline_id: "outline-1", version: 1 }]);

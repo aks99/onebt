@@ -70,10 +70,13 @@ describe("failed outline generation (bug 4)", () => {
   it("makes the outline row only after the model call succeeded", () => {
     const a = src("app/(app)/write/actions.ts");
     const gen = a.slice(a.indexOf("export async function generateOutline"), a.indexOf("export async function saveOutline"));
-    const call = gen.indexOf('runActionForUser<OutlineDoc>("outline"'); const failed = gen.indexOf("if (!r.ok) return r;"); const make = gen.indexOf("setStructure(talkId, template)");
+    const call = gen.indexOf('runActionForUser<OutlineDoc>("outline"'); const failed = gen.indexOf("if (!r.ok) return r;"); const make = gen.indexOf('sb.from("outlines").upsert(');
     expect(call).toBeGreaterThan(0);
     expect(failed).toBeGreaterThan(call);
     expect(make).toBeGreaterThan(failed);
+    // The row is added only when the talk has none: an outline another tab saved in the meantime is left as it is.
+    expect(gen).toContain('{ onConflict: "talk_id", ignoreDuplicates: true }');
+    expect(gen).not.toContain("setStructure(");
     // The row this call made is removed only while it has no version (it may be shared with another request).
     expect(gen).toContain('if (createdHere) await sb.rpc("delete_outline_if_empty", { p_outline: outlineId });');
     expect(gen).not.toContain('sb.from("outlines").delete()');

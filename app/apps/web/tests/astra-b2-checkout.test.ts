@@ -220,8 +220,8 @@ describe("ASTRA-3 and ASTRA-4: the billing data layer over the new database func
     expect(mocks.stripe.subscriptions.retrieve).toHaveBeenCalledWith("sub_new", { expand: ["latest_invoice"] });
     expect(found).toEqual([
       // Retired on an earlier delivery: listed even though Stripe has canceled it, so its refund is finished.
-      { id: "sub_owed", created: new Date(1_767_100_000_000), metadataUserId: null, latestInvoiceId: "in_owed", amountPaidCents: 0, refundPending: true },
-      { id: "sub_new", created: new Date(1_767_225_600_000), metadataUserId: "u1", latestInvoiceId: "in_new", amountPaidCents: 9700, refundPending: false },
+      { id: "sub_owed", created: new Date(1_767_100_000_000), metadataUserId: null, latestInvoiceId: "in_owed", amountPaidCents: 0, refundPending: true, ended: true },
+      { id: "sub_new", created: new Date(1_767_225_600_000), metadataUserId: "u1", latestInvoiceId: "in_new", amountPaidCents: 9700, refundPending: false, ended: false },
       // sub_ended is left out: the stored copy was behind Stripe, and nothing is being charged.
     ]);
   });
@@ -237,9 +237,10 @@ describe("ASTRA-3 and ASTRA-4: the billing data layer over the new database func
 
   it("refunds an overlapping subscription from its latest invoice, with no checkout session to go by", async () => {
     mocks.stripe.subscriptions.retrieve.mockResolvedValue({ status: "active" });
-    mocks.stripe.invoicePayments.list.mockResolvedValue({ data: [{ payment: { type: "payment_intent", payment_intent: "pi_b" } }] });
+    // Every paid payment of the invoice is read, with what it took (Loop 3, High 3).
+    mocks.stripe.invoicePayments.list.mockReturnValue((async function* () { yield { invoice: "in_b", status: "paid", amount_paid: 9700, payment: { type: "payment_intent", payment_intent: "pi_b" } }; })());
     mocks.stripe.refunds.list.mockReturnValue((async function* () {})());
-    mocks.stripe.refunds.create.mockResolvedValue({ id: "re_b", status: "succeeded" });
+    mocks.stripe.refunds.create.mockResolvedValue({ id: "re_b", status: "succeeded", amount: 9700 });
     const refund = await realDeps().refundDuplicateCheckout({ sessionId: "sub:sub_b", subscriptionId: "sub_b", invoiceId: "in_b", paymentIntentId: null, amountTotal: 9700 });
     expect(mocks.stripe.subscriptions.update).toHaveBeenCalledWith("sub_b", { metadata: { duplicate_checkout: "1" } });
     expect(mocks.stripe.subscriptions.cancel).toHaveBeenCalledWith("sub_b", { invoice_now: false, prorate: false });
