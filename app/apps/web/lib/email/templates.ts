@@ -127,6 +127,20 @@ export function reviewSubmittedEmail(siteUrl: string, p: { kind: "application_re
   };
 }
 
+// Sent once when a paid review comes back (P2-M6).
+export function reviewReadyEmail(siteUrl: string, p: { kind: "application_review" | "script_review" }): MailCopy {
+  const name = reviewName(p.kind);
+  return {
+    subject: `Your ${name} is ready to read`,
+    text: [
+      `Your ${name} is finished. The written notes are waiting for you in your account.`,
+      `Read it under Reviews: ${siteUrl}/reviews`,
+      `It says what is strong, what is unclear and what to change next. Every change is yours to make or leave.`,
+      `If something in the review is not clear, reply to this email.`,
+    ].join("\n\n"),
+  };
+}
+
 // Sent when a founding payment arrived after the last founding seat had been sold to someone else. The payment
 // is already refunded and the subscription canceled when this goes out (ASTRA-4, decision D2).
 export function foundingSeatUnavailableEmail(siteUrl: string): MailCopy {

@@ -84,9 +84,9 @@ describe("where the setting is read", () => {
     expect(read("app/(app)/layout.tsx")).toContain("parseTextSize((await cookies()).get(TEXT_SIZE_COOKIE)?.value)");
     expect(read("app/(app)/me/plan/page.tsx")).toContain("<TextSizeControl />");
   });
-  it("needs no database change: the newest migration is still 0037", () => {
+  it("needs no database change: no migration after 0037 mentions the setting", () => {
     const dir = "../../packages/db/supabase/migrations";
     expect(existsSync(dir)).toBe(true);
-    expect(readdirSync(dir).filter((f) => f.endsWith(".sql")).sort().at(-1)).toMatch(/^0037/);
+    for (const f of readdirSync(dir).filter((f) => f.endsWith(".sql") && f > "0037")) expect(read(`${dir}/${f}`)).not.toMatch(/text_?size/i);
   });
 });

@@ -122,9 +122,9 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
             {!dunning && endsAt && <p className="t-compact text-[var(--text-secondary)]">Ends {longDate(endsAt)}. You will not be charged again.</p>}
             {!dunning && !endsAt && !pausedUntil && m.plan_ends_at && <p className="t-compact text-[var(--text-secondary)]">Renews {longDate(m.plan_ends_at)}.</p>}
             <div className="mt-4 flex flex-wrap gap-2">
-              <PortalButton label="Change period" />
-              {running && !dunning && !endsAt && !pausedUntil && <PauseControl nextPauseAt={nextPauseAt(m.last_paused_at)?.toISOString() ?? null} />}
-              <PortalButton label="Cancel" variant="ghost" />
+              {pausedUntil ? <p className="t-compact basis-full text-[var(--text-secondary)]">To change your billing period, resume your plan first.</p> : <PortalButton label="Change period" />}
+              {running && !dunning && !endsAt && !pausedUntil && <PauseControl nextPauseAt={nextPauseAt(m.last_paused_at)?.toISOString() ?? null} period={sub?.billing_period ?? m.billing_period} renewsAt={sub?.current_period_end ?? m.plan_ends_at} />}
+              {!(pausedUntil && (endsAt || dunning)) && <PortalButton label="Cancel" variant="ghost" />}
             </div>
             {moneyBackDeadline && moneyBackDeadline > new Date() && <p className="t-metadata mt-2 text-[var(--text-muted)]">Money-back until {usDateShort(moneyBackDeadline)}. Write to us and it is done.</p>}
           </>

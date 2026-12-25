@@ -28,9 +28,9 @@ describe("plain words on the member screens", () => {
   it("a level says out of how many", () => {
     for (const f of member) expect(read(f), f).not.toMatch(/>L\{|`L\$\{| L\{s\.level\}/);
   });
-  it("the navigation numbers the main path", () => {
+  it("the navigation keeps the main path in order, marked main and without numbers (P1-M2)", () => {
     const shell = read("components/AppShell.tsx");
-    ["Idea Lab", "Event Finder", "Saved events", "Pitch Pack", "Applications"].forEach((label, i) => expect(shell).toContain(`label: "${label}", step: ${i + 1} }`));
+    ["Idea Lab", "Event Finder", "Saved events", "Pitch Pack", "Applications"].forEach((label, i) => expect(shell).toContain(`label: "${label}", main: true }`));
     expect(shell).toContain("More tools");
   });
   it("AI redo questions are on the page; only deletions still use the browser's dialog", () => {

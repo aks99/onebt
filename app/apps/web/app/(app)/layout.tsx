@@ -11,11 +11,10 @@ import { TourProvider } from "@/components/tour";
 import { firstNameOf } from "@/lib/tour/copy";
 import { cookies, headers } from "next/headers";
 import { TextSizeProvider } from "@/components/ui/TextSize";
+import { isMemberPath, isNoTalkExempt } from "@/lib/routes/member";
 import { TEXT_SIZE_COOKIE, parseTextSize } from "@/lib/ui/textSize";
 
 export const dynamic = "force-dynamic";
-
-const MEMBER_SECTIONS = ["/today", "/journey", "/find", "/write", "/deliver", "/amplify", "/me", "/admin", "/curate", "/reviews"];
 
 // Every member screen sits inside the shell (rail on desktop, tabs on phones). A member with no Talk Record
 // yet is sent to onboarding, which creates one. Curators and admins may have no talk; they still get the shell.
@@ -25,7 +24,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     // The catch-all placeholder route sits in this group, so an unknown address reaches this layout too.
     // A signed-out visitor who mistypes a public address gets the not-found page, not a login form.
     const signedOutPath = (await headers()).get("x-pathname") ?? "";
-    if (signedOutPath && !MEMBER_SECTIONS.some((p) => signedOutPath === p || signedOutPath.startsWith(p + "/"))) notFound();
+    if (signedOutPath && !isMemberPath(signedOutPath)) notFound();
     redirect("/login");
   }
   const talk = await currentTalk(user.id);
@@ -36,9 +35,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const staff = !!r && (r.role === "curator" || r.role === "admin");
   const blocked = inactiveAccess(accessRow?.access);
   if (blocked) redirect(`/login?access=${blocked}`);
-  if (!talk && !staff) redirect("/onboarding");
+  // My account (/me, /me/plan) opens with no talk: a new customer who paid from the pricing page before answering the
+  // first onboarding question must see "Payment received" and reach billing and text size (P1-M3).
+  const here = (await headers()).get("x-pathname") ?? "";
+  if (!talk && !staff && !isNoTalkExempt(here)) redirect("/onboarding");
   const flagByPath: Record<string, string[]> = { "/write/stories": ["story_extract"], "/write/titles": ["title_workshop"], "/write/slides": ["slides_checklist"], "/find/interview-prep": ["interview_prep"], "/find/research": ["event_intel"], "/find/stage-ladder": ["stage_ladder"], "/amplify/clips": ["clip_plan", "quote_cards"], "/amplify/press-kit": ["press_kit"], "/amplify/pitches": ["article_pitches"], "/amplify/stats": ["talk_stats", "outcome_capture"] };
-  const path = (await headers()).get("x-pathname") ?? "";
+  const path = here;
   const requiredFlags = flagByPath[path];
   if (requiredFlags && !requiredFlags.some((requiredFlag) => enabledFlags?.some((f) => f.key === requiredFlag))) redirect("/today");
   const { data: memberAccess } = await sb.rpc("has_member_access", { p_user: user.id });

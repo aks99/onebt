@@ -68,7 +68,8 @@ it("BUG-12 rebinds an existing script and resets its draft even when the revised
   const read = query({ id: "script", outline_version_id: "old", draft_id: "old-draft", draft_doc: draft });
   const bind = query({ id: "script" });
   mocks.from.mockReturnValueOnce(query({ id: "final", doc: outline })).mockReturnValueOnce(read).mockReturnValueOnce(bind);
-  expect(await startScript("talk")).toEqual({ ok: true, data: { scriptId: "script" } });
+  // P2-M2: the call also hands back what it replaced, so a failed first section can restore it.
+  expect(await startScript("talk")).toMatchObject({ ok: true, data: { scriptId: "script", undo: { prev: { outlineVersionId: "old", draftId: "old-draft" } } } });
   expect(bind.update).toHaveBeenCalledWith({
     outline_version_id: "final", draft_doc: draft, draft_id: expect.not.stringMatching(/^old-draft$/), draft_started_at: expect.any(String),
   });

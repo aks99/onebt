@@ -1,6 +1,7 @@
 "use client";
 import * as React from "react";
 import { GateNotice } from "@onebigtalk/ui";
+import { PLAN_PAUSED, RESUME_HREF, nextResetText, pausedSentence, type PlanState } from "@/lib/access";
 
 // The one upgrade sheet (S7.4), inline and never a wall. Seats are read once from /api/public-counts.
 // The trial starts at sign-up (3 days, no card), so there is never a "start trial" button here.
@@ -26,7 +27,25 @@ export function createGateCheckoutLock() {
 // first request was still on its way.
 const checkoutLock = createGateCheckoutLock();
 
-export function Gate({ what, reason, onNotNow, exhausted }: { what: string; reason: string; onNotNow?: () => void; exhausted?: { used: number; allowed: number; resetsOn: string } }) {
+// The member's plan state, read once by a Gate that was not told it (P1-M1). undefined: not answered yet.
+// null: could not be read, so the sheet links to the plans and shows no price.
+function usePlanState(needed: boolean): PlanState | null | undefined {
+  const [state, setState] = React.useState<PlanState | null | undefined>(undefined);
+  React.useEffect(() => {
+    if (!needed) return;
+    let live = true;
+    fetch("/api/me/plan-state", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((j) => { if (live) setState(j && typeof j.paused === "boolean" ? (j as PlanState) : null); }).catch(() => { if (live) setState(null); });
+    return () => { live = false; };
+  }, [needed]);
+  return state;
+}
+
+export function Gate({ what, reason, onNotNow, exhausted, paused, limit }: { what: string; reason: string; onNotNow?: () => void; exhausted?: { used: number; allowed: number; resetsOn: string }; paused?: boolean; limit?: { resetsOn: string } }) {
+  // The upgrade sheet is for a member who has no plan. A paused member has one, and a usage limit is the same on every
+  // plan, so neither of those asks the server and neither shows a price. Every other Gate asks once and waits for the
+  // answer before it shows any price button.
+  const needsState = !exhausted && !limit && !paused;
+  const plan = usePlanState(needsState);
   // null until the count is read, and when it cannot be read: the notice then links to the plans
   // instead of showing a price that might not be the one charged.
   const [seats, setSeats] = React.useState<number | null>(null);
@@ -70,7 +89,13 @@ export function Gate({ what, reason, onNotNow, exhausted }: { what: string; reas
   }
   // "Not now" is disabled while a checkout request runs (GateNotice); this also covers a click that was already on its way.
   const notNow = onNotNow ? () => { if (!busyPlan) onNotNow(); } : undefined;
-  return <div><GateNotice what={what} reason={reason} seatsRemaining={seats} trialAvailable={false} busyPlan={busyPlan} onChoosePlan={choose} onNotNow={notNow} exhausted={exhausted} />{error && <p role="alert" className="mt-2 t-compact text-[var(--danger-text)]">{error}</p>}</div>;
+  const pausedState = paused ? { until: null as string | null } : plan?.paused ? { until: plan.pausedUntil } : null;
+  if (pausedState) {
+    // The server's own sentence when it sent one (it carries the date); otherwise built from the state read here.
+    const text = paused && /paused/i.test(reason) ? reason : pausedSentence(pausedState.until);
+    return <GateNotice what={what} reason={reason} seatsRemaining={null} trialAvailable={false} onNotNow={notNow} paused={{ text, resumeHref: RESUME_HREF }} />;
+  }
+  return <div><GateNotice what={what} reason={reason} seatsRemaining={plan === null ? null : seats} trialAvailable={false} busyPlan={busyPlan} onChoosePlan={choose} onNotNow={notNow} exhausted={exhausted} limit={limit} checking={needsState && plan === undefined} />{error && <p role="alert" className="mt-2 t-compact text-[var(--danger-text)]">{error}</p>}</div>;
 }
 
 // Maps an AI action error to the gate copy the screen shows (10.3 plain-language allowances).
@@ -80,9 +105,12 @@ export function gateFor(code: string, message: string, what: string) {
     const reset = message.match(/Resets (.+?)\./);
     return { what, reason: message, exhausted: { used: Number(m?.[1] ?? 0), allowed: Number(m?.[1] ?? 0), resetsOn: reset?.[1] ?? "next month" } };
   }
+  // A paused plan (P1-M1): the date and the way back, never prices. The message is the server's sentence with the date.
+  if (code === PLAN_PAUSED) return { what, reason: message || "Your plan is paused.", paused: true };
   if (code === "PLAN_REQUIRED" || code === "MEMBERSHIP_REQUIRED") return { what, reason: message || "This is a member tool." };
   if (code === "TRIAL_LIMIT") return { what, reason: message || "Your trial covers one idea and three events." };
-  if (code === "FAIR_USE_REACHED" || code === "COST_CAP_REACHED") return { what, reason: message };
+  // The same limit on every plan, so a plan would not lift it: a neutral notice with the reset date (P2-M8).
+  if (code === "FAIR_USE_REACHED" || code === "COST_CAP_REACHED") return { what, reason: message, limit: { resetsOn: nextResetText() } };
   // The free plan's one Pitch Pack, and a paid feature the database refused to a member whose plan has ended.
   if (code === "SPARK_PACK_LIMIT" || code === "MEMBERSHIP_REQUIRED") return { what, reason: message || "This is part of membership." };
   // Not plan limits: a draft the content guidelines check refused, or something we could not read. Nothing was

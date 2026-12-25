@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { checkColumns, remap, toCall, toEvent, toOrganizer, type CallRecord, type EventRecord, type OrganizerRecord, type RowProblem } from "./normalize";
-import { EVENT_FIELDS, ORGANIZER_FIELDS, autoFor, diffCall, diffRecords, summarize, type DiffItem, type RunSummary } from "./diff";
+import { EVENT_FIELDS, ORGANIZER_FIELDS, autoFor, diffCall, diffRecords, summarize, type DiffItem, type KeptField, type Overrides, type RunSummary } from "./diff";
 
 // The import pipeline (6.2 F1.2.16, 12.5, S8.3). One function runs for a Google Sheet sync or a CSV upload:
 // parse, check columns, diff against the catalogue, apply what is allowed to apply, queue the rest, expire
@@ -111,6 +111,8 @@ export async function runImport(db: SupabaseClient, input: ImportInput, opts: { 
   const curCallBy = new Map(((curCalls ?? []) as any[]).map((k) => [k.call_id, k]));
 
   const items: DiffItem[] = [];
+  // Fields a person set that the sheet still has an older value for (P2-M5): left alone, and listed in the run report.
+  const kept: KeptField[] = [];
 
   // --- organizers: diff and apply --------------------------------------------------
   // Organizers first so events can link to them. The map starts from the catalogue, so an organizer that is not in
@@ -220,7 +222,9 @@ export async function runImport(db: SupabaseClient, input: ImportInput, opts: { 
       continue;
     }
     const live = Object.fromEntries(Object.entries(CALL_EVENT_FIELDS).map(([field, column]) => [field, ev[column]]));
-    const changes = diffCall(k.call_id, { ...k }, live, cur ?? null, Object.keys(CALL_EVENT_FIELDS), EVENT_ONLY_CALL_FIELDS);
+    const setByPerson = (ev.curated_overrides ?? {}) as Overrides;
+    const overrides: Overrides = Object.fromEntries(Object.entries(CALL_EVENT_FIELDS).flatMap(([field, column]) => setByPerson[column] ? [[field, setByPerson[column]]] : []));
+    const changes = diffCall(k.call_id, { ...k }, live, cur ?? null, Object.keys(CALL_EVENT_FIELDS), EVENT_ONLY_CALL_FIELDS, overrides, kept);
     const approved = Object.fromEntries(changes.filter((d) => d.auto && d.field !== "*").map((d) => [d.field, d.after]));
     const eventPatch = callEventPatch(approved, now.toISOString());
     if (k.curator_verified) Object.assign(eventPatch, { curator_verified: true, needs_review: false, last_verified_at: now.toISOString() });
@@ -273,7 +277,7 @@ export async function runImport(db: SupabaseClient, input: ImportInput, opts: { 
   const summary = summarize(items, [...eventKeys, ...organizers.map((o) => o.external_id), ...calls.map((k) => k.call_id)], [], problems.length);
   summary.expired = expired;
   await db.from("crawler_runs").update({ finished_at: now.toISOString(), rows_total: summary.total, rows_new: summary.new, rows_changed: summary.changed, rows_unchanged: summary.unchanged, rows_expired: expired, rows_error: problems.length,
-    report: { problems: problems.slice(0, 200), columnProblems, pending, auto } }).eq("id", runId);
+    report: { problems: problems.slice(0, 200), columnProblems, pending, auto, kept: kept.slice(0, 200) } }).eq("id", runId);
   if (opts.sourceId) await db.from("import_sources").update({ last_synced_at: now.toISOString(), last_status: columnProblems.length ? "synced with column problems" : "synced" }).eq("id", opts.sourceId);
   return { runId, summary, problems, columnProblems, pending, auto, expired };
 }

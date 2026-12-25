@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import Link from "next/link";
 import { PRODUCT_NAME } from "@/lib/product";
-import { sendMagicLink } from "./actions";
+import { sendMagicLink, verifyLoginCode } from "./actions";
 import { Button } from "@onebigtalk/ui";
 import { ErrorNote } from "@/components/ui/ErrorNote";
 import { PortalButton } from "@/components/PlanButtons";
@@ -25,11 +25,17 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   // Someone already signed in (a bookmark, the Back button) gets a way straight in instead of a second link.
   const signOutFailed = sp.out === "error";
   const signedIn = !sp.access && !isSent && (!sp.out || signOutFailed) ? await currentUser().catch(() => null) : null;
+  // The "expired" message must not blame the link's age when the real cause may be the browser (P1-H2): a link opened
+  // somewhere other than where it was asked for can fail while still fresh.
   const errorMessage = sp.error === "expired"
-    ? "That link has expired or was already used. Enter your email and we will send a new one."
+    ? "That link did not work. A link works once and lasts 15 minutes, and a newer email replaces an older one. If you opened it on a different device or browser than the one you asked from, try again on the original one. Enter your email and we will send a new link."
     : sp.error === "rate"
       ? "Too many link requests. Please wait a few minutes before trying again."
-      : "That did not work. Check the address and try again in a minute.";
+      : sp.error === "code"
+        ? "That code did not work. Check the digits against the newest email and try again, or send a new link."
+        : sp.error === "codelimit"
+          ? "Too many tries. Please wait a few minutes, then type the code again or send a new link."
+          : "That did not work. Check the address and try again in a minute.";
   return (
     <main className="mx-auto max-w-sm px-4 py-16">
       <p className="mb-6"><Link href="/" className="inline-flex min-h-11 items-center t-compact text-[var(--text-secondary)] hover:text-[var(--text)]">← {PRODUCT_NAME}</Link></p>
@@ -48,8 +54,20 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       {isSent ? (
         <div role="status" className="rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--surface)] p-4">
           <p className="t-body">{pendingEmail ? `Check ${pendingEmail}.` : "Check your email."} If the address is right, a link is on its way.</p>
-          <p className="mt-2 t-body">Step 2: open your email now. Look for a message from One Big Talk{pendingEmail ? ` at ${pendingEmail}` : ""} and press the button in it. It opens One Big Talk in a new tab, already logged in. You can close this one.</p>
-          {sp.error === "rate" && <ErrorNote className="mt-2">{errorMessage}</ErrorNote>}
+          <p className="mt-2 t-body">Step 2: open your email now. Look for a message from One Big Talk{pendingEmail ? ` at ${pendingEmail}` : ""} and press the button in it. If the page that opens shows a Log in button, press that too. You are then logged in there, and you can close this tab.</p>
+          {(sp.error === "rate" || sp.error === "code" || sp.error === "codelimit") && <ErrorNote className="mt-2">{errorMessage}</ErrorNote>}
+          <form action={verifyLoginCode} className="mt-4 flex flex-col gap-2" aria-labelledby="login-code-heading">
+            <h2 id="login-code-heading" className="t-label">If your email shows a code, type it here</h2>
+            <input type="hidden" name={PENDING_LOGIN_PARAM} value={pending} />
+            <input type="hidden" name="next" value={nextPath} />
+            {!pendingEmail && (<>
+              <label className="t-label" htmlFor="code-email">Email address</label>
+              <input id="code-email" name="email" type="email" required autoComplete="email" className="rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 py-2 t-body" />
+            </>)}
+            <label className="t-label" htmlFor="login-code">Code from the email (6 to 10 digits)</label>
+            <input id="login-code" name="code" type="text" inputMode="numeric" autoComplete="one-time-code" required minLength={6} maxLength={12} pattern="[0-9 \-]{6,12}" className="rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 py-2 t-body tabular" />
+            <div><Button variant="ghost" size="sm" type="submit">Log in with the code</Button></div>
+          </form>
           <form action={sendMagicLink} className="mt-3">
             <input type="hidden" name="resend" value="1" />
             <input type="hidden" name={PENDING_LOGIN_PARAM} value={pending} />

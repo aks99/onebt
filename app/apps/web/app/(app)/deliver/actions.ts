@@ -3,7 +3,7 @@ import { trackLater } from "@/lib/analytics/server";
 import { revalidatePath } from "next/cache";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { runActionForUser } from "@/lib/ai/server";
-import { splitBeats, verifyBeats } from "@/lib/deliver/rules";
+import { keepKnownSplit, splitBeats, verifyBeats, type EarlierBeat } from "@/lib/deliver/rules";
 import type { ScriptDoc } from "@/lib/write/rules";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
 
@@ -36,6 +36,10 @@ export async function buildBeatMap(talkId: string): Promise<ActionResult<{ count
   let usedFallback = false;
   const check = verifyBeats(doc, beats);
   if (!check.ok || beats.length < 1) { beats = splitBeats(doc, script.target_wpm ?? 150).map((b) => ({ ...b, section_id: b.section_id ?? "", purpose: b.purpose ?? "idea" })); usedFallback = true; }
+  // P2-M4: a section that did not change is split where it was split before, so its beats keep their progress.
+  const { data: before } = await sb.from("beats").select("order, section_id, text, first_words, purpose, target_seconds, script_versions!inner(script_id, version)").eq("user_id", user.id).eq("script_versions.script_id", script.id);
+  const earlier = ((before ?? []) as unknown as (Omit<EarlierBeat, "version"> & { script_versions: { version: number } })[]).map(({ script_versions: v, ...b }) => ({ ...b, version: v?.version ?? 0 }));
+  beats = keepKnownSplit(doc, beats, earlier).map((b) => ({ ...b, section_id: b.section_id ?? "", purpose: b.purpose ?? "idea" }));
   const { data: count, error } = await sb.rpc("build_beat_map", { p_version: script.locked_version_id, p_beats: beats });
   if (error) { const code = codeOf(error.message); return { ok: false, code, message: code === "BEATS_MISMATCH" ? "The beats did not match your script word for word. Try again." : code === "SCRIPT_NOT_LOCKED" ? "Lock your script first." : "Could not save the beat map." }; }
   bump();

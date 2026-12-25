@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { Button, Card, cx } from "@onebigtalk/ui";
 import { PRICING } from "@/lib/product";
-import { REVIEW_KINDS, kindLabel, reviewResult, rowsFrom, slaBadge, type ReviewKind, type ReviewRow } from "@/lib/reviews-ui";
+import { REVIEW_KINDS, SUBMISSION_HINT, canSubmitReview, kindLabel, reviewResult, rowsFrom, slaBadge, type ReviewKind, type ReviewRow } from "@/lib/reviews-ui";
 import { taClass } from "@/components/amplify/shared";
 import { ErrorNote } from "@/components/ui/ErrorNote";
 
@@ -80,7 +80,7 @@ function ReviewCard({ row, applications, scripts, onChanged }: { row: ReviewRow;
   const isApp = row.kind === "application_review";
   const choices = isApp ? applications : scripts;
   return (
-    <Card className="flex flex-col gap-3">
+    <Card id={`review-${row.id}`} className="flex scroll-mt-24 flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="t-title">{kindLabel(row.kind)}</h3>
         <span className={cx("t-metadata rounded-full bg-[var(--surface-2)] px-2 py-1", toneClass[sla.tone])}>{sla.label}</span>
@@ -97,7 +97,8 @@ function SubmitForm({ row, choices, isApp, onDone }: { row: ReviewRow; choices: 
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setErr(null);
-    if (!text.trim() && !notes.trim() && !pick) { setErr("Paste your text or add notes, or choose something to review."); return; }
+    // P1-L9: notes alone are not enough; the server refuses a submission with no text and nothing chosen.
+    if (!canSubmitReview(text, pick)) { setErr(SUBMISSION_HINT); return; }
     setBusy(true);
     try {
       const r = await fetch(`/api/reviews/${row.id}/submit`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ submission_text: text.trim() || undefined, submission_notes: notes.trim() || undefined, ...(isApp ? { application_id: pick || undefined } : { script_version_id: pick || undefined }) }) });
@@ -106,7 +107,7 @@ function SubmitForm({ row, choices, isApp, onDone }: { row: ReviewRow; choices: 
   };
   return (
     <form onSubmit={submit} className="flex flex-col gap-2">
-      <p className="t-compact text-[var(--text-secondary)]">Paid. Send us what you want reviewed. The {PRICING.addons.slaBusinessDays}-business-day clock starts when you submit.</p>
+      <p className="t-compact text-[var(--text-secondary)]">Paid. Send us what you want reviewed. The {PRICING.addons.slaBusinessDays}-business-day clock starts when you submit. {SUBMISSION_HINT}</p>
       {choices.length > 0 && (
         <label className="flex flex-col t-metadata">{isApp ? "Which application? (optional)" : "Which script? (optional)"}
           <select value={pick} onChange={(e) => setPick(e.target.value)} className="h-11 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 t-body">
@@ -125,6 +126,12 @@ function SubmitForm({ row, choices, isApp, onDone }: { row: ReviewRow; choices: 
 
 function Returned({ row }: { row: ReviewRow }) {
   const r = reviewResult(row);
+  // P2-M6: showing the returned review to its owner is what "opened" means. opened_at null is unopened; undefined is a
+  // database without the column, where there is nothing to mark. A failed call is ignored: the card on Today stays.
+  useEffect(() => {
+    if (row.opened_at !== null) return;
+    void fetch(`/api/reviews/${row.id}/opened`, { method: "POST" }).catch(() => undefined);
+  }, [row.id, row.opened_at]);
   return (
     <div className="flex flex-col gap-3">
       <div><h4 className="t-label text-[var(--text-muted)]">Through an organizer's eyes</h4><p className="t-body whitespace-pre-wrap">{r.organizer_eyes}</p></div>

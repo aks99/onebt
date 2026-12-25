@@ -438,7 +438,7 @@ function build(role: PreviewRole, now: Date): PreviewDataset {
     profiles: [{
       user_id: p.userId, display_name: p.displayName, ui_mode: "guided", segment: "professional", expertise_line: "Community mediator who studies how long silences end",
       city: "Bristol", region: "England", country_code: "GB", travel_radius_km: 300, hometown: "Cardiff", alma_mater: "Northfield University", places_lived: ["Cardiff", "Leeds"],
-      expectation_acknowledged_at: timeFrom(now, full ? -58 : -4),
+      expectation_acknowledged_at: timeFrom(now, full ? -58 : -4), deadline_reminders: true,
     }],
     memberships: [{
       user_id: p.userId, plan: p.plan, billing_period: p.billingPeriod, founding_price: p.foundingPrice, paused_until: null, extension_active: false, extension_until: null,
@@ -507,7 +507,7 @@ function build(role: PreviewRole, now: Date): PreviewDataset {
     activity_log: [{ user_id: p.userId, created_at: timeFrom(now, 0) }],
     celebration_dismissals: [],
     reviews: full ? [
-      { id: PREVIEW_IDS.reviews[0], user_id: p.userId, purchase_id: PREVIEW_IDS.purchases[0], kind: "application_review", status: "returned", created_at: timeFrom(now, -9), purchased_at: timeFrom(now, -9), submitted_at: timeFrom(now, -8), due_at: dayFrom(now, -2), returned_at: timeFrom(now, -3),
+      { id: PREVIEW_IDS.reviews[0], user_id: p.userId, purchase_id: PREVIEW_IDS.purchases[0], kind: "application_review", status: "returned", opened_at: null, created_at: timeFrom(now, -9), purchased_at: timeFrom(now, -9), submitted_at: timeFrom(now, -8), due_at: dayFrom(now, -2), returned_at: timeFrom(now, -3),
         application_id: PREVIEW_IDS.applications[1], script_id: null, submission_text: ANSWERS.idea_statement, submission_notes: "Is the why-now strong enough?",
         result: { organizer_eyes: "One clear idea and a story nobody else has. I would shortlist this. The why-now paragraph is the weakest part.", edits: [{ location: "Why now", before: "More adults than ever live near people they no longer speak to.", after: "In this city, one adult in four lives within a mile of someone they have stopped speaking to.", reason: "Make it local and countable, with a source." }], next_step: "Find the source for the local number, then send it." } },
       { id: PREVIEW_IDS.reviews[1], user_id: p.userId, purchase_id: PREVIEW_IDS.purchases[1], kind: "script_review", status: "submitted", created_at: timeFrom(now, -3), purchased_at: timeFrom(now, -3), submitted_at: timeFrom(now, -2), due_at: dayFrom(now, 4), returned_at: null,
@@ -540,6 +540,19 @@ function build(role: PreviewRole, now: Date): PreviewDataset {
     published_talk_count: () => 0,
     cohort_stats_summary: () => (admins ? admin.cohorts : []),
     my_calendar_token: () => "preview-calendar-token",
+    // P2-M6: the preview is read-only, so reading a review marks nothing.
+    mark_review_opened: () => null,
+    set_talk_event_date: () => null,
+    // P2-M7: the one allowances reader. The same numbers as the sample allowances row, plus free_plan (trial over).
+    my_allowances: () => ({
+      period_start: periodStart, resets_at: resetsAt,
+      idea_batches_allowed: p.allowances.ideaBatches, idea_batches_used: p.allowancesUsed.ideaBatches,
+      tailored_applications_allowed: p.allowances.tailoredApplications, tailored_applications_used: p.allowancesUsed.tailoredApplications,
+      outlines_allowed: p.allowances.outlines, outlines_used: p.allowancesUsed.outlines,
+      script_drafts_allowed: p.allowances.scriptDrafts, script_drafts_used: p.allowancesUsed.scriptDrafts,
+      editing_passes_allowed: p.allowances.editingPasses, editing_passes_used: p.allowancesUsed.editingPasses,
+      free_plan: p.sparkFree,
+    }),
     // Admin reads: sample numbers for the admin role, nothing for anyone else (they never reach these screens).
     admin_funnel: () => (admins ? admin.funnel : null),
     admin_overview: () => (admins ? admin.overview : null),

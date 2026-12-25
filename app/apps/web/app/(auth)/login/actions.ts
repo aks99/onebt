@@ -1,10 +1,13 @@
 "use server";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { supabaseServer } from "@/lib/supabase/server";
 import { PREVIEW_COOKIE } from "@/lib/preview/gate";
 import { activePreviewRole } from "@/lib/preview/server";
 import { safeNextPath } from "@/lib/security/safePath";
+import { loginCodeAllowed } from "@/lib/security/loginCodeLimit";
+import { finishLogin } from "@/lib/auth/afterLogin";
+import { loginCode } from "@/lib/auth/otp";
 import { PENDING_LOGIN_MAX_AGE_SECONDS, PENDING_LOGIN_PARAM, isLinkRateLimited, newPendingLoginId, pendingLoginCookieName, pendingLoginId, pendingLoginOverflow } from "@/lib/security/pendingLogin";
 
 function loginUrl(params: Record<string, string>) {
@@ -58,6 +61,30 @@ export async function sendMagicLink(form: FormData) {
     store.set(stale, "", { path: "/login", maxAge: 0 });
   }
   redirect(loginUrl({ sent: "1", [PENDING_LOGIN_PARAM]: pending, next }));
+}
+
+// P1-H2: the code from the email, typed on the "check your email" screen. It works in any browser (no cookie from the
+// browser that asked is needed). Tries are rate limited and, like the neighbouring limiters, refused when the limiter
+// cannot be reached. The address is the one the confirmation page was shown for, or typed when this browser lacks it.
+export async function verifyLoginCode(form: FormData) {
+  const next = safeNextPath(formText(form, "next"), "");
+  const store = await cookies();
+  const shown = pendingLoginId(form.get(PENDING_LOGIN_PARAM));
+  const typedEmail = formText(form, "email").trim().toLowerCase();
+  const email = (shown ? String(store.get(pendingLoginCookieName(shown))?.value ?? "").trim().toLowerCase() : "") || typedEmail;
+  const back = (error: string) => loginUrl({ sent: "1", error, [PENDING_LOGIN_PARAM]: shown, next });
+  const code = loginCode(form.get("code"));
+  if (!email || email.length > 254 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) redirect(back("code"));
+  if (!code) redirect(back("code"));
+
+  const allowed = await loginCodeAllowed(email, await headers());
+  if (!allowed) redirect(back("codelimit"));
+
+  const sb = await supabaseServer();
+  const { error } = await sb.auth.verifyOtp({ email, token: code, type: "email" });
+  if (error) redirect(back("code"));
+  if (shown) store.set(pendingLoginCookieName(shown), "", { path: "/login", maxAge: 0 });
+  redirect(await finishLogin(sb, next || "/today"));
 }
 
 // Ends the session on this device only and returns to the login page, which says so. The scope is stated: without

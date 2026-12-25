@@ -73,11 +73,31 @@ export async function trackEvent(eventId: string): Promise<ActionResult<{ applic
   return { ok: true, data: { applicationId: data.id } };
 }
 
+// P2-H1: "Tell me when it opens". The daily job emails a watcher once when the event opens, if reminder emails are on and
+// the member has access. The row is read back after the write, so the button never says "on" for a watch that was not
+// stored, and turning it off checks that the row is gone.
 export async function watchEvent(eventId: string, on: boolean): Promise<ActionResult> {
   const { user, sb } = await me();
-  const q = on ? sb.from("event_watches").upsert({ user_id: user.id, event_id: eventId }, { onConflict: "user_id,event_id" }) : sb.from("event_watches").delete().eq("user_id", user.id).eq("event_id", eventId);
-  const { error } = await q;
-  if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not change the watch." };
+  if (typeof eventId !== "string" || !eventId) return { ok: false, code: "INVALID", message: "That event is not here." };
+  if (on) {
+    const { data, error } = await sb.from("event_watches").upsert({ user_id: user.id, event_id: eventId }, { onConflict: "user_id,event_id" }).select("event_id").maybeSingle();
+    if (error || !data) return { ok: false, code: "SAVE_FAILED", message: "Could not set this up, so you will not be told. Try again." };
+  } else {
+    const { error } = await sb.from("event_watches").delete().eq("user_id", user.id).eq("event_id", eventId);
+    if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not turn this off. Try again." };
+    const { data: still, error: checkError } = await sb.from("event_watches").select("event_id").eq("user_id", user.id).eq("event_id", eventId).maybeSingle();
+    if (checkError || still) return { ok: false, code: "SAVE_FAILED", message: "Could not turn this off. Try again." };
+  }
+  bump();
+  return { ok: true };
+}
+
+// P2-H1: the one switch for reminder emails (deadlines, re-apply dates, and events a member watches). It lives on the
+// Event Finder, where the watch button explains it.
+export async function setReminderEmails(on: boolean): Promise<ActionResult> {
+  const { user, sb } = await me();
+  const { data, error } = await sb.from("profiles").update({ deadline_reminders: !!on }).eq("user_id", user.id).select("user_id").maybeSingle();
+  if (error || !data) return { ok: false, code: "SAVE_FAILED", message: "Could not change your reminder emails. Try again." };
   bump();
   return { ok: true };
 }

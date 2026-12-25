@@ -18,8 +18,8 @@ export const dynamic = "force-dynamic";
 //  * "three to seven months": blueprint 2.2, "Timelines", sources A15, A17, A18, A127, A128;
 //  * the credential line: lib/product.ts (owner decision, confirmed 16 Nov 2026).
 
-const primaryLink = "inline-flex h-12 items-center justify-center rounded-[var(--radius)] bg-[var(--primary)] px-5 text-[16px] font-medium text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)]";
-const secondaryLink = "inline-flex h-12 items-center justify-center rounded-[var(--radius)] border border-[var(--border-strong)] px-5 text-[16px] font-medium text-[var(--text)] hover:bg-[var(--surface-2)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)]";
+const primaryLink = "inline-flex h-12 items-center justify-center rounded-[var(--radius)] bg-[var(--primary)] px-5 text-base font-medium text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)]";
+const secondaryLink = "inline-flex h-12 items-center justify-center rounded-[var(--radius)] border border-[var(--border-strong)] px-5 text-base font-medium text-[var(--text)] hover:bg-[var(--surface-2)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)]";
 const navLink = "inline-flex min-h-11 items-center px-2 t-compact text-[var(--text-secondary)] hover:text-[var(--text)]";
 
 const PILLARS: { name: string; line: string; points: string[] }[] = [

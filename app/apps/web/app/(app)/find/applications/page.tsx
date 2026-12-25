@@ -11,6 +11,7 @@ import { CohortStatsPanel } from "@/components/find/CohortStatsPanel";
 import { cohortRows } from "@/lib/phase2b-server";
 import { currentRole } from "@/lib/roles";
 import { LogExisting } from "@/components/pipeline/LogExisting";
+import { isParked } from "@/lib/pipeline/rules";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +24,7 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
   const sp = await searchParams;
   const sb = await supabaseServer();
   const [{ data: apps }, { data: ready }, { data: access }] = await Promise.all([
-    sb.from("applications").select("id, status, applied_at, follow_up_at, follow_up_sent_at, outcome, outcome_at, event_date, readiness, readiness_passed, counts_toward_100, event_name_manual, stale, events:tracked_catalogue_events(name, city, country_code, application_deadline, application_status, expired)").eq("talk_id", talk.id).order("updated_at", { ascending: false }),
+    sb.from("applications").select("id, status, applied_at, send_logged_at, follow_up_at, follow_up_sent_at, outcome, outcome_at, event_date, readiness, readiness_passed, counts_toward_100, event_name_manual, stale, events:tracked_catalogue_events(name, city, country_code, application_deadline, application_status, expired)").eq("talk_id", talk.id).order("updated_at", { ascending: false }),
     sb.rpc("ready_applications_detail", { p_user: user.id }),
     sb.rpc("has_member_access", { p_user: user.id }),
   ]);
@@ -32,7 +33,7 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
   const cohort = showCohort ? await cohortRows(sb) : [];
   const cards: BoardCard[] = ((apps ?? []) as any[]).map((a) => ({
     id: a.id, status: a.status as PipelineStatus, name: a.events?.name ?? a.event_name_manual ?? "Event", city: a.events?.city ?? null, deadline: a.events?.application_deadline ?? null,
-    appliedAt: a.applied_at, followUpAt: a.follow_up_at, followUpSent: !!a.follow_up_sent_at, outcomeAt: a.outcome_at, eventDate: a.event_date, readinessLevel: readinessMin(a.readiness), readinessPassed: !!a.readiness_passed, counts: !!a.counts_toward_100, stale: !!a.stale, expired: !!a.events?.expired,
+    appliedAt: a.applied_at, followUpAt: a.follow_up_at, followUpSent: !!a.follow_up_sent_at, outcomeAt: a.outcome_at, eventDate: a.event_date, readinessLevel: readinessMin(a.readiness), readinessPassed: !!a.readiness_passed, counts: !!a.counts_toward_100, stale: !!a.stale, expired: !!a.events?.expired, parked: isParked(a), outcomeDone: !!a.outcome_at,
   }));
   const counter = Array.isArray(ready) ? ready[0] : ready;
   const activeDrafts = cards.filter((c) => c.status === "drafting" || c.status === "ready").length;
@@ -47,7 +48,7 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
         </div>
       </div>
       <GuidedHint title="How the board works">Follow each application from planned to a decision. You write and submit on the organizer's own form, then mark it applied here.</GuidedHint>
-      {activeDrafts >= 5 && <div role="status" className="rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface-2)] p-3 t-compact">You have {activeDrafts} applications in Drafting or Ready. Finish or park one before starting another. Organizers get better applications that way.</div>}
+      {activeDrafts >= 5 && <div role="status" className="rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface-2)] p-3 t-compact">You have {activeDrafts} applications in Drafting or Ready. Finish one, or press Park this application on one you will not finish, before starting another. Organizers get better applications that way.</div>}
       {!access && cards.length >= 1 && <div role="status" className="rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface-2)] p-3 t-compact">The free plan keeps one application record. Members keep every application, personalize each one and see the Readiness Review.</div>}
       <Card className="flex flex-col gap-2">
         <h2 className="t-section">Already applied somewhere?</h2>

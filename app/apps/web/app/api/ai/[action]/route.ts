@@ -63,7 +63,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ action:
     const masterFlag = phase2MasterFlag(action);
     if (masterFlag) {
       const gate = await phase2Gate(await supabaseServer(), user.id, masterFlag);
-      if (!gate.ok) return NextResponse.json({ error: gate.error }, { status: gate.status });
+      if (!gate.ok) return NextResponse.json({ error: gate.error, ...("message" in gate && gate.message ? { message: gate.message } : {}) }, { status: gate.status });
     }
     const raw = await req.text().catch(() => "");
     if (new TextEncoder().encode(raw).byteLength > MEMBER_BODY_BYTES) return NextResponse.json({ error: "INPUT_TOO_LARGE", message: "That is more text than this step can take. Shorten it and try again." }, { status: 413 });
@@ -85,7 +85,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ action:
     const outcome = await runActionForUser(action, { talkId: body.talkId, vars, ...(replaces ? { attempt: replacingAttempt(replaces) } : {}) });
     if (!outcome.ok) {
       // A draft the content guidelines check blocked is never returned: 422 with the flags, and nothing was charged.
-      const status: Record<string, number> = { NOT_AUTHENTICATED: 401, PLAN_REQUIRED: 403, FORBIDDEN: 403, ALLOWANCE_EXHAUSTED: 402, COST_CAP_REACHED: 402, IN_PROGRESS: 409, RATE_LIMITED: 429, COMPLIANCE_BLOCKED: 422, TRY_AGAIN: 503 };
+      const status: Record<string, number> = { NOT_AUTHENTICATED: 401, PLAN_REQUIRED: 403, PLAN_PAUSED: 403, FORBIDDEN: 403, ALLOWANCE_EXHAUSTED: 402, COST_CAP_REACHED: 402, IN_PROGRESS: 409, RATE_LIMITED: 429, COMPLIANCE_BLOCKED: 422, TRY_AGAIN: 503 };
       const flags = outcome.code === "COMPLIANCE_BLOCKED" ? (outcome.detail as { flags?: unknown } | undefined)?.flags ?? [] : undefined;
       return NextResponse.json({ error: outcome.code, message: outcome.message, ...(flags ? { flags } : {}) }, { status: status[outcome.code] ?? 400 });
     }

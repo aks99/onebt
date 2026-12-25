@@ -13,6 +13,10 @@ import { StepFooter } from "@/components/ui/StepFooter";
 import { WhatToDo } from "@/components/ui/WhatToDo";
 import { loadSampleProgress, SAMPLE_BEATS } from "@/components/deliver/sample-progress";
 
+// P2-M4: said where the member starts a beat map for a locked version that has none yet. The database carries progress
+// over for every beat whose words are unchanged from an earlier version of the same script.
+export const MEMORIZE_EMPTY = "No beat map for this locked version yet. Press Build the beat map. If you have practiced an earlier version, lines you did not change keep their progress, their cue and their stage note. Only lines whose words changed start again.";
+
 // S5.1 Memorize: the locked script as beats with mastery states, due beats today, the drill picker, printables.
 // Free plan: the drills run on the sample script; progress stays in this browser only.
 
@@ -51,8 +55,9 @@ export function Memorize({ talkId, rows: initialRows, scriptLocked, lockedVersio
         </div>
       </div>
 
-      {askRebuild && <InlineConfirm question="Rebuild the beat map? Progress on the current beats is cleared." yes="Yes, rebuild it" no="No, keep mine" busy={pending} onYes={build} onNo={() => setAskRebuild(false)} />}
+      {askRebuild && <InlineConfirm question="Rebuild the beat map? Beats whose words are unchanged keep their progress. A beat whose words changed starts again." yes="Yes, rebuild it" no="No, keep mine" busy={pending} onYes={build} onNo={() => setAskRebuild(false)} />}
       {!sample && !scriptLocked && <Card><p className="t-body text-[var(--text-secondary)]">Lock a script to build your beat map. Until then you can <Link href="/write/script" className="underline">finish the script</Link>, or <Link href="/deliver/memorize?sample=1" className="underline">try the drills on the sample script</Link>.</p></Card>}
+      {!sample && scriptLocked && rows.length === 0 && <Card><p className="t-body text-[var(--text-secondary)]">{MEMORIZE_EMPTY}</p></Card>}
       {note && <p role="status" className="t-compact text-[var(--text-secondary)]">{note}</p>}
       {gate ? <Gate {...gate} onNotNow={() => setMsg(null)} /> : msg && <ErrorNote>{msg.message}</ErrorNote>}
 

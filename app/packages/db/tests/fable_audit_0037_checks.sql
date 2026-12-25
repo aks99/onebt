@@ -111,7 +111,9 @@ begin
   perform tests.check('F37 M5: a paused member cannot pause again', public.claim_subscription_pause(u, 'sub_f37', until_at)->>'status' = 'ALREADY_PAUSED');
   update public.memberships set last_paused_at = now() - interval '10 days' where user_id = u;
   perform public.project_subscription_snapshot(tests.stripe_sub('sub_f37', u, 'active', jsonb_build_object('paused_until', until_at, 'current_period_end', now() + interval '50 days')));
-  perform tests.check('F37 M5: a renewal during the pause does not end it', (tests.m(u)).paused_until = until_at and (tests.m(u)).plan_ends_at = now() + interval '50 days');
+  -- Monthly plans only: the month that was not charged is the month that was locked. A six- or twelve-month renewal inside
+  -- a pause is never handed over like this (P1-H1, fable_audit_0038_checks.sql).
+  perform tests.check('F37 M5: a monthly renewal during the pause does not end it', (tests.m(u)).paused_until = until_at and (tests.m(u)).plan_ends_at = now() + interval '50 days');
   perform tests.check('F37 M5: nor does it count as a new pause', (tests.m(u)).last_paused_at = now() - interval '10 days');
   perform public.project_subscription_snapshot(tests.stripe_sub('sub_f37', u, 'active'));
   perform tests.check('F37 M5: a snapshot that says nothing about a pause leaves it alone', (tests.m(u)).paused_until = until_at);

@@ -5,25 +5,29 @@ import { useState, useTransition } from "react";
 import { draftProgress } from "@/lib/write/draft";
 import { useRouter } from "next/navigation";
 import { Button, Card, RubricChip, cx } from "@onebigtalk/ui";
-import { lockScript, restoreVersion, runPass, saveScriptEdit, scoreScript, setScriptDeadline, startScript, unlockScript, writeNextSection } from "@/app/(app)/write/actions";
+import { discardDraft, lockScript, restoreVersion, runPass, saveScriptEdit, scoreScript, setScriptDeadline, startScript, undoDraftStart, unlockScript, writeNextSection, type DraftStartUndo } from "@/app/(app)/write/actions";
 import { LOCK_CRITERIA, SCRIPT_RUBRIC, coverage, cutPercent, effectiveWpm, formatClock, jargon, lockCheck, paceLine, quirks, readability, scriptWords, wordBudget, wordsIn, type OutlineDoc, type ScriptDoc, type ScriptRubric } from "@/lib/write/rules";
 import { Gate, gateFor } from "@/components/Gate";
 import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
 import { useOnVersionChange, useServerState } from "@/components/ui/useServerState";
 import { AiActionNote } from "@/components/ui/AiActionNote";
 import { AiResultNote } from "@/components/ui/AiResultNote";
+import { InlineConfirm } from "@/components/ui/InlineConfirm";
 import { ErrorNote } from "@/components/ui/ErrorNote";
 import { StepFooter } from "@/components/ui/StepFooter";
 import { WhatToDo } from "@/components/ui/WhatToDo";
 import { GENERIC_ERROR, aiNote } from "@/lib/ui/copy";
 
 export interface VersionRow { id: string; version: number; source: string; pass_key: string | null; word_count: number; est_seconds: number; post_lock: boolean; created_at: string; rubric: ScriptRubric | null }
-export interface StudioProps { talkId: string; scriptId: string | null; outline: OutlineDoc | null; outlineFinal: boolean; outlineChangedAfterScript: boolean; doc: ScriptDoc | null; draft: ScriptDoc | null; versionId: string | null; versions: VersionRow[]; lockedVersionId: string | null; slotMinutes: number; targetWpm: number; measuredWpm: number | null; rubric: ScriptRubric | null; rubricStale?: boolean; deadline: string | null; hasMemberAccess: boolean; draftsLeft: number | null; passesLeft: number | null; uiMode?: "guided" | "expert" }
+export interface StudioProps { talkId: string; scriptId: string | null; outline: OutlineDoc | null; outlineFinal: boolean; outlineChangedAfterScript: boolean; doc: ScriptDoc | null; draft: ScriptDoc | null; versionId: string | null; versions: VersionRow[]; lockedVersionId: string | null; slotMinutes: number; targetWpm: number; measuredWpm: number | null; rubric: ScriptRubric | null; rubricStale?: boolean; deadline: string | null; hasMemberAccess: boolean; draftsLeft: number | null; passesLeft: number | null; uiMode?: "guided" | "expert"; draftId?: string | null; canDiscard?: boolean; redoAfterFailure?: boolean }
 
 type PassNote = { pass: string; notes: string[]; removed: string[]; changed: string[]; prevVersionId: string | null };
 // What the last action wants shown: "Edits saved", what a pass changed, a notice that the content check could not
 // run. `for` is the version it is about (null: the draft in progress); it is shown only while that version is on screen.
 type Shown = { for: string | null; passNote?: PassNote | null; saved?: boolean; notice?: string | null };
+
+// P2-M4: said before the press. Beats and progress belong to the locked version, so unlocking hides them.
+export const UNLOCK_WARNING = "While the script is unlocked, your beat map and your practice progress are hidden. They come back if you lock this same version again. If you lock a new version, you rebuild the beat map in Memorize, and lines you did not change keep their progress. Sources and notes in Fact-check stay with claims whose words are still in the script.";
 
 const PASSES: { key: string; label: string; hint: string }[] = [
   { key: "cut_to_time", label: "Cut to time", hint: "Removes the lowest-value content, whole beats first; never the idea, the strongest story or the ask." },
@@ -77,7 +81,14 @@ export function ScriptStudio(p: StudioProps) {
   // Guided mode groups the cards into three numbered steps; the card titles then sit one heading level below the group.
   const guided = (p.uiMode ?? "guided") === "guided";
   const CardTitle = guided ? "h3" : "h2";
-  const redoDraft = !!doc && p.outlineChangedAfterScript;
+  // P2-M2: "Draft again" is also offered when an earlier try left an empty slot behind (its first section failed).
+  const redoDraft = !!doc && (p.outlineChangedAfterScript || !!p.redoAfterFailure);
+  // A new draft uses one script draft. A draft with a section already written was counted, so continuing it is free.
+  const noDrafts = p.draftsLeft === 0;
+  const continuePaid = progress.written > 0;
+  const startBlocked = noDrafts;
+  const continueBlocked = noDrafts && !continuePaid;
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   // What belonged to the version left behind does not follow to the next one. A note stays only if it is about the
   // version now shown (the page has just moved to the version an action made).
@@ -119,9 +130,13 @@ export function ScriptStudio(p: StudioProps) {
       if (!s.data) { setMsg({ code: "ERROR", message: "Could not start.", what: "Script draft" }); return; }
       const maxIterations = Math.max(12, (p.outline?.sections.length ?? 0) + 2);
       let completed = false;
+      let undo: DraftStartUndo | undefined = s.data.undo;
       for (let i = 0; i < maxIterations; i++) {
         const r = await writeNextSection(s.data.scriptId);
+        if (r.ok) undo = undefined;
         if (!r.ok) {
+          // P2-M2: the first section of a fresh draft failed, so the member keeps the script they had.
+          if (undo) { try { await undoDraftStart(s.data.scriptId, undo); } catch { /* the page still prefers the saved version */ } }
           setMsg({ code: r.code ?? "ERROR", message: r.message ?? GENERIC_ERROR, what: "Script draft" });
           if (p.versionId) router.replace("/write/script");
           break;
@@ -151,14 +166,17 @@ export function ScriptStudio(p: StudioProps) {
         <div><h1 className="t-page-title">Script Studio</h1><p className="t-compact text-[var(--text-secondary)]">Written from your finalized outline, section by section. Every talking point is covered or listed as uncovered. You own every word.</p></div>
         <div className="flex flex-col gap-1">
           <div className="flex flex-wrap gap-2">
-            {!doc && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Starting"} onClick={() => writeAll()}>Draft my script with AI</Button>}
-            {redoDraft && <Button variant="milestone" disabled={dirty || !p.hasMemberAccess} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Starting"} onClick={writeAll}>Draft again from my finalized outline</Button>}
-            {unfinished && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Continuing"} onClick={() => writeAll()}>Continue writing ({progress.written} of {progress.total} sections written)</Button>}
+            {!doc && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess || startBlocked} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Starting"} onClick={() => writeAll()}>Draft my script with AI</Button>}
+            {redoDraft && <Button variant="milestone" disabled={dirty || !p.hasMemberAccess || startBlocked} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Starting"} onClick={writeAll}>Draft again from my finalized outline</Button>}
+            {unfinished && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess || continueBlocked} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Continuing"} onClick={() => writeAll()}>Continue writing ({progress.written} of {progress.total} sections written)</Button>}
+            {p.canDiscard && p.scriptId && p.draftId && !confirmDiscard && <Button variant="ghost" disabled={pending} onClick={() => setConfirmDiscard(true)}>Discard this draft</Button>}
             {doc && p.versionId && !locked && !unfinished && <Button disabled={!dirty} loading={pending} onClick={() => run("Save", () => saveScriptEdit(p.scriptId!, doc, p.versionId!), () => { setDirty(false); return { saved: true }; })}>Save edits</Button>}
             {doc && p.versionId && exportLink("pdf", "PDF")}
             {doc && p.versionId && exportLink("docx", "Word file")}
             {doc && p.versionId && exportLink("txt", "Plain text for a teleprompter")}
           </div>
+          {confirmDiscard && p.scriptId && p.draftId && <InlineConfirm busy={pending} question={p.versions.length > 0 ? "Discard this unfinished draft? Your saved versions are not touched." : `Discard this unfinished draft? ${progress.written} of ${progress.total} sections are written and nothing else is saved yet.`} yes="Discard the draft" no="Keep it" onYes={() => { setConfirmDiscard(false); run("Discard", () => discardDraft(p.scriptId!, p.draftId!)); }} onNo={() => setConfirmDiscard(false)} />}
+          {((!doc || redoDraft) && startBlocked || unfinished && continueBlocked) && p.hasMemberAccess && <p role="status" className="t-compact text-[var(--warning-text)]">You have no script drafts left this month, so a new draft cannot start. They reset on the first of next month. {p.versions.length > 0 ? "Your saved script stays as it is." : ""}</p>}
           {(!doc || redoDraft) && !unfinished && <AiActionNote>{aiNote({ minutes: "a few minutes and arrives one section at a time", uses: p.draftsLeft !== null ? { left: p.draftsLeft, one: "script draft", many: "script drafts" } : null, keeps: redoDraft ? "Earlier versions are kept." : null })}</AiActionNote>}
           {doc && p.versionId && exportBlocked && <p className="t-compact text-[var(--text-secondary)]">{exportBlocked}</p>}
         </div>
@@ -232,6 +250,7 @@ export function ScriptStudio(p: StudioProps) {
               {locked ? (
                 <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); run("Unlock", () => unlockScript(p.scriptId!, String(f.get("reason") ?? ""))); }}>
                   <p>Locked on {p.versions.find((v) => v.id === p.lockedVersionId) ? `version ${p.versions.find((v) => v.id === p.lockedVersionId)!.version}` : "this version"}. Unlocking keeps it in history; later versions are marked post-lock.</p>
+                  <p className="text-[var(--text-secondary)]">{UNLOCK_WARNING}</p>
                   <input name="reason" required minLength={10} placeholder="Why unlock (10 characters at least)" aria-label="Why unlock (10 characters at least)" className="h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-body" />
                   <div><Button size="sm" type="submit" variant="ghost" loading={pending}>Unlock</Button></div>
                 </form>

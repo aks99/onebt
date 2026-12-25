@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { readAllowanceSnapshot } from "@/lib/allowances";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
 import { OutlineEditor, type OutlineVersionRow } from "@/components/write/OutlineEditor";
@@ -13,11 +14,11 @@ export default async function OutlinePage({ searchParams }: { searchParams: Prom
   if (!talk) redirect("/onboarding");
   const sp = await searchParams;
   const sb = await supabaseServer();
-  const [{ data: brief }, { data: outline }, { data: allowance }] = await Promise.all([
+  const [{ data: brief }, { data: outline }, { snap: allowance }] = await Promise.all([
     // The latest brief row. Editing a saved brief turns it back into a draft until "Save brief" is pressed again.
     sb.from("idea_briefs").select("id, is_draft, char_count").eq("talk_id", talk.id).order("version", { ascending: false }).limit(1).maybeSingle(),
     sb.from("outlines").select("id").eq("talk_id", talk.id).eq("user_id", user.id).limit(1).maybeSingle(),
-    sb.from("allowances").select("outlines_allowed, outlines_used").eq("user_id", user.id).order("period_start", { ascending: false }).limit(1).maybeSingle(),
+    readAllowanceSnapshot(user.id), // P2-M7: this month, brought up to date; never last month's row
   ]);
   let versions: OutlineVersionRow[] = []; let current: any = null; let hasScript = false;
   if (outline) {

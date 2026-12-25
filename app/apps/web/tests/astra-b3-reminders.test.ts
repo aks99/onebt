@@ -69,7 +69,7 @@ describe("ASTRA-21 the promised reminders are sent and recorded", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ reapply: { due: 1, sent: 1, failed: 0, noAddress: 0 }, scriptDeadlines: { due: 1, sent: 1, failed: 0, noAddress: 0 }, trialNotices: 1 });
     expect(mocks.rpcCalls).toEqual(["mark_follow_ups_due", "deadline_reminders_due", "reapply_reminders_due", "claim_member_reminder", "finish_member_reminder",
-      "script_deadline_reminders_due", "claim_member_reminder", "finish_member_reminder"]);
+      "script_deadline_reminders_due", "claim_member_reminder", "finish_member_reminder", "event_open_alerts_due", "review_ready_notices_due"]);
     expect(mocks.sent.map((m) => [m.to, m.kind, m.userId])).toEqual([["u1@example.org", "reapply_reminder", "u1"], ["u2@example.org", "script_deadline_reminder", "u2"]]);
     expect(mocks.sent[0].subject).toBe("TEDxPune: time to look at applying again");
     expect(mocks.sent[1].text).toContain('"The stop rule" by December 28, 2026');

@@ -126,8 +126,8 @@ export function DrillCard(p: DrillCardProps) {
         {p.onSkip && <Button variant="ghost" disabled={p.savingResult} onClick={p.onSkip}>Skip</Button>}
       </div>
       <div className="mt-6 grid grid-cols-2 gap-3 sm:gap-4">
-        <Button size="lg" variant="milestone" className="min-h-[56px]" disabled={p.savingResult} onClick={() => p.onResult("hit")}>Got it <kbd className="t-metadata opacity-80">G</kbd></Button>
-        <Button size="lg" variant="secondary" className="min-h-[56px]" disabled={p.savingResult} onClick={() => p.onResult("miss")}>Missed <kbd className="t-metadata opacity-80">M</kbd></Button>
+        <Button size="lg" variant="milestone" className="min-h-[56px]" disabled={p.savingResult} onClick={() => p.onResult("hit")}>Got it <kbd className="t-metadata">G</kbd></Button>
+        <Button size="lg" variant="secondary" className="min-h-[56px]" disabled={p.savingResult} onClick={() => p.onResult("miss")}>Missed <kbd className="t-metadata">M</kbd></Button>
       </div>
     </section>
   );
@@ -149,12 +149,21 @@ export interface PracticeTimerProps {
   onExit?: () => void;
   reducedMotion?: boolean;
 }
+// P2-L6: after this many seconds on the clock, Reset, Leave and Esc ask before they throw the run away.
+export const DISCARD_AFTER_SECONDS = 10;
 export function PracticeTimer(p: PracticeTimerProps) {
   const [elapsed, setElapsed] = React.useState(0);
   const [running, setRunning] = React.useState(false);
+  const [ask, setAsk] = React.useState<null | "reset" | "leave">(null);
   const startRef = React.useRef<number | null>(null);
   const accRef = React.useRef(0);
   const raf = React.useRef<number | null>(null);
+  const askRef = React.useRef<null | "reset" | "leave">(null);
+  const wasRunning = React.useRef(false);
+  const resetBtn = React.useRef<HTMLButtonElement>(null);
+  const leaveBtn = React.useRef<HTMLButtonElement>(null);
+  const startBtn = React.useRef<HTMLButtonElement>(null);
+  const keepBtn = React.useRef<HTMLButtonElement>(null);
 
   const tick = React.useCallback(() => {
     if (startRef.current !== null) setElapsed(accRef.current + (performance.now() - startRef.current) / 1000);
@@ -162,29 +171,51 @@ export function PracticeTimer(p: PracticeTimerProps) {
   }, []);
   React.useEffect(() => {
     if (running) { startRef.current = performance.now(); raf.current = requestAnimationFrame(tick); }
-    else { if (startRef.current !== null) accRef.current += (performance.now() - startRef.current) / 1000; startRef.current = null; if (raf.current) cancelAnimationFrame(raf.current); }
+    else { if (startRef.current !== null) { accRef.current += (performance.now() - startRef.current) / 1000; setElapsed(accRef.current); } startRef.current = null; if (raf.current) cancelAnimationFrame(raf.current); }
     return () => { if (raf.current) cancelAnimationFrame(raf.current); };
   }, [running, tick]);
+
+  const reset = () => { setRunning(false); accRef.current = 0; startRef.current = null; setElapsed(0); };
+  const onClock = () => accRef.current + (startRef.current !== null ? (performance.now() - startRef.current) / 1000 : 0);
+  // Under ten seconds nothing is lost worth a question. After that the run is held (paused) while the member decides.
+  const request = (kind: "reset" | "leave") => {
+    if (kind === "leave" && !p.onExit) return;
+    if (onClock() <= DISCARD_AFTER_SECONDS) { if (kind === "reset") reset(); else p.onExit?.(); return; }
+    wasRunning.current = startRef.current !== null;
+    setRunning(false); askRef.current = kind; setAsk(kind);
+  };
+  const cancel = () => {
+    const from = askRef.current;
+    askRef.current = null; setAsk(null);
+    if (wasRunning.current) setRunning(true);
+    wasRunning.current = false;
+    // Focus goes back to the button that raised the question (Esc has no button: the clock's own button).
+    (from === "reset" ? resetBtn : from === "leave" ? leaveBtn : startBtn).current?.focus();
+  };
+  const confirm = () => { const k = askRef.current; askRef.current = null; setAsk(null); if (k === "reset") reset(); else p.onExit?.(); };
+  const api = React.useRef({ request, cancel });
+  api.current = { request, cancel };
+  React.useEffect(() => { if (ask) keepBtn.current?.focus(); }, [ask]);
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.code === "Space") {
         const target = e.target;
         if (target instanceof HTMLElement && (target.isContentEditable || target.closest("button, a, input, textarea, select, [contenteditable]"))) return;
         e.preventDefault();
+        if (askRef.current) return;
         setRunning((r) => !r);
       }
-      if (e.key === "Escape") p.onExit?.();
+      if (e.key === "Escape") { if (askRef.current) api.current.cancel(); else api.current.request("leave"); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [p]);
+  }, []);
 
   const shown = p.mode === "count_up" ? elapsed : Math.max(0, p.slotSeconds - elapsed);
   const currentBeat = (p.beats ?? []).filter((b) => b.startsAtSeconds <= elapsed).at(-1) ?? null;
   const checkpoints = Array.from({ length: Math.floor(p.slotSeconds / 360) }, (_, i) => (i + 1) * 360);
   const atCheckpoint = checkpoints.some((c) => Math.abs(elapsed - c) < 0.5);
   const pct = Math.min(100, (elapsed / p.slotSeconds) * 100);
-  const reset = () => { setRunning(false); accRef.current = 0; startRef.current = null; setElapsed(0); };
 
   return (
     <section className="flex min-h-[70vh] flex-col items-center justify-center gap-6 p-4 sm:p-6" aria-label="Practice timer">
@@ -204,10 +235,19 @@ export function PracticeTimer(p: PracticeTimerProps) {
         {currentBeat ? <>You should be on: <strong>{currentBeat.order} "{currentBeat.firstWords} ..."</strong></> : "Start when ready."}
       </p>
       <div className="flex flex-wrap items-center justify-center gap-3">
-        <Button size="lg" onClick={() => setRunning((r) => !r)}>{running ? "Pause" : elapsed > 0 ? "Resume" : "Start"} <kbd className="t-metadata opacity-80">space</kbd></Button>
-        <Button size="lg" variant="ghost" onClick={reset}>Reset</Button>
-        <Button size="lg" variant="milestone" disabled={elapsed < 1} onClick={() => { setRunning(false); p.onFinish({ durationSeconds: Math.round(elapsed), beatReached: currentBeat?.order ?? null }); }}>Finish and save</Button>
-        {p.onExit && <Button size="lg" variant="ghost" onClick={p.onExit}>Leave <kbd className="t-metadata opacity-80">Esc</kbd></Button>}
+        <Button ref={startBtn} size="lg" onClick={() => { if (!ask) setRunning((r) => !r); }}>{running ? "Pause" : elapsed > 0 ? "Resume" : "Start"} <kbd className="t-metadata">space</kbd></Button>
+        <Button size="lg" variant="milestone" disabled={elapsed < 1 || !!ask} onClick={() => { setRunning(false); p.onFinish({ durationSeconds: Math.round(elapsed), beatReached: currentBeat?.order ?? null }); }}>Finish and save</Button>
+        {p.onExit && <Button ref={leaveBtn} size="lg" variant="ghost" onClick={() => request("leave")}>Leave <kbd className="t-metadata">Esc</kbd></Button>}
+      </div>
+      {ask && (
+        <div role="group" aria-label="Discard this run?" className="flex w-full max-w-xl flex-wrap items-center justify-center gap-3 rounded-[var(--radius)] border border-[var(--border-strong)] bg-[var(--surface-2)] p-4 t-compact">
+          <p role="status" className="basis-full text-center">Discard this run? The clock is at {formatSeconds(Math.floor(elapsed))} and is paused while you decide. {ask === "reset" ? "Discarding sets the clock back to zero." : "Discarding closes the timer without saving."}</p>
+          <Button ref={keepBtn} onClick={cancel}>Keep going</Button>
+          <Button variant="secondary" onClick={confirm}>Discard this run</Button>
+        </div>
+      )}
+      <div className="mt-6 border-t border-[var(--border-subtle)] pt-4">
+        <Button ref={resetBtn} size="sm" variant="ghost" onClick={() => request("reset")}>Reset</Button>
       </div>
     </section>
   );

@@ -73,14 +73,34 @@ export function diffRecords<T extends Record<string, unknown>>(entity: Entity, k
   return items;
 }
 
+// P2-M5. What a curator set, or an organizer's approved update brought, is kept on the event per column
+// (events.curated_overrides, migration 0038). The sheet is not told about it, so its row keeps the older value.
+//   value   what was set. It counts only while the event still holds it
+//   sheet   a sheet value a curator refused since then
+export type Override = { value: unknown; by?: string; at?: string; sheet?: unknown };
+export type Overrides = Record<string, Override>;
+// Call fields that say more about one of the overridden facts. The sheet's wording of an old deadline, or its evidence for
+// an old status, is as old as the fact.
+const FOLLOWS: Record<string, string> = { deadline_raw: "deadline", status_seen_at: "call_status", status_evidence: "call_status", status_source_url: "call_status" };
+export interface KeptField { key: string; field: string; kept: unknown; sheet: unknown; by: string }
+
 // A call's member-facing facts are stored twice: on the call row and, published, on its event. The incoming row is
 // compared with both, each on its own (ASTRA-26). If the two have drifted apart (an earlier import updated the event
 // and failed on the call), a value that matches the event but not the call is still a change, so the call is
 // repaired instead of staying stale for ever. `before` is what the event holds and `callBefore` what the call holds:
 // the approval step checks both before it writes.
 // eventValues: the event's value for each field in eventFields, keyed by the call field name.
-export function diffCall(key: string, incoming: CallRecord, eventValues: Record<string, unknown>, call: Record<string, unknown> | null, eventFields: readonly string[], eventOnlyFields: readonly string[] = []): DiffItem[] {
+// overrides: what a person set, keyed by the call field name. While the sheet says what it said before, such a field is
+// left alone (and listed in `kept`). When the sheet says something new, a curator decides, verified row or not. When the
+// sheet has caught up, the call is brought in line at once, and the database lets go of the override.
+export function diffCall(key: string, incoming: CallRecord, eventValues: Record<string, unknown>, call: Record<string, unknown> | null, eventFields: readonly string[], eventOnlyFields: readonly string[] = [], overrides: Overrides = {}, kept: KeptField[] = []): DiffItem[] {
   const items: DiffItem[] = [];
+  // A call that a person opened and nobody checked for two weeks is shown as stale: that is still their value, waiting for
+  // another look, and no reason to go back to what the sheet said before.
+  const held = (field: string): Override | null => {
+    const o = overrides[field];
+    return o && (same(o.value, eventValues[field]) || (field === "call_status" && eventValues[field] === "stale")) ? o : null;
+  };
   const confidence = incoming.confidence ?? null;
   const verified = incoming.curator_verified === true;
   if (!call) items.push({ entity: "call", key, field: "*", before: null, after: "new", confidence, auto: verified || (confidence ?? 0) >= AUTO_ACCEPT_CONFIDENCE });
@@ -94,7 +114,17 @@ export function diffCall(key: string, incoming: CallRecord, eventValues: Record<
     const differsFromCall = onCall ? !same(call![field], after) : !onEvent;   // a new call: its own fields are all new
     if (!differsFromEvent && !differsFromCall) continue;
     const before = onEvent ? eventValues[field] ?? null : call?.[field] ?? null;
-    const item: DiffItem = { entity: "call", key, field, before, after, confidence, auto: autoFor(field, verified, confidence, before, after) };
+    const override = held(field);
+    if (override && differsFromEvent && ((call && same(call[field], after)) || (override.sheet !== undefined && same(override.sheet, after)))) {
+      kept.push({ key, field, kept: override.value, sheet: after, by: override.by ?? "curator" });
+      continue;
+    }
+    // The detail behind an overridden fact waits with it: it is taken only when the sheet's fact is the one shown.
+    const parent = FOLLOWS[field];
+    const parentAfter = parent ? (incoming as unknown as Record<string, unknown>)[parent] : null;
+    if (parent && held(parent) && differsFromEvent && !same(parentAfter ?? null, eventValues[parent] ?? null)) continue;
+    const settled = !!override && (!differsFromEvent || same(override.value, after));
+    const item: DiffItem = { entity: "call", key, field, before, after, confidence, auto: settled || (!override && autoFor(field, verified, confidence, before, after)) };
     if (onEvent && onCall) item.callBefore = [call![field] ?? null];
     items.push(item);
   }

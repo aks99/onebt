@@ -10,6 +10,7 @@ import { WhatToDo } from "@/components/ui/WhatToDo";
 import { AUTOSAVE_NOTE } from "@/lib/ui/copy";
 import { briefCompleteness, saveBrief, setStructure, setTalkLength } from "@/app/(app)/write/actions";
 import { BRIEF_MIN, BRIEF_PROMPTS, BRIEF_RECOMMENDED, TEMPLATES, briefChars, wordBudget } from "@/lib/write/rules";
+import { SLOT_RANGE, WPM_RANGE, readLengthInput } from "@/lib/write/length";
 import { Gate, gateFor } from "@/components/Gate";
 
 // What the counter line says about the last autosave. "saved" (a full save) is shown by the footer below the buttons.
@@ -120,6 +121,29 @@ export function BriefForm(p: BriefProps) {
   const blurSave = useBlurSave();
   const side = (card: "length" | "structure", fn: () => Promise<{ ok: boolean; message?: string }>, onFail?: () => void) => { setSideMsg(null); setSideSaved(false); setSideCard(card); blurSave.save(async () => { const r = await fn(); if (!r.ok) { onFail?.(); setSideMsg(r.message ?? "Could not save that. Try again."); } else { setSideSaved(true); router.refresh(); } }); };
   const sideState = (card: "length" | "structure") => sideCard !== card ? "idle" as const : blurSave.saving ? "saving" as const : sideSaved ? "saved" as const : "idle" as const;
+  // P2-L4: the boxes show what was saved. An empty box goes back to the saved value, a value outside the range is
+  // corrected here with a short note, and the server's answer is written back after the save.
+  const [slotText, setSlotText] = useState(String(p.slotMinutes));
+  const [wpmText, setWpmText] = useState(String(p.targetWpm));
+  const [lengthNote, setLengthNote] = useState<string | null>(null);
+  useEffect(() => { setSlotText(String(p.slotMinutes)); }, [p.slotMinutes]);
+  useEffect(() => { setWpmText(String(p.targetWpm)); }, [p.targetWpm]);
+  const commitLength = (which: "slot" | "wpm") => {
+    const slot = which === "slot";
+    const read = readLengthInput(slot ? slotText : wpmText, slot ? SLOT_RANGE : WPM_RANGE, slot ? "length" : "pace");
+    const ref = slot ? slotRef : wpmRef, setText = slot ? setSlotText : setWpmText;
+    setLengthNote(null);
+    if (read.kind === "empty") { setText(String(ref.current)); return; }
+    setText(String(read.n));
+    if (read.kind === "clamped") setLengthNote(read.note);
+    if (read.n === ref.current) return;
+    const prev = ref.current; ref.current = read.n;
+    side("length", async () => {
+      const r = await setTalkLength(p.talkId, slotRef.current, wpmRef.current);
+      if (r.ok && r.data) { slotRef.current = r.data.slotMinutes; wpmRef.current = r.data.targetWpm; setSlotText(String(r.data.slotMinutes)); setWpmText(String(r.data.targetWpm)); }
+      return r;
+    }, () => { ref.current = prev; setText(String(prev)); });
+  };
 
   // The brief on the server is the one on screen: saved in full, and not typed in since.
   const briefSaved = !edited.current && (savedAt === "saved" || (!!p.briefId && !p.isDraft));
@@ -159,8 +183,9 @@ export function BriefForm(p: BriefProps) {
       <aside className="flex flex-col gap-4">
         <Card className="flex flex-col gap-2 t-compact">
           <h2 className="t-section">Talk length and pace</h2>
-          <label>Length of your talk (minutes)<input type="number" min={3} max={18} defaultValue={p.slotMinutes} className="mt-1 h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-body" onBlur={(e) => { const n = Number(e.target.value); if (n !== slotRef.current) { const prev = slotRef.current; slotRef.current = n; side("length", () => setTalkLength(p.talkId, n, wpmRef.current), () => { slotRef.current = prev; }); } }} /></label>
-          <label>Target pace (words a minute, 110 to 190)<input type="number" min={110} max={190} defaultValue={p.targetWpm} className="mt-1 h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-body" onBlur={(e) => { const n = Number(e.target.value); if (n !== wpmRef.current) { const prev = wpmRef.current; wpmRef.current = n; side("length", () => setTalkLength(p.talkId, slotRef.current, n), () => { wpmRef.current = prev; }); } }} /></label>
+          <label>Length of your talk (minutes, {SLOT_RANGE.min} to {SLOT_RANGE.max})<input type="number" inputMode="numeric" min={SLOT_RANGE.min} max={SLOT_RANGE.max} value={slotText} onChange={(e) => setSlotText(e.target.value)} className="mt-1 h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-body" onBlur={() => commitLength("slot")} /></label>
+          <label>Target pace (words a minute, {WPM_RANGE.min} to {WPM_RANGE.max})<input type="number" inputMode="numeric" min={WPM_RANGE.min} max={WPM_RANGE.max} value={wpmText} onChange={(e) => setWpmText(e.target.value)} className="mt-1 h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-body" onBlur={() => commitLength("wpm")} /></label>
+          {lengthNote && <p role="status" className="text-[var(--warning-text)]">{lengthNote}</p>}
           {sideMsg && sideCard === "length" && <ErrorNote>{sideMsg}</ErrorNote>}
           <SaveStatus state={sideState("length")} />
           <p>Words that fit your time: <strong className="tabular">{budget.low.toLocaleString("en-US")} to {budget.high.toLocaleString("en-US")}</strong>, aim for about <strong className="tabular">{budget.target.toLocaleString("en-US")}</strong> with a {Math.round(budget.bufferSeconds / 6) / 10}-minute buffer.</p>

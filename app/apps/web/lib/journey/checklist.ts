@@ -1,5 +1,5 @@
 import { usDate } from "@onebigtalk/ui/src/dates";
-import { briefReady, type JourneyInput, type JourneyStage, type Stage } from "@/lib/journey/recommender";
+import { LAUNCH_DONE_STEPS, briefReady, type JourneyInput, type JourneyStage, type Stage } from "@/lib/journey/recommender";
 import { STAGE_IDEA, STAGE_PLAIN, isSkippedStage, sentCount } from "@/lib/journey/progress";
 
 // The printable checklist (/journey/checklist): the 7 steps, the small tasks inside each, and what the saved work
@@ -16,6 +16,8 @@ export interface ChecklistStep {
   items: ChecklistItem[];
 }
 
+// Steps whose tasks follow one another, so an earlier one is ticked when a later one is (the others are independent).
+const SEQUENTIAL: Stage[] = ["position", "apply", "write"];
 const ORDER: Stage[] = ["position", "discover", "apply", "write", "rehearse", "perform", "amplify"];
 
 export function buildChecklist(input: JourneyInput | null, stages: JourneyStage[] | null): ChecklistStep[] {
@@ -32,7 +34,8 @@ export function buildChecklist(input: JourneyInput | null, stages: JourneyStage[
       { text: "Lock one idea", done: has((i) => i.ideaLocked) },
     ],
     discover: [
-      { text: `Save at least one event${count(input?.trackedEvents ?? 0, "saved")}`, done: has((i) => i.trackedEvents > 0) },
+      // An acceptance logged by hand has no saved event; the journey counts it as past this step, so the task does too.
+      { text: `Save at least one event${count(input?.trackedEvents ?? 0, "saved")}`, done: has((i) => i.trackedEvents > 0) || apps.some((a) => a.status === "accepted") },
     ],
     apply: [
       { text: "Start an application", done: apps.length > 0 },
@@ -47,21 +50,28 @@ export function buildChecklist(input: JourneyInput | null, stages: JourneyStage[
     rehearse: [
       { text: "Build your beat map", done: has((i) => i.beatsTotal > 0) },
       { text: `Know every part by heart${input && input.beatsTotal > 0 ? ` (${input.beatsMastered} of ${input.beatsTotal})` : ""}`, done: has((i) => i.beatsTotal > 0 && i.beatsMastered >= i.beatsTotal) },
+      // P1-L1: step 5 is done only with a fitting timed run (recommender.computeJourney), so the run is listed here.
+      { text: "Do a timed run that fits your talk length", done: has((i) => i.fitToTime === true) },
     ],
     perform: [
-      { text: "Do a timed run that fits your talk length", done: has((i) => i.fitToTime === true) },
       { text: `Give the talk${input?.eventDate ? ` (event ${usDate(input.eventDate)})` : ""}`, done: isDone("perform") },
     ],
     amplify: [
       { text: "Add the link to your published talk", done: has((i) => i.published) },
-      { text: `Finish your launch plan${input?.launchTotal ? ` (${input.launchSteps} of ${input.launchTotal})` : ""}`, done: has((i) => !!i.launchTotal && i.launchSteps >= i.launchTotal) },
+      { text: `Do at least ${LAUNCH_DONE_STEPS} steps of your launch plan${input && input.launchSteps > 0 ? ` (${Math.min(input.launchSteps, LAUNCH_DONE_STEPS)} of ${LAUNCH_DONE_STEPS})` : ""}`, done: has((i) => i.published && i.launchSteps >= LAUNCH_DONE_STEPS) },
     ],
   };
 
+  // P1-L1: a step is ticked from its own tasks, never from a second rule that can disagree with them. A step that does
+  // not apply (a note in place of tasks) takes the journey's answer. Each step's last task is the journey's own test
+  // for that step, and in the sequential steps a task that a later task depends on is ticked with it (a locked script was
+  // written from a final outline), so the headline, the boxes and the tasks cannot contradict each other.
+  const settle = (list: ChecklistItem[]) => list.map((it, k) => ({ ...it, done: it.done || list.slice(k + 1).some((l) => l.done) }));
   return ORDER.map((stage, i) => {
     const s = byStage.get(stage);
     // A member who arrives with a finished talk has nothing to tick in the steps before the launch.
     const note = s && isSkippedStage(s) ? "Not needed for you." : s?.note === "talk already given" ? "Your talk is already given." : null;
-    return { number: i + 1, stage, plain: STAGE_PLAIN[stage], idea: STAGE_IDEA[stage], done: isDone(stage), note, items: note ? [] : items[stage] };
+    const tasks = note ? [] : SEQUENTIAL.includes(stage) ? settle(items[stage]) : items[stage];
+    return { number: i + 1, stage, plain: STAGE_PLAIN[stage], idea: STAGE_IDEA[stage], done: note ? isDone(stage) : tasks.length > 0 && tasks.every((t) => t.done), note, items: tasks };
   });
 }

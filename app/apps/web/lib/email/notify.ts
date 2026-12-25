@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { reportError } from "@/lib/errors/report";
 import { sendMail } from "./send";
 import { alreadySent, memberEmail } from "./recipient";
-import { addonPurchasedEmail, foundingSeatUnavailableEmail, paymentFailedEmail, planEndedEmail, planPurchasedEmail, reviewSubmittedEmail, trialEndingEmail, welcomeEmail, type MailCopy } from "./templates";
+import { addonPurchasedEmail, foundingSeatUnavailableEmail, paymentFailedEmail, planEndedEmail, planPurchasedEmail, reviewReadyEmail, reviewSubmittedEmail, trialEndingEmail, welcomeEmail, type MailCopy } from "./templates";
 
 // One door for the onboarding and payment emails. It never throws: a mail problem must not undo a payment
 // or block a sign-in. Every attempt is written to email_log by sendMail, which is also how "once" is checked.
@@ -57,6 +59,30 @@ export async function notifyMember(db: SupabaseClient, userId: string, n: Notice
     const r = await sendMail(db, { to, subject: copy.subject, text: copy.text, kind: n.kind, userId });
     return r.ok ? { sent: true } : { sent: false, reason: r.error ?? "send failed" };
   } catch (e) {
+    return { sent: false, reason: String((e as Error)?.message ?? e) };
+  }
+}
+
+// P2-M6. "Your review is ready": once per review, not once per member, so it goes through the claim and the log of the
+// daily reminders (kind review_ready, migration 0038) and not through NOTICE_RULES. The fulfil route sends it when the
+// review is returned; the daily run sends the ones that did not go out then. Never throws.
+export async function notifyReviewReady(db: SupabaseClient, r: { userId: string; reviewId: string; addon: "application_review" | "script_review"; returnedOn: string }): Promise<{ sent: boolean; reason?: string }> {
+  try {
+    const to = await memberEmail(db, r.userId);
+    if (!to) return { sent: false, reason: "no address" };
+    const claim = { p_kind: "review_ready", p_subject: r.reviewId, p_due: r.returnedOn, p_user: r.userId, p_token: randomUUID() };
+    const { data: claimed, error } = await db.rpc("claim_member_reminder", claim);
+    if (error) throw new Error(error.message);
+    if (claimed !== true) return { sent: false, reason: "already sent" };
+    const copy = reviewReadyEmail(siteUrl(), { kind: r.addon });
+    let ok = false;
+    try { ok = (await sendMail(db, { to, subject: copy.subject, text: copy.text, kind: "review_ready", userId: r.userId, idempotencyKey: `review-ready:${r.reviewId}` })).ok; } catch { ok = false; }
+    const { error: logError } = await db.rpc("finish_member_reminder", { ...claim, p_sent: ok });
+    // Sent but not recorded would be sent again by the daily run: the team must see it.
+    if (logError) reportError(new Error(logError.message), "member_reminder_log", { kind: "review_ready" });
+    return ok ? { sent: true } : { sent: false, reason: "send failed" };
+  } catch (e) {
+    reportError(e, "review_ready_email");
     return { sent: false, reason: String((e as Error)?.message ?? e) };
   }
 }

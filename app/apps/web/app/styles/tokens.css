@@ -269,10 +269,12 @@
 }
 
 :root {
-  --font-ui: Inter, "Noto Sans Devanagari", "Noto Sans", system-ui, sans-serif;
-  --font-editorial: Newsreader, Georgia, serif;
-  --font-display: Fraunces, Newsreader, Georgia, serif;
-  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* --font-face-* are set by next/font on <html> (app/fonts.ts). This rule also matches <html>, and var() is resolved on
+     that same element, so the lookup works. The names after them are the fallbacks. */
+  --font-ui: var(--font-face-inter), Inter, "Noto Sans Devanagari", "Noto Sans", system-ui, sans-serif;
+  --font-editorial: var(--font-face-newsreader), Newsreader, Georgia, serif;
+  --font-display: var(--font-face-fraunces), Fraunces, Newsreader, Georgia, serif;
+  --font-mono: var(--font-face-geist-mono), "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --prompter-bg: #000000;
   --prompter-text: #F6F1EA;
   --rail: 240px;

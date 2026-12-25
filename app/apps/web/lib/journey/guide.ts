@@ -57,7 +57,8 @@ const ROWS: Record<string, Row> = {
   "/write/titles": { step: 4, screen: "Titles and catchphrase", next: TO.script, extra: true },
   "/deliver/memorize": { step: 5, screen: "Memorize", next: TO.timer },
   "/deliver/drill/*": { step: 5, screen: "Drill", next: TO.memorize },
-  "/deliver/timer": { step: 6, screen: "Practice timer", next: TO.launch },
+  // P1-L1: the timed run belongs to step 5, the same as the journey rule (step 5 is done once the beats are known AND a run fits).
+  "/deliver/timer": { step: 5, screen: "Practice timer", next: TO.launch },
   "/amplify/launch": { step: 7, screen: "Launch plan", next: null, note: "This is the last step." },
   "/amplify/clips": { step: 7, screen: "Clips & Quotes", next: TO.launch, extra: true },
   "/amplify/press-kit": { step: 7, screen: "Press kit", next: TO.launch, extra: true },

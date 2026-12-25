@@ -36,6 +36,11 @@ export interface TodayViewProps {
   deadlines: DeadlineRow[];
   deadlinesHidden: boolean;
   deadlinesError?: boolean;
+  // P1-L2: the member cannot see deadline dates (free plan, or a paused plan). The panel says so instead of promising
+  // deadlines that will never appear. "paused" points to /me/plan to resume, "plans" to /pricing.
+  // P2-M6: paid reviews that came back and have not been opened. The card goes away once the member reads one.
+  reviewsReady?: { count: number; firstId: string } | null;
+  deadlinesLocked?: "plans" | "paused";
   // Part of the member's progress (journey, last week, access) could not be read, so what is shown may be
   // incomplete. Said at the top of the page, above the next step it may have affected (finding 33).
   loadError?: boolean;
@@ -78,6 +83,13 @@ export function TodayView(p: TodayViewProps) {
             Some of your progress could not be loaded right now, so this page may be incomplete. Your work is saved. Refresh the page in a moment before acting on the next step.
           </p>
         )}
+        {p.reviewsReady && (
+          <Card data-panel="review-ready">
+            <h2 className="t-section">{p.reviewsReady.count === 1 ? "Your review is ready to read" : `Your ${p.reviewsReady.count} reviews are ready to read`}</h2>
+            <p className="t-compact text-[var(--text-secondary)]">A coach has sent back the written notes you paid for.</p>
+            <RowLink href={`/reviews#review-${p.reviewsReady.firstId}`}>Read your review</RowLink>
+          </Card>
+        )}
         <NextStepCard action={p.action} />
         <PathStrip stages={p.stages} summary={summary} />
         <CelebrationBanner talkId={p.talkId} items={p.celebrations} />
@@ -106,6 +118,16 @@ export function TodayView(p: TodayViewProps) {
             <h2 className="t-label mb-3 text-[var(--text-muted)]">DEADLINES</h2>
             {p.deadlinesError ? (
               <ErrorNote>Could not load your upcoming deadlines right now. Refresh in a moment.</ErrorNote>
+            ) : p.deadlinesLocked ? (
+              p.deadlinesLocked === "paused" ? (
+                <EmptyAction href="/me/plan" action="Resume your plan">
+                  Deadline dates are shown to members. They come back when your plan is resumed.
+                </EmptyAction>
+              ) : (
+                <EmptyAction href="/pricing" action="See the plans">
+                  Deadline dates are shown to members.
+                </EmptyAction>
+              )
             ) : p.deadlines.length === 0 ? (
               p.savedTargetsError ? (
                 <EmptyAction href="/find/targets" action="Open Saved events">

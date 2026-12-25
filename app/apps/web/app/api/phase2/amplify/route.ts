@@ -6,11 +6,11 @@ import { phase2Gate } from "@/lib/phase2-gate";
 
 export const runtime = "nodejs";
 const MAX_BODY_BYTES = 256 * 1024;
-const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
+const fail = (error: string, status = 400, message?: string) => NextResponse.json({ error, ...(message ? { message } : {}) }, { status });
 export async function GET(req: Request) {
   const user = await currentUser(); if (!user) return fail("UNAUTHENTICATED", 401);
   const u = new URL(req.url), resource = u.searchParams.get("resource"), talkId = u.searchParams.get("talkId"), db = await supabaseServer();
-  if (resource !== "ui_mode") { const gate = await phase2Gate(db, user.id, "phase2_amplify"); if (!gate.ok) return fail(gate.error, gate.status); }
+  if (resource !== "ui_mode") { const gate = await phase2Gate(db, user.id, "phase2_amplify"); if (!gate.ok) return fail(gate.error, gate.status, "message" in gate ? gate.message : undefined); }
   const featureFor: Record<string, string> = { clip_plan: "clip_plan", quote_kit: "quote_cards", press_kit: "press_kit", talk_stat: "talk_stats", pitch_article: "article_pitches", slides_checklist: "slides_checklist", cohort_stats: "cohort_stats" };
   const feature = featureFor[resource ?? ""];
   if (feature) { const { data } = await db.from("feature_flags").select("enabled").eq("key", feature).maybeSingle(); if (!data?.enabled) return fail("FEATURE_OFF", 404); }
@@ -30,7 +30,7 @@ export async function POST(req: Request) {
   const { resource, talkId, payload } = b ?? {};
   if (typeof resource !== "string" || !payload || typeof payload !== "object" || Array.isArray(payload)) return fail("INVALID");
   const db = await supabaseServer();
-  if (resource !== "ui_mode") { const gate = await phase2Gate(db, user.id, "phase2_amplify"); if (!gate.ok) return fail(gate.error, gate.status); }
+  if (resource !== "ui_mode") { const gate = await phase2Gate(db, user.id, "phase2_amplify"); if (!gate.ok) return fail(gate.error, gate.status, "message" in gate ? gate.message : undefined); }
   const featureFor: Record<string, string> = { clip_plan: "clip_plan", quote_kit: "quote_cards", press_kit: "press_kit", talk_stat: "talk_stats", pitch_article: "article_pitches", slides_checklist: "slides_checklist", outcome: "outcome_capture" };
   const feature = featureFor[resource];
   if (feature) { const { data } = await db.from("feature_flags").select("enabled").eq("key", feature).maybeSingle(); if (!data?.enabled) return fail("FEATURE_OFF", 404); }

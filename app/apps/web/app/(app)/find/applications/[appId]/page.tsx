@@ -2,7 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { orPreview } from "@/lib/preview/server";
-import { currentPeriodStart } from "@/lib/allowances";
+import { readAllowanceSnapshot } from "@/lib/allowances";
 import { ApplicationDetail, type AppDetail, type AppEvent } from "@/components/pipeline/ApplicationDetail";
 import { fieldsForEvent } from "@/lib/pipeline/formMapper";
 
@@ -15,10 +15,9 @@ export default async function ApplicationPage({ params }: { params: Promise<{ ap
   const sb = await supabaseServer();
   const { data: app } = await sb.from("applications").select("*, events:tracked_catalogue_events(*)").eq("id", appId).maybeSingle();
   if (!app) notFound();
-  const periodStart = currentPeriodStart();
-  const [{ data: pack }, { data: allowance }, { data: access }] = await Promise.all([
+  const [{ data: pack }, { snap: allowance }, { data: access }] = await Promise.all([
     sb.from("pitch_packs").select("id").eq("talk_id", app.talk_id).limit(1).maybeSingle(),
-    sb.from("allowances").select("tailored_applications_allowed, tailored_applications_used").eq("user_id", user.id).eq("period_start", periodStart).maybeSingle(),
+    readAllowanceSnapshot(user.id), // P2-M7: the one allowances reader
     sb.rpc("has_member_access", { p_user: user.id }),
   ]);
   // The last personalization for this application is saved (pitch_variants) and cost one of the month's tailored

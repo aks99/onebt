@@ -3,7 +3,7 @@ import * as React from "react";
 import { Button } from "@onebigtalk/ui";
 import { useRouter } from "next/navigation";
 import { foundingPriceAvailable } from "@/lib/billing/subscription-selection";
-import { PAUSE_MONTHS, pauseDate } from "@/lib/billing/pause-rules";
+import { PAUSE_MONTHS, pauseChoices, pauseDate } from "@/lib/billing/pause-rules";
 
 // Starts a Stripe Checkout for a plan or an add-on. Shows the fixed error text if anything fails.
 export function PlanButtons({ seatsRemaining, foundingGrace = false, signedIn }: { seatsRemaining: number; foundingGrace?: boolean; signedIn: boolean }) {
@@ -73,14 +73,18 @@ async function sendPause(body: Record<string, unknown>, fallback: string): Promi
 const MONTH_LABEL: Record<(typeof PAUSE_MONTHS)[number], string> = { 1: "One month", 2: "Two months", 3: "Three months" };
 
 // Pause (S7.3): one to three months, once a year. The button opens the choice, and nothing happens until it is
-// confirmed. `nextPauseAt` is set when this year's pause has been used.
-export function PauseControl({ nextPauseAt }: { nextPauseAt: string | null }) {
+// confirmed. `nextPauseAt` is set when this year's pause has been used. A six- or twelve-month plan offers only the
+// lengths that end before its renewal day (P1-H1), and says so when there are none.
+export function PauseControl({ nextPauseAt, period = "monthly", renewsAt = null }: { nextPauseAt: string | null; period?: string | null; renewsAt?: string | null }) {
   const router = useRouter();
   const [open, setOpen] = React.useState(false);
   const [months, setMonths] = React.useState<(typeof PAUSE_MONTHS)[number]>(1);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   if (nextPauseAt) return <span className="inline-flex min-h-9 items-center t-metadata text-[var(--text-muted)]">You have used your pause for this year. You can pause again from {pauseDate(nextPauseAt)}.</span>;
+  const choices = pauseChoices(period, renewsAt);
+  const prepaid = period !== "monthly";
+  if (!choices.length) return <span className="inline-flex min-h-9 items-center t-metadata text-[var(--text-muted)]">{renewsAt ? `Your plan renews on ${pauseDate(renewsAt)}. A plan paid ahead cannot be paused over its renewal day. You can pause after it.` : "Your plan cannot be paused right now."}</span>;
   if (!open) return <Button variant="secondary" size="sm" aria-expanded={false} onClick={() => { setError(null); setOpen(true); }}>Pause</Button>;
   const pause = async () => {
     setBusy(true); setError(null);
@@ -91,9 +95,10 @@ export function PauseControl({ nextPauseAt }: { nextPauseAt: string | null }) {
   return (
     <div role="group" aria-label="Pause your plan" className="flex basis-full flex-col gap-3 rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface-2)] p-3">
       <p className="t-compact">While your plan is paused, no payment is taken and the member tools are locked. Your work stays saved. The plan starts again by itself on the day the pause ends, or earlier if you resume it. A period you have already paid for keeps running. You can pause once a year.</p>
+      {prepaid && renewsAt && <p className="t-compact">You have paid until {pauseDate(renewsAt)}. A pause does not move that day, and it has to end before it.</p>}
       <label className="flex flex-col gap-1 t-compact sm:w-56">How long
         <select value={months} disabled={busy} onChange={(e) => setMonths(PAUSE_MONTHS.find((m) => m === Number(e.target.value)) ?? 1)} className="h-11 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-body">
-          {PAUSE_MONTHS.map((m) => <option key={m} value={m}>{MONTH_LABEL[m]}</option>)}
+          {choices.map((m) => <option key={m} value={m}>{MONTH_LABEL[m]}</option>)}
         </select>
       </label>
       <div className="flex flex-wrap gap-2">

@@ -27,7 +27,7 @@ export function WeekControls({ completed, target, paused, message }: { completed
       <div className="flex flex-wrap items-center gap-3">
         <p className="t-compact text-[var(--text-secondary)]">{message}</p>
         <label className="t-metadata flex items-center gap-2 text-[var(--text-muted)]">Weekly goal
-          <select className="h-9 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] px-2 t-compact" value={selected}
+          <select className="h-9 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 t-compact" value={selected}
             onChange={(e) => {
               const prev = selected;
               const n = Number(e.target.value);

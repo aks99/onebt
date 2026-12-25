@@ -1,10 +1,10 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { inactiveAccess } from "@/lib/access";
+import { isMemberPath } from "@/lib/routes/member";
 import { PREVIEW_COOKIE, PREVIEW_COOKIE_MAX_AGE, PREVIEW_HEADER, PREVIEW_PARAM, isPreviewBlockedRequest, previewAppliesTo, resolvePreview } from "@/lib/preview/gate";
 
-// Refreshes the session cookie and sends signed-out visitors away from member screens.
-const memberPrefixes = ["/today", "/journey", "/find", "/write", "/deliver", "/amplify", "/me", "/admin", "/curate", "/onboarding", "/reviews"];
+// Refreshes the session cookie and sends signed-out visitors away from member screens (the list is lib/routes/member.ts).
 
 // The preview cookie is cleared on whatever response this request ends with, a redirect included.
 function clearPreviewCookie(res: NextResponse): NextResponse {
@@ -57,10 +57,10 @@ export async function middleware(req: NextRequest) {
     const blocked = inactiveAccess(role?.access);
     if (blocked) {
       if (path.startsWith("/api/") && path !== "/api/billing/portal") return done(NextResponse.json({ error: "ACCOUNT_INACTIVE" }, { status: 403 }));
-      if (memberPrefixes.some((p) => path.startsWith(p)) && path !== "/login") { const url = req.nextUrl.clone(); url.pathname = "/login"; url.searchParams.set("access", blocked); return done(NextResponse.redirect(url)); }
+      if (isMemberPath(path) && path !== "/login") { const url = req.nextUrl.clone(); url.pathname = "/login"; url.searchParams.set("access", blocked); return done(NextResponse.redirect(url)); }
     }
   }
-  if (!data.user && memberPrefixes.some((p) => path.startsWith(p))) {
+  if (!data.user && isMemberPath(path)) {
     // Keep the query string with the return path, so a member whose session ran out on the way back from
     // checkout (/me/plan?purchased=1) or on a filtered screen lands on the same view after logging in.
     const url = req.nextUrl.clone(); url.pathname = "/login"; url.search = ""; url.searchParams.set("next", path + req.nextUrl.search);

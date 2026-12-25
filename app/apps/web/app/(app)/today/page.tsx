@@ -8,6 +8,7 @@ import { TourTrigger } from "@/components/tour";
 import { safeSelect } from "@/lib/phase2-server";
 import { computeActiveCelebrations } from "@/lib/phase2b-client";
 import { currentRole } from "@/lib/roles";
+import { readPlanState } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +24,7 @@ export default async function TodayPage() {
     redirect("/onboarding");
   }
   const sb = await supabaseServer();
-  const [journeyState, deadlines, lastWeek, access, sparkFree, targets, ack] = await Promise.all([
+  const [journeyState, deadlines, lastWeek, access, sparkFree, targets, ack, planState, unopened] = await Promise.all([
     loadJourneyState(user.id, talk),
     sb.from("applications").select("id, status, event_name_manual, events:tracked_catalogue_events(name, application_deadline, deadline_time, deadline_timezone, deadline_timezone_status, last_verified_at, city)")
       .eq("talk_id", talk.id).in("status", ["planned", "researching", "drafting", "ready"]).not("events.application_deadline", "is", null),
@@ -32,11 +33,18 @@ export default async function TodayPage() {
     sb.rpc("is_spark_free", { p_user: user.id }),
     sb.from("target_list").select("event_id", { count: "exact", head: true }).eq("talk_id", talk.id),
     safeSelect<{ expectation_acknowledged_at: string | null }>(sb.from("profiles").select("expectation_acknowledged_at").eq("user_id", user.id).maybeSingle()),
+    readPlanState(sb, user.id).catch(() => null),
+    // P2-M6: reviews that came back and have not been read. A database without opened_at yet (migration 0038 not applied)
+    // answers with an error, which safeSelect turns into null: no card, nothing else affected.
+    safeSelect<{ id: string }[]>(sb.from("reviews").select("id, returned_at, opened_at").eq("user_id", user.id).eq("status", "returned").is("opened_at", null).order("returned_at", { ascending: false })),
   ]);
   const { input, hadError: journeyError } = journeyState;
   const deadlinesError = !!deadlines.error || !!sparkFree.error;
   const hideDeadlines = !!access.error || access.data !== true;
   const suppressDeadlines = !!sparkFree.error || sparkFree.data !== false;
+  // P1-L2: without full access the database sends no deadline dates, so the list is always empty. Say that, and for a
+  // paused plan say it returns on resume. (A read that failed shows nothing extra; deadlinesError covers the other.)
+  const deadlinesLocked: "plans" | "paused" | undefined = deadlinesError ? undefined : planState?.paused ? "paused" : (!access.error && access.data !== true) || sparkFree.data === true ? "plans" : undefined;
   const dismissals = await safeSelect<{ milestone_key: string }[]>(sb.from("celebration_dismissals").select("milestone_key").eq("talk_id", talk.id));
   const celebrations = computeActiveCelebrations({ ideaLocked: input.ideaLocked, applicationsCount: input.applications.filter((a) => !!a.appliedAt).length, scriptLocked: input.scriptLocked, talkPublished: input.published, dismissedKeys: (dismissals ?? []).map((d) => d.milestone_key) });
   const action = nextBestAction(input);
@@ -71,6 +79,8 @@ export default async function TodayPage() {
         deadlines={upcoming}
         deadlinesHidden={hideDeadlines}
         deadlinesError={deadlinesError}
+        deadlinesLocked={deadlinesLocked}
+        reviewsReady={unopened && unopened.length > 0 ? { count: unopened.length, firstId: unopened[0].id } : null}
         loadError={journeyError || !!lastWeek.error || !!access.error || !!targets.error}
         savedTargetsCount={targets.count ?? 0}
         savedTargetsError={!!targets.error}

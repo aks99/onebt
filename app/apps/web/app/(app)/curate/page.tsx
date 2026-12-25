@@ -8,7 +8,7 @@ import { loadServiceAccount } from "@/lib/catalogue/sheets";
 import { undecidedPairs, type PairDecision } from "@/lib/catalogue/dedup";
 import { DedupPanel, DiffPanel, OrganizersPanel, SourcesPanel, TagsPanel, TicketsPanel, VerifyPanel, type DedupRow, type DiffRow, type OrganizerRow, type TagRow, type TicketRow, type VerifyRow } from "@/components/curate/CuratorControls";
 
-import { readableDateTime, runLabel } from "@/lib/dates";
+import { readableDateTime, readableValue, runLabel } from "@/lib/dates";
 import { isRejectedRun } from "@/lib/catalogue/import";
 import { ClaimsQueue } from "@/components/curate/ClaimsQueue";
 
@@ -85,6 +85,11 @@ export default async function CuratePage({ searchParams }: { searchParams: Promi
           {latest?.report && ((latest.report as any).problems?.length > 0 || (latest.report as any).columnProblems?.length > 0) && (
             <details className="t-compact"><summary className="cursor-pointer py-3">Problems in the latest run</summary>
               <ul className="list-disc pl-5">{((latest.report as any).columnProblems ?? []).map((p: string, i: number) => <li key={`c${i}`}>{p}</li>)}{((latest.report as any).problems ?? []).slice(0, 50).map((p: any, i: number) => <li key={i}>row {p.row} ({p.key}): {p.problem}</li>)}</ul></details>
+          )}
+          {((latest?.report as any)?.kept?.length ?? 0) > 0 && (
+            <details className="t-compact"><summary className="cursor-pointer py-3">The sheet is behind in {(latest!.report as any).kept.length} {(latest!.report as any).kept.length === 1 ? "place" : "places"}: please update it</summary>
+              <p className="text-[var(--text-secondary)]">A curator or an organizer changed these in the app, and the sheet still has the older value. The sync left them as they are.</p>
+              <ul className="list-disc pl-5">{((latest!.report as any).kept as { key: string; field: string; kept: unknown; sheet: unknown }[]).slice(0, 50).map((k, i) => <li key={i}>{k.key}, {k.field.replace(/_/g, " ")}: the app has {readableValue(k.kept)}, the sheet has {readableValue(k.sheet)}</li>)}</ul></details>
           )}
         </Card>
       )}

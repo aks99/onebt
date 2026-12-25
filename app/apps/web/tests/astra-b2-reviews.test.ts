@@ -56,7 +56,7 @@ describe("ASTRA-30: returning a review and writing its audit entry are one step"
   it("sends the whole outcome to fulfill_review, and writes nothing itself", async () => {
     mocks.adminRpc.mockResolvedValue({ data: { review: returned, already: false }, error: null });
     const res = await fulfillReview(json(payload), params);
-    expect(res.status).toBe(200); expect(await res.json()).toEqual({ ok: true, review: returned, already: false });
+    expect(res.status).toBe(200); expect(await res.json()).toEqual({ ok: true, emailed: false, review: returned, already: false });
     expect(mocks.adminRpc).toHaveBeenCalledExactlyOnceWith("fulfill_review", { p_review: reviewId, p_reviewer: "11111111-1111-4111-8111-111111111111", p_notes: payload, p_rubric: null });
     expect(mocks.adminFrom).not.toHaveBeenCalled();   // no separate update, no separate audit insert
   });
@@ -70,7 +70,7 @@ describe("ASTRA-30: returning a review and writing its audit entry are one step"
   it("answers 200 when the same review is sent again, so a missing audit entry can be repaired", async () => {
     mocks.adminRpc.mockResolvedValue({ data: { review: returned, already: true }, error: null });
     const res = await fulfillReview(json(payload), params);
-    expect(res.status).toBe(200); expect(await res.json()).toEqual({ ok: true, review: returned, already: true });
+    expect(res.status).toBe(200); expect(await res.json()).toEqual({ ok: true, emailed: false, review: returned, already: true });
   });
 
   it("answers 500 when the database fails, and says the member was sent nothing", async () => {

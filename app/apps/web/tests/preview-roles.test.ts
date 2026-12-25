@@ -305,7 +305,7 @@ describe("the middleware with preview on", () => {
   });
 
   it("only the listed API reads run as the role; every other API route stays on normal authentication", async () => {
-    for (const path of ["/api/reviews", "/api/admin/reviews", "/api/curate/claims", "/api/admin/reports/export", "/api/export/script/talk.docx", "/api/export/pipeline.csv", "/api/phase2b", "/api/phase2/amplify", "/api/public-counts"]) {
+    for (const path of ["/api/reviews", "/api/admin/reviews", "/api/curate/claims", "/api/admin/reports/export", "/api/export/script/talk.docx", "/api/export/pipeline.csv", "/api/phase2b", "/api/phase2/amplify", "/api/public-counts", "/api/me/plan-state"]) {
       expect(isPreviewReadableApi(path)).toBe(true);
       expect(previewAppliesTo(path)).toBe(true);
       expect(forwarded(await middleware(req(path, { cookie: `${PREVIEW_COOKIE}=admin` })), PREVIEW_HEADER)).toBe("admin");

@@ -11,6 +11,9 @@ export const LIMITS = {
   ideaTestAll: { limit: 300, windowSeconds: 86400 },
   emailCapturePerAddress: { limit: 5, windowSeconds: 3600 },
   emailCaptureAll: { limit: 1000, windowSeconds: 86400 },
+  // Typed login codes (P1-H2): six to ten digits can be guessed, so tries are counted per email address and per visitor.
+  loginCodePerEmail: { limit: 6, windowSeconds: 900 },
+  loginCodePerAddress: { limit: 15, windowSeconds: 900 },
   checkoutPerMember: { limit: 6, windowSeconds: 3600 },
 } as const;
 

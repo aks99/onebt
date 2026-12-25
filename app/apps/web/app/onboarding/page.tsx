@@ -117,6 +117,8 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
           <ol className="hidden gap-1 sm:flex" aria-hidden="true">
             {steps.map((s, i) => <li key={s} className={`h-1.5 w-8 rounded-full ${s === step ? "bg-[var(--text)]" : i < stepIndex ? "bg-[var(--accent-solid)]" : "bg-[var(--surface-2)]"}`} />)}
           </ol>
+          {/* Onboarding never traps a member: My account (plan, billing, text size) opens with no talk (P1-M3). */}
+          <Link href="/me/plan" className="inline-flex min-h-11 items-center rounded-[var(--radius)] px-2 t-compact text-[var(--text-secondary)] hover:bg-[var(--surface-2)]">My account</Link>
           <form action={signOut}><button type="submit" className="inline-flex min-h-11 items-center rounded-[var(--radius)] px-2 t-compact text-[var(--text-secondary)] hover:bg-[var(--surface-2)]">Log out</button></form>
         </div>
       </header>

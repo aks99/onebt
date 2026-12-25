@@ -72,7 +72,7 @@ export function SlidesRedact({ talkId, initialItems, initialNotes, scriptText }:
                 tabIndex={radioTabIndex(opts, source, opt.value)}
                 onClick={() => setSource(opt.value)}
                 onKeyDown={(e) => onRadioGroupKeyDown(e, opts, source, setSource)}
-                className={cx("min-h-11 rounded-[var(--radius)] border px-3 t-compact disabled:opacity-60", source === opt.value ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--border)]")}
+                className={cx("min-h-11 rounded-[var(--radius)] border px-3 t-compact disabled:opacity-60", source === opt.value ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--input)]")}
               >{opt.label}</button>
             ));
           })()}

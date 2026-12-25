@@ -1,6 +1,7 @@
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { reportError } from "@/lib/errors/report";
 import { LIMITS, underLimit } from "@/lib/security/rateLimit";
+import { SUPPORT_EMAIL } from "@/lib/legal/content";
 import { priceIdFor, stripe } from "./deps";
 import type { Period, Tier } from "./webhook";
 
@@ -32,7 +33,7 @@ import type { Period, Tier } from "./webhook";
 // The work is a pure function over injected dependencies so every rule is unit-tested without Stripe or a database.
 
 export class CheckoutError extends Error {
-  constructor(public code: "ALREADY_MEMBER" | "FOUNDING_SEATS_HELD" | "RATE_LIMITED" | "CHECKOUT_IN_PROGRESS" | "CHECKOUT_UNCONFIRMED" | "MEMBERSHIP_REQUIRED", message: string) { super(message); }
+  constructor(public code: "ALREADY_MEMBER" | "FOUNDING_SEATS_HELD" | "RATE_LIMITED" | "CHECKOUT_IN_PROGRESS" | "CHECKOUT_UNCONFIRMED" | "MEMBERSHIP_REQUIRED" | "RENEWAL_NOT_CHARGED", message: string) { super(message); }
 }
 
 // A claim with no Stripe session after this long belongs to a request that died. The same limit is in claim_plan_checkout.
@@ -50,6 +51,8 @@ export const PLAN_CHECKOUT_LIFETIME_SECONDS = 35 * 60;
 
 export interface CheckoutDeps {
   hasPaidPlan(userId: string): Promise<boolean>;
+  // A subscription still runs at Stripe, but a pause voided its last six- or twelve-month renewal (P1-H1).
+  hasUnchargedRenewal?(userId: string): Promise<boolean>;
   hasFoundingGrace(userId: string): Promise<boolean>;
   // The member's one unresolved reservation. pending: claimed, but no Stripe session recorded yet.
   openReservation(userId: string): Promise<{ id: string; pending: boolean; ageMs: number } | null>;
@@ -127,6 +130,9 @@ export async function reconcileStaleCheckouts(d: Pick<CheckoutDeps, "staleReserv
 
 export async function createPlanCheckoutWith(d: CheckoutDeps, userId: string, email: string, period: Period, origin: string) {
   if (await d.hasPaidPlan(userId)) throw new CheckoutError("ALREADY_MEMBER", "You already have a plan. Change or cancel it under Me, Plan.");
+  // P1-H1: a running subscription whose last renewal was voided by a pause. A second one beside it would be charged and
+  // then sorted out as a duplicate, so a person puts this right instead.
+  if (await d.hasUnchargedRenewal?.(userId)) throw new CheckoutError("RENEWAL_NOT_CHARGED", `Your plan renewed while it was paused, so that renewal was never charged. Write to ${SUPPORT_EMAIL} and we will set it right with you. Nothing was charged now.`);
   const foundingGrace = await d.hasFoundingGrace(userId);
 
   // Close this member's earlier checkout and claim the single open reservation, so an old tab can neither
@@ -190,6 +196,11 @@ export function realCheckoutDeps(): CheckoutDeps {
       const { data, error } = await db.rpc("has_paid_plan", { p_user: userId });
       if (error) throw new Error(`Could not check the member’s plan: ${error.message}`);
       return !!data;
+    },
+    async hasUnchargedRenewal(userId) {
+      const { data, error } = await db.from("subscriptions").select("id").eq("user_id", userId).in("status", ["active", "trialing", "past_due"]).not("unpaid_period_end", "is", null).limit(1);
+      if (error) throw new Error(`Could not check the member's last renewal: ${error.message}`);
+      return !!data?.length;
     },
     async hasFoundingGrace(userId) {
       const { data } = await db.from("memberships").select("founding_price, plan_ends_at").eq("user_id", userId).maybeSingle();
@@ -310,7 +321,12 @@ export async function createAddonCheckout(userId: string, email: string, kind: "
   return { url: String(session.url) };
 }
 
-export async function createPortalSession(stripeCustomerId: string, origin: string) {
-  const s = await stripe().billingPortal.sessions.create({ customer: stripeCustomerId, return_url: `${origin}/me/plan` });
+// `only` opens one task of the portal instead of all of it. Used while a plan is paused (P1-H1): Stripe voids every
+// invoice raised during a pause, so a change to six or twelve months made then would never be charged. A paused member can
+// still cancel or update the card, and can change the period after resuming.
+export type PortalTask = { task: "cancel"; subscriptionId: string } | { task: "card" };
+export async function createPortalSession(stripeCustomerId: string, origin: string, only?: PortalTask) {
+  const s = await stripe().billingPortal.sessions.create({ customer: stripeCustomerId, return_url: `${origin}/me/plan`,
+    ...(only ? { flow_data: only.task === "cancel" ? { type: "subscription_cancel" as const, subscription_cancel: { subscription: only.subscriptionId } } : { type: "payment_method_update" as const } } : {}) });
   return s.url;
 }

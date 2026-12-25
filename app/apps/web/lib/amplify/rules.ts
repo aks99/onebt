@@ -32,13 +32,29 @@ export const officialVideoUrl = (talk: { publication?: string | null; published_
 
 // --- Compliance (9.1 principle 1) ---------------------------------------------------------------
 export interface ComplianceFlag { rule: string; quote: string; why: string; fix: string; blocking: boolean }
+// P2-L3: "mirror" blocks only when it is about copying the video, and "upload" only when the speaker is the one
+// uploading the talk ("I will upload my talk to my channel"), so "look in the mirror" and "TEDxBoston will upload the
+// talk" pass. "re-upload" and "download the talk" always block.
+const VIDEO_WORD = "(?:full |whole |official |entire )?(?:talk|video|recording)";
+const SELF = "(?:I|we)(?:'ll|'d|'ve|'m| will| would| am| are| may| can| could| might| have| plan to| want to| am going to| are going to| intend to)?(?: also| then| just| even| still| soon)? (?:going to |plan to |want to |to )?";
+const NO_REUPLOAD = new RegExp([
+  "\\bre-?upload(?:s|ed|ing)?\\b",
+  `\\b${SELF}upload(?:ed|ing)? (?:the|my|our|this|that|a copy of the|a copy of my) ${VIDEO_WORD}`,
+  `(?:^|[.!?:]\\s+|\\n)upload (?:the|my|your|our|this) ${VIDEO_WORD}`,
+  `\\bdownload (?:the|my) ${VIDEO_WORD}`,
+  "\\bpost the (?:full )?video (?:to|on) my",
+  `\\bmirror(?:s|ed|ing)? (?:the|my|our|this|that|a copy of the) ${VIDEO_WORD}`,
+  `\\b(?:video|talk) mirror\\b`,
+  "\\bmirror(?:s|ed|ing)? (?:site|copy|copies)\\b",
+].join("|"), "i");
+
 const RULES: { rule: string; re: RegExp; why: string; fix: string; blocking: boolean }[] = [
   // The banned phrase is written as a pattern so this file passes the same lint it enforces.
   { rule: "say TEDx, not TED", re: /\bmy TED\s+talk\b|\bTED\s+talk\b(?! *s? *(?:I|we) (?:watched|saw))/i, why: "A TEDx talk is a TEDx talk; calling it the other thing breaks TED's rules and misleads search.", fix: "Say \"my TEDx talk\" or \"my talk at <event>, an independently organized TEDx event\".", blocking: true },
   { rule: "no TED speaker", re: /\bTED speaker\b|\bspoke at TED\b(?!x)/i, why: "Implies a TED main-stage talk.", fix: "\"TEDx speaker\" or \"spoke at <event>, an independently organized TEDx event\".", blocking: true },
   { rule: "no endorsement", re: /\bTED[- ]?(approved|endorsed|official|certified|selected)\b|\bofficial TED\b|\bendorsed by TED\b/i, why: "TED does not endorse speakers or ideas; implying it is prohibited.", fix: "Remove the endorsement words.", blocking: true },
   { rule: "no logo", re: /\b(TED|TEDx) logo\b|\blogo of TED\b/i, why: "The TED and generic TEDx logos may not be used by speakers.", fix: "Use the official link and the event's name in text.", blocking: true },
-  { rule: "no re-upload", re: /\b(re-?upload|upload (the|my) (talk|video)|download the (talk|video)|post the (full )?video (to|on) my|mirror)\b/i, why: "Only the official upload may exist; re-uploads are removed and can cost the talk its place.", fix: "Share the official link; a clip of up to 60 seconds tagged to the TEDx account is the most you may cut.", blocking: true },
+  { rule: "no re-upload", re: NO_REUPLOAD, why: "Only the official upload may exist; re-uploads are removed and can cost the talk its place.", fix: "Share the official link; a clip of up to 60 seconds tagged to the TEDx account is the most you may cut.", blocking: true },
   { rule: "clip length", re: /\b(6[1-9]|[7-9]\d|[1-9]\d{2,})[- ]second clip\b|\b([2-9]|\d{2,}|two|three|four|five|six|seven|eight|nine|ten)[- ]minute clip\b/i, why: "Clips for non-commercial social use are capped at 60 seconds.", fix: "Keep every clip under 60 seconds.", blocking: false },
   { rule: "no guarantee", re: new RegExp(["\\bguarante\\w*", "\\bget\\s+selected\\b", "\\bgo viral\\b", "\\bmillions of views\\b"].join("|"), "i"), why: "Honest numbers over hype.", fix: "Name what the reader will get from watching, not a view count.", blocking: false },
 ];

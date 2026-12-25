@@ -56,6 +56,9 @@ function daysBetween(a: Date, isoDate: string) {
 }
 
 // The Idea Brief step is done only when the outline can be built from it: 500 characters and saved (ASTRA-39).
+// P1-L1: the launch rule, one for Today, the Journey tiles and the printable checklist. A launch plan counts as done at
+// five steps, whatever its length (the standard plan has 15), so no screen asks for more than another.
+export const LAUNCH_DONE_STEPS = 5;
 export function briefReady(s: Pick<JourneyInput, "briefChars" | "briefSaved">) { return s.briefChars >= 500 && s.briefSaved; }
 
 export function nextBestAction(s: JourneyInput): NextAction {
@@ -164,7 +167,7 @@ export function computeJourney(s: JourneyInput): JourneyStage[] {
       const d = /^\d{4}-\d{2}-\d{2}$/.test(s.eventDate) ? new Date(s.eventDate + "T23:59:59.999Z") : new Date(s.eventDate);
       return !Number.isNaN(d.getTime()) && d < now;
     })(),
-    amplify: s.published && s.launchSteps >= 5,
+    amplify: s.published && s.launchSteps >= LAUNCH_DONE_STEPS,
   };
   const skipNote = s.path === "published" ? "skipped (talk published)" : "skipped (invited)";
   const notes: Record<Stage, string> = {

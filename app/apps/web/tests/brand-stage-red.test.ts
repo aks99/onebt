@@ -71,7 +71,7 @@ describe("the generated tokens.css", () => {
   });
   it("is the default the root layout asks for", () => {
     const layout = read("app/layout.tsx");
-    expect(layout).toContain('className="dark"');
+    expect(layout).toContain("className={`dark ${FONT_VARIABLE_CLASSES}`}");   // the font variables ride on the same element (P1-L5)
     expect(layout).toContain('themeColor: "#0B0A0B"');
   });
   it("gives the Quick Tour a dark scrim that does not follow the button label colour", () => {

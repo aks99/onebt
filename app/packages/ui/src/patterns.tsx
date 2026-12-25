@@ -175,8 +175,41 @@ export interface GateNoticeProps {
   busyPlan?: "monthly" | "six_month" | "twelve_month" | "regular_monthly" | null;
   onNotNow?: () => void;
   exhausted?: { used: number; allowed: number; resetsOn: string };   // the allowance-exhausted variant
+  // A paid plan that is paused (P1-M1): the date and a way back, never prices. `text` is the sentence ("Your plan is paused until ...").
+  paused?: { text: string; resumeHref: string };
+  // A limit every plan has (fair use, the monthly ceiling; P2-M8): a neutral "used this month" notice, never prices.
+  limit?: { resetsOn: string };
+  // The plan state has not arrived yet: the reason shows and the price buttons wait, so they never flash.
+  checking?: boolean;
 }
 export function GateNotice(p: GateNoticeProps) {
+  if (p.paused) {
+    return (
+      <div role="region" aria-label="Plan paused" className="rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--surface)] p-4">
+        <p className="t-section">{p.what}</p>
+        <p className="t-compact text-[var(--text-secondary)]">{p.paused.text} Resume it to use this again.</p>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <a href={p.paused.resumeHref} className="inline-flex h-11 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 text-[0.875rem] font-medium text-[var(--text)] hover:bg-[var(--surface-2)]">Resume your plan</a>
+          {p.onNotNow && <Button size="sm" variant="ghost" onClick={p.onNotNow}>Not now</Button>}
+        </div>
+      </div>
+    );
+  }
+  if (p.limit) {
+    return (
+      <div role="status" className="rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface-2)] p-3 t-compact text-[var(--text-secondary)]">
+        You have used this month's allowance for {p.what.toLowerCase()}. It resets on {p.limit.resetsOn}.
+      </div>
+    );
+  }
+  if (p.checking) {
+    return (
+      <div role="status" className="rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--surface)] p-4">
+        <p className="t-section">{p.what}</p>
+        <p className="t-compact text-[var(--text-secondary)]">{p.reason}</p>
+      </div>
+    );
+  }
   if (p.exhausted) {
     return (
       <div role="status" className="rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface-2)] p-3 t-compact text-[var(--text-secondary)]">
@@ -295,7 +328,7 @@ export function EmptyState({ title, description, actionLabel, onAction, minutes 
       </ol>
       <h3 className="t-title">{title}</h3>
       {description && <p className="t-body text-[var(--text-secondary)]">{description}</p>}
-      <Button onClick={onAction}>{actionLabel} <span className="t-metadata opacity-80 tabular">{minutes} min</span></Button>
+      <Button onClick={onAction}>{actionLabel} <span className="t-metadata tabular">{minutes} min</span></Button>
     </Card>
   );
 }

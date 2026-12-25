@@ -4,13 +4,17 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Card, daysLeftText, usDateShort, type PipelineStatus } from "@onebigtalk/ui";
 import { ErrorNote } from "@/components/ui/ErrorNote";
-import { moveStatus } from "@/app/(app)/find/applications/actions";
+import { InlineConfirm } from "@/components/ui/InlineConfirm";
+import { PARKABLE_STATUSES } from "@/lib/pipeline/rules";
+import { archiveApplication, moveStatus, reopenApplication } from "@/app/(app)/find/applications/actions";
 
-export interface BoardCard { id: string; status: PipelineStatus; name: string; city: string | null; deadline: string | null; appliedAt: string | null; followUpAt: string | null; followUpSent: boolean; outcomeAt: string | null; eventDate: string | null; readinessLevel: number | null; readinessPassed: boolean; counts: boolean; stale: boolean; expired: boolean }
+export interface BoardCard { id: string; status: PipelineStatus; name: string; city: string | null; deadline: string | null; appliedAt: string | null; followUpAt: string | null; followUpSent: boolean; outcomeAt: string | null; eventDate: string | null; readinessLevel: number | null; readinessPassed: boolean; counts: boolean; stale: boolean; expired: boolean; parked?: boolean; outcomeDone?: boolean }
 
 const COLUMNS: { key: PipelineStatus; label: string }[] = [
   { key: "planned", label: "Planned" }, { key: "researching", label: "Researching" }, { key: "drafting", label: "Drafting" }, { key: "ready", label: "Ready" },
   { key: "applied", label: "Applied" }, { key: "follow_up_due", label: "Follow-up" }, { key: "interview", label: "Interview" }, { key: "accepted", label: "Accepted" }, { key: "declined", label: "Declined" },
+  // P2-M1: nothing may vanish from the board. Parked and withdrawn applications sit together; Reapply holds the ones set for next cycle.
+  { key: "withdrawn", label: "Withdrawn" }, { key: "reapply", label: "Reapply" },
 ];
 const MOVES: Partial<Record<PipelineStatus, PipelineStatus[]>> = { planned: ["researching", "drafting"], researching: ["drafting"], drafting: ["ready", "applied"], ready: ["applied", "drafting"], applied: ["interview"], follow_up_due: ["interview"], interview: ["accepted", "declined"] };
 
@@ -18,6 +22,9 @@ const MOVES: Partial<Record<PipelineStatus, PipelineStatus[]>> = { planned: ["re
 export function Board({ cards }: { cards: BoardCard[] }) {
   const [msg, setMsg] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ id: string; to: PipelineStatus; text: string } | null>(null);
+  // Park asks first, in line. After a board decision the card says the details are still to add (P2-L5).
+  const [parking, setParking] = useState<string | null>(null);
+  const [decided, setDecided] = useState<{ id: string; to: PipelineStatus } | null>(null);
   const [pending, start] = useTransition();
   const router = useRouter();
   const days = (iso: string) => Math.ceil((new Date(iso + "T00:00:00Z").getTime() - Date.now()) / 86400000);
@@ -31,7 +38,15 @@ export function Board({ cards }: { cards: BoardCard[] }) {
       return;
     }
     const d = new Date(); const appliedAt = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    start(async () => { const r = await moveStatus(id, to, { confirmed, appliedAt }); if (!r.ok) { setMsg(r.message); if (r.code === "MOVE_CONFLICT") { setConfirm(null); router.refresh(); } } else if (r.data?.confirm) setConfirm({ id, to, text: r.data.confirm }); else { setConfirm(null); router.refresh(); } });
+    start(async () => { const r = await moveStatus(id, to, { confirmed, appliedAt }); if (!r.ok) { setMsg(r.message); if (r.code === "MOVE_CONFLICT") { setConfirm(null); router.refresh(); } } else if (r.data?.confirm) setConfirm({ id, to, text: r.data.confirm }); else { setConfirm(null); if (to === "accepted" || to === "declined") setDecided({ id, to }); router.refresh(); } });
+  }
+  function park(id: string) {
+    setMsg(null);
+    start(async () => { const r = await archiveApplication(id); if (!r.ok) { setMsg(r.message ?? "Could not park it."); if (r.code === "MOVE_CONFLICT") router.refresh(); } setParking(null); if (r.ok) router.refresh(); });
+  }
+  function reopen(id: string) {
+    setMsg(null);
+    start(async () => { const r = await reopenApplication(id); if (!r.ok) { setMsg(r.message ?? "Could not reopen it."); if (r.code === "MOVE_CONFLICT") router.refresh(); } else router.refresh(); });
   }
   const visible = COLUMNS.filter((c) => cards.some((k) => k.status === c.key) || ["planned", "drafting", "applied"].includes(c.key));
   return (
@@ -47,6 +62,7 @@ export function Board({ cards }: { cards: BoardCard[] }) {
               {items.map((k) => (
                 <Card key={k.id} className="flex flex-col gap-1">
                   <Link href={`/find/applications/${k.id}`} className="t-body font-medium">{k.name}</Link>
+                  {k.parked && <span className="t-metadata font-medium text-[var(--text-secondary)]">Parked: never sent</span>}
                   <div className="flex flex-wrap items-center gap-x-2 t-metadata text-[var(--text-secondary)]">
                     {k.city && <span>{k.city}</span>}
                     {k.expired && <span className="text-[var(--warning-text)]">event cancelled or past</span>}
@@ -59,8 +75,14 @@ export function Board({ cards }: { cards: BoardCard[] }) {
                     {k.counts && <span className="text-[var(--accent-text)]">counts toward your 100</span>}
                   </div>
                   <div className="flex flex-wrap gap-1">
-                    {(MOVES[k.status] ?? []).map((to) => <Button key={to} size="sm" variant="ghost" onClick={() => move(k.id, to)}>{labelFor(to)}</Button>)}
+                    {!k.parked && (MOVES[k.status] ?? []).map((to) => <Button key={to} size="sm" variant="ghost" onClick={() => move(k.id, to)}>{labelFor(to)}</Button>)}
+                    {k.parked && <Button size="sm" variant="secondary" loading={pending} onClick={() => reopen(k.id)}>Reopen<span className="sr-only"> {k.name}</span></Button>}
+                    {!k.parked && PARKABLE_STATUSES.includes(k.status) && <Button size="sm" variant="ghost" aria-expanded={parking === k.id} onClick={() => setParking(parking === k.id ? null : k.id)}>Park this application<span className="sr-only">: {k.name}</span></Button>}
                   </div>
+                  {parking === k.id && <InlineConfirm question={`Park ${k.name}? It leaves your drafts and frees a place. You can reopen it later.`} yes="Yes, park it" no="Not now" busy={pending} onYes={() => park(k.id)} onNo={() => setParking(null)} />}
+                  {decided?.id === k.id && k.status === decided.to && !k.outcomeDone && (
+                    <p role="status" className="t-compact">Marked as {decided.to}. <Link href={`/find/applications/${k.id}#outcome`} className="underline">Add the date, reason{decided.to === "accepted" ? " and event date" : ""}</Link>.</p>
+                  )}
                   {confirm?.id === k.id && (
                     <div role="group" aria-label="Confirm" className="flex flex-wrap items-center gap-2 rounded-[var(--radius)] border border-[var(--border-strong)] bg-[var(--surface-2)] p-2 t-compact">
                       <span role="status">{confirm.text}</span><Button size="sm" loading={pending} onClick={() => move(confirm.id, confirm.to, true)}>Yes</Button><Button size="sm" variant="ghost" onClick={() => setConfirm(null)}>Not yet</Button>

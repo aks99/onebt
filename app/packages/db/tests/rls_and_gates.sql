@@ -1015,7 +1015,8 @@ select tests.check('BUG-8: CSV and other sheet rows survive, including legacy ro
 select tests.expect_error('BUG-8: rejects mismatched source and run',
   $q$select public.expire_events_missing('aa003100-0000-0000-0000-000000000050', 'aa003100-0000-0000-0000-000000000041', '{}')$q$, 'INVALID_SHEET_RUN');
 
-select public.settle_credits((public.reserve_credits('aa003100-0000-0000-0000-000000000001', 'outline', 1100, 'audit-settled')).id);
+-- P2-M8 (0038): the ceiling is monthly_credit_ceiling() now, no longer 1,200. The checks fill it to 100 below the top.
+select public.settle_credits((public.reserve_credits('aa003100-0000-0000-0000-000000000001', 'outline', public.monthly_credit_ceiling() - 100, 'audit-settled')).id);
 select public.reserve_credits('aa003100-0000-0000-0000-000000000001', 'outline', 100, 'audit-held');
 select tests.expect_error('BUG-14: outstanding credits share the cap with settled credits',
   $q$select public.reserve_credits('aa003100-0000-0000-0000-000000000001', 'outline', 1, 'audit-extra')$q$, 'COST_CAP_REACHED');

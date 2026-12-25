@@ -173,6 +173,8 @@ export function shortDate(iso: string): string {
 // Server codes that have a plain sentence of their own. Anything else falls back to the general line.
 const AMPLIFY_CODE_TEXT: Record<string, string> = {
   MEMBERSHIP_REQUIRED: "This is a member tool. Choose a plan on the My account page to save and draft here.",
+  // P1-M1: a paused plan is still a plan. No plan to choose, a way to resume.
+  PLAN_PAUSED: "Your plan is paused. Resume it on the My account page to save and draft here.",
   FEATURE_OFF: "This tool is not switched on yet.",
   CLIP_PLAN_CHANGED: "This clip plan was changed in another tab. Reload the page to see the latest plan, then make your change again.",
   GATE_CHECK_FAILED: "We could not check your plan just now. Nothing was lost; try again in a moment.",

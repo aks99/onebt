@@ -10,7 +10,7 @@ import { expandIdea, generateIdeas, refineThroughline } from "@/app/(app)/find/i
 import { generateExperienceSummary, generateFraming } from "@/app/(app)/find/prior-stages/actions";
 import { GET as exportApplication } from "@/app/api/export/application/[appId]/route";
 import { DEFAULT_FORM_FIELDS, prefill } from "@/lib/pipeline/formMapper";
-import { aiDraftingProhibited, authorship, authorshipNote, readinessPanel, type Readiness } from "@/lib/pipeline/rules";
+import { DRAFT_LIMIT_MESSAGE, aiDraftingProhibited, authorship, authorshipNote, readinessPanel, type Readiness } from "@/lib/pipeline/rules";
 import { expectedAnswer, knownAnswers, noteSaved, noteServer } from "@/lib/pipeline/answerSync";
 
 // ASTRA audit, Batch 3, applications and the Find tools: lost updates (ASTRA-6), no second charge on a retry
@@ -204,7 +204,7 @@ describe("ASTRA-6 answers are merged in the database, and a stale tab gets a con
     await saveAnswer("a1", "bio", ownBio, "");
     expect(app().status).toBe("drafting");
     S.rpc.save_application_answers = () => ({ data: null, error: { message: "DRAFT_LIMIT_REACHED: finish or park one of your 5 drafts first." } });
-    expect(await saveAnswer("a1", "bio", "x", ownBio)).toEqual({ ok: false, code: "SAVE_FAILED", message: "Finish or park one of your 5 drafts first." });
+    expect(await saveAnswer("a1", "bio", "x", ownBio)).toEqual({ ok: false, code: "DRAFT_LIMIT_REACHED", message: DRAFT_LIMIT_MESSAGE });
     S.rpc.save_application_answers = () => ({ data: null, error: { message: "APPLICATION_NOT_FOUND" } });
     expect(await prefillFromPack("a1")).toMatchObject({ ok: false, code: "NOT_FOUND" });
   });
@@ -265,7 +265,9 @@ describe("ASTRA-6 answers are merged in the database, and a stale tab gets a con
     expect(expectedAnswer(known, "bio")).toBe("from the other tab"); expect(expectedAnswer(known, "why_you")).toBe("new");
     const page = readFileSync(join(process.cwd(), "components/pipeline/ApplicationDetail.tsx"), "utf8");
     expect(page).toContain("saveAnswer(app.id, key, text, expected)");
-    expect(page).toContain("if (v !== expectedAnswer(known.current, f.key)) run(\"Edit\", saveField(f.key, v));");
+    // P2-L8: typing and leaving the box go through the serialised autosave, which sends the confirmed value as `expected`.
+    expect(page).toContain("autosave.change(`a:${f.key}`, nv, expectedAnswer(known.current, f.key))");
+    expect(page).toContain('if (key.startsWith("a:")) return persist("Edit", saveField(name, value));');
   });
 });
 
@@ -404,7 +406,8 @@ describe("ASTRA-17 the organizer's AI restriction covers prefill, personalizatio
     expect(S.rpcCalls.find((c) => c.name === "save_application_answers")?.args.p_entries.every((e: any) => e.source === "user")).toBe(true);
   });
   it("prefill with nothing the member wrote is refused with the reason", async () => {
-    prohibit();   // the pack's only member-written field (links) feeds none of this form's fields
+    prohibit();
+    S.store.pitch_packs[0].field_sources.links = "llm";   // nothing in the pack is the member's own words (P2-L2: links feeds the Links field)
     expect(await prefillFromPack("a1")).toMatchObject({ ok: false, code: "AI_PROHIBITED_BY_ORGANIZER" });
     expect(app().answers).toEqual({});
   });
@@ -428,8 +431,8 @@ describe("ASTRA-17 the organizer's AI restriction covers prefill, personalizatio
     expect(ai.generations.personalization).toBeUndefined(); expect(ai.reserved).toHaveLength(0);
   });
   it("where AI is allowed, prefill and accept work as before", async () => {
-    expect(await prefillFromPack("a1")).toEqual({ ok: true, data: { filled: 2 } });
-    expect(app().answer_sources).toEqual({ one_sentence: "llm", bio: "llm" });
+    expect(await prefillFromPack("a1")).toEqual({ ok: true, data: { filled: 3 } });
+    expect(app().answer_sources).toEqual({ one_sentence: "llm", bio: "llm", links: "user" });   // P2-L2: the Links field is filled from the pack
     expect(await acceptVariantField("a1", "why_you", "A personalized line.")).toEqual({ ok: true });
     expect(app().answer_sources.why_you).toBe("llm"); expect(app().ai_originals.why_you).toBe("A personalized line.");
     const page = readFileSync(join(process.cwd(), "components/pipeline/ApplicationDetail.tsx"), "utf8");

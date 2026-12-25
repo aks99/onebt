@@ -3,6 +3,7 @@ import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { businessDaysFrom } from "@/lib/reviews/sla";
 import { notifyMember } from "@/lib/email/notify";
+import { hasReadableText } from "@/lib/reviews-ui";
 import { PRICING } from "@/lib/product";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -21,7 +22,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ reviewI
   const applicationId = body.application_id ?? existing.data.application_id;
   const scriptVersionId = body.script_version_id ?? existing.data.script_version_id;
   const submissionText = body.submission_text?.trim() ?? "";
-  if (!submissionText && !applicationId && !scriptVersionId) {
+  // The same rule the database applies: punctuation or spaces alone are not text (P1-L9).
+  if (!hasReadableText(submissionText) && !applicationId && !scriptVersionId) {
     return NextResponse.json({ error: "SUBMISSION_REQUIRED", message: "Paste the text or choose an application or script to review." }, { status: 400 });
   }
   const now = new Date();

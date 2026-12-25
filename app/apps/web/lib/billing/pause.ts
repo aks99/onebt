@@ -3,7 +3,7 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 import { mirrorOf, readStripeSubscription, stripe } from "./deps";
 import { preferredSubscription } from "./subscription-selection";
 import type { SubscriptionMirror } from "./webhook";
-import { PAUSE_MONTHS, addMonths, isPaused, pauseDate, type PauseMonths } from "./pause-rules";
+import { PAUSE_MONTHS, addMonths, isPaused, pauseCoversRenewal, pauseDate, type PauseMonths } from "./pause-rules";
 
 // Pausing a plan (Fable audit M5): "Pause for up to three months once a year" on the pricing page.
 //
@@ -12,12 +12,17 @@ import { PAUSE_MONTHS, addMonths, isPaused, pauseDate, type PauseMonths } from "
 // has_member_access reads) from what Stripe reports, here and in the webhook, through the same function, so the two
 // cannot disagree about it.
 //
-// The rule is decided in the database (claim_subscription_pause, migration 0037), under the member's plan lock and
+// Voiding is right for a monthly plan only: the months not paid are the months locked. On a six- or twelve-month plan a
+// voided renewal was a whole free period (P1-H1), so there a pause that would cover the renewal day is refused, here and
+// in the database. A renewal voided in some other way (a pause set in the Stripe dashboard) does not extend the plan:
+// see note_unpaid_renewal in migration 0038.
+//
+// The rule is decided in the database (claim_subscription_pause, migration 0038), under the member's plan lock and
 // before Stripe is called. The year is counted from the start of a pause Stripe confirmed, so a request that failed
 // uses nothing up.
 // Pure functions over injected dependencies, so every rule is unit-tested without Stripe or a database.
 
-export type PauseCode = "NO_SUBSCRIPTION" | "NOT_ACTIVE" | "PAST_DUE" | "ENDING" | "ALREADY_PAUSED" | "PAUSE_LIMIT" | "PAUSE_IN_PROGRESS" | "INVALID_LENGTH" | "PAUSE_FAILED" | "RESUME_FAILED";
+export type PauseCode = "NO_SUBSCRIPTION" | "NOT_ACTIVE" | "PAST_DUE" | "ENDING" | "ALREADY_PAUSED" | "PAUSE_LIMIT" | "PAUSE_IN_PROGRESS" | "RENEWAL_IN_PAUSE" | "INVALID_LENGTH" | "PAUSE_FAILED" | "RESUME_FAILED";
 export class PauseError extends Error {
   constructor(public code: PauseCode, message: string) { super(message); }
 }
@@ -27,7 +32,7 @@ export interface PauseDeps {
   storedSubscription(userId: string): Promise<{ id: string; founding: boolean } | null>;
   // The subscription as Stripe reports it now. Null when its price is not one of the plans.
   readSubscription(id: string, userId: string, founding: boolean): Promise<SubscriptionMirror | null>;
-  claimPause(userId: string, subscriptionId: string, resumesAt: Date): Promise<{ status: string; next_at?: string | null }>;
+  claimPause(userId: string, subscriptionId: string, resumesAt: Date): Promise<{ status: string; next_at?: string | null; renews_at?: string | null }>;
   releaseClaim(userId: string): Promise<void>;
   // Sets the pause, or takes it off with null. Answers with the subscription as it is after the change.
   setPause(sub: SubscriptionMirror, resumesAt: Date | null): Promise<SubscriptionMirror | null>;
@@ -37,6 +42,9 @@ export interface PauseDeps {
 }
 
 const noSubscription = () => new PauseError("NO_SUBSCRIPTION", "There is no Stripe subscription to pause for this plan.");
+const renewalInPause = (renewsAt: string | null | undefined) => new PauseError("RENEWAL_IN_PAUSE", renewsAt
+  ? `Your plan renews on ${pauseDate(renewsAt)}, and a plan paid six or twelve months ahead cannot be paused over its renewal day. Choose a shorter pause that ends before then, or pause after the renewal.`
+  : "We could not read the renewal day of your plan, so it cannot be paused right now. Please try again later.");
 const notActive = () => new PauseError("NOT_ACTIVE", "Only an active membership can be paused.");
 
 async function load(d: PauseDeps, userId: string): Promise<SubscriptionMirror> {
@@ -68,12 +76,15 @@ export async function pausePlanWith(d: PauseDeps, userId: string, months: PauseM
   // moment ago, a renewal).
   await store(d, live);
   const resumesAt = addMonths(now, months);
+  // Stripe's own dates, read a moment ago. The database applies the same rule to what was just stored.
+  if (pauseCoversRenewal(live.billing_period, live.current_period_end, resumesAt)) throw renewalInPause(live.current_period_end);
   const claim = await d.claimPause(userId, live.id, resumesAt);
   switch (claim.status) {
     case "ok": break;
     case "ALREADY_PAUSED": throw new PauseError("ALREADY_PAUSED", "Your plan is already paused.");
     case "PAUSE_LIMIT": throw new PauseError("PAUSE_LIMIT", `You can pause once a year.${claim.next_at ? ` You can pause again from ${pauseDate(claim.next_at)}.` : ""}`);
     case "PAUSE_IN_PROGRESS": throw new PauseError("PAUSE_IN_PROGRESS", "Your pause is already being set up. Wait a moment, then refresh this page.");
+    case "RENEWAL_IN_PAUSE": throw renewalInPause(claim.renews_at);
     case "INVALID_LENGTH": throw new PauseError("INVALID_LENGTH", "Choose a pause of one, two or three months.");
     case "ENDING": throw new PauseError("ENDING", "Your plan is set to end. Keep the plan first if you would like to pause it instead.");
     default: throw notActive();
@@ -122,7 +133,7 @@ export function realPauseDeps(): PauseDeps {
     async claimPause(userId, subscriptionId, resumesAt) {
       const { data, error } = await db.rpc("claim_subscription_pause", { p_user: userId, p_subscription: subscriptionId, p_resumes_at: resumesAt.toISOString() });
       if (error) throw new Error(`Could not check the pause: ${error.message}`);
-      return data as { status: string; next_at?: string | null };
+      return data as { status: string; next_at?: string | null; renews_at?: string | null };
     },
     async releaseClaim(userId) {
       const { error } = await db.rpc("release_pause_claim", { p_user: userId });

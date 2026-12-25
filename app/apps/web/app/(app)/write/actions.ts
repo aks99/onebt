@@ -6,6 +6,7 @@ import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
 import { attemptToken, complianceNotice, runActionForUser, profileText } from "@/lib/ai/server";
 import { BRIEF_MIN, briefChars, coverage, cutPercent, defaultSections, effectiveWpm, estimateSeconds, jargon, outlineForBudget, quirks, readability, renderBrief, scriptWords, wordBudget, type OutlineDoc, type ScriptDoc, type ScriptRubric, type ScriptSection } from "@/lib/write/rules";
+import { SLOT_RANGE, WPM_RANGE, usableLength } from "@/lib/write/length";
 import { draftMatchesOutline, draftProgress, nextEmptySection, sectionKey, skeletonFromOutline } from "@/lib/write/draft";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
 
@@ -53,13 +54,24 @@ export async function briefCompleteness(briefId: string): Promise<ActionResult<{
 }
 
 // --- Talk length (F2.1) and structure (F2.2) ------------------------------------------------
-export async function setTalkLength(talkId: string, slotMinutes: number, targetWpm: number): Promise<ActionResult> {
+export async function setTalkLength(talkId: string, slotMinutes: number | null, targetWpm: number | null): Promise<ActionResult<{ slotMinutes: number; targetWpm: number }>> {
   const { user, sb } = await me();
-  const { error } = await sb.from("talks").update({ slot_minutes: Math.max(3, Math.min(18, Math.round(slotMinutes))), target_wpm: Math.max(110, Math.min(190, Math.round(targetWpm))) }).eq("id", talkId).eq("user_id", user.id);
-  if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save." };
+  // P2-L4: an empty or unusable value is left as stored (never saved as the minimum), and the values that are
+  // stored come back so the box can show what was really saved.
+  const patch: { slot_minutes?: number; target_wpm?: number } = {};
+  const slot = usableLength(slotMinutes, SLOT_RANGE), wpm = usableLength(targetWpm, WPM_RANGE);
+  if (slot !== null) patch.slot_minutes = slot;
+  if (wpm !== null) patch.target_wpm = wpm;
+  if (Object.keys(patch).length === 0) {
+    const { data: cur } = await sb.from("talks").select("slot_minutes, target_wpm").eq("id", talkId).eq("user_id", user.id).maybeSingle();
+    if (!cur) return { ok: false, code: "NOT_FOUND", message: "That talk is not here." };
+    return { ok: true, data: { slotMinutes: cur.slot_minutes, targetWpm: cur.target_wpm } };
+  }
+  const { data, error } = await sb.from("talks").update(patch).eq("id", talkId).eq("user_id", user.id).select("slot_minutes, target_wpm").maybeSingle();
+  if (error || !data) return { ok: false, code: "SAVE_FAILED", message: "Could not save." };
   bump();
   revalidatePath("/deliver/timer");
-  return { ok: true };
+  return { ok: true, data: { slotMinutes: data.slot_minutes, targetWpm: data.target_wpm } };
 }
 
 // One outline per talk (the database has a unique index on talk_id). The write is a single upsert, so two first
@@ -186,7 +198,10 @@ async function scriptFor(sb: Awaited<ReturnType<typeof supabaseServer>>, userId:
   return { script, finalV };
 }
 
-export async function startScript(talkId: string): Promise<ActionResult<{ scriptId: string }>> {
+// What "Draft again" replaced, handed back so a first section that fails can put it back (P2-M2).
+export type DraftStartUndo = { draftId: string; prev: { outlineVersionId: string; draftDoc: ScriptDoc | null; draftId: string | null; draftStartedAt: string | null } };
+
+export async function startScript(talkId: string): Promise<ActionResult<{ scriptId: string; undo?: DraftStartUndo }>> {
   const { user, sb } = await me();
   const found = await scriptFor(sb, user.id, talkId);
   const { finalV } = found;
@@ -203,15 +218,48 @@ export async function startScript(talkId: string): Promise<ActionResult<{ script
   }
   if (script.outline_version_id !== finalV.id) {
     // A revised outline may reuse section IDs. Start a new draft and allowance scope even then.
+    const draftId = randomUUID();
     const { data, error } = await sb.from("scripts").update({
       outline_version_id: finalV.id,
       draft_doc: skeletonFromOutline(finalV.doc as OutlineDoc),
-      draft_id: randomUUID(),
+      draft_id: draftId,
       draft_started_at: new Date().toISOString(),
     }).eq("id", script.id).eq("user_id", user.id).eq("outline_version_id", script.outline_version_id).select("id").maybeSingle();
     if (error || !data) return { ok: false, code: "SAVE_FAILED", message: "Could not start from the revised outline. Refresh and try again." };
+    return { ok: true, data: { scriptId: script.id, undo: { draftId, prev: { outlineVersionId: script.outline_version_id, draftDoc: (script.draft_doc as ScriptDoc | null) ?? null, draftId: (script.draft_id as string | null) ?? null, draftStartedAt: (script.draft_started_at as string | null) ?? null } } } };
   }
   return { ok: true, data: { scriptId: script.id } };
+}
+
+// P2-M2: the first section of a fresh draft failed (no allowance, monthly limit, model error). Put back what "Draft
+// again" replaced, so the member is looking at their finished script and any partly written earlier draft. Only
+// while the row still holds the draft this request made (a second tab may have moved on) and nothing is written in it.
+export async function undoDraftStart(scriptId: string, undo: DraftStartUndo): Promise<ActionResult> {
+  const { user, sb } = await me();
+  const { data: row } = await sb.from("scripts").select("draft_doc, draft_id").eq("id", scriptId).eq("user_id", user.id).maybeSingle();
+  if (!row || row.draft_id !== undo.draftId) return { ok: true };
+  if (draftProgress(row.draft_doc as ScriptDoc | null).written > 0) return { ok: true };
+  const prev = undo.prev;
+  const prevDoc = prev.draftDoc && Array.isArray((prev.draftDoc as ScriptDoc).sections) ? prev.draftDoc : null;
+  const restoreDraft = { draft_doc: prevDoc, draft_id: prevDoc ? prev.draftId : null, draft_started_at: prevDoc ? prev.draftStartedAt : null };
+  // The database refuses to point a script at an outline version that is no longer final (scripts_final_gate).
+  const back = await sb.from("scripts").update({ outline_version_id: prev.outlineVersionId, ...restoreDraft }).eq("id", scriptId).eq("user_id", user.id).eq("draft_id", undo.draftId).select("id").maybeSingle();
+  if (!back.error && back.data) { bump(); return { ok: true }; }
+  // The earlier outline is gone from "final", so the script stays pointed at the current one. A partly written earlier
+  // draft stays as it was; an empty one is left as the empty slot "Draft again" made, which the page does not show
+  // in place of the saved version and which "Draft again" still starts from.
+  if (prevDoc && draftProgress(prevDoc).written > 0) await sb.from("scripts").update(restoreDraft).eq("id", scriptId).eq("user_id", user.id).eq("draft_id", undo.draftId);
+  bump();
+  return { ok: true };
+}
+
+// P2-M2: "Discard this draft". Versions are untouched. Guarded on the draft id the member was looking at.
+export async function discardDraft(scriptId: string, draftId: string): Promise<ActionResult> {
+  const { user, sb } = await me();
+  const { error } = await sb.from("scripts").update({ draft_doc: null, draft_id: null, draft_started_at: null }).eq("id", scriptId).eq("user_id", user.id).eq("draft_id", draftId);
+  if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not discard the draft." };
+  bump();
+  return { ok: true };
 }
 
 // Writes the next unwritten section; the client calls this repeatedly to "stream" section by section.

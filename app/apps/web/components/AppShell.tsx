@@ -1,5 +1,5 @@
 "use client";
-import { Fragment } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cx } from "@onebigtalk/ui";
@@ -21,22 +21,22 @@ const ITEMS: Item[] = [
   { href: "/deliver/memorize", label: "DELIVER", short: "Deliver", glyph: "▷", tour: "pillars" },
   { href: "/amplify/launch", label: "AMPLIFY", short: "Amplify", glyph: "↗", tour: "pillars" },
 ];
-// The numbered entries are the main path, in order; the rest are listed after "More tools". Each label is the title of
-// the screen it opens.
-interface SubItem { href: string; label: string; step?: number }
+// The entries marked main are the main path, in order; the rest are listed after "More tools". Each label is the title of
+// the screen it opens. They carry no numbers: "Step N of 7" in the guide line is the only step number on a screen (P1-M2).
+interface SubItem { href: string; label: string; main?: true }
 const SUB: Record<string, SubItem[]> = {
   "/find": [
-    { href: "/find/idea-lab", label: "Idea Lab", step: 1 }, { href: "/find/events", label: "Event Finder", step: 2 }, { href: "/find/targets", label: "Saved events", step: 3 },
-    { href: "/find/pitch", label: "Pitch Pack", step: 4 }, { href: "/find/applications", label: "Applications", step: 5 }, { href: "/find/prior-stages", label: "Prior stages" },
+    { href: "/find/idea-lab", label: "Idea Lab", main: true }, { href: "/find/events", label: "Event Finder", main: true }, { href: "/find/targets", label: "Saved events", main: true },
+    { href: "/find/pitch", label: "Pitch Pack", main: true }, { href: "/find/applications", label: "Applications", main: true }, { href: "/find/prior-stages", label: "Prior stages" },
     { href: "/find/interview-prep", label: "Interview prep" }, { href: "/find/research", label: "Organizer research" }, { href: "/find/one-sheet", label: "Speaker one-sheet" }, { href: "/find/stage-ladder", label: "Stage ladder" },
   ],
   "/write": [
-    { href: "/write/brief", label: "Idea Brief", step: 1 }, { href: "/write/outline", label: "Outline", step: 2 }, { href: "/write/script", label: "Script Studio", step: 3 },
+    { href: "/write/brief", label: "Idea Brief", main: true }, { href: "/write/outline", label: "Outline", main: true }, { href: "/write/script", label: "Script Studio", main: true },
     { href: "/write/factcheck", label: "Fact-check" }, { href: "/write/slides", label: "Slides & Redact" }, { href: "/write/stories", label: "Story bank" }, { href: "/write/titles", label: "Titles and catchphrase" },
   ],
-  "/deliver": [{ href: "/deliver/memorize", label: "Memorize", step: 1 }, { href: "/deliver/timer", label: "Practice timer", step: 2 }],
+  "/deliver": [{ href: "/deliver/memorize", label: "Memorize", main: true }, { href: "/deliver/timer", label: "Practice timer", main: true }],
   "/amplify": [
-    { href: "/amplify/launch", label: "Launch plan", step: 1 }, { href: "/amplify/clips", label: "Clips & Quotes" }, { href: "/amplify/press-kit", label: "Press kit" },
+    { href: "/amplify/launch", label: "Launch plan", main: true }, { href: "/amplify/clips", label: "Clips & Quotes" }, { href: "/amplify/press-kit", label: "Press kit" },
     { href: "/amplify/pitches", label: "Pitches" }, { href: "/amplify/stats", label: "Stats & Outcomes" },
   ],
 };
@@ -44,6 +44,30 @@ const SUB: Record<string, SubItem[]> = {
 const RAIL_ACTIVE = "bg-[var(--accent-soft)] font-medium shadow-[inset_3px_0_0_var(--accent-outline)]";
 const SUB_ACTIVE = "bg-[var(--accent-soft)] font-medium shadow-[inset_0_-3px_0_var(--accent-outline)]";
 const TAB_ACTIVE = "text-[var(--text)] font-medium shadow-[inset_0_3px_0_var(--accent-outline)]";
+
+// Section tabs scroll sideways on a phone. Keep the open tab in view, and show a soft edge where more tabs wait
+// (P1-L7). Only the tab row is moved, never the page, so the position of the screen below does not jump.
+function useSectionTabs(path: string) {
+  const list = useRef<HTMLUListElement>(null);
+  const [edges, setEdges] = useState({ start: false, end: false });
+  useEffect(() => {
+    const ul = list.current;
+    if (!ul) return;
+    const measure = () => setEdges({ start: ul.scrollLeft > 1, end: ul.scrollLeft + ul.clientWidth < ul.scrollWidth - 1 });
+    const active = ul.querySelector<HTMLElement>('[aria-current="page"]');
+    if (active && ul.scrollWidth > ul.clientWidth) {
+      const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const left = Math.max(0, Math.min(ul.scrollWidth - ul.clientWidth, active.offsetLeft - (ul.clientWidth - active.offsetWidth) / 2));
+      if (typeof ul.scrollTo === "function") ul.scrollTo({ left, behavior: reduced ? "auto" : "smooth" });
+      else ul.scrollLeft = left;
+    }
+    measure();
+    ul.addEventListener("scroll", measure, { passive: true });
+    window.addEventListener("resize", measure);
+    return () => { ul.removeEventListener("scroll", measure); window.removeEventListener("resize", measure); };
+  }, [path]);
+  return { list, edges };
+}
 
 function activeFor(path: string, item: Item) {
   const root = "/" + item.href.split("/")[1];
@@ -68,7 +92,8 @@ export function AppShell({ children, talkTitle, rings, staff, admin, featureFlag
   const showCurate = !!staff || path.startsWith("/curate") || path.startsWith("/admin");
   const showAdmin = !!admin || path.startsWith("/admin");
   const sub = SUB[section]?.filter((link) => !LINK_FLAGS[link.href] || LINK_FLAGS[link.href].some((flag) => enabled.has(flag)));
-  const firstTool = sub?.findIndex((link) => !link.step) ?? -1;
+  const tabs = useSectionTabs(path);
+  const firstTool = sub?.findIndex((link) => !link.main) ?? -1;
   return (
     <div data-app-shell className="min-h-dvh bg-[var(--bg)] text-[var(--text)]">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded focus:bg-[var(--surface)] focus:p-2">Skip to content</a>
@@ -119,18 +144,21 @@ export function AppShell({ children, talkTitle, rings, staff, admin, featureFlag
 
       {/* Section sub-navigation: scrolls sideways on phones (never the page), wraps from tablet width up. */}
       {sub && (
-        <nav aria-label="Section" className="border-b border-[var(--border-subtle)] bg-[var(--surface)] md:pl-[var(--rail)]">
-          <ul className="flex gap-1 overflow-x-auto px-4 py-2 [scrollbar-width:none] md:flex-wrap md:overflow-visible">
+        <nav aria-label="Section" className="relative border-b border-[var(--border-subtle)] bg-[var(--surface)] md:pl-[var(--rail)]">
+          <ul ref={tabs.list} className="relative flex gap-1 overflow-x-auto px-4 py-2 [scrollbar-width:none] md:flex-wrap md:overflow-visible">
             {sub.map((s, i) => (
               <Fragment key={s.href}>
                 {i === firstTool && <li className="flex h-10 shrink-0 items-center px-3 t-compact text-[var(--text-secondary)]">More tools</li>}
                 <li className="shrink-0">
                   <Link href={s.href} aria-current={path.startsWith(s.href) ? "page" : undefined}
-                    className={cx("flex h-10 items-center rounded-[var(--radius)] px-3 t-compact", path.startsWith(s.href) ? SUB_ACTIVE : "hover:bg-[var(--surface-2)]")}>{s.step ? `${s.step}. ${s.label}` : s.label}</Link>
+                    className={cx("flex h-10 items-center rounded-[var(--radius)] px-3 t-compact", path.startsWith(s.href) ? SUB_ACTIVE : "hover:bg-[var(--surface-2)]")}>{s.label}</Link>
                 </li>
               </Fragment>
             ))}
           </ul>
+          {/* Edge fades say there are more tabs to scroll to. Phones only: from tablet width the tabs wrap. */}
+          {tabs.edges.start && <span aria-hidden data-tabs-fade="start" className="pointer-events-none absolute inset-y-0 left-0 w-8 bg-linear-to-r from-[var(--surface)] to-transparent md:hidden" />}
+          {tabs.edges.end && <span aria-hidden data-tabs-fade="end" className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-linear-to-l from-[var(--surface)] to-transparent md:hidden" />}
         </nav>
       )}
 

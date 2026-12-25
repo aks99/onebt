@@ -45,9 +45,9 @@ describe("buildChecklist", () => {
       discover: ["x Save at least one event (3 saved)"],
       apply: ["x Start an application", "x Send an application (1 sent)", "  Hear a yes from an organizer"],
       write: ["x Write and save your Idea Brief", "x Finalize your outline", "  Lock your script"],
-      rehearse: ["x Build your beat map", "  Know every part by heart (4 of 12)"],
-      perform: ["  Do a timed run that fits your talk length", "  Give the talk (event Jun 2, 2027)"],
-      amplify: ["  Add the link to your published talk", "  Finish your launch plan (2 of 15)"],
+      rehearse: ["x Build your beat map", "  Know every part by heart (4 of 12)", "  Do a timed run that fits your talk length"],
+      perform: ["  Give the talk (event Jun 2, 2027)"],
+      amplify: ["  Add the link to your published talk", "  Do at least 5 steps of your launch plan (2 of 5)"],
     });
   });
   it("an autosaved brief that was never saved is not ticked", () => {

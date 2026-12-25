@@ -18,6 +18,14 @@ import { formatClock, paceLine, type ScriptDoc } from "@/lib/write/rules";
 // ending points, the beat the speaker should be on, space to pause, Esc to leave. Finish saves the duration to
 // timed_runs; after three runs the measured pace replaces the 150 wpm assumption. No recording of any kind.
 
+// P2-L7: started_at is a real moment. The server renders the UTC date (the same text the browser renders first, so
+// nothing mismatches), and after mount the date is shown in the member's own time zone.
+export function RunDate({ iso }: { iso: string }) {
+  const [zone, setZone] = useState<string | undefined>(undefined);
+  useEffect(() => { try { setZone(Intl.DateTimeFormat().resolvedOptions().timeZone); } catch { /* stays UTC */ } }, []);
+  return <span className="w-28 text-[var(--text-muted)]">{new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", ...(zone ? { timeZone: zone } : { timeZone: "UTC" }) })}</span>;
+}
+
 export interface RunRow { id: string; started_at: string; duration_s: number; beat_reached: number | null; word_count: number | null; wpm: number | null; under_slot: boolean }
 
 export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measuredWpm, wordCount, runs, sample, hasMemberAccess = true }: { talkId: string; beats: Beat[]; doc: ScriptDoc | null; slotMinutes: number; targetWpm: number; measuredWpm: number | null; wordCount: number; runs: RunRow[]; sample: boolean; hasMemberAccess?: boolean }) {
@@ -119,7 +127,7 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
           <ol className="flex flex-col gap-1 t-compact">
             {runs.map((r) => (
               <li key={r.id} className="flex flex-wrap items-center gap-3">
-                <span className="w-28 text-[var(--text-muted)]">{new Date(r.started_at).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}</span>
+                <RunDate iso={r.started_at} />
                 <span className={cx("tabular font-medium", !isRunThrough(r.duration_s) ? "text-[var(--text-muted)]" : r.under_slot ? "text-[var(--success-text)]" : "text-[var(--warning-text)]")}>{formatClock(r.duration_s)}</span>
                 <span className="h-2 flex-1 rounded-full bg-[var(--surface-2)]" aria-hidden="true"><span className={cx("block h-2 rounded-full", r.under_slot ? "bg-[var(--success-solid)]" : "bg-[var(--warning-text)]")} style={{ width: `${Math.min(100, (r.duration_s / (slotMinutes * 60)) * 100)}%` }} /></span>
                 <span className="t-metadata text-[var(--text-muted)]">{[r.beat_reached ? `reached beat ${r.beat_reached}` : "", !isRunThrough(r.duration_s) ? TOO_SHORT_RUN_NOTE : runPaceNote(r.word_count, r.duration_s)].filter(Boolean).join(" · ")}</span>

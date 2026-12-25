@@ -14,8 +14,21 @@ export interface ReviewRow {
   id: string; kind: string; status: string; created_at?: string | null; purchased_at?: string | null; submitted_at?: string | null; due_at?: string | null; returned_at?: string | null;
   submission_text?: string | null; submission_notes?: string | null; application_id?: string | null; script_id?: string | null; member_email?: string | null;
   result?: Partial<ReviewResult> | null; rubric?: Partial<ReviewResult> | null; notes?: Partial<ReviewResult> | string | null;
+  opened_at?: string | null;
   sla_status?: string | null; business_days_remaining?: number | null; organizer_eyes?: string | null; edits?: TrackedEdit[] | null; next_step?: string | null;
 }
+
+// P1-L9: the same rule the database applies (review_has_content): text counts only when it holds a character that is
+// not a space, punctuation or a control character, so "..." or "---" is no more a submission than an empty box.
+// The database's punctuation class is ASCII punctuation.
+export function hasReadableText(text: string | null | undefined): boolean {
+  return /[^\s!-/:-@[-`{-~\x00-\x1f\x7f]/.test(text ?? "");
+}
+/** A paid review can be submitted with readable text, or with a chosen application or script. Notes alone are not enough. */
+export function canSubmitReview(text: string | null | undefined, chosen: string | null | undefined): boolean {
+  return hasReadableText(text) || !!chosen;
+}
+export const SUBMISSION_HINT = "Paste your text, or choose an application or script to review. Notes alone are not enough.";
 
 export function reviewResult(r: ReviewRow): ReviewResult {
   // Coach feedback lives in `notes` ({ organizer_eyes, edits, next_step }); also accept `rubric`, `result` and flat fields.

@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { currentUser } from "@/lib/supabase/server";
 import { currentTalk, loadJourneyState } from "@/lib/talks";
 import { computeJourney, nextBestAction } from "@/lib/journey/recommender";
-import { STAGE_PLAIN, summarizePath } from "@/lib/journey/progress";
+import { STAGE_PLAIN } from "@/lib/journey/progress";
 import { buildChecklist } from "@/lib/journey/checklist";
 import { ChecklistSheet } from "@/components/journey/ChecklistSheet";
 
@@ -18,17 +18,19 @@ export default async function ChecklistPage() {
   // Progress that could not be read is never shown as "nothing done": the boxes stay empty and the sheet says so.
   const input = state && !state.hadError ? state.input : null;
   const stages = input ? computeJourney(input) : null;
-  const summary = stages ? summarizePath(stages) : null;
+  const steps = buildChecklist(input, stages);
   const action = input ? nextBestAction(input) : null;
-  const here = summary?.here ? { number: summary.hereIndex + 1, plain: STAGE_PLAIN[summary.here.stage] } : null;
+  // P1-L1: the headline comes from the same boxes the sheet draws, so "All 7 steps are done" can never sit above an open one.
+  const open = steps.find((s) => !s.done);
+  const here = open ? { number: open.number, plain: STAGE_PLAIN[open.stage] } : null;
   return (
     <ChecklistSheet
-      steps={buildChecklist(input, stages)}
+      steps={steps}
       today={new Date().toISOString().slice(0, 10)}
       started={!!talk}
       loadError={!!state?.hadError}
       here={here}
-      next={!summary?.allDone && action ? { title: action.title, minutes: action.minutes } : null}
+      next={open && action ? { title: action.title, minutes: action.minutes } : null}
     />
   );
 }

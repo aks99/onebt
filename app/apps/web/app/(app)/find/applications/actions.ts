@@ -6,7 +6,7 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 import { orPreview } from "@/lib/preview/server";
 import { attemptToken, complianceNotice, runActionForUser, profileText } from "@/lib/ai/server";
 import { PRODUCT_NAME } from "@/lib/product";
-import { AI_PROHIBITED_MESSAGE, RESEARCH_QUESTIONS, aiDraftingProhibited, authorship, authorshipNote, canMove, feedbackRequestDraft, followUpDraft, readinessPassed, researchComplete, type PipelineStatus, type Readiness } from "@/lib/pipeline/rules";
+import { AI_PROHIBITED_MESSAGE, RESEARCH_QUESTIONS, aiDraftingProhibited, authorship, authorshipNote, DRAFT_LIMIT_MESSAGE, PARKABLE_STATUSES, REOPEN_LIMIT_MESSAGE, canMove, feedbackRequestDraft, followUpDraft, isParked, isRealIsoDate, outcomePatch, readinessPassed, reopenTarget, researchComplete, type Outcome, type PipelineStatus, type Readiness } from "@/lib/pipeline/rules";
 import { fieldsForEvent, normalizePackFields, prefill, type PitchFields } from "@/lib/pipeline/formMapper";
 import { renderDossier, type Answers } from "@/lib/find/interview";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
@@ -75,7 +75,8 @@ async function saveAnswers(sb: Awaited<ReturnType<typeof supabaseServer>>, appId
     if (/ANSWER_CONFLICT/.test(m)) return { ok: false, code: "ANSWER_CONFLICT", message: "This answer changed in another tab. Reload to see the latest." };
     if (/AI_PROHIBITED_BY_ORGANIZER/.test(m)) return { ok: false, code: "AI_PROHIBITED_BY_ORGANIZER", message: AI_PROHIBITED_MESSAGE };
     if (/APPLICATION_NOT_FOUND/.test(m)) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
-    if (/DRAFT_LIMIT/.test(m)) return { ok: false, code: "SAVE_FAILED", message: "Finish or park one of your 5 drafts first." };
+    // P2-M1: the first answer in a sixth application is refused. Say where Park is; the screen keeps the typed text.
+    if (/DRAFT_LIMIT/.test(m)) return { ok: false, code: "DRAFT_LIMIT_REACHED", message: DRAFT_LIMIT_MESSAGE };
     return { ok: false, code: "SAVE_FAILED", message: "Could not save." };
   }
   const row = (data ?? {}) as Partial<SavedAnswers>;
@@ -263,7 +264,7 @@ export async function moveStatus(appId: string, to: PipelineStatus, extra?: { ap
   if (!app) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
   const { count, error: countError } = await sb.from("applications").select("id", { count: "exact", head: true }).eq("user_id", user.id).in("status", ["drafting", "ready"]).neq("id", appId);
   if (countError) return { ok: false, code: "CHECK_FAILED", message: "Could not check your active draft limit." };
-  const verdict = canMove(app.status, to, { activeDrafts: count ?? 0, readinessPassed: !!app.readiness_passed, isThisActive: ["drafting", "ready"].includes(app.status) });
+  const verdict = canMove(app.status, to, { activeDrafts: count ?? 0, readinessPassed: !!app.readiness_passed, isThisActive: ["drafting", "ready"].includes(app.status), parked: isParked(app) });
   if (!verdict.ok) return { ok: false, code: "MOVE_REFUSED", message: verdict.reason ?? "That move is not allowed." };
   if (verdict.confirm && !extra?.confirmed) return { ok: true, data: { confirm: verdict.confirm } };
   // Both paths move the application only from the status this decision was made on (ASTRA-6): a tab that is behind
@@ -272,14 +273,13 @@ export async function moveStatus(appId: string, to: PipelineStatus, extra?: { ap
     ? await sb.rpc("mark_application_applied", { p_application: appId, p_expected_status: app.status, p_applied_at: extra?.appliedAt ?? null })
     : await sb.from("applications").update({ status: to }).eq("id", appId).eq("user_id", user.id).eq("status", app.status).select("id").maybeSingle();
   if ((!error && !moved) || (error && /APPLICATION_NOT_FOUND_OR_MOVED/.test(error.message))) return { ok: false, code: "MOVE_CONFLICT", message: MOVED_ELSEWHERE };
-  if (error || !moved) return { ok: false, code: "MOVE_FAILED", message: error && /DRAFT_LIMIT/.test(error.message) ? "Finish or park one of your 5 drafts first." : error && /NOT_READY/.test(error.message) ? "Ready needs a passed Readiness Review." : "Could not move it." };
+  if (error || !moved) return { ok: false, code: "MOVE_FAILED", message: error && /DRAFT_LIMIT/.test(error.message) ? DRAFT_LIMIT_MESSAGE : error && /NOT_READY/.test(error.message) ? "Ready needs a passed Readiness Review." : "Could not move it." };
   if (to === "ready") trackLater("application_ready", user.id);
   if (to === "applied") trackLater("application_sent", user.id, { counts_toward_100: !!moved.counts_toward_100 });
   bump(appId);
   return { ok: true, data: {} };
 }
 
-function addDays(iso: string, n: number) { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
 
 export async function updateDates(appId: string, patch: { appliedAt?: string | null; followUpAt?: string | null; decisionDate?: string | null; noEnquiries?: boolean; eventDate?: string | null; notes?: string }): Promise<ActionResult> {
   const { user, sb } = await me();
@@ -288,7 +288,8 @@ export async function updateDates(appId: string, patch: { appliedAt?: string | n
   if (patch.followUpAt !== undefined) row.follow_up_at = patch.followUpAt || null;
   if (patch.decisionDate !== undefined) row.decision_date = patch.decisionDate || null;
   if (patch.noEnquiries !== undefined) row.no_enquiries = patch.noEnquiries;
-  if (patch.eventDate !== undefined) row.event_date = patch.eventDate || null;
+  // P2-M3: while the application is accepted the database carries this date to the talk, so it must be a real day.
+  if (patch.eventDate !== undefined) { if (patch.eventDate && !isRealIsoDate(patch.eventDate)) return { ok: false, code: "INVALID", message: "That is not a real date. Pick the day from the calendar." }; row.event_date = patch.eventDate || null; }
   if (patch.notes !== undefined) row.notes = patch.notes.slice(0, 5000);
   const { data, error } = await sb.from("applications").update(row).eq("id", appId).eq("user_id", user.id).select("id").maybeSingle();
   if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save." };
@@ -326,23 +327,31 @@ export async function markFollowUpSent(appId: string): Promise<ActionResult> {
 }
 
 // F1.3.9 outcome logging. Acceptance captures the event date; a decline offers the feedback request draft.
-export async function logOutcome(appId: string, outcome: "accepted" | "declined" | "withdrawn", date: string, reason: string, eventDate?: string | null, reapply?: boolean, timezoneOffset?: number): Promise<ActionResult<{ feedbackDraft?: { subject: string; body: string } }>> {
+// P2-L5: also completes an outcome whose status was set from the board (same status, details missing) and corrects
+// an outcome already logged. Every write is made only from the status this decision was read on.
+export async function logOutcome(appId: string, outcome: Outcome, date: string, reason: string, eventDate?: string | null, reapply?: boolean, timezoneOffset?: number): Promise<ActionResult<{ feedbackDraft?: { subject: string; body: string } }>> {
   const { user, sb } = await me();
   const app = await loadApp(sb, user.id, appId);
   if (!app) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
-  const transition = canMove(app.status, outcome, { activeDrafts: 0, readinessPassed: !!app.readiness_passed, isThisActive: false });
-  if (!transition.ok) return { ok: false, code: "OUTCOME_REFUSED", message: transition.reason ?? "Log an outcome after the application is sent." };
+  if (!["accepted", "declined", "withdrawn"].includes(outcome)) return { ok: false, code: "INVALID", message: "Choose accepted, declined or withdrawn." };
+  if (isParked(app)) return { ok: false, code: "OUTCOME_REFUSED", message: "This application was parked and never sent. Reopen it if you want to work on it." };
+  // Changing one outcome to another, or filling in the details of the same one, is not a new move.
+  const hasOutcome = ["accepted", "declined", "withdrawn"].includes(app.status);
+  if (!hasOutcome) {
+    const transition = canMove(app.status, outcome, { activeDrafts: 0, readinessPassed: !!app.readiness_passed, isThisActive: false });
+    if (!transition.ok) return { ok: false, code: "OUTCOME_REFUSED", message: transition.reason ?? "Log an outcome after the application is sent." };
+  }
+  if (date && !isRealIsoDate(date)) return { ok: false, code: "INVALID", message: "That outcome date is not a real date." };
+  if (eventDate && !isRealIsoDate(eventDate)) return { ok: false, code: "INVALID", message: "That event date is not a real date." };
   const offset = typeof timezoneOffset === "number" && Number.isFinite(timezoneOffset) ? timezoneOffset : 0;
   const localToday = new Date(Date.now() - offset * 60_000).toISOString().slice(0, 10);
-  const patch: Record<string, unknown> = { status: outcome, outcome, outcome_at: date || localToday, outcome_reason: reason?.slice(0, 1000) || null };
-  if (outcome === "accepted" && eventDate) patch.event_date = eventDate;
-  if (outcome === "declined") { patch.rejection_reason = reason?.slice(0, 1000) || null; if (reapply) { const d = app.events?.application_deadline ?? app.applied_at; patch.reapply_at = d ? addDays(d, 365 - 30) : null; } }
+  const patch = outcomePatch(app, { outcome, date: date || localToday, reason: reason ?? "", eventDate, reapply });
   const { data, error } = await sb.from("applications").update(patch).eq("id", appId).eq("user_id", user.id).eq("status", app.status).select("id").maybeSingle();
   if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not log the outcome." };
   if (!data) return { ok: false, code: "MOVE_CONFLICT", message: MOVED_ELSEWHERE };
   trackLater("outcome_logged", user.id, { outcome });
   bump(appId);
-  if (outcome === "declined") {
+  if (outcome === "declined" && app.status !== "declined") {
     const { data: profile } = await sb.from("profiles").select("display_name").eq("user_id", user.id).maybeSingle();
     return { ok: true, data: { feedbackDraft: feedbackRequestDraft({ memberName: profile?.display_name ?? "", eventName: app.events?.name ?? app.event_name_manual ?? "the event" }) } };
   }
@@ -365,11 +374,31 @@ export async function authorshipNoteFor(appId: string): Promise<ActionResult<{ n
   return { ok: true, data: { note: authorshipNote(a, PRODUCT_NAME) } };
 }
 
+// P2-M1: "Park this application". Only an unsent one can be parked, and only from the status the screen showed.
 export async function archiveApplication(appId: string): Promise<ActionResult> {
   const { user, sb } = await me();
-  const { data, error } = await sb.from("applications").update({ status: "withdrawn", outcome: "withdrawn" }).eq("id", appId).eq("user_id", user.id).in("status", ["planned", "researching", "drafting", "ready"]).select("id").maybeSingle();
+  const app = await loadApp(sb, user.id, appId);
+  if (!app) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
+  if (!PARKABLE_STATUSES.includes(app.status)) return { ok: false, code: "MOVE_CONFLICT", message: "That application could not be parked. It may already be sent, parked or moved in another tab." };
+  const { data, error } = await sb.from("applications").update({ status: "withdrawn", outcome: null }).eq("id", appId).eq("user_id", user.id).eq("status", app.status).select("id").maybeSingle();
   if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not park it." };
-  if (!data) return { ok: false, code: "NOT_FOUND", message: "That application could not be parked. It may already be sent or missing." };
+  if (!data) return { ok: false, code: "MOVE_CONFLICT", message: MOVED_ELSEWHERE };
   bump(appId);
   return { ok: true };
+}
+
+// P2-M1: "Reopen" for an application that was parked and never sent. It returns to Drafting when it holds answers,
+// otherwise Planned. The old outcome is cleared, and the database drops the old Readiness pass (a member
+// cannot write that column), so nothing shows as passed without a new check. The database refuses a sixth draft (DRAFT_LIMIT_REACHED).
+export async function reopenApplication(appId: string): Promise<ActionResult<{ status: PipelineStatus }>> {
+  const { user, sb } = await me();
+  const app = await loadApp(sb, user.id, appId);
+  if (!app) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
+  if (!isParked(app)) return { ok: false, code: "REOPEN_REFUSED", message: app.status === "withdrawn" ? "This application was sent before it was withdrawn, so it cannot be reopened." : "This application is not parked." };
+  const to = reopenTarget(app.answers);
+  const { data, error } = await sb.from("applications").update({ status: to, outcome: null, outcome_at: null, outcome_reason: null }).eq("id", appId).eq("user_id", user.id).eq("status", "withdrawn").is("applied_at", null).is("send_logged_at", null).select("id").maybeSingle();
+  if (error) return { ok: false, code: /DRAFT_LIMIT/.test(error.message ?? "") ? "DRAFT_LIMIT_REACHED" : "SAVE_FAILED", message: /DRAFT_LIMIT/.test(error.message ?? "") ? REOPEN_LIMIT_MESSAGE : "Could not reopen it." };
+  if (!data) return { ok: false, code: "MOVE_CONFLICT", message: MOVED_ELSEWHERE };
+  bump(appId);
+  return { ok: true, data: { status: to } };
 }

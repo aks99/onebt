@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { isPaused } from "@/lib/billing/pause-rules";
 import { reportError } from "@/lib/errors/report";
 import type { AiDeps, AiResult, CallRow, ModelResult } from "./runAiAction";
 
@@ -66,6 +67,12 @@ export function realAiDeps(): AiDeps {
     return data?.id ?? "";
   };
   return {
+    // Only a paid plan that is paused counts (has_paid_plan stays true through a pause).
+    async pausedUntil(userId) {
+      const [{ data: paid }, { data: m }] = await Promise.all([db.rpc("has_paid_plan", { p_user: userId }), db.from("memberships").select("paused_until").eq("user_id", userId).maybeSingle()]);
+      const until = (m as { paused_until?: string | null } | null)?.paused_until ?? null;
+      return paid && isPaused(until) ? until : null;
+    },
     async flagEnabled(key) { const { data } = await db.from("feature_flags").select("enabled").eq("key", key).maybeSingle(); return !!data?.enabled; },
     // One reservation for the request (migration 33): allowance, the piece of work it is used once for, fair use,
     // the monthly cap and the credits are taken in one transaction, and recorded on one ledger row.

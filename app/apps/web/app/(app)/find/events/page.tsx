@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Card } from "@onebigtalk/ui";
-import { currentUser } from "@/lib/supabase/server";
+import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
 import { loadFinder, type Filters } from "@/lib/catalogue/load";
 import { EventCard } from "@/components/events/EventCard";
+import { ReminderSwitch } from "@/components/events/ReminderSwitch";
 import { Gate } from "@/components/Gate";
 import { WhatToDo } from "@/components/ui/WhatToDo";
 import { StepFooter } from "@/components/ui/StepFooter";
@@ -27,12 +28,22 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
   const slotNum = sp.slot ? Number(sp.slot) : NaN;
   const f: Filters = { country: sp.country, region: sp.region, city: sp.city, type: sp.type, status: sp.status, from: sp.from, to: sp.to, deadlineWithin: Number.isFinite(deadlineNum) && deadlineNum > 0 ? deadlineNum : undefined, slot: Number.isFinite(slotNum) && slotNum > 0 ? slotNum : undefined, q: sp.q, local: sp.local === "1" };
   const data = await loadFinder(user.id, talk?.id ?? null, f);
+  // P2-H1: whether a watch will really send an email: reminder emails on, and member access.
+  const { data: reminderRow } = await (await supabaseServer()).from("profiles").select("deadline_reminders").eq("user_id", user.id).maybeSingle();
+  const remindersOn = reminderRow?.deadline_reminders !== false;
   const member = data.hasMemberAccess;
   if (!member && Object.keys(sp).length) redirect("/find/events");
   const byId = new Map(data.events.map((e) => [e.id, e]));
   const applyList = data.apply.map((r) => byId.get(r.eventId)!).filter(Boolean);
   const watchList = member ? data.watch.map((r) => byId.get(r.eventId)!).filter(Boolean) : [];
   const openCount = data.events.filter((e) => e.application_status === "open").length;
+  const emails = { remindersOn, memberAccess: data.hasMemberAccess };
+  // P2-L9: the Not open yet list shows 40 events unless the member asks for all of them. The link keeps every filter.
+  const NOT_OPEN_LIMIT = 40;
+  const showAll = sp.all === "1";
+  const shown = showAll ? watchList : watchList.slice(0, NOT_OPEN_LIMIT);
+  const keep = new URLSearchParams(Object.entries(sp).filter(([k, v]) => k !== "all" && typeof v === "string" && v !== "") as [string, string][]);
+  const allHref = (all: boolean) => { const q = new URLSearchParams(keep); if (all) q.set("all", "1"); const qs = q.toString(); return `/find/events${qs ? `?${qs}` : ""}#not-open-yet`; };
   const sel = "h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-body disabled:opacity-60";
   const lab = "flex flex-col gap-0.5 t-metadata text-[var(--text-muted)]";
   // A country value that is not in the list (an old link, a typed code) stays selectable, so it is never silently dropped.
@@ -63,19 +74,24 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
       </form>
       {!member && <Gate what="The full Event Finder" reason="Free members see the three best matches. Members see every event, the deadline dates, filters and the season planner." />}
 
+      <ReminderSwitch on={remindersOn} member={data.hasMemberAccess} />
+
       <SeasonPlanner member={member} />
 
       <section className="flex flex-col gap-3">
         <h2 className="t-section">Apply {member ? `(${applyList.length})` : "(top 3)"}</h2>
-        {applyList.length > 0 && <p className="t-compact text-[var(--text-secondary)]">Start application begins an application for the event. Save for later keeps it on your Saved events list. Tell me when it opens lets you know when its call opens.</p>}
+        {applyList.length > 0 && <p className="t-compact text-[var(--text-secondary)]">Start application begins an application for the event. Save for later keeps it on your Saved events list. Tell me when it opens sends you one email when its call opens, if your reminder emails are on.</p>}
         {applyList.length === 0 ? <Card><p className="t-compact text-[var(--text-secondary)]">No events match these filters. Loosen one: widen the country, drop the deadline window, or allow any type.</p></Card>
-          : applyList.map((ev) => <EventCard key={ev.id} ev={ev} match={data.matches.get(ev.id) ?? null} state={data.state.get(ev.id)!} showDeadline={member} />)}
+          : applyList.map((ev) => <EventCard key={ev.id} ev={ev} match={data.matches.get(ev.id) ?? null} state={data.state.get(ev.id)!} showDeadline={member} emails={emails} />)}
       </section>
       {member && watchList.length > 0 && (
-        <section className="flex flex-col gap-3">
+        <section id="not-open-yet" className="flex flex-col gap-3">
           <h2 className="t-section">Not open yet ({watchList.length})</h2>
-          <p className="t-compact text-[var(--text-secondary)]">Closed, invitation-only, past deadline or a local rule you do not meet. Press Tell me when it opens to hear when its call opens.</p>
-          {watchList.slice(0, 40).map((ev) => <EventCard key={ev.id} ev={ev} match={data.matches.get(ev.id) ?? null} state={data.state.get(ev.id)!} showDeadline />)}
+          <p className="t-compact text-[var(--text-secondary)]">Closed, invitation-only, past deadline or a local rule you do not meet. Press Tell me when it opens to get one email when its call opens.</p>
+          {watchList.length > NOT_OPEN_LIMIT && (
+            <p role="status" className="t-compact">{showAll ? `Showing all ${watchList.length}.` : `Showing ${shown.length} of ${watchList.length}.`} <Link href={allHref(!showAll)} className="inline-flex min-h-11 items-center underline">{showAll ? `Show the first ${NOT_OPEN_LIMIT} only` : `Show all ${watchList.length}`}</Link></p>
+          )}
+          {shown.map((ev) => <EventCard key={ev.id} ev={ev} match={data.matches.get(ev.id) ?? null} state={data.state.get(ev.id)!} showDeadline emails={emails} />)}
         </section>
       )}
       <StepFooter back={{ href: "/find/idea-lab", label: "Idea Lab" }} next={{ href: "/find/targets", label: "open your saved events" }} />

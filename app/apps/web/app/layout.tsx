@@ -5,6 +5,7 @@ import { DISCLAIMER, PRODUCT_NAME } from "@/lib/product";
 import { LEGAL_LINKS } from "@/lib/legal/content";
 import { PreviewBanner } from "@/components/preview/PreviewBanner";
 import { TEXT_SIZE_INIT_SCRIPT } from "@/lib/ui/textSize";
+import { FONT_VARIABLE_CLASSES } from "./fonts";
 import "./styles/globals.css";
 
 export const metadata: Metadata = {
@@ -17,7 +18,7 @@ export const viewport: Viewport = { themeColor: "#0B0A0B", colorScheme: "dark" }
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className="dark" suppressHydrationWarning>
+    <html lang="en" className={`dark ${FONT_VARIABLE_CLASSES}`} suppressHydrationWarning>
       <body>
         {/* Sets the chosen text size before the first paint. A script and not a server-side cookie read: reading the
             request here would make every public page dynamic. */}

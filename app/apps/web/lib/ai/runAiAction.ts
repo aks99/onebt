@@ -16,12 +16,14 @@ import { AI_FAILED } from "@/lib/ui/copy";
 // database says was charged, also when the finish step's own answer was lost.
 // The database and the model are injected so every rule below is unit-tested without either.
 
+import { pausedSentence } from "@/lib/access";
+
 export type ErrorCode =
   | "NOT_AUTHENTICATED" | "PLAN_REQUIRED" | "FEATURE_OFF" | "BRIEF_TOO_SHORT" | "OUTLINE_NOT_FINAL"
   | "RESEARCH_STEP_INCOMPLETE" | "AI_PROHIBITED_BY_ORGANIZER" | "IDEA_NOT_LOCKED" | "SCRIPT_NOT_LOCKED"
   | "DOSSIER_TOO_SHORT" | "ALLOWANCE_EXHAUSTED" | "FAIR_USE_REACHED" | "TRIAL_LIMIT" | "COST_CAP_REACHED"
   | "MODEL_FAILED" | "BAD_OUTPUT" | "AI_DISABLED" | "INPUT_TOO_LARGE" | "RATE_LIMITED" | "IN_PROGRESS"
-  | "COMPLIANCE_BLOCKED" | "TRY_AGAIN" | "SPARK_PACK_LIMIT";
+  | "COMPLIANCE_BLOCKED" | "TRY_AGAIN" | "SPARK_PACK_LIMIT" | "PLAN_PAUSED";
 
 export class AiActionError extends Error {
   constructor(public code: ErrorCode, message: string, public detail?: Record<string, unknown>) { super(message); }
@@ -68,6 +70,9 @@ export interface FinishedCall { userId: string; ledgerId: number | null; call: C
 
 export interface AiDeps {
   flagEnabled(key: string): Promise<boolean>;
+  // When the member's paid plan is paused until (null when it is not paused). Asked only when member access is refused,
+  // so a pause is told apart from "no plan" (P1-M1). A dependency without it treats every refusal as "no plan".
+  pausedUntil?(userId: string): Promise<string | null>;
   // One reservation for the whole request (reserve_ai_usage): allowance, fair use and credits are taken together or
   // not at all. Throws ALLOWANCE_EXHAUSTED: ..., FAIR_USE_REACHED: ..., COST_CAP_REACHED or SPARK_PACK_LIMIT.
   reserveUsage(request: UsageRequest): Promise<UsageReservation>;
@@ -147,7 +152,12 @@ async function runAiActionCore<T = unknown>(
     if (!member) throw new AiActionError("NOT_AUTHENTICATED", "Log in to use this.");
     if (!member.aiEnabled) throw new AiActionError("AI_DISABLED", "AI features are switched off in your settings.");
     if (spec.plan === "curator" && !(member.role === "curator" || member.role === "admin")) throw new AiActionError("PLAN_REQUIRED", "Curators only.");
-    if (spec.plan === "member" && !member.hasMemberAccess) throw new AiActionError("PLAN_REQUIRED", "This is a member feature.");
+    if (spec.plan === "member" && !member.hasMemberAccess) {
+      // A paused plan is still a plan: the screen shows the date and a way to resume, not the prices (P1-M1).
+      const until = await deps.pausedUntil?.(member.id).catch(() => null);
+      if (until) throw new AiActionError("PLAN_PAUSED", pausedSentence(until));
+      throw new AiActionError("PLAN_REQUIRED", "This is a member feature.");
+    }
   }
   if (spec.flag && !(await deps.flagEnabled(spec.flag))) throw new AiActionError("FEATURE_OFF", "This feature is not available yet.");
 

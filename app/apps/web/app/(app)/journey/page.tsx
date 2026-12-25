@@ -6,6 +6,7 @@ import { safeSelect } from "@/lib/phase2-server";
 import { computeActiveCelebrations } from "@/lib/phase2b-client";
 import { usDateShort } from "@onebigtalk/ui";
 import { computeJourney, nextBestAction } from "@/lib/journey/recommender";
+import { TalkEventDate } from "@/components/journey/TalkEventDate";
 
 export const dynamic = "force-dynamic";
 
@@ -35,7 +36,11 @@ export default async function JourneyPage() {
     ? { text: "Your talk is already out. Milestones you earn from here on are listed here.", href: "/amplify/launch", action: "Open the launch plan" }
     : { text: "Your first milestone is a locked idea. It is earned, not ticked.", href: "/find/idea-lab", action: "Open the Idea Lab" };
 
+  // P2-M3: the date matters once the member is accepted (stage Write or later) or the talk already has an event.
+  // The recommender reads the talk's date from step 5 on, and step 6 can only finish with one.
+  const showDate = !!talk.event_id || !!talk.event_date || ["write", "rehearse", "perform", "amplify"].includes(talk.stage) || input.applications.some((a) => a.status === "accepted");
   return (
+    <div className="flex flex-col gap-6">
     <JourneyView
       talkId={talk.id}
       action={action}
@@ -48,5 +53,7 @@ export default async function JourneyPage() {
         line: `${a.eventName}: ${a.status.replace(/_/g, " ")}${a.appliedAt ? `, applied ${fmt(a.appliedAt)}` : ""}${a.followUpAt && a.status === "applied" ? `, follow-up ${fmt(a.followUpAt)}` : ""}`,
       }))}
     />
+    {showDate && <TalkEventDate talkId={talk.id} date={talk.event_date} />}
+    </div>
   );
 }

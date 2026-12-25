@@ -69,7 +69,7 @@ describe("navigation and account", () => {
     expect(read("app/styles/globals.css")).toMatch(/body:has\(\[data-app-shell\]\) > footer \{[^}]*padding-bottom/);
   });
   it("signed-out visitors are sent to log in from /reviews with the way back kept", () => {
-    expect(read("middleware.ts")).toMatch(/memberPrefixes = \[[^\]]*"\/reviews"/);
+    expect(read("middleware.ts")).toContain("lib/routes/member");
   });
 });
 

@@ -1,3 +1,6 @@
+import { complianceFlags } from "../amplify/rules";
+import { validateClipPlan } from "../amplify/phase2";
+
 // Checks on a structured output that its JSON schema cannot express. runAiAction runs them right after schema
 // validation, so a failure is BAD_OUTPUT: the reservation is released, nothing is saved for a retry and nothing is
 // charged.
@@ -19,7 +22,26 @@ function completeRubric(output: unknown) {
   if (seen.size !== SCRIPT_RUBRIC_CRITERIA) throw new Error(`script_rubric: ${SCRIPT_RUBRIC_CRITERIA - seen.size} criteria missing`);
 }
 
-const CHECKS: Record<string, (output: unknown) => void> = { script_rubric: completeRubric };
+// P2-L3: copy the app itself would refuse is refused here, before the charge is settled, so a draft the member
+// cannot use is released like any other bad output and is not paid for. The same rules guard what is saved.
+function strings(v: unknown, out: string[] = []): string[] {
+  if (typeof v === "string") out.push(v);
+  else if (Array.isArray(v)) for (const x of v) strings(x, out);
+  else if (v && typeof v === "object") for (const x of Object.values(v)) strings(x, out);
+  return out;
+}
+function launchCopyPasses(name: string) {
+  return (output: unknown) => {
+    const blocking = complianceFlags(strings(output).join("\n")).filter((f) => f.blocking);
+    if (blocking.length) throw new Error(`${name}: refused by the compliance rule "${blocking[0].rule}"`);
+  };
+}
+// A clip over 60 seconds is refused by the clip plan screen (and by the API route), so it is not charged either.
+function clipsWithinSixtySeconds(output: unknown) {
+  if (!validateClipPlan((output as { clips?: unknown } | null)?.clips)) throw new Error("clip_plan: a clip is over 60 seconds or incomplete");
+}
+
+const CHECKS: Record<string, (output: unknown) => void> = { script_rubric: completeRubric, upload_pack: launchCopyPasses("upload_pack"), launch_copy: launchCopyPasses("launch_copy"), clip_plan: clipsWithinSixtySeconds };
 
 /** Throws when the output of this action is structurally valid but not usable. */
 export function checkOutput(actionKey: string, output: unknown): void {

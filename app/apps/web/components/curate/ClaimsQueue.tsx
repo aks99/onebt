@@ -29,7 +29,7 @@ export function ClaimsQueue() {
   return (
     <section className="flex flex-col gap-3" aria-label="Organizer claims">
       <h2 className="t-section">Organizer claims</h2>
-      <p className="t-compact text-[var(--text-secondary)]">Public updates from organizers. Approve only when the email domain matches the event's official domain, or you have checked it another way.</p>
+      <p className="t-compact text-[var(--text-secondary)]">Public updates from organizers. Approve only when the email domain matches the event's official domain, or you have checked it another way. Approving changes the event here. The weekly sheet sync will not undo it, but please update the Google Sheet as well so that both say the same.</p>
       {err && <p role="alert" className="t-compact text-[var(--danger-text)]">{err}</p>}
       {claims === null && !err && <p className="t-compact text-[var(--text-secondary)]">Loading…</p>}
       {claims?.length === 0 && <Card><p className="t-compact text-[var(--text-secondary)]">No pending claims.</p></Card>}

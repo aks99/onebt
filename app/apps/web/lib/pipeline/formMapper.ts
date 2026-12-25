@@ -40,6 +40,14 @@ export const DEFAULT_FORM_FIELDS: FormField[] = [
 
 // Decides which Pitch Pack field feeds a form field, from its key and label.
 export function sourceFor(f: FormField): Source {
+  // P2-L2: the field's own key comes first. The label of the standard Links field ("Links (website, LinkedIn, videos)")
+  // contains the word "video", which used to make it the video link, a field that is always left empty.
+  const key = f.key.toLowerCase();
+  if (/video/.test(key)) return "video_link";
+  if (/^(links?|urls?|websites?|social(_links)?|profile_links?)$/.test(key)) return "links";
+  const label = f.label.toLowerCase();
+  // A label that lists places to look (website, LinkedIn, social) is the Links field even when it mentions videos.
+  if (/website|linkedin|social|^links?\b\s*(\(|$|:)/.test(label) && !/^(pitch )?video/.test(label)) return "links";
   const k = `${f.key} ${f.label}`.toLowerCase();
   if (/video/.test(k)) return "video_link";
   if (/link|url|website|linkedin|social/.test(k)) return "links";

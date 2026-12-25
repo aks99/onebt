@@ -80,6 +80,26 @@ export function verifyBeats(doc: ScriptDoc, beats: { order: number; text: string
   return { ok: true };
 }
 
+// P2-M4. The database keeps the progress of every beat whose words are unchanged, so an unchanged section has to be split
+// where it was split before: the model sees the whole script and can cut the same section in other places. `earlier` holds
+// the beats of earlier versions, newest version first. A section they still reproduce word for word gets those beats back;
+// the rest keep the new split.
+export type EarlierBeat = { version: number; order: number; section_id: string | null; text: string; first_words: string; purpose: string | null; target_seconds: number };
+export function keepKnownSplit<B extends { order: number; section_id: string | null; text: string; first_words: string; purpose: string | null; target_seconds: number }>(doc: ScriptDoc, beats: B[], earlier: EarlierBeat[]): (B | Omit<EarlierBeat, "version">)[] {
+  const versions = [...new Set(earlier.map((b) => b.version))].sort((a, b) => b - a);
+  const out: (B | Omit<EarlierBeat, "version">)[] = [];
+  for (const s of doc.sections) {
+    const words = normalizeWs(s.text);
+    const known = versions.map((v) => earlier.filter((b) => b.version === v && b.section_id === s.id).sort((a, b) => a.order - b.order)).find((list) => list.length && normalizeWs(list.map((b) => b.text).join(" ")) === words);
+    // The stored cue may be the member's own; the database puts it back. Here it is the opening words, as in every new map.
+    if (known) out.push(...known.map(({ version: _v, ...b }) => ({ ...b, first_words: firstWords(b.text) })));
+    else out.push(...beats.filter((b) => b.section_id === s.id).sort((a, b) => a.order - b.order));
+  }
+  const numbered = out.map((b, i) => ({ ...b, order: i + 1 }));
+  // Beats that name no section, or one that is not there: the new split stands as it is.
+  return verifyBeats(doc, numbered).ok ? numbered : beats;
+}
+
 // --- Spaced schedule (F3.6), mirrored from record_drill_result in the database ----------------------
 export function nextReview(p: { interval_days: number }, result: "hit" | "miss", today = new Date()): { interval_days: number; state: BeatState; next_review_at: string } {
   const d = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));

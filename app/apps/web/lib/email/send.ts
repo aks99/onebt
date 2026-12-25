@@ -48,6 +48,15 @@ export function reapplyReminderText(eventName: string, siteUrl: string) {
   };
 }
 
+// The call of an event the member asked to be told about has opened (P2-H1, "Tell me when it opens"). One message for one
+// opening. The deadline is given only when the organizer published one.
+export function eventOpenText(eventName: string, eventId: string, deadline: string | null, siteUrl: string) {
+  return {
+    subject: `${eventName}: applications are open`,
+    text: `You asked us to tell you when applications open for ${eventName}. They are open now.\n\n${deadline ? `The deadline we have is ${longDate(deadline)}.` : "We do not have a deadline for it yet, so it is best to look at the organizer's page soon."}\n\nSee the event and start your application: ${siteUrl}/find/events/${eventId}\n\nWe show what the organizer published. Check their page for the exact rules and dates before you apply. You will not get another email about this opening.`,
+  };
+}
+
 // Script deadline reminder (Script Studio): sent once, from one week before the date the organizer asked for the
 // script. `today` is only passed by tests.
 export function scriptDeadlineReminderText(talkTitle: string | null, deadline: string, siteUrl: string, today: string = new Date().toISOString().slice(0, 10)) {

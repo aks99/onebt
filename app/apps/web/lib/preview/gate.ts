@@ -86,8 +86,8 @@ export function isPreviewBlockedRequest(pathname: string, method: string): boole
 // admin" and then reads real data with the service role cannot be opened by ?a=admin. tests/preview-roles.test.ts
 // checks every listed route against that rule.
 // /api/public-counts is public and takes no part in the role; it is listed so the upgrade sheet's seat count loads
-// in a preview without a session lookup.
-export const PREVIEW_API_READS = ["/api/reviews", "/api/admin/reviews", "/api/admin/reports/export", "/api/curate/claims", "/api/phase2/amplify", "/api/phase2b", "/api/public-counts"];
+// in a preview without a session lookup. /api/me/plan-state is the sheet's other read: the member's own plan and pause.
+export const PREVIEW_API_READS = ["/api/reviews", "/api/admin/reviews", "/api/admin/reports/export", "/api/curate/claims", "/api/phase2/amplify", "/api/phase2b", "/api/public-counts", "/api/me/plan-state"];
 export const PREVIEW_API_READ_PREFIXES = ["/api/export/"];
 export function isPreviewReadableApi(pathname: string): boolean {
   return PREVIEW_API_READS.includes(pathname) || PREVIEW_API_READ_PREFIXES.some((p) => pathname.startsWith(p));

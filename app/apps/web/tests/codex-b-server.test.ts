@@ -331,7 +331,7 @@ describe("finding 23: a research note is saved on its own", () => {
 
   it("the screen sends the one note that lost focus", () => {
     const screen = read("components/pipeline/ApplicationDetail.tsx");
-    expect(screen).toContain("saveResearch(app.id, { [q.key]: v })");
+    expect(screen).toContain("saveResearch(app.id, { [name]: value })");
     expect(screen).not.toContain("saveResearch(app.id, research)");
   });
 });
@@ -465,7 +465,7 @@ describe("finding 27: text typed while an earlier save was on its way is kept", 
   it("the three blur-saved editors report their sends", () => {
     const detail = read("components/pipeline/ApplicationDetail.tsx");
     expect(detail).toContain("const [dateDrafts, setDateDrafts, noteDateSent] = useServerFields(serverDates);");
-    expect(detail).toContain('noteDateSent("notes", v.slice(0, 5000))');
+    expect(detail).toContain('noteDateSent("notes", value.slice(0, 5000))');
     expect(detail).toContain("noteAnswerSent(key, text)");
     expect(read("components/pipeline/PitchStudio.tsx")).toContain("noteSent(b.key, v)");
   });

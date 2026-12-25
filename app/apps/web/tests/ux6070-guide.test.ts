@@ -32,7 +32,7 @@ describe("guideFor", () => {
     ["/find/one-sheet", 3, "Speaker one-sheet", "/find/applications", true], ["/find/stage-ladder", 3, "Stage ladder", "/find/applications", true],
     ["/write/brief", 4, "Idea Brief", "/write/outline"], ["/write/outline", 4, "Outline", "/write/script"], ["/write/script", 4, "Script Studio", "/deliver/memorize"],
     ["/write/factcheck", 4, "Fact-check", "/write/script", true], ["/write/slides", 4, "Slides & Redact", "/write/script", true], ["/write/stories", 4, "Story bank", "/write/script", true], ["/write/titles", 4, "Titles and catchphrase", "/write/script", true],
-    ["/deliver/memorize", 5, "Memorize", "/deliver/timer"], ["/deliver/drill/read_cover_recite", 5, "Drill", "/deliver/memorize"], ["/deliver/timer", 6, "Practice timer", "/amplify/launch"],
+    ["/deliver/memorize", 5, "Memorize", "/deliver/timer"], ["/deliver/drill/read_cover_recite", 5, "Drill", "/deliver/memorize"], ["/deliver/timer", 5, "Practice timer", "/amplify/launch"],
     ["/amplify/launch", 7, "Launch plan", null], ["/amplify/clips", 7, "Clips & Quotes", "/amplify/launch", true], ["/amplify/press-kit", 7, "Press kit", "/amplify/launch", true],
     ["/amplify/pitches", 7, "Pitches", "/amplify/launch", true], ["/amplify/stats", 7, "Stats & Outcomes", "/amplify/launch", true],
   ];
@@ -50,7 +50,8 @@ describe("guideFor", () => {
     for (const p of ["/admin", "/admin/members", "/curate", "/help", "/", "/deliver/print/beat-map", "/find", "/find/idea-lab/a/b", "/write/brief/x", ...[...DEFERRED_PATHS].map((d) => `/${d}`)]) expect(guideFor(p), p).toBeNull();
   });
   it("agrees with the step addresses used on Today and Journey", () => {
-    Object.entries(STAGE_HREF).forEach(([stage, href], i) => expect(guideFor(href)?.step).toEqual({ number: i + 1, stage, plain: STAGE_PLAIN[stage as keyof typeof STAGE_PLAIN] }));
+    // P1-L1: the timed run is part of step 5 (Learn it), so Give the talk, whose tile also opens the timer, is not asked to match.
+    Object.entries(STAGE_HREF).filter(([stage]) => stage !== "perform").forEach(([stage, href]) => expect(guideFor(href)?.step).toEqual({ number: Object.keys(STAGE_HREF).indexOf(stage) + 1, stage, plain: STAGE_PLAIN[stage as keyof typeof STAGE_PLAIN] }));
   });
   it("every screen in the navigation has a guide, named as the navigation names it", () => {
     const shell = readFileSync(join(process.cwd(), "components/AppShell.tsx"), "utf8");
@@ -87,12 +88,12 @@ describe("the bar on the screen", () => {
 
 describe("the navigation", () => {
   const items = (path: string) => { cleanup(); mocks.path.current = path; render(h(AppShell, { children: "x", featureFlags: ["interview_prep", "event_intel", "stage_ladder"] })); return within(screen.getByRole("navigation", { name: "Section" })).getAllByRole("listitem").map((li) => li.textContent); };
-  it("numbers the main path in order and lists the rest after More tools", () => {
-    expect(items("/find/idea-lab")).toEqual(["1. Idea Lab", "2. Event Finder", "3. Saved events", "4. Pitch Pack", "5. Applications", "More tools", "Prior stages", "Interview prep", "Organizer research", "Speaker one-sheet", "Stage ladder"]);
+  it("lists the main path in order, without numbers, and the rest after More tools", () => {
+    expect(items("/find/idea-lab")).toEqual(["Idea Lab", "Event Finder", "Saved events", "Pitch Pack", "Applications", "More tools", "Prior stages", "Interview prep", "Organizer research", "Speaker one-sheet", "Stage ladder"]);
   });
   it("says More tools only when there are some", () => {
-    expect(items("/deliver/timer")).toEqual(["1. Memorize", "2. Practice timer"]);
-    expect(items("/write/brief")).toEqual(["1. Idea Brief", "2. Outline", "3. Script Studio", "More tools", "Fact-check"]);
+    expect(items("/deliver/timer")).toEqual(["Memorize", "Practice timer"]);
+    expect(items("/write/brief")).toEqual(["Idea Brief", "Outline", "Script Studio", "More tools", "Fact-check"]);
   });
   it("calls the account screen My account", () => {
     render(h(AppShell, { children: "x" }));

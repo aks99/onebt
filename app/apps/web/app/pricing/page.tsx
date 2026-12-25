@@ -59,7 +59,7 @@ export default async function PricingPage({ searchParams }: { searchParams: Prom
             <li>3-day trial of the member tools: one idea, three events</li>
           </ul>
           <div className="mt-6">
-            <Link href={user ? "/today" : "/login?next=/onboarding"} className="inline-flex h-10 items-center justify-center rounded-[var(--radius)] border border-[var(--border-strong)] px-4 text-[16px] font-medium text-[var(--text)] hover:bg-[var(--surface-2)]">{user ? "Go to your Today screen" : `Start free for ${PRICING.trial.days} days`}</Link>
+            <Link href={user ? "/today" : "/login?next=/onboarding"} className="inline-flex h-10 items-center justify-center rounded-[var(--radius)] border border-[var(--border-strong)] px-4 text-base font-medium text-[var(--text)] hover:bg-[var(--surface-2)]">{user ? "Go to your Today screen" : `Start free for ${PRICING.trial.days} days`}</Link>
             {!user && <p className="mt-2 t-compact text-[var(--text-secondary)]">No card needed.</p>}
           </div>
         </Card>

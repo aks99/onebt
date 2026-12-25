@@ -2,15 +2,17 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { cronAuthorized } from "@/lib/security/cron";
 import { supabaseAdmin } from "@/lib/supabase/admin";
-import { deadlineReminderText, reapplyReminderText, scriptDeadlineReminderText, sendMail } from "@/lib/email/send";
+import { deadlineReminderText, eventOpenText, reapplyReminderText, scriptDeadlineReminderText, sendMail } from "@/lib/email/send";
 import { reportError } from "@/lib/errors/report";
 import { memberEmail } from "@/lib/email/recipient";
-import { notifyMember } from "@/lib/email/notify";
+import { notifyMember, notifyReviewReady } from "@/lib/email/notify";
 
 // Daily deadline reminders at 14, 7, 3 and 1 days (F1.2.4, 5.6). Once per interval per member per event,
 // never when the member switched them off. The database decides who is due; this route sends and logs.
 // The same daily run sends the one trial-ending notice, and the two reminders a member asks for themselves
-// (ASTRA-21): to re-apply after a decline, and one week before the date an organizer asked for the script.
+// (ASTRA-21): to re-apply after a decline, and one week before the date an organizer asked for the script. It also tells
+// members who pressed "Tell me when it opens" that a call has opened (P2-H1), and sends the "your review is ready" emails
+// that did not go out when the review was returned (P2-M6).
 export const runtime = "nodejs";
 export const maxDuration = 120;
 
@@ -27,7 +29,7 @@ interface Tally { due: number; sent: number; failed: number; noAddress: number; 
 // A claim has an owner (migration 35). A claim older than 15 minutes can be taken over by a later run while this one
 // is still sending; the token made here goes with the claim and with its end, so this run can only end its own
 // claim and never the one of the run that took over.
-async function sendMemberReminders<Row extends { user_id: string }>(db: Db, rpc: string, kind: "reapply" | "script_deadline", describe: (row: Row) => { subjectId: string; dueOn: string; copy: { subject: string; text: string } }): Promise<{ tally: Tally; error: string | null }> {
+async function sendMemberReminders<Row extends { user_id: string }>(db: Db, rpc: string, kind: "reapply" | "script_deadline" | "event_open", describe: (row: Row) => { subjectId: string; dueOn: string; copy: { subject: string; text: string } }): Promise<{ tally: Tally; error: string | null }> {
   const tally: Tally = { due: 0, sent: 0, failed: 0, noAddress: 0, skipped: 0 };
   const { data, error } = await db.rpc(rpc);
   if (error) return { tally, error: error.message };
@@ -74,6 +76,14 @@ export async function GET(req: Request) {
     (d) => ({ subjectId: d.application_id, dueOn: d.reapply_at, copy: reapplyReminderText(d.event_name ?? "the event", site) }));
   const scriptDeadlines = await sendMemberReminders<{ user_id: string; script_id: string; talk_title: string | null; deadline: string }>(db, "script_deadline_reminders_due", "script_deadline",
     (d) => ({ subjectId: d.script_id, dueOn: d.deadline, copy: scriptDeadlineReminderText(d.talk_title, d.deadline, site) }));
+  // The subject is the watch, so each member hears about each opening once (event_open_alerts_due, migration 0038).
+  const eventOpen = await sendMemberReminders<{ user_id: string; watch_id: string; event_id: string; event_name: string; deadline: string | null; opened_on: string }>(db, "event_open_alerts_due", "event_open",
+    (d) => ({ subjectId: d.watch_id, dueOn: d.opened_on, copy: eventOpenText(d.event_name, d.event_id, d.deadline, site) }));
+  const { data: reviewsDue, error: reviewsError } = await db.rpc("review_ready_notices_due");
+  let reviewNotices = 0;
+  for (const r of (reviewsDue ?? []) as { user_id: string; review_id: string; kind: "application_review" | "script_review"; returned_on: string }[]) {
+    if ((await notifyReviewReady(db, { userId: r.user_id, reviewId: r.review_id, addon: r.kind, returnedOn: r.returned_on })).sent) reviewNotices++;
+  }
 
   // Trial ending (once per member): everyone on the free plan whose trial ends within the next 24 hours.
   const now = new Date(); const soon = new Date(now.getTime() + 24 * 3600 * 1000);
@@ -84,9 +94,9 @@ export async function GET(req: Request) {
     const r = await notifyMember(db, m.user_id, { kind: "trial_ending", trialEndsAt: m.trial_ends_at, seatsRemaining: Number(counts?.founding_seats_remaining ?? 0) });
     if (r.sent) trialNotices++;
   }
-  const summary = { followUpsPromoted, due: (due ?? []).length, sent, failed, noAddress, trialNotices, reapply: reapply.tally, scriptDeadlines: scriptDeadlines.tally };
+  const summary = { followUpsPromoted, due: (due ?? []).length, sent, failed, noAddress, trialNotices, reapply: reapply.tally, scriptDeadlines: scriptDeadlines.tally, eventOpen: eventOpen.tally, reviewNotices };
   // A reminder query that failed is a failed run, reported after the rest of the run has been done.
-  const reminderError = reapply.error ?? scriptDeadlines.error;
+  const reminderError = reapply.error ?? scriptDeadlines.error ?? eventOpen.error ?? reviewsError?.message ?? null;
   if (reminderError) return NextResponse.json({ error: reminderError, ...summary }, { status: 500 });
   return NextResponse.json(summary);
 }

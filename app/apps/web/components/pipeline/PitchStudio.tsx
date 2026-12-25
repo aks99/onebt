@@ -15,6 +15,7 @@ import { generatePack, resetPackField, savePitchKit, saveWritingSample, updatePa
 import { Gate, gateFor } from "@/components/Gate";
 import { CopyButton } from "@/components/amplify/shared";
 import { useServerFields } from "@/components/ui/useServerState";
+import { useAutosave } from "@/components/ui/useAutosave";
 
 export interface PackRow { id: string; version: number; fields: PackFields; ai_fields: PackFields; field_sources: Record<string, string>; stale: boolean; pitch_kit: { length_seconds?: number; checklist?: Record<string, boolean>; self_review?: Record<string, string>; link?: string | null } | null; created_at: string }
 
@@ -104,7 +105,7 @@ export function PitchStudio({ pack, hasLockedIdea, hasSample, packsLeft }: { pac
             );
           })}
           {(pack.fields.needs_source ?? []).length > 0 && <Card><h2 className="t-section">Claims that need a source</h2><ul className="list-disc pl-5 t-compact">{pack.fields.needs_source!.map((c, i) => <li key={i}>{c}</li>)}</ul></Card>}
-          <PitchKit key={pack.id} pack={pack} onSave={(kit) => run("Pitch kit", () => savePitchKit(pack.id, kit))} pending={pending} />
+          <PitchKit key={pack.id} pack={pack} />
         </>
       )}
       <StepFooter back={{ href: "/find/targets", label: "Saved events" }} next={{ href: "/find/applications", label: "use it in an application" }} />
@@ -121,11 +122,32 @@ function words(s: string) { return s.trim() ? s.trim().split(/\s+/).length : 0; 
 
 // F1.4.2: script with three beats and timings, a shot checklist, a read-along pacer and a typed self-review.
 // Nothing here records, uploads or stores a file. The member films on their own phone or laptop.
-function PitchKit({ pack, onSave, pending }: { pack: PackRow; onSave: (kit: { lengthSeconds: 60 | 90 | 120 | 180; checklist: Record<string, boolean>; selfReview: Record<string, string>; linkPasted?: string }) => void; pending: boolean }) {
+type Kit = { lengthSeconds: 60 | 90 | 120 | 180; checklist: Record<string, boolean>; selfReview: Record<string, string>; linkPasted?: string };
+const LINK_OK = /^https?:\/\/\S+$/i;
+// P2-L8: the kit saves itself after a pause, like every other box on this page, says "Saved" through the shared status
+// and asks before the page is left with something unsaved. "Save kit" stays as a way to save at once.
+function PitchKit({ pack }: { pack: PackRow }) {
   const [len, setLen] = useState<60 | 90 | 120 | 180>((pack.pitch_kit?.length_seconds as any) ?? 90);
   const [checks, setChecks] = useState<Record<string, boolean>>(pack.pitch_kit?.checklist ?? {});
   const [review, setReview] = useState<Record<string, string>>(pack.pitch_kit?.self_review ?? {});
   const [link, setLink] = useState(pack.pitch_kit?.link ?? "");
+  const [status, setStatus] = useState<SaveState>("idle");
+  const [error, setError] = useState<string | null>(null);
+  const payload = (k: Kit) => JSON.stringify({ lengthSeconds: k.lengthSeconds, checklist: k.checklist, selfReview: k.selfReview, linkPasted: k.linkPasted || "" });
+  const confirmed = useRef(payload({ lengthSeconds: len, checklist: checks, selfReview: review, linkPasted: link }));
+  const autosave = useAutosave(async (_key, value) => {
+    const kit = JSON.parse(value) as Kit;
+    setStatus("saving"); setError(null);
+    const r = await savePitchKit(pack.id, { ...kit, linkPasted: LINK_OK.test(kit.linkPasted ?? "") ? kit.linkPasted : undefined });
+    if (r.ok) { confirmed.current = value; setStatus("saved"); } else { setStatus("error"); setError(r.message ?? GENERIC_ERROR); }
+    return { ok: r.ok };
+  });
+  const commit = (next: Partial<Kit>) => {
+    const kit: Kit = { lengthSeconds: len, checklist: checks, selfReview: review, linkPasted: link, ...next };
+    setStatus((cur) => (cur === "saved" ? "idle" : cur));
+    autosave.change("kit", payload(kit), confirmed.current);
+  };
+  const linkBad = link.trim() !== "" && !LINK_OK.test(link.trim());
   const script = pack.fields.pitch_video_script_90s ?? "";
   const scaled = Math.round(len / 90 * 100);
   return (
@@ -133,7 +155,7 @@ function PitchKit({ pack, onSave, pending }: { pack: PackRow; onSave: (kit: { le
       <h2 className="t-section">Pitch video kit (text)</h2>
       <p className="t-compact text-[var(--text-secondary)]">Some forms ask for a short video. You film it on your own phone or laptop. Here is the script, the checklist and a self-review to fill in afterwards. Nothing is uploaded here.</p>
       <div className="flex flex-wrap items-center gap-2 t-compact">Length the form asks for:
-        {[60, 90, 120, 180].map((n) => <button key={n} type="button" aria-pressed={len === n} onClick={() => setLen(n as any)} className={`h-10 rounded-full border px-3 ${len === n ? "border-[var(--accent-outline)] bg-[var(--surface-2)]" : "border-[var(--border-subtle)]"}`}>{n} s</button>)}
+        {[60, 90, 120, 180].map((n) => <button key={n} type="button" aria-pressed={len === n} onClick={() => { setLen(n as any); commit({ lengthSeconds: n as any }); }} className={`h-10 rounded-full border px-3 ${len === n ? "border-[var(--accent-outline)] bg-[var(--surface-2)]" : "border-[var(--border-subtle)]"}`}>{n} s</button>)}
         {len !== 90 && <span className="text-[var(--text-muted)]">The script below is written for 90 seconds; aim for about {scaled}% of its length.</span>}
       </div>
       <AIDraftBlock label="ai_draft" title="Script: idea (0 to 30 s), why it matters (30 to 60 s), why you (60 to 90 s)">
@@ -141,11 +163,13 @@ function PitchKit({ pack, onSave, pending }: { pack: PackRow; onSave: (kit: { le
       </AIDraftBlock>
       {script && <Pacer text={script} seconds={len} />}
       <div className="grid gap-2 sm:grid-cols-2">
-        <div><h3 className="t-label mb-1 text-[var(--text-muted)]">SHOT CHECKLIST</h3><ul className="flex flex-col gap-1 t-compact">{CHECKLIST.map((c) => <li key={c}><label className="flex items-center gap-2"><input type="checkbox" className="h-6 w-6" checked={!!checks[c]} onChange={(e) => setChecks({ ...checks, [c]: e.target.checked })} />{c}</label></li>)}</ul></div>
-        <div><h3 className="t-label mb-1 text-[var(--text-muted)]">SELF-REVIEW AFTER FILMING</h3><div className="flex flex-col gap-2">{SELF_REVIEW.map((q) => <label key={q.key} className="t-compact">{q.q}<input value={review[q.key] ?? ""} onChange={(e) => setReview({ ...review, [q.key]: e.target.value })} className="mt-1 h-10 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2" /></label>)}</div></div>
+        <div><h3 className="t-label mb-1 text-[var(--text-muted)]">SHOT CHECKLIST</h3><ul className="flex flex-col gap-1 t-compact">{CHECKLIST.map((c) => <li key={c}><label className="flex items-center gap-2"><input type="checkbox" className="h-6 w-6" checked={!!checks[c]} onChange={(e) => { const next = { ...checks, [c]: e.target.checked }; setChecks(next); commit({ checklist: next }); }} />{c}</label></li>)}</ul></div>
+        <div><h3 className="t-label mb-1 text-[var(--text-muted)]">SELF-REVIEW AFTER FILMING</h3><div className="flex flex-col gap-2">{SELF_REVIEW.map((q) => <label key={q.key} className="t-compact">{q.q}<input value={review[q.key] ?? ""} onChange={(e) => { const next = { ...review, [q.key]: e.target.value }; setReview(next); commit({ selfReview: next }); }} onBlur={() => { void autosave.flush("kit"); }} className="mt-1 h-10 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2" /></label>)}</div></div>
       </div>
-      <label className="t-compact">Unlisted link, if a form asks for the video (a link, never a file)<input value={link} onChange={(e) => setLink(e.target.value)} inputMode="url" placeholder="https://" className="mt-1 h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3" /></label>
-      <div><Button size="sm" variant="secondary" loading={pending} onClick={() => onSave({ lengthSeconds: len, checklist: checks, selfReview: review, linkPasted: link || undefined })}>Save kit</Button></div>
+      <label className="t-compact">Unlisted link, if a form asks for the video (a link, never a file)<input value={link} onChange={(e) => { setLink(e.target.value); commit({ linkPasted: e.target.value.trim() }); }} onBlur={() => { void autosave.flush("kit"); }} inputMode="url" placeholder="https://" className="mt-1 h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3" /></label>
+      {linkBad && <p className="t-metadata text-[var(--text-muted)]">The link is saved once it starts with http:// or https://. Paste a link, never a file.</p>}
+      {error && <ErrorNote>{error}</ErrorNote>}
+      <div className="flex flex-wrap items-center gap-3"><Button size="sm" variant="secondary" onClick={() => { if (!autosave.dirty) setStatus("saved"); void autosave.flush("kit"); }}>Save kit</Button><SaveStatus state={status} /></div>
     </Card>
   );
 }

@@ -336,6 +336,8 @@ describe("finding 46: dismissing the Gate during checkout", () => {
     const checkoutCalls: AbortSignal[] = [];
     vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
       if (url === "/api/public-counts") return Promise.resolve(new Response(JSON.stringify({ founding_seats_remaining: 5 })));
+      // P1-M1: the Gate reads the plan state once and shows no price until it has the answer (a member with no plan).
+      if (url === "/api/me/plan-state") return Promise.resolve(new Response(JSON.stringify({ paid: false, paused: false, pausedUntil: null })));
       checkoutCalls.push(init!.signal as AbortSignal);
       if (!honorAbort) return checkout.promise;
       return new Promise<Response>((done, fail) => { checkout.promise.then(done); init!.signal!.addEventListener("abort", () => fail(new DOMException("aborted", "AbortError"))); });

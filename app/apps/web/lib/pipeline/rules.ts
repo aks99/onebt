@@ -51,11 +51,33 @@ export function aiDraftingProhibited(event: { ai_policy?: string | null } | null
 }
 export const AI_PROHIBITED_MESSAGE = "This organizer asks for applications written without AI. The answers must be written by you; the linter and the readiness review still work.";
 
-export interface TransitionContext { activeDrafts: number; readinessPassed: boolean; isThisActive: boolean }
+// P2-M1: an application that was parked before it was ever sent. The database keeps it as "withdrawn"; what tells it
+// apart from a real withdrawal is that nothing was ever sent (no applied date, no logged send).
+export const PARKABLE_STATUSES: PipelineStatus[] = ["planned", "researching", "drafting", "ready"];
+export function isParked(a: { status: string; applied_at?: string | null; send_logged_at?: string | null }): boolean {
+  return a.status === "withdrawn" && !a.applied_at && !a.send_logged_at;
+}
+export const DRAFT_LIMIT_MESSAGE = "Your 5 draft places are full. Press Park this application on one of your other drafts (in Drafting or Ready on the Applications page), then save this answer again. What you typed is still on this page.";
+export const REOPEN_LIMIT_MESSAGE = "Your 5 draft places are full, so this cannot be reopened yet. Press Park this application on one of your drafts in Drafting or Ready, then reopen it.";
+/** Where a parked application returns to: Drafting when it holds answers, otherwise Planned. */
+export function reopenTarget(answers: Record<string, string> | null | undefined): "drafting" | "planned" {
+  return Object.values(answers ?? {}).some((t) => String(t ?? "").trim() !== "") ? "drafting" : "planned";
+}
+
+// A real calendar day written as YYYY-MM-DD (2026-02-30 is not one).
+export function isRealIsoDate(v: unknown): v is string {
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = new Date(v + "T00:00:00Z");
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+}
+
+export interface TransitionContext { activeDrafts: number; readinessPassed: boolean; isThisActive: boolean; parked?: boolean }
 // Which moves the board allows (6.3 quality gates; S3.6). "Mark applied anyway" is a confirmed move that does
 // not count toward the 100 (the database sets counts_toward_100 from readiness_passed).
 export function canMove(from: PipelineStatus, to: PipelineStatus, ctx: TransitionContext): { ok: boolean; reason?: string; confirm?: string } {
   if (from === to) return { ok: false, reason: "Already there." };
+  // P2-M1: a parked application never jumps ahead (to accepted, applied and so on). It is reopened first.
+  if (ctx.parked) return { ok: false, reason: "This application is parked. Reopen it first." };
   if (ACTIVE_DRAFT_STATUSES.includes(to) && !ctx.isThisActive && ctx.activeDrafts >= 5) return { ok: false, reason: "Finish or park one of your 5 drafts first." };
   if (to === "ready" && !ctx.readinessPassed) return { ok: false, reason: "Ready needs the Readiness Review to pass on idea statement, why you and compliance." };
   if (to === "applied" && !ctx.readinessPassed) return { ok: true, confirm: "Mark as applied anyway? It will not count toward your 100 ready applications." };
@@ -146,3 +168,19 @@ export const RESEARCH_MIN = 20;
 export function researchComplete(a: Record<string, string> | null | undefined) {
   return !!a && RESEARCH_QUESTIONS.every((q) => (a[q.key] ?? "").trim().length >= RESEARCH_MIN);
 }
+
+// P2-L5: what logging or correcting an outcome writes. Fields that belong to another outcome are cleared, so a
+// change from declined to accepted leaves no rejection reason and no re-apply reminder behind (reapply_at drives a
+// reminder email). The event date reaches the talk through the database trigger, not from here.
+export type Outcome = "accepted" | "declined" | "withdrawn";
+export function outcomePatch(app: { applied_at?: string | null; events?: { application_deadline?: string | null } | null }, i: { outcome: Outcome; date: string; reason: string; eventDate?: string | null; reapply?: boolean }): Record<string, unknown> {
+  const reason = i.reason?.trim().slice(0, 1000) || null;
+  const patch: Record<string, unknown> = { status: i.outcome, outcome: i.outcome, outcome_at: i.date, outcome_reason: reason, rejection_reason: null, reapply_at: null };
+  if (i.outcome === "accepted" && i.eventDate !== undefined) patch.event_date = i.eventDate || null;
+  if (i.outcome === "declined") {
+    patch.rejection_reason = reason;
+    if (i.reapply) { const d = app.events?.application_deadline ?? app.applied_at; patch.reapply_at = d ? addDaysIso(d, 365 - 30) : null; }
+  }
+  return patch;
+}
+function addDaysIso(iso: string, n: number) { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }

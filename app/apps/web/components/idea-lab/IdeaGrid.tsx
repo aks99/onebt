@@ -107,7 +107,7 @@ export function UnlockButton({ talkId, onDone }: { talkId: string; onDone?: () =
   return (
     <form className="flex w-full flex-col gap-2" onSubmit={(e) => { e.preventDefault(); start(async () => { const r = await unlockIdea(talkId, reason); if (!r.ok) setErr(r.message); else { setOpen(false); onDone?.(); } }); }}>
       <label className="t-compact">Why unlock? Your outline, pitch pack and open applications will be marked as possibly outdated; nothing is deleted.
-        <input value={reason} onChange={(e) => setReason(e.target.value)} className="mt-1 h-11 w-full rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] px-3 t-body" minLength={10} required />
+        <input value={reason} onChange={(e) => setReason(e.target.value)} className="mt-1 h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-body" minLength={10} required />
       </label>
       {err && <ErrorNote>{err}</ErrorNote>}
       <div className="flex gap-2"><Button size="sm" type="submit" loading={pending}>Unlock</Button><Button size="sm" type="button" variant="ghost" onClick={() => setOpen(false)}>Keep it locked</Button></div>

@@ -131,7 +131,7 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
                 tabIndex={radioTabIndex(opts, source, opt.value)}
                 onClick={() => setSource(opt.value)}
                 onKeyDown={(e) => onRadioGroupKeyDown(e, opts, source, setSource)}
-                className={cx("min-h-11 rounded-[var(--radius)] border px-3 t-compact disabled:opacity-60", source === opt.value ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--border)]")}
+                className={cx("min-h-11 rounded-[var(--radius)] border px-3 t-compact disabled:opacity-60", source === opt.value ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--input)]")}
               >{opt.label}</button>
             ));
           })()}
@@ -193,7 +193,7 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <div className="flex min-w-0 flex-col gap-2">
               <div className="flex flex-wrap gap-1" role="tablist" aria-label="Quotes">
-                {quotes.map((_, i) => <button key={i} role="tab" aria-selected={i === sel} onClick={() => setSel(i)} className={cx("h-11 min-w-11 rounded-[var(--radius)] border px-3 t-compact", i === sel ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--border)]")}>{i + 1}</button>)}
+                {quotes.map((_, i) => <button key={i} role="tab" aria-selected={i === sel} onClick={() => setSel(i)} className={cx("h-11 min-w-11 rounded-[var(--radius)] border px-3 t-compact", i === sel ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--input)]")}>{i + 1}</button>)}
               </div>
               {cur && <>
                 <label className="flex flex-col t-metadata">Quote<textarea value={cur.text} rows={4} onChange={(e) => setQuotes((q) => q.map((x, j) => (j === sel ? { ...x, text: e.target.value } : x)))} className={taClass} /></label>
@@ -212,7 +212,7 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
                           tabIndex={radioTabIndex(opts, theme, t.key)}
                           onClick={() => setTheme(t.key)}
                           onKeyDown={(e) => onRadioGroupKeyDown(e, opts, theme, setTheme)}
-                          className={cx("inline-flex min-h-11 items-center gap-2 rounded-[var(--radius)] border px-3 t-compact", theme === t.key ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--border)]")}
+                          className={cx("inline-flex min-h-11 items-center gap-2 rounded-[var(--radius)] border px-3 t-compact", theme === t.key ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--input)]")}
                         >
                           <span aria-hidden className="inline-block size-4 rounded-full border border-[var(--border)]" style={{ background: `linear-gradient(135deg, ${t.bg} 50%, ${t.accent} 50%)` }} />{t.label}
                         </button>
