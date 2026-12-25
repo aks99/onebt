@@ -9,7 +9,7 @@ import { Wordmark } from "@/components/brand/Wordmark";
 import tokens from "../../../packages/ui/tokens/tokens.json";
 
 // The stage red and charcoal brand (owner direction, 25 Dec 2026): the palette, the paper and print scopes, and the
-// wordmark with "Big Talk" in red.
+// logo: the red circle from the favicon beside the wordmark with "Big Talk" in red.
 
 const read = (f: string) => readFileSync(join(process.cwd(), f), "utf8");
 const css = read("app/styles/tokens.css");
@@ -82,6 +82,7 @@ describe("the generated tokens.css", () => {
 });
 
 describe("the wordmark", () => {
+  const LOGO_PLACES = ["app/page.tsx", "app/pricing/page.tsx", "app/onboarding/page.tsx", "app/(auth)/login/page.tsx", "components/AppShell.tsx"];
   it("reads One Big Talk, with One in the text colour and Big Talk in red", () => {
     render(h("a", { href: "/" }, h(Wordmark)));
     const link = screen.getByRole("link", { name: "One Big Talk" });
@@ -89,9 +90,41 @@ describe("the wordmark", () => {
     const parts = [...link.querySelectorAll("[data-wordmark] > span")];
     expect(parts.map((s) => [s.textContent, s.className])).toEqual([["One", "text-[var(--text)]"], ["Big Talk", "text-[var(--accent-text)]"]]);
   });
-  it("is the logo in the marketing, pricing and onboarding headers, and twice in the app shell", () => {
+  it("starts with the red circle, coloured by the surface and hidden from assistive tech", () => {
+    const { container } = render(h(Wordmark));
+    const mark = container.querySelector("[data-wordmark]")!.firstElementChild!;
+    expect(mark.tagName.toLowerCase()).toBe("svg");
+    expect(mark.getAttribute("aria-hidden")).toBe("true");
+    expect(mark.querySelector("title")).toBeNull();
+    const [ring, dot] = [...mark.querySelectorAll("circle")];
+    expect([ring.getAttribute("stroke"), ring.getAttribute("fill")]).toEqual(["var(--accent-solid)", "none"]);
+    expect(dot.getAttribute("fill")).toBe("var(--text)");
+    // On charcoal and on paper the ring is the exact red of the favicon.
+    expect([tokens.dark["accent-solid"], tokens.light["accent-solid"]]).toEqual(["#D42A1C", "#D42A1C"]);
+    // Sized in em, so it follows the text-size setting with the words.
+    expect(mark.getAttribute("class")).toMatch(/(^| )h-\[1em\] w-\[1em\]( |$)/);
+  });
+  it("draws the same circle as the favicon", () => {
+    const { container } = render(h(Wordmark));
+    const shape = (root: ParentNode) => [...root.querySelectorAll("circle")].map((c) => ["cx", "cy", "r", "stroke-width"].map((k) => c.getAttribute(k)));
+    const icon = new DOMParser().parseFromString(read("app/icon.svg"), "image/svg+xml");
+    expect(shape(icon)).toEqual([["32", "32", "17", "5"], ["32", "32", "7", null]]);
+    expect(shape(container)).toEqual(shape(icon));
+  });
+  it("keeps the favicon as the red circle on charcoal", () => {
+    expect(read("app/icon.svg").match(/#[0-9A-F]{6}/gi)).toEqual(["#0B0A0B", "#D42A1C", "#F6F1EA"]);
+  });
+  it("sets its own typeface, so no page can show it in another one", () => {
+    const { container } = render(h(Wordmark));
+    expect(container.querySelector("[data-wordmark]")!.getAttribute("style")).toContain("var(--font-display)");
+    for (const f of LOGO_PLACES) expect(read(f), f).not.toContain("--font-display");
+  });
+  it("is the logo in the marketing, pricing, onboarding and login headers, and twice in the app shell", () => {
     const uses = (f: string) => read(f).split("<Wordmark />").length - 1;
-    expect(["app/page.tsx", "app/pricing/page.tsx", "app/onboarding/page.tsx", "components/AppShell.tsx"].map(uses)).toEqual([1, 1, 1, 2]);
+    expect(LOGO_PLACES.map(uses)).toEqual([1, 1, 1, 1, 2]);
+  });
+  it("keeps the login back link, with the arrow left out of its name", () => {
+    expect(read("app/(auth)/login/page.tsx")).toMatch(/<Link href="\/"[^>]*><span aria-hidden="true">←<\/span><Wordmark \/><\/Link>/);
   });
 });
 

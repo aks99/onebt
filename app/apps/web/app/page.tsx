@@ -58,7 +58,7 @@ export default async function Home() {
   return (
     <div className="mx-auto w-full max-w-5xl px-4">
       <header className="flex flex-wrap items-center justify-between gap-2 py-4">
-        <Link href="/" className="t-title" style={{ fontFamily: "var(--font-display)" }}><Wordmark /></Link>
+        <Link href="/" className="t-title"><Wordmark /></Link>
         <nav aria-label="Main" className="flex flex-wrap items-center">
           <Link href="/open-calls" className={navLink}>Open calls</Link>
           <Link href="/pricing" className={navLink}>Pricing</Link>

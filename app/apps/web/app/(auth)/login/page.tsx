@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
 import Link from "next/link";
+import { Wordmark } from "@/components/brand/Wordmark";
 import { PRODUCT_NAME } from "@/lib/product";
 import { sendMagicLink, verifyLoginCode } from "./actions";
 import { Button } from "@onebigtalk/ui";
@@ -38,7 +39,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           : "That did not work. Check the address and try again in a minute.";
   return (
     <main className="mx-auto max-w-sm px-4 py-16">
-      <p className="mb-6"><Link href="/" className="inline-flex min-h-11 items-center t-compact text-[var(--text-secondary)] hover:text-[var(--text)]">← {PRODUCT_NAME}</Link></p>
+      <p className="mb-6"><Link href="/" className="inline-flex min-h-11 items-center gap-2 t-title text-[var(--text-secondary)] hover:text-[var(--text)]"><span aria-hidden="true">←</span><Wordmark /></Link></p>
       <h1 className="t-page-title mb-2">Log in or start free</h1>
       <ol className="mb-3 flex flex-col gap-1 t-body">
         <li>Step 1: type your email address and press Send me a link.</li>

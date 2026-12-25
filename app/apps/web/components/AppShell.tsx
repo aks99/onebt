@@ -97,10 +97,11 @@ export function AppShell({ children, talkTitle, rings, staff, admin, featureFlag
   return (
     <div data-app-shell className="min-h-dvh bg-[var(--bg)] text-[var(--text)]">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded focus:bg-[var(--surface)] focus:p-2">Skip to content</a>
-      {/* On a phone with large text the links drop to a second line instead of running into the product name. */}
+      {/* On a phone with large text the links drop to a second line instead of running into the product name. Under 375px the
+          logo is a little smaller, so at Standard text size the header still fits on one line. */}
       <header data-tour-chrome="top" className="sticky top-0 z-30 flex min-h-14 flex-wrap items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface)] px-4 sm:flex-nowrap md:pl-[calc(var(--rail)+16px)]">
         <div className="flex min-w-0 items-center gap-3">
-          <Link href="/today" className="t-title shrink-0 whitespace-nowrap md:hidden"><Wordmark /></Link>
+          <Link href="/today" className="t-title shrink-0 whitespace-nowrap max-[374px]:text-[1.2rem]! md:hidden"><Wordmark /></Link>
           {talkTitle && <span className="hidden t-compact truncate text-[var(--text-secondary)] sm:inline">Talk: {talkTitle}</span>}
         </div>
         <div className="ml-auto flex items-center">
