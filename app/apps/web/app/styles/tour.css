@@ -6,6 +6,13 @@
   inset: 0;
   z-index: 200;
 }
+/* The ring is drawn over the dimmed page. The red outline reaches 3:1 over dimmed charcoal but not over dimmed paper
+   (about 1.7:1), so in the light member workspace the ring is white (over 10:1 there). */
+@media screen {
+  html:has([data-member-workspace]) .obt-tour {
+    --tour-ring: var(--primary-foreground);
+  }
+}
 .obt-tour-hole {
   position: fixed;
   border-radius: calc(var(--radius-card) + 2px);

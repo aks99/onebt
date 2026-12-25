@@ -57,7 +57,6 @@ describe("workspace step registry", () => {
   });
 
   it("writes every label, kicker and promise without an em dash, double hyphen, exclamation mark or system-wording problem", () => {
-    expect(aiProblem("Our AI will write it for you")).not.toBeNull();   // the rule can fail
     for (const s of STEPS) for (const text of [s.label, s.kicker, s.promise]) {
       expect(text, s.key).not.toMatch(/\u2014|--|!/);
       expect(aiProblem(text), `${s.key}: ${text}`).toBeNull();

@@ -83,7 +83,7 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
 
   if (open) {
     return (
-      <div ref={dialogRef} tabIndex={-1} className="fixed inset-0 z-50 flex flex-col bg-[var(--bg)]" role="dialog" aria-modal="true" aria-label="Practice timer, full screen">
+      <div ref={dialogRef} tabIndex={-1} className="dark fixed inset-0 z-50 flex flex-col bg-[var(--bg)] text-[var(--text)]" role="dialog" aria-modal="true" aria-label="Practice timer, full screen">
         <PracticeTimer slotSeconds={slotMinutes * 60} mode={mode} beats={timerBeats} endingPoints={endings} checkpointLabels={labels} onFinish={finish} onExit={() => setOpen(false)} reducedMotion={reduced} />
       </div>
     );

@@ -67,6 +67,11 @@ css += block(PAPER, tokens.light, "light") + "\n\n";
 css += `.paper, .print-sheet, textarea { background: var(--bg); color: var(--text); }\n`;
 css += `::placeholder { color: var(--text-muted); opacity: 1; }\n`;
 css += `@media screen { .print-sheet { padding: 1.5rem; border-radius: var(--radius-card); } }\n\n`;
+// The member workspace (the whole (app) route group) is paper-light. A wrapper alone leaves the page background, the
+// scrollbars, the site footer and the tour's portal (rendered into body) charcoal, so the root takes the paper values
+// too whenever the wrapper is on the page. html:has(...) is more specific than .dark, so it wins over the class on
+// <html>. Screen only: print keeps the print values below.
+css += `@media screen {\n${block("html:has([data-member-workspace])", tokens.light, "light")}\n}\n\n`;
 css += `@media print {\n${block(`:root, .dark, ${PAPER}`, tokens.print, "light")}\n}\n\n`;
 css += `:root {\n`;
 css += `  /* ${tokens.fonts.comment}. */\n`;

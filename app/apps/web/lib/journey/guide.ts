@@ -37,9 +37,11 @@ const ROWS: Record<string, Row> = {
   "/find/idea-lab": { step: 1, screen: "Idea Lab", next: TO.events },
   "/find/idea-lab/interview": { step: 1, screen: "Idea Interview", next: TO.ideaLab },
   "/find/idea-lab/*": { step: 1, screen: "Your idea", next: TO.ideaLab },
+  "/find/promise": { step: 1, screen: "Speaker Promise", next: TO.events },
   "/find/events": { step: 2, screen: "Event Finder", next: TO.saved },
   "/find/events/*": { step: 2, screen: "Event details", next: TO.saved },
   "/find/targets": { step: 2, screen: "Saved events", next: TO.pitch },
+  "/find/avatar": { step: 3, screen: "Organizer and audience", next: TO.pitch },
   "/find/pitch": { step: 3, screen: "Pitch Pack", next: TO.applications },
   "/find/applications": { step: 3, screen: "Applications", next: TO.brief },
   "/find/applications/*": { step: 3, screen: "Your application", next: TO.applications },
@@ -73,6 +75,11 @@ export function guideFor(pathname: string): Guide | null {
   if (path === "/today") return plain("Today", false, "Your next step is at the top of this page.");
   if (path === "/journey") return plain("Journey");
   if (path === "/journey/checklist") return plain("My checklist");
+  // The workspace screens beside the journey map (migration 0041): covered here so the old layout still names them.
+  if (path === "/journey/scorecard") return plain("Readiness Scorecard");
+  if (path === "/journey/visibility") return plain("Visibility Score");
+  if (path === "/journey/plan") return plain("30-Day Stage Plan");
+  if (path === "/journey/whats-new") return plain("What's new");
   if (path === "/me" || path.startsWith("/me/")) return plain("My account");
   if (path === "/reviews") return plain("Human reviews");
 

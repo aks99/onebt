@@ -5,6 +5,8 @@ import { checkOutput, USABLE } from "@/lib/ai/outputChecks";
 import { runAiAction, validate, type Member } from "@/lib/ai/runAiAction";
 import { DIMENSIONS } from "@/lib/workspace/types";
 import { asAll, world } from "./recs-b-support";
+// @ts-expect-error a plain script with no types, shared with the copy lint
+import { aiProblem } from "../../../tools/copy-lint/ai-rule.mjs";
 
 // The eight workspace actions: registry rows, prompt inputs, closed schemas and the output checks that the schemas cannot express.
 
@@ -57,7 +59,7 @@ describe("registry rows and prompt files", () => {
     const body = promptBody(key);
     expect(body).not.toMatch(/\u2014|--|[A-Za-z]!(\s|$)/);
     expect(body).not.toMatch(/(transcribe|listen to|watch the video|analy[sz]e the (audio|video|recording)|\brecord (the|your|a|yourself))/i);
-    expect(body).not.toMatch(/\bAI\b|anthropic|claude/i);
+    expect(aiProblem(body)).toBeNull();   // the wording rule of the copy lint
   });
   it("every R-rule a new prompt cites is one whose meaning matches its use", () => {
     // R2 no selling, R3 not a fit framing, R7 honesty, R8 voice, R11 write only from the speaker's words.

@@ -80,11 +80,26 @@ export function readChromeInsets(doc: Document, viewport: Rect): Insets {
   return { top, bottom };
 }
 
+// The stage list scrolls inside the rail, so a step row can sit out of sight there while the page itself has nowhere to
+// scroll. The row is brought into view inside that box before it is measured. A row already in view is left alone, so
+// measuring again (a resize, a new text size) does not move the list.
+export function revealInScrollBox(doc: Document, targetId: TourTargetId | null): void {
+  if (!targetId) return;
+  for (const el of queryVisibleTargetElements(doc, targetId)) {
+    const box = el.closest<HTMLElement>("[data-stage-scroll]");
+    if (!box || box === el) continue;
+    const b = box.getBoundingClientRect(), r = el.getBoundingClientRect();
+    if (r.top >= b.top && r.bottom <= b.bottom) continue;
+    box.scrollTop += r.top - b.top - (b.height - r.height) / 2;
+  }
+}
+
 // Review #2: clamp card width to visualViewport during measurement, then re-measure natural wrapped height.
 export function measureTourDom(step: ResolvedStep, card: HTMLElement | null): Measure {
   const doc = card?.ownerDocument ?? document;
   const viewport = readVisualViewport(doc);
   const insets = readChromeInsets(doc, viewport);
+  revealInScrollBox(doc, step.target);
   const target = queryVisibleTargetRect(doc, step.target);
   const compact = queryVisibleTargetRect(doc, step.compactTarget);
   const bounds = cardMaxBounds(viewport);

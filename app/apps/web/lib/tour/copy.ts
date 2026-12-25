@@ -44,7 +44,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     compactTarget: null,
     scroll: false,
     prefer: ["right", "top", "bottom", "left"],
-    title: "Four parts of your workspace.",
+    title: "The parts of your workspace.",
     lines: ["Here you find ideas and events.", "Then you write, practice and launch."],
     primary: "Next",
   },

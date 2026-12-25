@@ -1,4 +1,5 @@
 import { notFound, redirect } from "next/navigation";
+import type { Viewport } from "next";
 import { AppShell } from "@/components/AppShell";
 import { currentUser } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
@@ -12,9 +13,14 @@ import { firstNameOf } from "@/lib/tour/copy";
 import { cookies, headers } from "next/headers";
 import { TextSizeProvider } from "@/components/ui/TextSize";
 import { isMemberPath, isNoTalkExempt } from "@/lib/routes/member";
+import { loadWorkspaceView } from "@/lib/workspace/load";
 import { TEXT_SIZE_COOKIE, parseTextSize } from "@/lib/ui/textSize";
 
 export const dynamic = "force-dynamic";
+
+// The member workspace is paper-light (owner decision 2B); the public pages, login and onboarding stay charcoal. This is
+// the paper background from tokens.json (light.bg), so the browser bar and native controls match the page.
+export const viewport: Viewport = { themeColor: "#F7F1E5", colorScheme: "light" };
 
 // Every member screen sits inside the shell (rail on desktop, tabs on phones). A member with no Talk Record
 // yet is sent to onboarding, which creates one. Curators and admins may have no talk; they still get the shell.
@@ -47,5 +53,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const prof = await safeSelect<any>(sb.from("profiles").select("ui_mode, display_name").eq("user_id", user.id).maybeSingle());
   const uiMode = prof?.ui_mode === "expert" ? "expert" : "guided";
   const textSize = parseTextSize((await cookies()).get(TEXT_SIZE_COOKIE)?.value);
-  return <TextSizeProvider initial={textSize}><UiModeProvider mode={uiMode}><TourProvider user={{ id: user.id, firstName: firstNameOf(prof?.display_name) }}><AppShell talkTitle={talk?.title ?? null} staff={staff || undefined} admin={r?.role === "admin" || undefined} featureFlags={(enabledFlags ?? []).map((f) => f.key)} memberAccess={!!memberAccess}>{children}</AppShell></TourProvider></UiModeProvider></TextSizeProvider>;
+  const flagKeys = (enabledFlags ?? []).map((f) => f.key);
+  const firstName = firstNameOf(prof?.display_name) ?? null;
+  // The five-stage workspace needs a talk and its switch. A failed read gives null and the page shows today's layout.
+  const workspace = talk && flagKeys.includes("workspace_v2")
+    ? await loadWorkspaceView(user.id, talk, flagKeys, firstName, !!memberAccess).catch(() => null)
+    : null;
+  // paper: the light scope for everything below. data-app-shell here as well, because the tour switches off the shell
+  // as a direct child of body and this wrapper is now that child.
+  return <div className="paper" data-member-workspace data-app-shell><TextSizeProvider initial={textSize}><UiModeProvider mode={uiMode}><TourProvider user={{ id: user.id, firstName: firstNameOf(prof?.display_name) }}><AppShell talkTitle={talk?.title ?? null} staff={staff || undefined} admin={r?.role === "admin" || undefined} featureFlags={flagKeys} memberAccess={!!memberAccess} workspace={workspace}>{children}</AppShell></TourProvider></UiModeProvider></TextSizeProvider></div>;
 }

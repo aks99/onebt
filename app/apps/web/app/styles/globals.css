@@ -48,3 +48,7 @@ body:has([data-app-shell]) > footer { padding-bottom: calc(80px + env(safe-area-
 @media (min-width: 768px) { body:has([data-app-shell]) > footer { padding-bottom: 24px !important; padding-left: calc(var(--rail) + 24px) !important; } }
 /* Footer legal links: 24px tall targets (WCAG 2.5.8) without changing their look. */
 body > footer nav a { display: inline-flex; min-height: 24px; align-items: center; }
+
+/* The next-step bar sticks under the header from 640px up (under that it scrolls with the page). An in-page anchor or a
+   focused field is scrolled clear of both. 9rem covers the header and a bar that wraps to two lines. */
+@media (min-width: 640px) { html:has([data-next-bar]) { scroll-padding-top: 9rem; } }

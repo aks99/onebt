@@ -6,6 +6,11 @@ import { cx } from "@onebigtalk/ui";
 import { Wordmark } from "@/components/brand/Wordmark";
 import { GuideBar } from "@/components/guide/GuideBar";
 import { useUiMode } from "@/components/ui/GuidedHint";
+import { StageRail } from "@/components/shell/StageRail";
+import { NextStepBar } from "@/components/shell/NextStepBar";
+import { StepKicker } from "@/components/shell/StepKicker";
+import { STEPS } from "@/lib/workspace/steps";
+import type { WorkspaceView } from "@/lib/workspace/types";
 
 // Navigation (5.2): a left rail with five top-level items on desktop, a bottom tab bar on phones
 // (Today, Journey, Find, Write, Deliver, Amplify; Reviews and My account in the header). Built phone-first: 16px gutters, 44px targets,
@@ -93,7 +98,9 @@ const LINK_FLAGS: Record<string, string[]> = {
 // These tools save and draft for members only (the server refuses a free-plan save). A free member can still open
 // them, so the screen says so up front instead of answering every button with an error.
 const MEMBER_TOOL_PATHS = [...Object.keys(LINK_FLAGS), "/find/one-sheet"];
-export function AppShell({ children, talkTitle, rings, staff, admin, featureFlags = [], memberAccess = true }: { children: React.ReactNode; talkTitle?: string | null; rings?: Partial<Record<"find" | "write" | "deliver" | "amplify", number>>; staff?: boolean; admin?: boolean; featureFlags?: string[]; memberAccess?: boolean }) {
+// The workspace screens that save and draft for members only (the registry marks them) carry the same notice.
+const MEMBERS_ONLY_STEP_PATHS = STEPS.filter((s) => s.membersOnly).map((s) => s.href);
+export function AppShell({ children, talkTitle, rings, staff, admin, featureFlags = [], memberAccess = true, workspace = null }: { children: React.ReactNode; talkTitle?: string | null; rings?: Partial<Record<"find" | "write" | "deliver" | "amplify", number>>; staff?: boolean; admin?: boolean; featureFlags?: string[]; memberAccess?: boolean; workspace?: WorkspaceView | null }) {
   const path = usePathname() ?? "";
   const section = "/" + path.split("/")[1];
   const enabled = new Set(featureFlags);
@@ -132,8 +139,9 @@ export function AppShell({ children, talkTitle, rings, staff, admin, featureFlag
 
       {/* Desktop rail */}
       <nav aria-label="Main" className="fixed inset-y-0 left-0 z-40 hidden w-[var(--rail)] flex-col border-r border-[var(--border-subtle)] bg-[var(--surface)] p-3 md:flex">
-        <Link href="/today" className="t-title mb-6 block px-2 pt-2"><Wordmark /></Link>
-        {visibleItems.map((it) => {
+        <Link href="/today" className={workspace ? "t-title mb-3 block shrink-0 px-2 pt-2" : "t-title mb-6 block px-2 pt-2"}><Wordmark /></Link>
+        {workspace && <StageRail view={workspace} path={path} />}
+        {!workspace && visibleItems.map((it) => {
           const active = activeFor(path, it);
           const ringKey = it.href.split("/")[1] as keyof NonNullable<typeof rings>;
           const ring = rings?.[ringKey];
@@ -152,6 +160,9 @@ export function AppShell({ children, talkTitle, rings, staff, admin, featureFlag
           <Link href="/me/plan" aria-current={path.startsWith("/me") ? "page" : undefined} className={cx("flex h-11 items-center rounded-[var(--radius)] px-3 t-body", path.startsWith("/me") ? RAIL_ACTIVE : "hover:bg-[var(--surface-2)]")}>My account</Link>
         </div>
       </nav>
+
+      {/* The next-step bar sits after the rail and before the content, which keeps the tab order: skip link, header, rail, bar, content. */}
+      {workspace && <NextStepBar view={workspace} path={path} />}
 
       {/* Section sub-navigation: scrolls sideways on phones (never the page), wraps from tablet width up. */}
       {sub && (
@@ -173,10 +184,11 @@ export function AppShell({ children, talkTitle, rings, staff, admin, featureFlag
         </nav>
       )}
 
-      {mode === "guided" && <GuideBar path={path} />}
+      {mode === "guided" && !workspace && <GuideBar path={path} />}
 
       <main id="main" className="mx-auto w-full max-w-[var(--content-max)] px-4 pb-24 pt-6 md:pb-10 md:pl-[calc(var(--rail)+24px)] md:pr-6">
-        {!memberAccess && MEMBER_TOOL_PATHS.includes(path) && (
+        {workspace && <StepKicker path={path} />}
+        {(!memberAccess && MEMBER_TOOL_PATHS.includes(path) || !memberAccess && MEMBERS_ONLY_STEP_PATHS.includes(path)) && (
           <p role="note" className="mb-4 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-2)] p-3 t-compact">This is a member tool. On the free plan, or while your plan is paused, you can look around, but saving and drafts from our system here need an active membership. <Link href="/me/plan" className="underline">See the plans</Link></p>
         )}
         {children}
