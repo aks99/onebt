@@ -387,7 +387,7 @@ async function translateDbError<R>(fn: () => Promise<R>): Promise<R> {
 
 function lintContext(actionKey: string): string {
   if (actionKey === "pitch_pack") return "pitch_video_script";
-  if (["personalization", "prior_stages_framing", "experience_summary", "readiness_review"].includes(actionKey)) return "application";
+  if (["personalization", "prior_stages_framing", "experience_summary", "readiness_review", "audience_avatar", "sentence_suggest", "polish_stronger", "stage_plan"].includes(actionKey)) return "application";
   if (["script_section", "editing_pass", "outline"].includes(actionKey)) return "script";
   if (["launch_copy", "upload_pack", "bio_updater", "clip_plan"].includes(actionKey)) return "launch_copy";
   return "idea";

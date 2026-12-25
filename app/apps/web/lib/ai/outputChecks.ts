@@ -1,6 +1,7 @@
 import { complianceFlags } from "../amplify/rules";
 import { validateClipPlan } from "../amplify/phase2";
 import { outlineUsable } from "../write/rules";
+import { DIMENSIONS } from "../workspace/types";
 
 // Checks on a structured output that its JSON schema cannot express. runAiAction runs them right after schema
 // validation, so a failure is BAD_OUTPUT: the reservation is released, nothing is saved for a retry and nothing is
@@ -21,6 +22,74 @@ function completeRubric(output: unknown) {
     seen.add(criterion);
   }
   if (seen.size !== SCRIPT_RUBRIC_CRITERIA) throw new Error(`script_rubric: ${SCRIPT_RUBRIC_CRITERIA - seen.size} criteria missing`);
+}
+
+const filled = (v: unknown) => typeof v === "string" && v.trim().length > 0;
+
+// The eight-dimension scorecard feeds the member's overall score, so a dimension that is missing, scored twice or outside
+// 1 to 4 would let the screen and the saved row disagree. Same shape as completeRubric, with names instead of numbers.
+function completeScorecard(output: unknown) {
+  const dims = (output as { dimensions?: unknown } | null)?.dimensions;
+  if (!Array.isArray(dims)) throw new Error("readiness_scorecard: dimensions missing");
+  const seen = new Set<string>();
+  for (const d of dims) {
+    const { key, level, reason, fix } = (d ?? {}) as { key?: unknown; level?: unknown; reason?: unknown; fix?: unknown };
+    if (typeof key !== "string" || !(DIMENSIONS as readonly string[]).includes(key)) throw new Error(`readiness_scorecard: unknown dimension ${String(key)}`);
+    if (seen.has(key)) throw new Error(`readiness_scorecard: ${key} scored twice`);
+    if (typeof level !== "number" || !Number.isInteger(level) || level < 1 || level > 4) throw new Error(`readiness_scorecard: ${key} has no level from 1 to 4`);
+    if (!filled(reason) || !filled(fix)) throw new Error(`readiness_scorecard: ${key} has no reason or no fix`);
+    seen.add(key);
+  }
+  if (seen.size !== DIMENSIONS.length) throw new Error(`readiness_scorecard: ${DIMENSIONS.length - seen.size} dimensions missing`);
+}
+
+// The schema cannot count, so the plan's shape is checked here: weeks 1 to 4 once each, every week with at least one
+// action that has an id and words. The ids are what ties a rewritten action to the template one the member ticks off.
+function completePlan(output: unknown) {
+  const weeks = (output as { weeks?: unknown } | null)?.weeks;
+  if (!Array.isArray(weeks)) throw new Error("stage_plan: weeks missing");
+  const seen = new Set<number>();
+  for (const w of weeks) {
+    const { week, actions } = (w ?? {}) as { week?: unknown; actions?: unknown };
+    if (typeof week !== "number" || !Number.isInteger(week) || week < 1 || week > 4) throw new Error(`stage_plan: unknown week ${String(week)}`);
+    if (seen.has(week)) throw new Error(`stage_plan: week ${week} appears twice`);
+    seen.add(week);
+    const ok = Array.isArray(actions) && actions.some((a) => { const x = (a ?? {}) as { id?: unknown; text?: unknown }; return typeof x.id === "string" && x.id.trim() && typeof x.text === "string" && x.text.trim(); });
+    if (!ok) throw new Error(`stage_plan: week ${week} has no action with an id and text`);
+  }
+  if (seen.size !== 4) throw new Error(`stage_plan: ${4 - seen.size} weeks missing`);
+}
+
+const PILLARS = ["search", "positioning", "proof", "footprint"];
+function completePillars(output: unknown) {
+  const pillars = (output as { pillars?: unknown } | null)?.pillars;
+  if (!Array.isArray(pillars)) throw new Error("visibility_review: pillars missing");
+  const seen = new Set<string>();
+  for (const p of pillars) {
+    const key = (p as { key?: unknown } | null)?.key;
+    if (typeof key !== "string" || !PILLARS.includes(key)) throw new Error(`visibility_review: unknown pillar ${String(key)}`);
+    if (seen.has(key)) throw new Error(`visibility_review: pillar ${key} given twice`);
+    if (!filled((p as { finding?: unknown }).finding)) throw new Error(`visibility_review: pillar ${key} says nothing`);
+    seen.add(key);
+  }
+  if (seen.size !== PILLARS.length) throw new Error(`visibility_review: ${PILLARS.length - seen.size} pillars missing`);
+}
+
+// Blank names alone are not an answer: hasWords would count them. A suggestion needs a filled blank, or a note.
+function suggestionSaysSomething(output: unknown) {
+  const o = (output ?? {}) as { parts?: unknown; notes?: unknown };
+  const suggested = Array.isArray(o.parts) && o.parts.some((p) => typeof (p as { text?: unknown } | null)?.text === "string" && ((p as { text: string }).text).trim());
+  const noted = Array.isArray(o.notes) && o.notes.some((n) => typeof n === "string" && n.trim());
+  if (!suggested && !noted) throw new Error("sentence_suggest: no blank filled and nothing said about what is missing");
+}
+
+// Every block of the organizer and audience screen has to have something in it: a profile with half its blocks empty is
+// not worth ten credits.
+function completeAvatar(output: unknown) {
+  const o = (output ?? {}) as { organizer?: { looks_for?: unknown; rejects?: unknown }; audience?: { who?: unknown } };
+  const some = (v: unknown, get: (x: any) => unknown) => Array.isArray(v) && v.some((x) => filled(get(x)));
+  if (!some(o.organizer?.looks_for, (x) => x) || !some(o.organizer?.rejects, (x) => x?.reason)) throw new Error("audience_avatar: the organizer half is empty");
+  if (!filled(o.audience?.who)) throw new Error("audience_avatar: the audience half is empty");
 }
 
 // P2-L3: copy the app itself would refuse is refused here, before the charge is settled, so a draft the member
@@ -89,6 +158,18 @@ export const USABLE: Record<string, Usable> = {
   title_workshop: { lists: ["candidates"] },
   interview_feedback: { words: ["strength", "tighten"] },
   stage_ladder: { lists: ["steps"] },
+  // Workspace actions. sentence_suggest: every blank may be empty when the material is thin and notes then says what
+  // is missing, which is still an answer, so one of the two is enough (suggestionSaysSomething is the exact test).
+  sentence_suggest: { lists: ["parts", "notes"], any: true },
+  polish_grammar: { words: ["text"] },
+  polish_stronger: { words: ["text"] },
+  // The two nested halves are checked by completeAvatar.
+  audience_avatar: { lists: ["pitch_angles", "myths"] },
+  // A thin note leaves parts empty and asks in missing, so a title or a moment is the least a card holds.
+  story_card: { words: ["title", "moment"], any: true },
+  readiness_scorecard: { lists: ["dimensions"] },
+  visibility_review: { words: ["headline"], lists: ["pillars"] },
+  stage_plan: { lists: ["weeks"] },
 };
 const hasWords = (v: unknown) => strings(v).some((t) => t.trim().length > 0);
 function carriesResult(name: string, rule: Usable) {
@@ -103,7 +184,7 @@ function carriesResult(name: string, rule: Usable) {
   };
 }
 
-const CHECKS: Record<string, (output: unknown) => void> = { script_rubric: completeRubric, upload_pack: launchCopyPasses("upload_pack"), launch_copy: launchCopyPasses("launch_copy"), clip_plan: clipsWithinSixtySeconds, script_section: sectionHasWords, outline: outlineHasContent, bio_updater: launchCopyPasses("bio_updater") };
+const CHECKS: Record<string, (output: unknown) => void> = { script_rubric: completeRubric, upload_pack: launchCopyPasses("upload_pack"), launch_copy: launchCopyPasses("launch_copy"), clip_plan: clipsWithinSixtySeconds, script_section: sectionHasWords, outline: outlineHasContent, bio_updater: launchCopyPasses("bio_updater"), readiness_scorecard: completeScorecard, stage_plan: completePlan, visibility_review: completePillars, sentence_suggest: suggestionSaysSomething, audience_avatar: completeAvatar };
 
 /** Throws when the output of this action is structurally valid but not usable. */
 export function checkOutput(actionKey: string, output: unknown): void {

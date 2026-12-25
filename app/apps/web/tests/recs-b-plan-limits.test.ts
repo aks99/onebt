@@ -52,6 +52,14 @@ const CLASSIFIED: Record<string, { plan: "public" | "spark" | "member" | "curato
   title_workshop: { plan: "member", credits: 5, limit: "none" },
   interview_feedback: { plan: "member", credits: 5, limit: "none" },
   stage_ladder: { plan: "member", credits: 5, limit: "none" },
+  sentence_suggest: { plan: "member", credits: 3, limit: "none" },
+  polish_grammar: { plan: "member", credits: 1, limit: "none" },
+  polish_stronger: { plan: "member", credits: 2, limit: "none" },
+  audience_avatar: { plan: "member", credits: 10, limit: "none" },
+  story_card: { plan: "member", credits: 5, limit: "none" },
+  readiness_scorecard: { plan: "member", credits: 5, limit: "none" },
+  visibility_review: { plan: "member", credits: 3, limit: "none" },
+  stage_plan: { plan: "member", credits: 5, limit: "none" },
 };
 const limitOf = (a: { allowance?: string; allowanceOncePer?: string; fairUse?: { key: string; cap: number } }): Limit =>
   a.allowance ? (a.allowanceOncePer ? `allowance:${a.allowance}/once:${a.allowanceOncePer}` : `allowance:${a.allowance}`) : a.fairUse ? `fair:${a.fairUse.key}:${a.fairUse.cap}` : "none";

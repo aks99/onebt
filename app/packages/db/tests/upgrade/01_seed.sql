@@ -83,6 +83,7 @@ insert into public.applications (user_id, talk_id, event_name_manual, status, ap
 -- 5. An outline, a script and fact-check claims a person has reviewed
 -- ===================================================================================================
 insert into public.talks (id, user_id, title, stage) values (upg.t(8), upg.u(8), 'The quiet hour', 'write');
+insert into public.story_bank (id, user_id, talk_id, title, moment, takeaway) values (upg.id(9, 8), upg.u(8), upg.t(8), 'The empty chair', 'Nobody spoke for a minute.', 'Silence is an answer.');
 insert into public.outlines (id, user_id, talk_id, structure_template) values (upg.id(5, 8), upg.u(8), upg.t(8), 'ted_four_beat');
 insert into public.outline_versions (id, user_id, outline_id, version, doc, status, source, finalized_at) values
   (upg.id(6, 8), upg.u(8), upg.id(5, 8), 1, '{"sections": [{"id": "s1", "purpose": "Open with the kettle", "talking_points": ["The kettle", "The silence"]}, {"id": "s2", "purpose": "Close", "talking_points": ["What changed"]}]}', 'final', 'user', now() - interval '20 days');

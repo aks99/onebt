@@ -1,3 +1,4 @@
+import { DIMENSIONS } from "@/lib/workspace/types";
 import { outputSchema, registry } from "@onebigtalk/prompts";
 import type { AiDeps, AiResult, GateContext, Member } from "@/lib/ai/runAiAction";
 
@@ -22,6 +23,9 @@ const RUBRIC = Array.from({ length: 11 }, (_, i) => ({ criterion: i + 1, level: 
 export function validOutput(key: string, text = WORDS): Record<string, unknown> {
   const out = make(outputSchema(key) as Schema, text) as Record<string, unknown>;
   if (key === "script_rubric") out.scores = RUBRIC;
+  if (key === "readiness_scorecard") out.dimensions = DIMENSIONS.map((k) => ({ key: k, level: 3, reason: text, fix: text }));
+  if (key === "stage_plan") out.weeks = [1, 2, 3, 4].map((week) => ({ week, focus: text, actions: [{ id: `w${week}a1`, text }] }));
+  if (key === "visibility_review") out.pillars = ["search", "positioning", "proof", "footprint"].map((k) => ({ key: k, finding: text }));
   return out;
 }
 /** The same shape with nothing in it: blank strings, empty lists. */
