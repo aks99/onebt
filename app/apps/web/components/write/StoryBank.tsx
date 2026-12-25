@@ -9,6 +9,9 @@ import { savedMark } from "@/lib/ui/serverState";
 import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
 import { STORY_LIMITS, overlongMessage } from "@/lib/phase2b/limits";
 import { PLACEMENTS, PLACEMENT_LABELS, STORY_PROMPTS, callPhase2bAi, postPhase2b, type Placement, type StoryCard } from "@/lib/phase2b-client";
+import type { PlanState } from "@/lib/access";
+import { MembersOnly } from "@/components/workspace/MembersOnly";
+import { CoreStories, type BankCard } from "@/components/stories/CoreStories";
 
 const blank = (prompt_key: string, raw_notes = ""): StoryCard => ({ prompt_key, raw_notes, title: "", moment: "", turning_point: "", takeaway: "", placement: "middle" });
 
@@ -23,7 +26,8 @@ function Count({ value, field }: { value: string; field: keyof typeof STORY_LIMI
 type Loose = { key: string; generation: string | null; index: number; card: StoryCard; message: string };
 
 // F2.6 Story extraction: typed notes in, editable story cards out. Text only.
-export function StoryBank({ talkId, initial, lockedIdea }: { talkId: string; initial: StoryCard[]; lockedIdea: string }) {
+// `core` adds the Seven Core Stories section above the prompt card. Absent, the screen is exactly what it was.
+export function StoryBank({ talkId, initial, lockedIdea, core }: { talkId: string; initial: StoryCard[]; lockedIdea: string; core?: { access: boolean; plan: PlanState | null; themes: string[] } | null }) {
   const [cards, setCards] = useState<StoryCard[]>(initial);
   const [promptKey, setPromptKey] = useState(STORY_PROMPTS[0].key);
   const [notes, setNotes] = useState("");
@@ -132,6 +136,12 @@ export function StoryBank({ talkId, initial, lockedIdea }: { talkId: string; ini
     <div className="flex flex-col gap-4" aria-busy={pending || undefined}>
       <PageHead title="Story bank">Turn your memories into story cards you can place in the talk. Typed notes only.</PageHead>
       <GuidedHint title="How it works">Pick a prompt, type rough notes, and let our system shape them into cards. Each card is a moment, a turning point and a takeaway. Tag where it might sit: hook, middle, close or backup.</GuidedHint>
+      {core && (core.access
+        // The section and the list below share one set of cards, so a story saved in either place shows in the other.
+        ? <CoreStories talkId={talkId} cards={cards as BankCard[]} themes={core.themes}
+            onSaved={(row) => setCards((c) => (c.some((x) => x.id === row.id) ? c.map((x) => (x.id === row.id ? { ...x, ...row } : x)) : [row as StoryCard, ...c]))} />
+        : <MembersOnly level={2} plan={core.plan} title="Your 7 core stories" lead="Seven moments most talks are built from, each with a prompt and a card you can edit."
+            points={["A prompt for each of the seven", "A draft card from your typed notes"]} />)}
       <Card className="flex flex-col gap-3">
         <label className="flex flex-col gap-1 t-compact">Prompt
           <select className={inputClass} value={promptKey} onChange={(e) => setPromptKey(e.target.value)}>{STORY_PROMPTS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}</select>

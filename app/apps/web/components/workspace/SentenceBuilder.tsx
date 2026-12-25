@@ -23,10 +23,11 @@ type Mode = "builder" | "freeform";
 export interface SentenceValue { parts: Record<string, string>; sentence: string; mode: Mode; source: FieldSource }
 type Parts = Record<string, string>;
 
-export function SentenceBuilder({ template, initial, freeformLabel, maxWords, wpm, hint, onSave, onSuggest, tools }: {
+export function SentenceBuilder({ template, initial, freeformLabel, maxWords, wpm, hint, onSave, onSuggest, onPending, tools }: {
   template: SentenceTemplate; initial: SentenceValue; freeformLabel: string; maxWords?: number; wpm?: number | null; hint?: string;
   onSave: (v: SentenceValue) => Promise<{ ok: boolean; message?: string }>;
-  onSuggest?: () => Promise<{ ok: boolean; parts?: Parts; message?: string }>;
+  onSuggest?: (typed: Parts) => Promise<{ ok: boolean; parts?: Parts; message?: string }>;
+  onPending?: (pending: boolean) => void;   // true while what is on screen is not what is saved
   tools?: { talkId: string; fieldKey: string };
 }) {
   const id = useId();
@@ -71,6 +72,10 @@ export function SentenceBuilder({ template, initial, freeformLabel, maxWords, wp
   // ----- saving -----
   // A suggestion that was accepted, or a switch of view, can wait unsaved with nothing left to blur. Leaving asks first.
   useUnsavedWarning(dirty);
+  const pendingNow = dirty || state === "saving";
+  const tellPending = useRef(onPending);
+  tellPending.current = onPending;
+  useEffect(() => { tellPending.current?.(pendingNow); }, [pendingNow]);
   const blur = useBlurSave();
   const latest = useRef({ parts, mode, free, composedShow, source });
   latest.current = { parts, mode, free, composedShow, source };
@@ -115,7 +120,7 @@ export function SentenceBuilder({ template, initial, freeformLabel, maxWords, wp
     const mine = ++ask.current;
     setSuggesting(true); setSuggestNote(null); setSuggestError(null); setConfirm(null);
     let r: Awaited<ReturnType<NonNullable<typeof onSuggest>>>;
-    try { r = await onSuggest(); } catch { r = { ok: false }; }
+    try { r = await onSuggest(validateParts(key, partsNow.current)); } catch { r = { ok: false }; }
     if (mine !== ask.current) return;
     setSuggesting(false);
     if (!r.ok || !r.parts) { setSuggestError(r.message ?? "Could not suggest wording just now. Nothing was changed. Try again."); return; }

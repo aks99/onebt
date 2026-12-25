@@ -325,18 +325,18 @@ describe("workspace shell: the kicker, the guide line and the old layout", () =>
     expect(document.querySelector("[data-stage-scroll]")).toBeNull();
     expect(screen.queryByRole("button", { name: "Steps" })).toBeNull();
   });
-  it("shows the member-tool notice on the six new screens to a free member, and not to a paying one", () => {
-    for (const p of ["/find/promise", "/find/avatar", "/journey/scorecard", "/journey/visibility", "/journey/plan", "/journey/whats-new"]) {
+  it("leaves the free-plan message on the six new screens to their own panel, and keeps the notice on the older tools", () => {
+    for (const p of ["/find/promise", "/find/avatar", "/journey/scorecard", "/journey/visibility", "/journey/plan", "/journey/whats-new", "/find/pitch"]) {
       mocks.path.current = p;
       mount(view({ memberAccess: false }), { memberAccess: false });
-      expect(screen.getByRole("note").textContent, p).toContain("This is a member tool");
-      cleanup();
-      mount(view(), { memberAccess: true });
       expect(screen.queryByRole("note"), p).toBeNull();
       cleanup();
     }
-    mocks.path.current = "/find/pitch";
+    mocks.path.current = "/write/stories";
     mount(view({ memberAccess: false }), { memberAccess: false });
+    expect(screen.getByRole("note").textContent).toContain("This is a member tool");
+    cleanup();
+    mount(view(), { memberAccess: true });
     expect(screen.queryByRole("note")).toBeNull();
   });
 });

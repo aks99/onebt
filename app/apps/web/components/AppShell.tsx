@@ -9,7 +9,6 @@ import { useUiMode } from "@/components/ui/GuidedHint";
 import { StageRail } from "@/components/shell/StageRail";
 import { NextStepBar } from "@/components/shell/NextStepBar";
 import { StepKicker } from "@/components/shell/StepKicker";
-import { STEPS } from "@/lib/workspace/steps";
 import type { WorkspaceView } from "@/lib/workspace/types";
 
 // Navigation (5.2): a left rail with five top-level items on desktop, a bottom tab bar on phones
@@ -98,8 +97,8 @@ const LINK_FLAGS: Record<string, string[]> = {
 // These tools save and draft for members only (the server refuses a free-plan save). A free member can still open
 // them, so the screen says so up front instead of answering every button with an error.
 const MEMBER_TOOL_PATHS = [...Object.keys(LINK_FLAGS), "/find/one-sheet"];
-// The workspace screens that save and draft for members only (the registry marks them) carry the same notice.
-const MEMBERS_ONLY_STEP_PATHS = STEPS.filter((s) => s.membersOnly).map((s) => s.href);
+// The six workspace screens are not listed here: each shows a free member its own MembersOnly panel, so a second notice
+// above it would say the same thing twice.
 export function AppShell({ children, talkTitle, rings, staff, admin, featureFlags = [], memberAccess = true, workspace = null }: { children: React.ReactNode; talkTitle?: string | null; rings?: Partial<Record<"find" | "write" | "deliver" | "amplify", number>>; staff?: boolean; admin?: boolean; featureFlags?: string[]; memberAccess?: boolean; workspace?: WorkspaceView | null }) {
   const path = usePathname() ?? "";
   const section = "/" + path.split("/")[1];
@@ -188,7 +187,7 @@ export function AppShell({ children, talkTitle, rings, staff, admin, featureFlag
 
       <main id="main" className="mx-auto w-full max-w-[var(--content-max)] px-4 pb-24 pt-6 md:pb-10 md:pl-[calc(var(--rail)+24px)] md:pr-6">
         {workspace && <StepKicker path={path} />}
-        {(!memberAccess && MEMBER_TOOL_PATHS.includes(path) || !memberAccess && MEMBERS_ONLY_STEP_PATHS.includes(path)) && (
+        {!memberAccess && MEMBER_TOOL_PATHS.includes(path) && (
           <p role="note" className="mb-4 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-2)] p-3 t-compact">This is a member tool. On the free plan, or while your plan is paused, you can look around, but saving and drafts from our system here need an active membership. <Link href="/me/plan" className="underline">See the plans</Link></p>
         )}
         {children}
