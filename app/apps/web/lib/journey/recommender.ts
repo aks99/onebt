@@ -1,3 +1,4 @@
+import { usDate } from "@onebigtalk/ui/src/dates";
 import { followUpAllowed } from "@/lib/pipeline/rules";
 
 // Next best action and Journey state (blueprint 5.3, 5.7, S2.1, S2.2). Pure functions: given what the
@@ -95,7 +96,7 @@ export function nextBestAction(s: JourneyInput): NextAction {
   if (!s.ideaLocked) {
     if (s.dossierChars < 300 && s.ideaCount === 0) return { title: "Give the Idea Lab something to work with", minutes: 4, reason: "because every later step reads from your own words", href: "/find/idea-lab", alt: { title: "Start the Idea Interview", minutes: 6, href: "/find/idea-lab/interview" } };
     if (s.ideaCount === 0) return { title: "Generate your first five ideas", minutes: 2, reason: `because you have written ${s.dossierChars} characters of raw material`, href: "/find/idea-lab" };
-    return { title: "Pick and lock one idea", minutes: 6, reason: `because you have ${plural(s.ideaCount, "candidate idea")} and later stages read only the locked one`, href: "/find/idea-lab", alt: { title: "Compare two ideas", minutes: 4, href: "/find/idea-lab?compare=1" } };
+    return { title: "Pick and lock one idea", minutes: 6, reason: `because you have ${plural(s.ideaCount, "candidate idea")} and later steps read only the locked one`, href: "/find/idea-lab", alt: { title: "Compare two ideas", minutes: 4, href: "/find/idea-lab?compare=1" } };
   }
 
   // A brief long enough but only autosaved cannot build an outline yet: the next step is to save it, not to finalize.
@@ -114,8 +115,8 @@ export function nextBestAction(s: JourneyInput): NextAction {
     const sent = s.applications.filter((a) => ["applied", "follow_up_due", "interview", "accepted", "declined", "reapply"].includes(a.status)).length;
     const drafting = s.applications.filter((a) => ["planned", "researching", "drafting", "ready"].includes(a.status)).length;
     if (!accepted) {
-      if (drafting > 0) return { title: "Work on your next application", minutes: 25, reason: `because ${plural(drafting, "application")} are in progress and ${sent} ${sent === 1 ? "has" : "have"} been sent`, href: "/find/applications", alt: { title: "Track another event", minutes: 5, href: "/find/events" } };
-      return { title: "Start an application for a tracked event", minutes: 20, reason: `because you track ${plural(s.trackedEvents, "event")} and have sent ${plural(sent, "application")}`, href: "/find/targets", alt: { title: "Build your Pitch Pack", minutes: 15, href: "/find/pitch" } };
+      if (drafting > 0) return { title: "Work on your next application", minutes: 25, reason: `because ${plural(drafting, "application")} are in progress and ${sent} ${sent === 1 ? "has" : "have"} been sent`, href: "/find/applications", alt: { title: "Save another event", minutes: 5, href: "/find/events" } };
+      return { title: "Start an application for a saved event", minutes: 20, reason: `because you saved ${plural(s.trackedEvents, "event")} and have sent ${plural(sent, "application")}`, href: "/find/targets", alt: { title: "Build your Pitch Pack", minutes: 15, href: "/find/pitch" } };
     }
     if (s.briefChars < 500) return { title: "Write your Idea Brief", minutes: 15, reason: `because you have been accepted and the outline is written only from your brief (${s.briefChars} of 500 characters so far)`, href: "/write/brief" };
     if (!s.briefSaved && !s.outlineFinal) return saveBrief;
@@ -146,12 +147,6 @@ export function nextBestAction(s: JourneyInput): NextAction {
   return { title: "Keep your talk cold with a short run", minutes: 10, reason: "because you fit the slot and every beat is mastered", href: "/deliver/timer" };
 }
 
-// "2027-06-02" reads as "2 Jun 2027" on the path. Anything that is not a plain date is shown as given.
-function shortEventDate(iso: string) {
-  const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso + "T00:00:00Z" : iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-}
-
 export function computeJourney(s: JourneyInput): JourneyStage[] {
   const sent = s.applications.filter((a) => ["applied", "follow_up_due", "interview", "accepted", "declined", "reapply"].includes(a.status)).length;
   const accepted = s.applications.some((a) => a.status === "accepted");
@@ -174,11 +169,11 @@ export function computeJourney(s: JourneyInput): JourneyStage[] {
   const skipNote = s.path === "published" ? "skipped (talk published)" : "skipped (invited)";
   const notes: Record<Stage, string> = {
     position: s.ideaLocked ? "idea locked" : s.ideaCount > 0 ? `${s.ideaCount} candidates` : "no idea yet",
-    discover: skipsFind ? skipNote : s.trackedEvents === 0 && accepted ? "accepted" : `${s.trackedEvents} tracked`,
+    discover: skipsFind ? skipNote : s.trackedEvents === 0 && accepted ? "accepted" : `${s.trackedEvents} saved`,
     apply: skipsFind ? skipNote : `${sent} sent${accepted ? ", accepted" : ""}`,
     write: s.scriptLocked ? "script locked" : s.outlineFinal ? "outline final" : s.briefChars >= 500 && !s.briefSaved ? "brief not saved yet" : `brief ${Math.min(s.briefChars, 500)}/500`,
     rehearse: s.beatsTotal > 0 ? `${s.beatsMastered}/${s.beatsTotal} beats` : "not started",
-    perform: s.eventDate ? `event ${shortEventDate(s.eventDate)}` : "no date yet",
+    perform: s.eventDate ? `event ${usDate(s.eventDate)}` : "no date yet",
     amplify: s.published ? `${s.launchSteps} launch steps` : "not published",
   };
   if (s.path === "published") {

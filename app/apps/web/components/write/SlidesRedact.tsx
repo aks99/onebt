@@ -5,6 +5,7 @@ import { onRadioGroupKeyDown, radioTabIndex } from "@/lib/ui/radiogroup";
 import { useMemo, useState, useTransition } from "react";
 import { Button, Card, cx } from "@onebigtalk/ui";
 import { mergeChecklist, postAmplify, redactText, slidesReadiness, type ChecklistItem } from "@/lib/phase2-client";
+import { GENERIC_ERROR } from "@/lib/ui/copy";
 import { CopyButton, MsgBanner, Notice, PageHead, inputClass, taClass, type Msg } from "@/components/amplify/shared";
 
 // F2.13 Slides readiness checklist and F2.16 redaction tool (runs entirely in the browser; nothing is sent anywhere).
@@ -19,7 +20,7 @@ export function SlidesRedact({ talkId, initialItems, initialNotes, scriptText }:
   const patch = (id: string, p: Partial<ChecklistItem>) => { setItems((xs) => xs.map((x) => (x.id === id ? { ...x, ...p } : x))); setOk(null); };
   const save = () => { setMsg(null); setOk(null); start(async () => {
     const r = await postAmplify("slides_checklist", talkId, { items, notes });
-    if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work." }); else { setSaved(fingerprint({ items, notes })); setOk("Checklist saved."); }
+    if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? GENERIC_ERROR }); else { setSaved(fingerprint({ items, notes })); setOk("Checklist saved."); }
   }); };
 
   const [source, setSource] = useState<"script" | "paste">(scriptText ? "script" : "paste"); const [pasted, setPasted] = useState("");

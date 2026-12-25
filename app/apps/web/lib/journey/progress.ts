@@ -15,6 +15,17 @@ export const STAGE_HREF: Record<Stage, string> = {
   amplify: "/amplify/launch",
 };
 
+// The step in everyday words, shown beside the label ("Step 1 of 7: Choose your idea").
+export const STAGE_PLAIN: Record<Stage, string> = {
+  position: "Choose your idea",
+  discover: "Find events",
+  apply: "Send applications",
+  write: "Write your talk",
+  rehearse: "Learn it",
+  perform: "Give the talk",
+  amplify: "Share it",
+};
+
 export const STAGE_PILLAR: Record<Stage, Pillar> = {
   position: "find",
   discover: "find",
@@ -27,7 +38,7 @@ export const STAGE_PILLAR: Record<Stage, Pillar> = {
 
 export const STAGE_IDEA: Record<Stage, string> = {
   position: "Find and lock one idea.",
-  discover: "Track events that fit it.",
+  discover: "Save events that fit it.",
   apply: "Prepare and log applications.",
   write: "Brief, outline, then script.",
   rehearse: "Learn your beats and time a run.",
@@ -68,7 +79,7 @@ export function summarizePath(stages: JourneyStage[]): PathSummary {
 }
 
 export function stagesDoneText(done: number, total: number): string {
-  return `${done} of ${total} ${total === 1 ? "stage" : "stages"} done`;
+  return `${done} of ${total} ${total === 1 ? "step" : "steps"} done`;
 }
 
 // computeJourney marks skipped stages on invited/published paths as state "done" with a note starting "skipped".
@@ -129,19 +140,19 @@ export interface ReadinessItem {
 
 export function readinessItems(s: JourneyInput): ReadinessItem[] {
   return [
-    { key: "brief", ok: briefReady(s), label: s.briefChars >= 500 && !s.briefSaved ? "brief not saved yet" : `brief ${Math.min(s.briefChars, 500)}/500`, href: "/write/brief" },
-    { key: "outline", ok: s.outlineFinal, label: "outline final", href: "/write/outline" },
-    { key: "script", ok: s.scriptLocked, label: "script locked", href: "/write/script" },
+    { key: "brief", ok: briefReady(s), label: s.briefChars >= 500 && !s.briefSaved ? "Idea Brief written but not saved yet" : `Idea Brief written (${Math.min(s.briefChars, 500)} of 500 characters)`, href: "/write/brief" },
+    { key: "outline", ok: s.outlineFinal, label: "Outline finalized", href: "/write/outline" },
+    { key: "script", ok: s.scriptLocked, label: "Script locked for rehearsal", href: "/write/script" },
     {
       key: "fit",
       ok: s.fitToTime === true,
       // null means no run of the script that is locked now. With a locked script that is "not timed yet", which is
       // also what a member sees who timed an earlier version and then locked a new one: "no run yet" would deny the
       // runs they did (Codex audit, finding 54). "No run yet" is kept for a talk with no locked script.
-      label: s.fitToTime === null ? (s.scriptLocked ? "fit to time: locked script not timed yet" : "fit to time: no run yet") : s.fitToTime ? "last run under the slot" : "last run over the slot",
+      label: `Timed run fits your talk length (${s.fitToTime === null ? (s.scriptLocked ? "locked script not timed yet" : "no run yet") : s.fitToTime ? "last run was under" : "last run went over"})`,
       href: "/deliver/timer",
     },
-    { key: "beats", ok: s.beatsTotal > 0 && s.beatsMastered >= s.beatsTotal, label: `beats mastered ${s.beatsMastered}/${s.beatsTotal}`, href: "/deliver/memorize" },
+    { key: "beats", ok: s.beatsTotal > 0 && s.beatsMastered >= s.beatsTotal, label: `Talk memorized (${s.beatsMastered} of ${s.beatsTotal} parts)`, href: "/deliver/memorize" },
   ];
 }
 

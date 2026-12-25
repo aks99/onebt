@@ -9,7 +9,9 @@ import { safeSelect } from "@/lib/phase2-server";
 import { UiModeProvider } from "@/components/ui/GuidedHint";
 import { TourProvider } from "@/components/tour";
 import { firstNameOf } from "@/lib/tour/copy";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { TextSizeProvider } from "@/components/ui/TextSize";
+import { TEXT_SIZE_COOKIE, parseTextSize } from "@/lib/ui/textSize";
 
 export const dynamic = "force-dynamic";
 
@@ -42,5 +44,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const { data: memberAccess } = await sb.rpc("has_member_access", { p_user: user.id });
   const prof = await safeSelect<any>(sb.from("profiles").select("ui_mode, display_name").eq("user_id", user.id).maybeSingle());
   const uiMode = prof?.ui_mode === "expert" ? "expert" : "guided";
-  return <UiModeProvider mode={uiMode}><TourProvider user={{ id: user.id, firstName: firstNameOf(prof?.display_name) }}><AppShell talkTitle={talk?.title ?? null} staff={staff || undefined} admin={r?.role === "admin" || undefined} featureFlags={(enabledFlags ?? []).map((f) => f.key)} memberAccess={!!memberAccess}>{children}</AppShell></TourProvider></UiModeProvider>;
+  const textSize = parseTextSize((await cookies()).get(TEXT_SIZE_COOKIE)?.value);
+  return <TextSizeProvider initial={textSize}><UiModeProvider mode={uiMode}><TourProvider user={{ id: user.id, firstName: firstNameOf(prof?.display_name) }}><AppShell talkTitle={talk?.title ?? null} staff={staff || undefined} admin={r?.role === "admin" || undefined} featureFlags={(enabledFlags ?? []).map((f) => f.key)} memberAccess={!!memberAccess}>{children}</AppShell></TourProvider></UiModeProvider></TextSizeProvider>;
 }

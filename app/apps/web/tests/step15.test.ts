@@ -42,7 +42,7 @@ describe("onboarding and payment emails", () => {
   });
   it("welcome says the trial facts and the two honest lines", () => {
     const m = welcomeEmail(site, "2026-11-19T10:00:00Z");
-    expect(m.text).toContain(`${PRICING.trial.days} days`); expect(m.text).toContain("one idea and three events"); expect(m.text).toContain("19 November 2026");
+    expect(m.text).toContain(`${PRICING.trial.days} days`); expect(m.text).toContain("one idea and three events"); expect(m.text).toContain("November 19, 2026");
     expect(m.text).toContain("nothing is ever recorded"); expect(m.text).toContain("nobody can promise you a stage"); expect(m.text).toContain(`${site}/onboarding`);
   });
   it("trial ending states the real seat count, or the regular price once the seats are gone", () => {
@@ -53,7 +53,7 @@ describe("onboarding and payment emails", () => {
   });
   it("plan purchased names the price paid, the period end, the refund window and the one promise", () => {
     const f = planPurchasedEmail(site, { founding: true, period: "six_month", periodEnd: "2027-05-16T00:00:00Z" });
-    expect(f.subject).toContain("Founding Member"); expect(f.text).toContain("$77 for six months"); expect(f.text).toContain("16 May 2027"); expect(f.text).toContain("within 30 days"); expect(f.text).toContain(THE_PROMISE);
+    expect(f.subject).toContain("Founding Member"); expect(f.text).toContain("$77 for six months"); expect(f.text).toContain("May 16, 2027"); expect(f.text).toContain("within 30 days"); expect(f.text).toContain(THE_PROMISE);
     expect(planPurchasedEmail(site, { founding: false, period: "monthly", periodEnd: "2026-12-16T00:00:00Z" }).text).toContain("$97 a month");
   });
   it("payment failed and plan ended say the work is safe and where to act", () => {

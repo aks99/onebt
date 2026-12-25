@@ -6,6 +6,10 @@ import { Button, Card, PracticeTimer, cx } from "@onebigtalk/ui";
 import { Gate, gateFor } from "@/components/Gate";
 import { onRadioGroupKeyDown, radioTabIndex } from "@/lib/ui/radiogroup";
 import { useModalDialog } from "@/components/ui/useModalDialog";
+import { ErrorNote } from "@/components/ui/ErrorNote";
+import { StepFooter } from "@/components/ui/StepFooter";
+import { WhatToDo } from "@/components/ui/WhatToDo";
+import { SelectedMark, optionCardClass } from "@/components/ui/optionCard";
 import { saveRun, setTargetWpm } from "@/app/(app)/deliver/actions";
 import { MIN_RUN_THROUGH_SECONDS, TOO_SHORT_RUN_NOTE, checkpoints, cumulative, isRunThrough, runPace, runPaceNote, runVerdict, type Beat } from "@/lib/deliver/rules";
 import { formatClock, paceLine, type ScriptDoc } from "@/lib/write/rules";
@@ -67,9 +71,10 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
 
   return (
     <div className="flex flex-col gap-4" aria-busy={pending || undefined}>
-      <div>
+      <div className="flex flex-col gap-2">
         <h1 className="t-page-title">Practice timer</h1>
-        <p className="t-compact text-[var(--text-secondary)]">{sample ? (hasMemberAccess ? "Timing the sample script. " : "Timing the sample script: timing your own script and saving runs are part of membership (see Me for the plans). ") : ""}Count-up first to learn the real length, then count-down to the slot. The timer keeps the time; you keep the words. Nothing is recorded.</p>
+        <WhatToDo steps={["Choose Count-up for your first run.", "Press Open the timer, then Start, and give your talk out loud.", "Press Finish and save. Only the time is kept. Nothing is recorded."]} />
+        <p className="t-compact text-[var(--text-secondary)]">{sample ? (hasMemberAccess ? "Timing the sample script. " : "Timing the sample script: timing your own script and saving runs are part of membership (see My account for the plans). ") : ""}Count-up first to learn the real length, then count-down to the slot. The timer keeps the time; you keep the words. Nothing is recorded.</p>
       </div>
       <Card className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2" role="radiogroup" aria-label="Mode">
@@ -84,8 +89,8 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
                 tabIndex={radioTabIndex(opts, mode, m)}
                 onClick={() => setMode(m)}
                 onKeyDown={(e) => onRadioGroupKeyDown(e, opts, mode, setMode)}
-                className={cx("min-h-11 rounded-[var(--radius)] border px-3 t-compact", mode === m ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--border)]")}
-              >{m === "count_up" ? "Count-up" : `Count-down to ${slotMinutes}:00`}</button>
+                className={optionCardClass(mode === m, "t-compact")}
+              ><SelectedMark selected={mode === m} />{m === "count_up" ? "Count-up" : `Count-down to ${slotMinutes}:00`}</button>
             ));
           })()}
           <Button ref={openerRef} variant="milestone" onClick={() => { setSaved(null); setOpen(true); }}>Open the timer</Button>
@@ -97,15 +102,15 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
         <p className="t-compact">{wordCount > 0 ? pace.text : "No locked script yet, so there is no length estimate and no pace. Use count-up to time yourself speaking from notes."}</p>
         {!sample && (
           <form className="flex flex-wrap items-end gap-2 t-compact" onSubmit={(e) => { e.preventDefault(); setErr(null); const f = new FormData(e.currentTarget); start(async () => { const r = await setTargetWpm(talkId, Number(f.get("wpm"))); if (!r.ok) { const g = gateFor(r.code, r.message, "Target pace"); if (g) setGate(g); else setErr(r.message); } else { setErr(null); router.refresh(); } }); }}>
-            <label className="flex flex-col t-metadata">Target pace (words a minute, 110 to 190)<input name="wpm" type="number" min={110} max={190} defaultValue={targetWpm} className="h-10 w-28 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 t-compact" /></label>
+            <label className="flex flex-col t-metadata">Target pace (words a minute, 110 to 190)<input name="wpm" type="number" min={110} max={190} defaultValue={targetWpm} className="h-10 w-28 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 t-body" /></label>
             <Button size="sm" type="submit" variant="secondary" loading={pending}>Save</Button>
-            {measuredWpm !== null && <span className="t-metadata text-[var(--text-muted)]">Your measured pace is {measuredWpm} wpm from your timer runs; it is what the estimates use now.</span>}
+            {measuredWpm !== null && <span className="t-metadata text-[var(--text-muted)]">Your measured pace is {measuredWpm} words a minute from your timer runs; it is what the estimates use now.</span>}
           </form>
         )}
       </Card>
-      {saved && <div role="status" className={cx("rounded-[var(--radius)] border p-3 t-compact", saved.under ? "border-[var(--accent-outline)] bg-[var(--surface-2)]" : "border-[var(--warning-text)]")}>{saved.text}{/[.!?]$/.test(saved.text) ? "" : "."}{saved.wpm !== null ? ` Measured pace now ${saved.wpm} wpm.` : ""}</div>}
+      {saved && <div role="status" className={cx("rounded-[var(--radius)] border p-3 t-compact", saved.under ? "border-[var(--accent-outline)] bg-[var(--surface-2)]" : "border-[var(--warning-text)]")}>{saved.text}{/[.!?]$/.test(saved.text) ? "" : "."}{saved.wpm !== null ? ` Measured pace now ${saved.wpm} words a minute.` : ""}</div>}
       {gate && <Gate {...gate} onNotNow={() => setGate(null)} />}
-      {err && <p role="alert" className="t-compact text-[var(--danger-text)]">{err}</p>}
+      {err && <ErrorNote>{err}</ErrorNote>}
 
       {runs.length > 0 && (
         <Card className="flex flex-col gap-2">
@@ -114,7 +119,7 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
           <ol className="flex flex-col gap-1 t-compact">
             {runs.map((r) => (
               <li key={r.id} className="flex flex-wrap items-center gap-3">
-                <span className="w-28 text-[var(--text-muted)]">{new Date(r.started_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}</span>
+                <span className="w-28 text-[var(--text-muted)]">{new Date(r.started_at).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}</span>
                 <span className={cx("tabular font-medium", !isRunThrough(r.duration_s) ? "text-[var(--text-muted)]" : r.under_slot ? "text-[var(--accent-text)]" : "text-[var(--warning-text)]")}>{formatClock(r.duration_s)}</span>
                 <span className="h-2 flex-1 rounded-full bg-[var(--surface-2)]" aria-hidden="true"><span className={cx("block h-2 rounded-full", r.under_slot ? "bg-[var(--accent-solid)]" : "bg-[var(--warning-text)]")} style={{ width: `${Math.min(100, (r.duration_s / (slotMinutes * 60)) * 100)}%` }} /></span>
                 <span className="t-metadata text-[var(--text-muted)]">{[r.beat_reached ? `reached beat ${r.beat_reached}` : "", !isRunThrough(r.duration_s) ? TOO_SHORT_RUN_NOTE : runPaceNote(r.word_count, r.duration_s)].filter(Boolean).join(" · ")}</span>
@@ -124,6 +129,7 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
         </Card>
       )}
       <p className="t-metadata text-[var(--text-muted)]"><Link href="/deliver/memorize" className="underline">Memorize</Link> · the prompter, run log and rehearsal plan arrive after launch.</p>
+      <StepFooter back={{ href: "/deliver/memorize", label: "Memorize" }} next={{ href: "/today", label: "Back to Today", verbatim: true }} />
     </div>
   );
 }

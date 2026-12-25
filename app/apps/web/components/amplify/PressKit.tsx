@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useState, useTransition } from "react";
 import { Button, Card } from "@onebigtalk/ui";
 import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
+import { GENERIC_ERROR } from "@/lib/ui/copy";
 import { postAmplify, type PressKitContent } from "@/lib/phase2-client";
 import { ComplianceNote, MsgBanner, Notice, PageHead, inputClass, taClass, type Msg } from "./shared";
 
@@ -19,7 +20,7 @@ export function PressKit({ talkId, initial, neverSaved = false }: { talkId: stri
   const set = (patch: Partial<PressKitContent>) => { setC((x) => ({ ...x, ...patch })); setDirty(true); setOk(null); };
   const save = () => { setMsg(null); setOk(null); start(async () => {
     const r = await postAmplify("press_kit", talkId, { content: c });
-    if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work." }); else { setOk("Press kit saved."); setDirty(false); setUnsaved(false); }
+    if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? GENERIC_ERROR }); else { setOk("Press kit saved."); setDirty(false); setUnsaved(false); }
   }); };
   const dl = "inline-flex min-h-11 items-center rounded-[var(--radius)] border border-[var(--border)] px-3 t-compact hover:bg-[var(--surface-2)]";
   return (

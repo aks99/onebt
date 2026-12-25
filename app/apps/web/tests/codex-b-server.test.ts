@@ -582,14 +582,14 @@ describe("finding 54: Today tells an untimed locked script from no run at all", 
   const fit = (input: JourneyInput) => readinessItems(input).find((i) => i.key === "fit")!;
 
   it("a locked script with no run of that version (older runs or none) is not timed yet", () => {
-    expect(fit(base)).toMatchObject({ ok: false, label: "fit to time: locked script not timed yet" });
+    expect(fit(base)).toMatchObject({ ok: false, label: "Timed run fits your talk length (locked script not timed yet)" });
   });
   it("no locked script: no run yet", () => {
-    expect(fit({ ...base, scriptLocked: false })).toMatchObject({ ok: false, label: "fit to time: no run yet" });
+    expect(fit({ ...base, scriptLocked: false })).toMatchObject({ ok: false, label: "Timed run fits your talk length (no run yet)" });
   });
   it("a run of the locked version reads as before", () => {
-    expect(fit({ ...base, fitToTime: true })).toMatchObject({ ok: true, label: "last run under the slot" });
-    expect(fit({ ...base, fitToTime: false })).toMatchObject({ ok: false, label: "last run over the slot" });
+    expect(fit({ ...base, fitToTime: true })).toMatchObject({ ok: true, label: "Timed run fits your talk length (last run was under)" });
+    expect(fit({ ...base, fitToTime: false })).toMatchObject({ ok: false, label: "Timed run fits your talk length (last run went over)" });
   });
 });
 

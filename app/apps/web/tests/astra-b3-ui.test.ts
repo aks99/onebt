@@ -46,12 +46,12 @@ describe("ASTRA-19 the readiness panel", () => {
     expect(card).not.toContain(">passes<"); expect(card).not.toContain(">not ready yet<");
     expect(card).toContain("Eight criteria from the application rubric.");
     expect(html).toContain("Run the Readiness Review first. You can still mark it applied; it will not count toward your 100.");
-    expect(html).not.toContain(">Mark ready<");
+    expect(html).not.toContain(">Move to Ready<");
   });
   it("shows the pass, and the way to Ready, only with the stored pass", () => {
     const html = detail(app({ readiness: passing, readiness_passed: true }));
     expect(readinessCard(html)).toContain(">passes<");
-    expect(html).toContain(">Mark ready<");
+    expect(html).toContain(">Move to Ready<");
     expect(html).not.toContain("it will not count toward your 100");
     expect(readinessCard(detail(app({ readiness: { ...passing, scores: scores([2, 3, 3, 3, 3, 3, 3, 3]) }, readiness_passed: false })))).toContain(">not ready yet<");
   });
@@ -62,14 +62,15 @@ describe("ASTRA-17 where the organizer prohibits AI drafting", () => {
     const html = detail(app({ readiness: passing, readiness_passed: true }), ev({ ai_policy: "prohibited", ai_policy_snippet: "No AI-written applications" }));
     expect(html).toContain("Fill empty fields from the parts of my Pitch Pack I wrote");
     expect(html).not.toContain("Fill empty fields from my Pitch Pack");
-    expect(html).not.toContain("Personalize for this event");
+    expect(html).not.toContain("Draft answers for this event with AI");
     expect(html).not.toContain("Suggested rewrites");
     expect(html).toContain("Drafting tools are off inside this application.");
   });
   it("elsewhere the usual prefill and personalization are offered", () => {
     const html = detail(app());
     expect(html).toContain("Fill empty fields from my Pitch Pack");
-    expect(html).toContain("Personalize for this event (3 left)");
+    expect(html).toContain("Draft answers for this event with AI");
+    expect(html).toContain("Uses 1 of your 3 remaining tailored applications this month. Nothing is changed until you accept a field.");
   });
 });
 
@@ -86,14 +87,14 @@ describe("ASTRA-14 the free plan's one Pitch Pack", () => {
   const pack: PackRow = { id: "p1", version: 1, stale: false, created_at: "2026-11-01T12:00:00Z", pitch_kit: null, field_sources: {}, ai_fields: {}, fields: { one_sentence: "Checklists fail without a stop rule" } };
   const button = (html: string, label: string) => html.match(new RegExp(`<button[^>]*>(?:<[^>]*>)*${label}`))?.[0] ?? "";
   const studio = (packsLeft: number | null, p: PackRow | null = pack) => renderToStaticMarkup(createElement(PitchStudio, { pack: p, hasLockedIdea: true, hasSample: true, packsLeft }));
-  it("Regenerate is disabled for a free member who has used it, and the pack stays on the page", () => {
+  it("Draft again is disabled for a free member who has used it, and the pack stays on the page", () => {
     const html = studio(0);
-    expect(button(html, "Regenerate \\(v2\\)")).toContain(' disabled=""');
-    expect(html).toContain("Free plan: one generation. Members regenerate as they like.");
+    expect(button(html, "Draft again")).toContain(' disabled=""');
+    expect(html).toContain("Free plan: one draft. Members draft again as often as they like.");
     expect(html).toContain("Checklists fail without a stop rule");
   });
   it("a member, and a free member with the one pack still to use, can generate", () => {
-    expect(button(studio(null), "Regenerate \\(v2\\)")).toMatch(/^<button(?![^>]* disabled="")[^>]*>/);
-    expect(button(studio(1, null), "Generate from my idea")).toMatch(/^<button(?![^>]* disabled="")[^>]*>/);
+    expect(button(studio(null), "Draft again")).toMatch(/^<button(?![^>]* disabled="")[^>]*>/);
+    expect(button(studio(1, null), "Draft my Pitch Pack with AI")).toMatch(/^<button(?![^>]* disabled="")[^>]*>/);
   });
 });

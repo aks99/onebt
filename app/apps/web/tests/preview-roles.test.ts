@@ -392,7 +392,7 @@ describe("role resolution with preview on", () => {
     expect((await sb.from("subscriptions").select("*").eq("user_id", p.userId)).data).toMatchObject([{ status: "active", plan: "founding", period: "monthly" }]);
     const { rows } = await readAllowances(p.userId);
     expect(rows).toEqual([
-      { key: "idea_batch", label: "Idea batches", used: 2, allowed: 10 },
+      { key: "idea_batch", label: "Sets of ideas", used: 2, allowed: 10 },
       { key: "tailored_application", label: "Tailored applications", used: 3, allowed: 15 },
       { key: "outline", label: "Outlines", used: 1, allowed: 5 },
       { key: "script_draft", label: "Script drafts", used: 1, allowed: 3 },

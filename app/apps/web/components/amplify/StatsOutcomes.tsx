@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { Button, Card, cx } from "@onebigtalk/ui";
 import { OUTCOME_KINDS, dollarsToCents, formatDollars, formatStatsTrend, outcomeTotals, postAmplify, shortDate, type OutcomeKind, type OutcomeRow, type StatRow } from "@/lib/phase2-client";
+import { GENERIC_ERROR } from "@/lib/ui/copy";
 import { MsgBanner, Notice, PageHead, inputClass, taClass, type Msg } from "./shared";
 
 // F4.8 Talk stats and F4.13 Outcome capture. Numbers are logged by hand from the official video page.
@@ -16,7 +17,7 @@ export function StatsOutcomes({ talkId, sourceUrl, todayIso, initialStats, initi
   const [form, setForm] = useState({ on_date: todayIso, views: "", likes: "", comments: "" });
   const [of, setOf] = useState<{ kind: OutcomeKind; note: string; amount: string; consent: boolean; occurred_at: string }>({ kind: "inquiry", note: "", amount: "", consent: false, occurred_at: todayIso });
   useEffect(() => { const now = new Date(); const localDay = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`; setOf((current) => current.occurred_at === todayIso ? { ...current, occurred_at: localDay } : current); }, [todayIso]);
-  const fail = (r: { code?: string; message?: string }) => setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work." });
+  const fail = (r: { code?: string; message?: string }) => setMsg({ code: r.code ?? "ERROR", message: r.message ?? GENERIC_ERROR });
   const run = (fn: () => Promise<void>) => { setMsg(null); setOk(null); start(fn); };
   const trend = useMemo(() => formatStatsTrend(stats), [stats]);
   const totals = useMemo(() => outcomeTotals(outcomes), [outcomes]);

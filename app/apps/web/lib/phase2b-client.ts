@@ -1,4 +1,5 @@
 // Client-safe Phase 2B types, prompt banks and fetch helpers. No server imports here.
+import { GENERIC_ERROR } from "@/lib/ui/copy";
 
 export type Placement = "hook" | "middle" | "close" | "backup";
 export type StageType = "local_talk" | "podcast" | "workshop" | "panel" | "community";
@@ -82,13 +83,13 @@ const CODE_TEXT: Record<string, string> = {
   LOAD_FAILED: "Could not load this. Reload the page and try again.",
   NOT_FOUND: "That item is no longer here. Reload the page.",
   FEATURE_OFF: "This tool is not switched on yet.",
-  MEMBERSHIP_REQUIRED: "This is a member tool. Choose a plan on the Me page to save and draft here.",
+  MEMBERSHIP_REQUIRED: "This is a member tool. Choose a plan on the My account page to save and draft here.",
   GATE_CHECK_FAILED: "We could not check your plan just now. Nothing was lost; try again in a moment.",
   ROW_TOO_LARGE: "That is too much text to save in one go. Shorten it and try again.",
   ROW_LIMIT_REACHED: "You have reached the limit for this list. Delete one you no longer need, then try again.",
   UNAUTHENTICATED: "Your session ended. Log in again to continue.",
 };
-function errMsg(j: any) { return (typeof j?.message === "string" && j.message) || (typeof j?.error === "string" && (CODE_TEXT[j.error] ?? (/^[A-Z0-9_]+$/.test(j.error) ? "" : j.error))) || "That didn't work. Try again."; }
+function errMsg(j: any) { return (typeof j?.message === "string" && j.message) || (typeof j?.error === "string" && (CODE_TEXT[j.error] ?? (/^[A-Z0-9_]+$/.test(j.error) ? "" : j.error))) || GENERIC_ERROR; }
 
 export async function postPhase2b<T = any>(payload: { kind: string; talkId: string; [k: string]: unknown }): Promise<Res<T>> {
   try {

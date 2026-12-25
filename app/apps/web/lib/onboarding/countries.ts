@@ -250,6 +250,12 @@ export const COUNTRIES: readonly (readonly [code: string, name: string])[] = [
   ["ZW", "Zimbabwe"],
 ];
 
+/** The same list with the United States first, for the pickers: most members are there. */
+export const COUNTRIES_US_FIRST: readonly (readonly [code: string, name: string])[] = [
+  ...COUNTRIES.filter(([c]) => c === "US"),
+  ...COUNTRIES.filter(([c]) => c !== "US"),
+];
+
 export function countryName(code: string | null | undefined): string | null {
   if (!code) return null;
   return COUNTRIES.find(([c]) => c === code.toUpperCase())?.[1] ?? null;

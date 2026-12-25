@@ -2,7 +2,7 @@ import { AppShell } from "@/components/AppShell";
 import { IdeaGrid, type IdeaRow } from "@/components/idea-lab/IdeaGrid";
 import { InterviewForm } from "@/components/idea-lab/InterviewForm";
 import { PriorStages, type StageRow } from "@/components/prior-stages/PriorStages";
-import { PathAndQuestions, PickAndMatch } from "@/components/onboarding/Steps";
+import { PathAndQuestions, PickAndMatch, SaveEvents } from "@/components/onboarding/Steps";
 import { TodayView } from "@/components/dashboard/TodayView";
 import { JourneyView } from "@/components/dashboard/JourneyView";
 import { TourPreviewControls, TourProvider } from "@/components/tour";
@@ -131,7 +131,8 @@ export default function DevScreens() {
           <AiSettings models={{ sonnet: { id: "claude-sonnet-5-5", inputPerMTok: 3, outputPerMTok: 15 }, haiku: { id: "claude-haiku-5-5", inputPerMTok: 1, outputPerMTok: 5 } }} actions={[{ key: "idea_generator", model: "sonnet", credits: 10, plan: "spark", gates: ["dossier_min_300"], lint: true, version: "v1", fairUse: null, flag: null }, { key: "script_rubric", model: "haiku", credits: 5, plan: "member", gates: [], lint: false, version: "v1", fairUse: "readiness cap 60", flag: null }]} flags={[{ key: "prompter", enabled: false, note: "F3.8 deferred", updated_at: "2026-11-01T00:00:00Z" }, { key: "run_log", enabled: false, note: "F3.9 deferred", updated_at: "2026-11-01T00:00:00Z" }]} promptRuntime={promptRuntime([])} promptVersions={[]} evalRuns={[]} costByModel={[{ model: "claude-sonnet-5-5", calls: 812, cost_usd: 71.2 }, { model: "claude-haiku-5-5", calls: 3410, cost_usd: 25.2 }]} />
         </section>
         <section id="onboarding-path"><PathAndQuestions /></section>
-        <section id="onboarding-pick"><PickAndMatch talkId="t" path="apply" showDeadlines={false} ideas={ideas.map((i) => ({ id: i.id, title_working: i.title_working, throughline: i.throughline, score: i.score }))} matches={[{ id: "e1", name: "TEDxWilson Park", city: "Edinburgh", country_code: "GB", theme: "Thresholds", application_deadline: "2026-12-09", event_date: "2027-03-14", tracked: false, reasons: ["theme \"Thresholds\"", "accepts applications from your region", "event Mar 2027"] }, { id: "e2", name: "TEDxPune", city: "Pune", country_code: "IN", theme: null, application_deadline: "2027-01-15", event_date: "2027-05-02", tracked: true, reasons: ["open call", "in your country", "event May 2027"] }]} /></section>
+        <section id="onboarding-pick"><PickAndMatch path="apply" ideas={ideas.map((i) => ({ id: i.id, title_working: i.title_working, throughline: i.throughline, score: i.score }))} /></section>
+        <section id="onboarding-events"><SaveEvents talkId="t" path="apply" showDeadlines={false} matches={[{ id: "e1", name: "TEDxWilson Park", city: "Edinburgh", country_code: "GB", theme: "Thresholds", application_deadline: "2026-12-09", event_date: "2027-03-14", tracked: false, reasons: ["theme \"Thresholds\"", "accepts applications from your region", "event Mar 2027"] }, { id: "e2", name: "TEDxPune", city: "Pune", country_code: "IN", theme: null, application_deadline: "2027-01-15", event_date: "2027-05-02", tracked: true, reasons: ["open call", "in your country", "event May 2027"] }]} /></section>
       </div>
       </AppShell>
     </TourProvider>

@@ -4,6 +4,7 @@ import type { Metadata } from "next";
 import { DISCLAIMER, PRODUCT_NAME } from "@/lib/product";
 import { LEGAL_LINKS } from "@/lib/legal/content";
 import { PreviewBanner } from "@/components/preview/PreviewBanner";
+import { TEXT_SIZE_INIT_SCRIPT } from "@/lib/ui/textSize";
 import "./styles/globals.css";
 
 export const metadata: Metadata = {
@@ -13,8 +14,11 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className="light">
+    <html lang="en" className="light" suppressHydrationWarning>
       <body>
+        {/* Sets the chosen text size before the first paint. A script and not a server-side cookie read: reading the
+            request here would make every public page dynamic. */}
+        <script dangerouslySetInnerHTML={{ __html: TEXT_SIZE_INIT_SCRIPT }} />
         <PreviewBanner />
         <PageViews />
         {children}

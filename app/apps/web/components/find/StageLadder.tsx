@@ -2,6 +2,8 @@
 import { useRef, useState, useTransition } from "react";
 import { Button, Card } from "@onebigtalk/ui";
 import { GuidedHint } from "@/components/ui/GuidedHint";
+import { AiActionNote } from "@/components/ui/AiActionNote";
+import { aiNote } from "@/lib/ui/copy";
 import { LinterNotice, MsgBanner, Notice, PageHead, inputClass, taClass, type LinterFlagItem, type Msg } from "@/components/amplify/shared";
 import { savedMark } from "@/lib/ui/serverState";
 import { STAGE_TYPES, STAGE_TYPE_LABELS, STEP_STATUSES, STEP_STATUS_LABELS, callPhase2bAi, newStepId, postPhase2b, type StageLadderStep, type StageType, type StepStatus } from "@/lib/phase2b-client";
@@ -72,17 +74,18 @@ export function StageLadder({ talkId, lockedIdea, priorStages, initial }: { talk
   return (
     <div className="flex flex-col gap-4" aria-busy={pending || undefined}>
       <PageHead title="Stage ladder">Small, friendly stages that build speaking experience on the way to a bigger one.</PageHead>
-      <GuidedHint title="How it works">Generate a stepping-stone plan from your idea and what you have already done. Mark steps planned or done as you go, and add your own.</GuidedHint>
+      <GuidedHint title="How it works">Draft a stepping-stone plan from your idea and what you have already done. Mark steps planned or done as you go, and add your own.</GuidedHint>
       <GuidedHint title="Reminder" compliance>A ladder builds experience. It does not guarantee acceptance by any TEDx event, and we never apply on your behalf.</GuidedHint>
       <Card className="flex flex-col gap-3">
         <p className="t-compact">Prior stages logged: <strong className="tabular">{priorStages.length}</strong>. <a href="/find/prior-stages" className="underline">Manage prior stages</a></p>
         <label className="flex flex-col gap-1 t-compact">Goal (optional)<textarea className={taClass} rows={2} value={goal} onChange={(e) => setGoal(e.target.value)} placeholder="e.g. apply to a TEDx in my city within a year" /></label>
-        <div><Button loading={pending} loadingLabel="Planning" disabled={!lockedIdea} onClick={generate}>Generate stepping-stone plan</Button></div>
-        {!lockedIdea && <p className="t-metadata text-[var(--text-muted)]">Lock an idea first to generate a plan.</p>}
+        <div><Button loading={pending} loadingLabel="Planning" disabled={!lockedIdea} onClick={generate}>Draft a stepping-stone plan with AI</Button></div>
+        <AiActionNote>{aiNote({ keeps: "Steps you already have stay, and the new ones are added." })}</AiActionNote>
+        {!lockedIdea && <p className="t-metadata text-[var(--text-muted)]">Lock an idea first to draft a plan.</p>}
       </Card>
       <MsgBanner msg={msg} what="Stage ladder" onClear={() => setMsg(null)} /><Notice text={ok} />
       {lint && <LinterNotice linterRan={lint.linterRan} flags={lint.flags} />}
-      {steps.length === 0 ? <Card><p className="t-body text-[var(--text-secondary)]">No steps yet.</p></Card> : (
+      {steps.length === 0 ? <Card><p className="t-body text-[var(--text-secondary)]">No steps yet. Press Draft a stepping-stone plan with AI above, or add your own below.</p></Card> : (
         <ol className="flex flex-col gap-2">{steps.map((s) => (
           <li key={s.id}><Card className="flex flex-col gap-2">
             <div className="flex flex-wrap items-start justify-between gap-2"><div><span className="t-metadata rounded bg-[var(--surface-2)] px-2 py-1">{STAGE_TYPE_LABELS[s.stage_type] ?? s.stage_type}</span><h3 className={`t-body mt-1 font-medium ${s.status === "done" ? "line-through text-[var(--text-secondary)]" : ""}`}>{s.title}</h3></div>

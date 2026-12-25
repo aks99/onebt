@@ -61,6 +61,7 @@ function button(root: unknown, text: string) {
   expect(match, text).toBeDefined();
   return match!.props;
 }
+const passSummary = (root: unknown) => elements(root).find(({ props }) => props.onKeep)?.props;
 const words = (root: unknown) => elements(root).flatMap(({ props }) => (Array.isArray(props.children) ? props.children : [props.children]).filter((c: unknown) => typeof c === "string")).join(" | ");
 
 beforeEach(() => { vi.resetAllMocks(); vi.stubGlobal("React", { createElement }); hooks.slots = []; });
@@ -128,14 +129,15 @@ it("ASTRA-7 a pass runs on the version on screen, and its summary and 'go back' 
   expect(hooks.replace).toHaveBeenCalledExactlyOnceWith("/write/script?v=v4");
 
   const onV4 = show({ ...studio, versionId: "v4" });
-  expect(words(onV4)).toContain("Shorter sentences.");
+  const summary = passSummary(onV4)!;
+  expect(summary).toMatchObject({ title: 'After "Simplify"', notes: ["Shorter sentences."], changed: ["hook"], removed: [] });
   expect(words(onV4)).toContain(notice);
   hooks.restoreVersion.mockResolvedValue({ ok: true, data: { versionId: "v5", version: 5 } });
-  button(onV4, "Go back to the previous version").onClick();
+  summary.onGoBack();
   await hooks.work;
   expect(hooks.restoreVersion).toHaveBeenCalledExactlyOnceWith("script", "v1");
   expect(hooks.replace).toHaveBeenLastCalledWith("/write/script?v=v5");
-  expect(words(show({ ...studio, versionId: "v5" }))).not.toContain("Shorter sentences.");
+  expect(passSummary(show({ ...studio, versionId: "v5" }))).toBeUndefined();
 });
 
 it("ASTRA-7 an action that made no new version stays where it is", async () => {

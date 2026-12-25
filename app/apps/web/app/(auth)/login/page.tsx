@@ -3,6 +3,7 @@ import Link from "next/link";
 import { PRODUCT_NAME } from "@/lib/product";
 import { sendMagicLink } from "./actions";
 import { Button } from "@onebigtalk/ui";
+import { ErrorNote } from "@/components/ui/ErrorNote";
 import { PortalButton } from "@/components/PlanButtons";
 import { currentUser } from "@/lib/supabase/server";
 import { firstParam, safeNextPath } from "@/lib/security/safePath";
@@ -33,7 +34,11 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
     <main className="mx-auto max-w-sm px-4 py-16">
       <p className="mb-6"><Link href="/" className="inline-flex min-h-11 items-center t-compact text-[var(--text-secondary)] hover:text-[var(--text)]">← {PRODUCT_NAME}</Link></p>
       <h1 className="t-page-title mb-2">Log in or start free</h1>
-      <p className="t-compact text-[var(--text-secondary)] mb-6">No password. The link lasts 15 minutes. Three days of {PRODUCT_NAME} on us, no card, one idea and three events.</p>
+      <ol className="mb-3 flex flex-col gap-1 t-body">
+        <li>Step 1: type your email address and press Send me a link.</li>
+        <li>Step 2: open the email we send you and press the button inside it. There is no password to remember.</li>
+      </ol>
+      <p className="t-compact text-[var(--text-secondary)] mb-6">The link lasts 15 minutes. Three days of {PRODUCT_NAME} on us, no card, one idea and three events.</p>
       {signedIn && <p role="status" className="mb-4 rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface)] p-3 t-compact">You are already logged in{signedIn.email ? ` as ${signedIn.email}` : ""}. <Link href={nextPath || "/today"} className="font-medium underline">{nextPath ? "Continue where you left off" : "Go to your Today screen"}</Link></p>}
       {signOutFailed && !isSent && <p role="alert" className="mb-4 rounded-[var(--radius)] border border-[var(--danger-text)] bg-[var(--surface)] p-3 t-compact">We could not sign you out. Try again.</p>}
       {sp.out && !signOutFailed && !isSent && <p role="status" className="mb-4 rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface)] p-3 t-compact">You are logged out on this device.</p>}
@@ -43,7 +48,8 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       {isSent ? (
         <div role="status" className="rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--surface)] p-4">
           <p className="t-body">{pendingEmail ? `Check ${pendingEmail}.` : "Check your email."} If the address is right, a link is on its way.</p>
-          {sp.error === "rate" && <p role="alert" className="mt-2 t-compact text-[var(--danger-text)]">{errorMessage}</p>}
+          <p className="mt-2 t-body">Step 2: open your email now. Look for a message from One Big Talk{pendingEmail ? ` at ${pendingEmail}` : ""} and press the button in it. It opens One Big Talk in a new tab, already logged in. You can close this one.</p>
+          {sp.error === "rate" && <ErrorNote className="mt-2">{errorMessage}</ErrorNote>}
           <form action={sendMagicLink} className="mt-3">
             <input type="hidden" name="resend" value="1" />
             <input type="hidden" name={PENDING_LOGIN_PARAM} value={pending} />
@@ -61,7 +67,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           <input id="email" name="email" type="email" required autoComplete="email" className="rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 py-2 t-body" />
           <input type="hidden" name="next" value={nextPath} />
           <Button type="submit">Send me a link</Button>
-          {sp.error && <p role="alert" className="t-compact text-[var(--danger-text)]">{errorMessage}</p>}
+          {sp.error && <ErrorNote>{errorMessage}</ErrorNote>}
         </form>
       )}
     </main>

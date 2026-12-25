@@ -1,5 +1,4 @@
 "use client";
-import Link from "next/link";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AIDraftBlock, Button, Card, LinterFlag } from "@onebigtalk/ui";
@@ -7,6 +6,12 @@ import { expandIdea, lockIdea, refineThroughline, rescoreIdea, updateIdeaField }
 import { RUBRIC, lockCheck, rubricScores, totalScore, type StoredIdeaScore } from "@/lib/find/ideaRules";
 import { RubricRow, UnlockButton } from "./IdeaGrid";
 import { Gate, gateFor } from "@/components/Gate";
+import { ErrorNote } from "@/components/ui/ErrorNote";
+import { AiActionNote } from "@/components/ui/AiActionNote";
+import { WhatToDo } from "@/components/ui/WhatToDo";
+import { StepFooter } from "@/components/ui/StepFooter";
+import { useUiMode } from "@/components/ui/GuidedHint";
+import { GENERIC_ERROR } from "@/lib/ui/copy";
 
 export interface IdeaDetail {
   id: string; talk_id: string; status: "candidate" | "locked" | "archived"; source: string;
@@ -19,7 +24,7 @@ export interface Expansion { thesis: string | null; why_it_matters: string | nul
 
 type Field = "title_working" | "throughline" | "belief_challenged" | "antagonist" | "evidence_notes" | "audience_action" | "why_this_speaker";
 const FIELDS: { key: Field; title: string; hint: string }[] = [
-  { key: "throughline", title: "Throughline", hint: "One sentence, 15 words at most, a claim someone could disagree with." },
+  { key: "throughline", title: "Your idea in one sentence", hint: "One sentence, 15 words at most, a claim someone could disagree with." },
   { key: "belief_challenged", title: "Belief it challenges", hint: "The widely held belief and how the idea challenges it." },
   { key: "antagonist", title: "Who disagrees", hint: "Who would argue against it, and why." },
   { key: "evidence_notes", title: "Evidence you have", hint: "What supports it; mark what still needs a source." },
@@ -40,6 +45,7 @@ export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft }: { i
   const router = useRouter();
   const verdict = lockCheck(idea.score, override);
   const total = totalScore(idea.score);
+  const guided = useUiMode() === "guided";
 
   // Set when a draft came back without its content guidelines check, so it is not read as checked.
   const [notice, setNotice] = useState<string | null>(null);
@@ -52,10 +58,11 @@ export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft }: { i
 
   function run(what: string, fn: () => Promise<{ ok: boolean; code?: string; message?: string; data?: unknown }>) {
     setMsg(null);
-    start(async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work.", what }); else { setNotice((r.data as { notice?: string | null } | undefined)?.notice ?? null); router.refresh(); } });
+    start(async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? GENERIC_ERROR, what }); else { setNotice((r.data as { notice?: string | null } | undefined)?.notice ?? null); router.refresh(); } });
   }
 
   return (
+    <>
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]" aria-busy={pending || undefined}>
       <div className="flex flex-col gap-4">
         <header className="flex flex-col gap-1">
@@ -64,8 +71,10 @@ export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft }: { i
           <p className="t-metadata text-[var(--text-muted)]">{idea.talk_type ? `${idea.talk_type} talk` : ""}{idea.risk_notes && idea.risk_notes !== "none" ? ` · note: ${idea.risk_notes}` : ""}</p>
         </header>
 
+        <WhatToDo steps={["Read each part of the idea. Press Edit to put it in your own words.", "Look at the Scorecard to see what is strong and what to fix.", "When it sounds like you, press Lock this idea. You can unlock it later."]} />
+
         {notice && <p role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">{notice}</p>}
-        {msg && (gateFor(msg.code, msg.message, msg.what) ? <Gate {...gateFor(msg.code, msg.message, msg.what)!} onNotNow={() => setMsg(null)} /> : <p role="alert" className="rounded-[var(--radius)] border border-[var(--danger-text)] p-3 t-compact">{msg.message}</p>)}
+        {msg && (gateFor(msg.code, msg.message, msg.what) ? <Gate {...gateFor(msg.code, msg.message, msg.what)!} onNotNow={() => setMsg(null)} /> : <ErrorNote>{msg.message}</ErrorNote>)}
 
         {FIELDS.map((f) => {
           const v = idea[f.key] ?? "";
@@ -73,8 +82,8 @@ export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft }: { i
           return (
             <AIDraftBlock key={f.key} label={fieldLabel(f.key)} title={f.title}
               steers={f.key === "throughline" ? ["shorter", "more personal", "sharper claim"] : undefined}
-              onRegenerate={f.key === "throughline" ? (steer) => run("Throughline builder", async () => { const r = await refineThroughline(idea.id, steer ?? "", tl?.generation); if (r.ok && r.data) setTl(r.data); return r; }) : undefined}
-              whyThis={f.hint}>
+              onRegenerate={f.key === "throughline" ? (steer) => run("Idea sentence drafts", async () => { const r = await refineThroughline(idea.id, steer ?? "", tl?.generation); if (r.ok && r.data) setTl(r.data); return r; }) : undefined}
+              whyThis={f.hint} defaultWhyOpen={guided}>
               {isEditing ? (
                 <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); run("Edit", async () => { const r = await updateIdeaField(idea.id, f.key, draft); if (r.ok) setEditing(null); return r; }); }}>
                   <textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={3} className="w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-3 t-body" aria-label={f.title} />
@@ -105,7 +114,8 @@ export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft }: { i
         )}
 
         <Card className="flex flex-col gap-3">
-          <div className="flex items-center justify-between"><h2 className="t-section">Expansion</h2><Button size="sm" variant="secondary" loading={pending} onClick={() => run("Idea Expansion", () => expandIdea(idea.id))}>{expansion ? "Expand again" : "Expand"}</Button></div>
+          <div className="flex items-center justify-between"><h2 className="t-section">Expansion</h2><Button size="sm" variant="secondary" loading={pending} onClick={() => run("Idea Expansion", () => expandIdea(idea.id))}>{expansion ? "Develop it again" : "Develop this idea with AI"}</Button></div>
+          <AiActionNote>Takes about a minute.</AiActionNote>
           {expansion ? (
             <div className="flex flex-col gap-3 t-body">
               <p><span className="t-label text-[var(--text-muted)]">Thesis</span><br />{expansion.thesis}</p>
@@ -124,17 +134,17 @@ export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft }: { i
         <Card className="flex flex-col gap-3">
           <div className="flex items-center justify-between"><h2 className="t-section">Scorecard</h2>{total && <span className="t-title tabular">{total.total}/{total.max}</span>}</div>
           <RubricRow score={idea.score} />
-          {Array.isArray(idea.score?.fixes) && idea.score.fixes.length ? <div><h3 className="t-label text-[var(--text-muted)]">Highest-leverage fixes</h3><ul className="list-disc pl-5 t-compact">{idea.score.fixes.map((f, i) => <li key={i}>{f}</li>)}</ul></div> : null}
+          {Array.isArray(idea.score?.fixes) && idea.score.fixes.length ? <div><h3 className="t-label text-[var(--text-muted)]">Most useful fixes</h3><ul className="list-disc pl-5 t-compact">{idea.score.fixes.map((f, i) => <li key={i}>{f}</li>)}</ul></div> : null}
           <details><summary className="t-compact cursor-pointer py-3">Why these scores</summary>
-            <ul className="mt-2 flex flex-col gap-2 t-compact">{rubricScores(idea.score).map((s) => <li key={s.criterion}><strong>{RUBRIC[s.criterion - 1]?.name}</strong> L{s.level}: {s.reason}</li>)}</ul></details>
-          <Button size="sm" variant="secondary" loading={pending} onClick={() => run("Scorecard", () => rescoreIdea(idea.id))}>Rescore{scorecardsLeft !== null ? ` (${scorecardsLeft} left)` : ""}</Button>
+            <ul className="mt-2 flex flex-col gap-2 t-compact">{rubricScores(idea.score).map((s) => <li key={s.criterion}><strong>{RUBRIC[s.criterion - 1]?.name}</strong> Level {s.level} of 4: {s.reason}</li>)}</ul></details>
+          <Button size="sm" variant="secondary" loading={pending} onClick={() => run("Scorecard", () => rescoreIdea(idea.id))}>Score again</Button>
+          {scorecardsLeft !== null && <AiActionNote>{scorecardsLeft === 0 ? "No scorecards left this month." : scorecardsLeft === 1 ? "Uses your last scorecard this month." : `Uses 1 of your ${scorecardsLeft} remaining scorecards this month.`}</AiActionNote>}
         </Card>
 
         <Card className="flex flex-col gap-3">
           {idea.status === "locked" ? (
             <>
-              <p className="t-body">This is the idea your talk is built on. Later stages read only this.</p>
-              <Link href="/find/events" className="inline-flex min-h-11 items-center justify-center rounded-[var(--radius)] bg-[var(--primary)] px-4 t-compact font-medium text-[var(--primary-foreground)]">Next: find events that fit it</Link>
+              <p className="t-body">This is the idea your talk is built on. Later steps read only this.</p>
               <UnlockButton talkId={idea.talk_id} onDone={() => router.refresh()} />
             </>
           ) : (
@@ -145,7 +155,7 @@ export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft }: { i
                 <div className="flex flex-col gap-2">
                   {!showOverride ? <Button size="sm" variant="ghost" onClick={() => setShowOverride(true)}>Lock it anyway</Button> : (
                     <label className="t-compact">Why lock it anyway? (20 characters at least)
-                      <textarea value={override} onChange={(e) => setOverride(e.target.value)} rows={2} className="mt-1 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-2 t-compact" />
+                      <textarea value={override} onChange={(e) => setOverride(e.target.value)} rows={2} className="mt-1 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-2 t-body" />
                       <span className="t-metadata tabular text-[var(--text-muted)]">{override.trim().length} / 20</span>
                     </label>
                   )}
@@ -158,5 +168,7 @@ export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft }: { i
         </Card>
       </aside>
     </div>
+    {idea.status === "locked" && <StepFooter back={{ href: "/today", label: "Today" }} next={{ href: "/find/events", label: "find events that fit it" }} />}
+    </>
   );
 }

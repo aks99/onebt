@@ -67,7 +67,7 @@ describe("finding 5: the Idea Card and the grid show an idea that was edited bef
     expect(screen.queryByLabelText("Scorecard")).toBeNull();
     expect(screen.getByText("Score this idea before locking it.")).toBeTruthy();
     // The edited field is the member's; the untouched ones are still the AI draft.
-    expect(screen.getByLabelText("Throughline, Your words")).toBeTruthy();
+    expect(screen.getByLabelText("Your idea in one sentence, Your words")).toBeTruthy();
     expect(screen.getByLabelText("Who disagrees, AI draft")).toBeTruthy();
   });
 
@@ -81,7 +81,7 @@ describe("finding 5: the Idea Card and the grid show an idea that was edited bef
     for (const b of screen.getAllByRole("button", { name: "Compare" })) fireEvent.click(b);
     // Side by side: every criterion of the unscored idea reads "not scored"; the scored one shows its level.
     expect(screen.getAllByText("not scored").length).toBeGreaterThanOrEqual(10);
-    expect(screen.getByText("L3")).toBeTruthy();
+    expect(screen.getByText("Level 3 of 4")).toBeTruthy();
     // No Lock button is offered for the unscored idea.
     expect(screen.queryAllByRole("button", { name: "Lock" })).toHaveLength(0);
   });
@@ -96,7 +96,7 @@ describe("finding 5: the Idea Card and the grid show an idea that was edited bef
     mocks.refineThroughline.mockResolvedValue({ ok: true, data: { recommended: "A stop rule beats a longer checklist", alternatives: ["Anyone may stop the operation"], generation: "g1", notice: null } });
     mocks.updateIdeaField.mockResolvedValue({ ok: true });
     render(h(IdeaCardDetail, { idea: { ...idea, score: null }, expansion: null, canLock: true, scorecardsLeft: 3 }));
-    fireEvent.click(within(screen.getByLabelText("Throughline, AI draft")).getByRole("button", { name: "Regenerate" }));
+    fireEvent.click(within(screen.getByLabelText("Your idea in one sentence, AI draft")).getByRole("button", { name: "Draft again" }));
     const use = await screen.findAllByRole("button", { name: "Use" });
     expect(use).toHaveLength(2);
     fireEvent.click(use[0]);
@@ -106,8 +106,8 @@ describe("finding 5: the Idea Card and the grid show an idea that was edited bef
   it("finding 47: a typed edit is still saved as the member's words", async () => {
     mocks.updateIdeaField.mockResolvedValue({ ok: true });
     render(h(IdeaCardDetail, { idea: { ...idea, score: null }, expansion: null, canLock: true, scorecardsLeft: 3 }));
-    fireEvent.click(within(screen.getByLabelText("Throughline, AI draft")).getByRole("button", { name: "Edit" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Throughline" }), { target: { value: "My own line" } });
+    fireEvent.click(within(screen.getByLabelText("Your idea in one sentence, AI draft")).getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Your idea in one sentence" }), { target: { value: "My own line" } });
     fireEvent.click(screen.getByRole("button", { name: "Save as my words" }));
     await waitFor(() => expect(mocks.updateIdeaField).toHaveBeenCalledExactlyOnceWith("i1", "throughline", "My own line"));
   });
@@ -231,7 +231,7 @@ describe("finding 28: Stage Ladder", () => {
     await flush();
     expect(screen.getByRole("alert").textContent).toContain("Could not save the ladder.");
     expect(title.value).toBe("Speak at a school assembly");
-    expect(screen.getByText("No steps yet.")).toBeTruthy();
+    expect(screen.getByText("No steps yet. Press Draft a stepping-stone plan with AI above, or add your own below.")).toBeTruthy();
   });
 
   it("a saved add clears the title, unless a new one was typed in the meantime", async () => {
@@ -320,9 +320,9 @@ describe("Today", () => {
       { id: "a2", name: "TEDxChecked", deadline: "2027-03-02", deadlineTime: null, timezone: null, timezoneStatus: "unknown", verifiedAt: new Date().toISOString() },
     ] })));
     const rows = Array.from(container.querySelectorAll('[data-panel="deadlines"] li')).map((li) => li.textContent ?? "");
-    expect(rows[0]).toContain("verification date unknown, curator");
-    expect(rows[0]).not.toContain("verified today");
-    expect(rows[1]).toContain("verified today, curator");
+    expect(rows[0]).toContain("check date unknown, curator");
+    expect(rows[0]).not.toContain("checked today");
+    expect(rows[1]).toContain("checked today, curator");
   });
 });
 

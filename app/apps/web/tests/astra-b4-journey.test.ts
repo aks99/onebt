@@ -102,7 +102,7 @@ describe("ASTRA-38 an acceptance logged by hand counts as an acceptance", () => 
     expect(stages.find((s) => s.stage === "discover")).toMatchObject({ state: "done", note: "accepted" });
     expect(stages.find((s) => s.stage === "apply")).toMatchObject({ state: "done" });
     expect(stages.find((s) => s.stage === "write")).toMatchObject({ state: "in_progress" });
-    expect(computeJourney(base).find((s) => s.stage === "discover")).toMatchObject({ state: "in_progress", note: "0 tracked" });
+    expect(computeJourney(base).find((s) => s.stage === "discover")).toMatchObject({ state: "in_progress", note: "0 saved" });
   });
 });
 

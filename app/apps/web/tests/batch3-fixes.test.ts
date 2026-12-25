@@ -26,8 +26,9 @@ describe("Batch 3 fixes", () => {
   it("#42 Launch protects dirty edits and preserves kitDirty on regeneration failure", () => {
     const src = read("components/amplify/Launch.tsx");
     expect(src).toContain("useUnsavedWarning(planDirty || kitDirty || packDirty || pubDirty)");
-    expect(src).not.toContain('if (kitDirty && !confirm("Regenerate and lose unsaved edits?")) return; setKitDirty(false);');
-    expect(src).toContain("if (packDirty && !confirm(");
+    // Unsaved wording is replaced only from the Yes button of the question on the page.
+    expect(src).toContain('if (kitDirty) setAsk("kit"); else draftKit();'); expect(src).toContain('if (packDirty) setAsk("pack"); else draftPack();');
+    expect(src).toContain("<InlineConfirm"); expect(src).not.toMatch(/\bconfirm\(/);
   });
 
   it("#43 scoreScript handles invalid_rubric and superseded outcomes", () => {

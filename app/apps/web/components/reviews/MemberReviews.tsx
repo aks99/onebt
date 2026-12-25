@@ -5,6 +5,7 @@ import { Button, Card, cx } from "@onebigtalk/ui";
 import { PRICING } from "@/lib/product";
 import { REVIEW_KINDS, kindLabel, reviewResult, rowsFrom, slaBadge, type ReviewKind, type ReviewRow } from "@/lib/reviews-ui";
 import { taClass } from "@/components/amplify/shared";
+import { ErrorNote } from "@/components/ui/ErrorNote";
 
 // Decision 5A: the two paid $497 human reviews. Buy, submit the text, read the coach's written return.
 export interface ReviewChoice { id: string; label: string }
@@ -65,9 +66,9 @@ export function MemberReviews({ applications, scripts, canBuy }: { applications:
 
       <section className="flex flex-col gap-3" aria-label="Your reviews">
         <h2 className="t-section">Your reviews</h2>
-        {loadErr && <p role="alert" className="t-compact text-[var(--danger-text)]">{loadErr}</p>}
+        {loadErr && <ErrorNote>{loadErr}</ErrorNote>}
         {rows === null && !loadErr && <p className="t-compact text-[var(--text-secondary)]">Loading your reviews…</p>}
-        {rows?.length === 0 && <p className="t-compact text-[var(--text-secondary)]">No reviews yet.</p>}
+        {rows?.length === 0 && <p className="t-compact text-[var(--text-secondary)]">You have not bought a review. Reviews you buy show here.</p>}
         {rows?.map((r) => <ReviewCard key={r.id} row={r} applications={applications} scripts={scripts} onChanged={load} />)}
       </section>
     </div>
@@ -108,7 +109,7 @@ function SubmitForm({ row, choices, isApp, onDone }: { row: ReviewRow; choices: 
       <p className="t-compact text-[var(--text-secondary)]">Paid. Send us what you want reviewed. The {PRICING.addons.slaBusinessDays}-business-day clock starts when you submit.</p>
       {choices.length > 0 && (
         <label className="flex flex-col t-metadata">{isApp ? "Which application? (optional)" : "Which script? (optional)"}
-          <select value={pick} onChange={(e) => setPick(e.target.value)} className="h-11 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 t-compact">
+          <select value={pick} onChange={(e) => setPick(e.target.value)} className="h-11 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 t-body">
             <option value="">Paste text instead</option>
             {choices.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
           </select>
@@ -116,7 +117,7 @@ function SubmitForm({ row, choices, isApp, onDone }: { row: ReviewRow; choices: 
       )}
       <label className="flex flex-col t-metadata">{isApp ? "Application text" : "Script text"}<textarea value={text} onChange={(e) => setText(e.target.value)} rows={8} className={taClass} placeholder="Paste it here" /></label>
       <label className="flex flex-col t-metadata">Notes for the coach (optional)<textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} className={taClass} placeholder="The event, the deadline, what worries you" /></label>
-      {err && <p role="alert" className="t-compact text-[var(--danger-text)]">{err}</p>}
+      {err && <ErrorNote>{err}</ErrorNote>}
       <div><Button type="submit" loading={busy}>Submit for review</Button></div>
     </form>
   );

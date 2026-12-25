@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { actionSpec, buildPrompt, estimateCostUsd, outputSchema, registry, type ActionSpec, type ModelKey } from "@onebigtalk/prompts";
 import { checkOutput } from "./outputChecks";
+import { AI_FAILED } from "@/lib/ui/copy";
 
 // The one door every AI action goes through (blueprint 12.10, 12.4):
 //   plan and flag checks -> gates -> prompt (preamble + versioned body) -> saved result for a retry
@@ -254,7 +255,7 @@ async function runAiActionCore<T = unknown>(
   } catch (e) {
     await release("model failed");
     await deps.logCall({ ...call, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, costUsd: 0, latencyMs: 0, creditsCharged: 0, status: "error", errorCode: "MODEL_FAILED" });
-    throw new AiActionError("MODEL_FAILED", "That didn't work. You weren't charged a credit. Try again.");
+    throw new AiActionError("MODEL_FAILED", AI_FAILED);
   }
   const costUsd = estimateCostUsd(spec.model, res.inputTokens, res.outputTokens, res.cacheReadTokens);
 
@@ -264,7 +265,7 @@ async function runAiActionCore<T = unknown>(
   catch (e) {
     await release("bad output");
     await deps.logCall({ ...call, ...usage(res), costUsd, creditsCharged: 0, status: "error", errorCode: "BAD_OUTPUT" });
-    throw new AiActionError("BAD_OUTPUT", "That didn't work. You weren't charged a credit. Try again.");
+    throw new AiActionError("BAD_OUTPUT", AI_FAILED);
   }
 
   // 7. Linter on generated text (13.2). Its reply is checked against its own schema: a reply that is not a verdict

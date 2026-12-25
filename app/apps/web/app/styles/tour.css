@@ -58,8 +58,8 @@
 }
 .obt-tour-label {
   font-family: var(--font-ui);
-  font-size: 12px;
-  line-height: 16px;
+  font-size: 0.75rem;
+  line-height: 1rem;
   font-weight: 600;
   letter-spacing: 0.12em;
   text-transform: uppercase;

@@ -30,16 +30,17 @@ export function JourneyView(p: JourneyViewProps) {
   return (
     <div className="flex flex-col gap-6" data-dashboard="journey">
       <section className="flex flex-col gap-4">
-        <h1 className="t-page-title">Your path</h1>
+        <h1 className="t-page-title">Your journey: 7 steps</h1>
         <NextStepBar action={p.action} />
         <CelebrationBanner talkId={p.talkId} items={p.celebrations} />
       </section>
 
       <section className="flex flex-col gap-3">
-        <SectionHeader title="Seven stages">
+        <SectionHeader title="Your 7 steps">
           <PathMeter stages={p.stages} summary={summary} />
         </SectionHeader>
         <StageTiles stages={p.stages} hereStage={summary.allDone || !summary.here ? null : summary.here.stage} />
+        <RowLink href="/journey/checklist">Print my checklist</RowLink>
       </section>
 
       <div className="grid gap-4 lg:grid-cols-2">
@@ -64,7 +65,7 @@ export function JourneyView(p: JourneyViewProps) {
           <h2 className="t-section mb-2">Applications</h2>
           {p.applications.length === 0 ? (
             <EmptyAction href="/find/applications?log=1" action="Log one I already sent">
-              None yet.
+              You have not applied anywhere yet. That is normal at this point.
             </EmptyAction>
           ) : (
             <>

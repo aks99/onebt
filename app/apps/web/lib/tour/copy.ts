@@ -23,7 +23,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     scroll: false,
     prefer: [],
     title: "Welcome, {firstName}.",
-    lines: ["Quick look around {product}. About 30 seconds.", "Skip any time. Replay in Me."],
+    lines: ["Quick look around {product}. About 30 seconds.", "Skip any time. Replay in My account."],
     primary: "Show me around",
   },
   {
@@ -34,7 +34,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     scroll: true,
     prefer: ["bottom", "top", "right", "left"],
     title: "How your next step works.",
-    lines: ["Deadlines jump ahead of writing.", "Press Start to open it."],
+    lines: ["Deadlines jump ahead of writing.", "Press Start this step to open it."],
     primary: "Next",
   },
   {
@@ -56,7 +56,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     scroll: false,
     prefer: ["right", "top", "bottom", "left"],
     title: "Journey is your map.",
-    lines: ["No stage is locked.", "Jump anywhere anytime."],
+    lines: ["No step is locked.", "Jump anywhere anytime."],
     primary: "Next",
   },
   {
@@ -67,7 +67,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     scroll: true,
     prefer: ["bottom", "top", "right", "left"],
     title: "Go at your own pace.",
-    lines: ["Set a target or pause.", "Missed week? Fresh start, never a broken streak."],
+    lines: ["Set a weekly goal or pause.", "Missed week? Fresh start, never a broken streak."],
     primary: "Next",
   },
   {
@@ -78,7 +78,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     scroll: false,
     prefer: ["bottom", "left", "top", "right"],
     title: "Saving and replay.",
-    lines: ["Some fields autosave; press Save when shown.", "Replay anytime in Me."],
+    lines: ["Some fields autosave; press Save when shown.", "Replay anytime in My account."],
     primary: "Next",
   },
   {

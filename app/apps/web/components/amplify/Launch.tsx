@@ -9,6 +9,14 @@ import { fingerprint } from "@/lib/ui/serverState";
 import { datePlanFromLaunch, generateCopyKit, generatePlan, generateUploadPack, saveCopyKit, savePlanText, saveUploadPack, setItemDoneById, setPublication, updateBio, useStandardPlan } from "@/app/(app)/amplify/actions";
 import { KIT_BLOCKS, PHASE_LABEL, PUBLICATION, SECOND_TALK_GUARD, bioLine, complianceFlags, dueNow, hasKitCopy, isDatedWhen, isOfficialUrl, isRelative, kitText, nextMondayOrTuesday, planProgress, uploadPackChecks, uploadPackText, whenLabel, type CopyKit, type PlanItem, type PublicationState, type UploadPack } from "@/lib/amplify/rules";
 import { Gate, gateFor } from "@/components/Gate";
+import { AiActionNote } from "@/components/ui/AiActionNote";
+import { ErrorNote } from "@/components/ui/ErrorNote";
+import { InlineConfirm } from "@/components/ui/InlineConfirm";
+import { StepFooter } from "@/components/ui/StepFooter";
+import { WhatToDo } from "@/components/ui/WhatToDo";
+import { SelectedMark, optionCardClass } from "@/components/ui/optionCard";
+import { GENERIC_ERROR } from "@/lib/ui/copy";
+import { CopyButton } from "./shared";
 
 // S6.1 Launch plan and copy kit, with the publication tracker on top and the bio updater at #bio.
 // Every block the member edits is checked against the TEDx rules before it is saved; blocking flags refuse the save.
@@ -20,16 +28,13 @@ export interface LaunchProps {
 }
 type Msg = { code: string; message: string } | null;
 
-function Copy({ text, label = "Copy" }: { text: string; label?: string }) {
-  const [done, setDone] = useState(false);
-  return <Button size="sm" variant="ghost" onClick={async () => { try { await navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 1500); } catch { /* clipboard unavailable; the text is on screen */ } }}>{done ? "Copied" : label}</Button>;
-}
-
 export function Launch(p: LaunchProps) {
   const [msg, setMsg] = useState<Msg>(null);
   const [pending, start] = useTransition();
   const router = useRouter();
   const [pubSaved, setPubSaved] = useState(false);
+  // The one question that is open: a redo that would replace the plan, or unsaved wording. It stays (busy) while the request runs.
+  const [ask, setAsk] = useState<null | "std" | "ai" | "kit" | "pack">(null);
   // Set when the content guidelines check could not run on generated copy; shown until the next action.
   const [notice, setNotice] = useState<string | null>(null);
   // A generation the TEDx rules check turned down comes back with its id. The next click for the same block sends
@@ -39,10 +44,11 @@ export function Launch(p: LaunchProps) {
     setMsg(null); setPubSaved(false); setNotice(null);
     start(async () => {
       const r = await fn();
+      setAsk(null);
       if (!r.ok) {
         const id = (r.detail as { refused?: unknown } | undefined)?.refused;
         if (block && typeof id === "string") setRefused((x) => ({ ...x, [block]: id }));
-        setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work." });
+        setMsg({ code: r.code ?? "ERROR", message: r.message ?? GENERIC_ERROR });
         // Part of a save may have gone through (the publication is saved even when the copy is not): show what is stored.
         if (r.code === "PARTIAL_SAVE") router.refresh();
         return;
@@ -104,11 +110,11 @@ export function Launch(p: LaunchProps) {
   if (fingerprint(p.kit) !== kitSeen) { setKitSeen(fingerprint(p.kit)); setKit(kitDirty && !kitDiscard.current ? { ...kit, bio_updates: p.kit.bio_updates } : p.kit); }
   const kitFlags = useMemo(() => complianceFlags(kitText(kit), { requirePhrase: true }), [kit]);
   const saveKit = () => { const sent = kit; run(() => saveCopyKit(p.talkId, sent), () => setKitDirty(fingerprint(kitNow.current) !== fingerprint(sent))); };
-  const regenerateKit = () => {
-    if (kitDirty && !confirm("Regenerate and lose unsaved edits?")) return;
+  const draftKit = () => {
     kitDiscard.current = true;
     run(async () => { const r = await generateCopyKit(p.talkId, refused.kit); if (!r.ok) kitDiscard.current = false; return r; }, () => { setKitDirty(false); kitDiscard.current = false; }, "kit");
   };
+  const regenerateKit = () => { if (kitDirty) setAsk("kit"); else draftKit(); };
 
   // --- Upload pack ---
   // Follows the server the same way: a pack with unsaved edits is not replaced by the copy a save sends back.
@@ -120,11 +126,12 @@ export function Launch(p: LaunchProps) {
   if (fingerprint(p.pack) !== packSeen) { setPackSeen(fingerprint(p.pack)); if (!packDirty || packDiscard.current) setPack(p.pack); }
   const packChecks = useMemo(() => uploadPackChecks(pack, p.displayName, eventName || p.eventName), [pack, p.displayName, eventName, p.eventName]);
   const savePack = () => { const sent = pack; run(() => saveUploadPack(p.talkId, sent), () => setPackDirty(fingerprint(packNow.current) !== fingerprint(sent))); };
-  const regeneratePack = () => {
-    if (packDirty && !confirm("Regenerate and lose unsaved edits?")) return;
+  const draftPack = () => {
     packDiscard.current = true;
     run(async () => { const r = await generateUploadPack(p.talkId, refused.pack); if (!r.ok) packDiscard.current = false; return r; }, () => { setPackDirty(false); packDiscard.current = false; }, "pack");
   };
+  const regeneratePack = () => { if (packDirty) setAsk("pack"); else draftPack(); };
+  const WORDING_REPLACE = "This writes new wording in place of what you have now, including the edits you have not saved. It cannot be undone. Replace it?";
   const planDirty = editingPlan && planEdits.length > 0;
   useUnsavedWarning(planDirty || kitDirty || packDirty || pubDirty);
 
@@ -133,20 +140,30 @@ export function Launch(p: LaunchProps) {
   const [bioOut, setBioOut] = useState(p.kit.bio_updates ?? null);
 
   const ta = "w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-2 t-body";
-  const input = "h-10 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 t-compact";
+  const input = "h-11 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 t-body";
 
   return (
     <div className="flex flex-col gap-4" aria-busy={pending || undefined}>
-      <div>
-        <h1 className="t-page-title">Launch</h1>
-        <p className="t-compact text-[var(--text-secondary)]">The video is a credibility asset, not a view-count game. Compliance is the feature: official link only, no re-uploads, no logo, and always "an independently organized TEDx event".</p>
+      <div className="flex flex-col gap-2">
+        <h1 className="t-page-title">Launch plan</h1>
+        <p className="t-compact text-[var(--text-secondary)]">Share your talk the right way. The rules below keep you inside what TEDx allows.</p>
+        <WhatToDo steps={["Tell us where your talk stands.", "Start the launch plan.", "Use the ready wording to share your talk."]} />
+        <div className="t-compact">
+          <p className="font-medium">Sharing rules</p>
+          <ul className="list-disc pl-5 text-[var(--text-secondary)]">
+            <li>Share the official link only.</li>
+            <li>Do not upload the video yourself.</li>
+            <li>Do not use the TEDx logo.</li>
+            <li>Always say: an independently organized TEDx event.</li>
+          </ul>
+        </div>
       </div>
-      {gate ? <Gate {...gate} onNotNow={() => setMsg(null)} /> : msg && <p role="alert" className="t-compact text-[var(--danger-text)]">{msg.message}</p>}
+      {gate ? <Gate {...gate} onNotNow={() => setMsg(null)} /> : msg && <ErrorNote>{msg.message}</ErrorNote>}
       {notice && <p role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] p-3 t-compact">{notice}</p>}
 
       {/* F4.1 Publication tracker */}
       <Card className="flex flex-col gap-3">
-        <h2 className="t-section">Publication</h2>
+        <h2 className="t-section">Step 1: Where your talk stands</h2>
         <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Publication state">
           {(() => {
             const opts = PUBLICATION.map((item) => ({ value: item.key }));
@@ -159,8 +176,8 @@ export function Launch(p: LaunchProps) {
                 tabIndex={radioTabIndex(opts, state, s.key)}
                 onClick={() => setState(s.key)}
                 onKeyDown={(e) => onRadioGroupKeyDown(e, opts, state, setState)}
-                className={cx("min-h-11 rounded-[var(--radius)] border px-3 t-compact", state === s.key ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--border)]")}
-              >{s.label}</button>
+                className={optionCardClass(state === s.key, "t-compact")}
+              ><SelectedMark selected={state === s.key} />{s.label}</button>
             ));
           })()}
         </div>
@@ -177,7 +194,7 @@ export function Launch(p: LaunchProps) {
           <Button loading={pending} disabled={state === "published" && !isOfficialUrl(url)} onClick={savePublication}>Save publication</Button>
           {pubDirty && <span role="status" className="t-metadata text-[var(--warning-text)]">Unsaved changes.</span>}
           {pubSaved && !pubDirty && <span role="status" className="t-compact text-[var(--accent-text)]">Publication details saved.</span>}
-          {p.publishedAt && <span className="t-metadata text-[var(--text-muted)]">Link logged {new Date(p.publishedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })}. The plan and the copy kit carry it.</span>}
+          {p.publishedAt && <span className="t-metadata text-[var(--text-muted)]">Link logged {new Date(p.publishedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}. The plan and the copy kit carry it.</span>}
         </div>
       </Card>
 
@@ -185,12 +202,19 @@ export function Launch(p: LaunchProps) {
         {/* F4.3 Launch plan */}
         <Card className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="t-section">Launch plan {p.plan.length > 0 && <span className="t-metadata text-[var(--text-muted)]">{progress.done} of {progress.total} done</span>}</h2>
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant={p.plan.length ? "ghost" : "secondary"} loading={pending} onClick={() => { if (p.plan.length && !confirm("Replace the current plan with the standard plan?")) return; run(() => useStandardPlan(p.talkId)); }}>Standard plan (no credits)</Button>
-              <Button size="sm" variant={p.plan.length ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={() => { if (p.plan.length && !confirm("Replace the current plan with a personalized one?")) return; run(() => generatePlan(p.talkId)); }}>Personalize (5 credits)</Button>
+            <h2 className="t-section">Step 2: Your launch plan {p.plan.length > 0 && <span className="t-metadata text-[var(--text-muted)]">{progress.done} of {progress.total} done</span>}</h2>
+            <div className="flex flex-wrap items-start gap-3">
+              <div className="flex flex-col items-start gap-1">
+                <Button size="sm" variant={p.plan.length ? "ghost" : "secondary"} loading={pending} onClick={() => { if (p.plan.length) setAsk("std"); else run(() => useStandardPlan(p.talkId)); }}>Use the standard plan</Button>
+                <AiActionNote>No AI. Ready at once.</AiActionNote>
+              </div>
+              <div className="flex flex-col items-start gap-1">
+                <Button size="sm" variant={p.plan.length ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={() => { if (p.plan.length) setAsk("ai"); else run(() => generatePlan(p.talkId)); }}>Draft my plan with AI</Button>
+                <AiActionNote>Takes about a minute.</AiActionNote>
+              </div>
             </div>
           </div>
+          {(ask === "std" || ask === "ai") && <InlineConfirm question="This replaces your current plan and clears its ticks. Replace it?" yes="Yes, replace it" no="No, keep mine" busy={pending} onYes={() => run(() => (ask === "std" ? useStandardPlan(p.talkId) : generatePlan(p.talkId)))} onNo={() => setAsk(null)} />}
           {p.plan.length === 0 && <p className="t-compact text-[var(--text-secondary)]">{published ? "Your talk is published; the first two weeks matter most. Start with the standard plan." : "Log your event date and expected upload window above, then start the plan. Dates stay relative until the official link arrives."}</p>}
           {p.plan.length > 0 && (
             <>
@@ -229,13 +253,17 @@ export function Launch(p: LaunchProps) {
         {/* F4.4 Copy kit */}
         <Card className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="t-section">Copy kit</h2>
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant={hasKitCopy(p.kit) ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={regenerateKit}>{hasKitCopy(p.kit) ? "Regenerate (15 credits)" : "Write the kit (15 credits)"}</Button>
+            <h2 className="t-section">Step 3: Wording to share (copy kit)</h2>
+            <div className="flex flex-wrap items-start gap-2">
+              <div className="flex flex-col items-start gap-1">
+                <Button size="sm" variant={hasKitCopy(p.kit) ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={regenerateKit}>{hasKitCopy(p.kit) ? "Draft again" : "Draft my wording with AI"}</Button>
+                <AiActionNote>Takes about a minute.</AiActionNote>
+              </div>
               {kitDirty && <Button size="sm" loading={pending} disabled={kitFlags.some((f) => f.blocking)} onClick={saveKit}>Save edits</Button>}
-              {hasKitCopy(kit) && <Copy text={kitText(kit)} label="Copy all" />}
+              {hasKitCopy(kit) && <CopyButton text={kitText(kit)} label="Copy all" />}
             </div>
           </div>
+          {ask === "kit" && <InlineConfirm question={WORDING_REPLACE} yes="Yes, replace it" no="No, keep mine" busy={pending} onYes={draftKit} onNo={() => setAsk(null)} />}
           {!p.ideaLocked && <p className="t-compact text-[var(--text-secondary)]">The kit is written from your locked idea. <Link href="/find/idea-lab" className="underline">Lock an idea</Link> first.</p>}
           {kitFlags.length > 0 && (
             <ul role="alert" className="flex flex-col gap-1 rounded-[var(--radius)] border border-[var(--warning-text)] p-2 t-compact">
@@ -247,7 +275,7 @@ export function Launch(p: LaunchProps) {
             const text = Array.isArray(v) ? v.join("\n") : typeof v === "string" ? v : "";
             return (
               <div key={b.key} className="flex flex-col gap-1">
-                <div className="flex flex-wrap items-center justify-between gap-2"><span className="t-compact font-medium">{b.label}</span><span className="flex items-center gap-2"><span className="t-metadata text-[var(--text-muted)]">{b.hint}</span><Copy text={text} /></span></div>
+                <div className="flex flex-wrap items-center justify-between gap-2"><span className="t-compact font-medium">{b.label}</span><span className="flex items-center gap-2"><span className="t-metadata text-[var(--text-muted)]">{b.hint}</span><CopyButton text={text} /></span></div>
                 <textarea value={text} rows={Array.isArray(v) ? Math.min(12, v.length + 1) : Math.min(10, Math.max(2, Math.ceil(text.length / 90)))} onChange={(e) => { setKit((k) => ({ ...k, [b.key]: Array.isArray(v) ? e.target.value.split("\n") : e.target.value })); setKitDirty(true); }} className={ta} aria-label={b.label} />
               </div>
             );
@@ -260,13 +288,17 @@ export function Launch(p: LaunchProps) {
         {/* F4.2 Upload pack */}
         <Card className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="t-section">Upload pack for the organizer</h2>
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant={pack.titles?.length ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={regeneratePack}>{pack.titles?.length ? "Regenerate (5 credits)" : "Write the pack (5 credits)"}</Button>
+            <h2 className="t-section">Step 4: Pack for the organizer</h2>
+            <div className="flex flex-wrap items-start gap-2">
+              <div className="flex flex-col items-start gap-1">
+                <Button size="sm" variant={pack.titles?.length ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={regeneratePack}>{pack.titles?.length ? "Draft again" : "Draft my pack with AI"}</Button>
+                <AiActionNote>Takes about a minute.</AiActionNote>
+              </div>
               {packDirty && <Button size="sm" loading={pending} onClick={savePack}>Save edits</Button>}
-              {pack.titles?.length ? <Copy text={uploadPackText(pack)} label="Copy all" /> : null}
+              {pack.titles?.length ? <CopyButton text={uploadPackText(pack)} label="Copy all" /> : null}
             </div>
           </div>
+          {ask === "pack" && <InlineConfirm question={WORDING_REPLACE} yes="Yes, replace it" no="No, keep mine" busy={pending} onYes={draftPack} onNo={() => setAsk(null)} />}
           <p className="t-compact text-[var(--text-secondary)]">Organizers set the title, description and tags at upload. Send them yours before the event so the talk is named for its idea, not by someone in a hurry.</p>
           {pack.titles?.length ? (
             <>
@@ -281,15 +313,15 @@ export function Launch(p: LaunchProps) {
 
         {/* F4.11 Bio updater */}
         <Card id="bio" className="flex flex-col gap-3 scroll-mt-20">
-          <h2 className="t-section">Bio updater</h2>
-          <p className="t-compact text-[var(--text-secondary)]">Paste what you have now; you get it back with the talk added in the exact phrasing. The line itself: <em>{bioLine(eventName || p.eventName, p.year)}</em> <Copy text={bioLine(eventName || p.eventName, p.year)} /></p>
+          <h2 className="t-section">Step 5: Update your bio</h2>
+          <p className="t-compact text-[var(--text-secondary)]">Paste what you have now; you get it back with the talk added in the exact phrasing. The line itself: <em>{bioLine(eventName || p.eventName, p.year)}</em> <CopyButton compact text={bioLine(eventName || p.eventName, p.year)} /></p>
           <label className="flex flex-col gap-1 t-compact">LinkedIn About (current)<textarea value={bioIn.linkedin_about} rows={4} onChange={(e) => setBioIn((b) => ({ ...b, linkedin_about: e.target.value }))} className={ta} /></label>
           <label className="flex flex-col gap-1 t-compact">Website bio (current)<textarea value={bioIn.website_bio} rows={3} onChange={(e) => setBioIn((b) => ({ ...b, website_bio: e.target.value }))} className={ta} /></label>
           <label className="flex flex-col gap-1 t-compact">Email signature line (current)<input value={bioIn.signature_line} onChange={(e) => setBioIn((b) => ({ ...b, signature_line: e.target.value }))} className={input} /></label>
-          <div><Button size="sm" variant="secondary" loading={pending} disabled={!bioIn.linkedin_about && !bioIn.website_bio && !bioIn.signature_line} onClick={() => run(async () => { const r = await updateBio(p.talkId, bioIn, refused.bio); if (r.ok && r.data) setBioOut({ linkedin_about: r.data.linkedin_about, website_bio: r.data.website_bio, signature_line: r.data.signature_line }); return r; }, undefined, "bio")}>Rewrite with the talk (3 credits{p.hasMemberAccess ? "" : ", one use on the free plan"})</Button></div>
+          <div className="flex flex-col items-start gap-1"><Button size="sm" variant="secondary" loading={pending} disabled={!bioIn.linkedin_about && !bioIn.website_bio && !bioIn.signature_line} onClick={() => run(async () => { const r = await updateBio(p.talkId, bioIn, refused.bio); if (r.ok && r.data) setBioOut({ linkedin_about: r.data.linkedin_about, website_bio: r.data.website_bio, signature_line: r.data.signature_line }); return r; }, undefined, "bio")}>Rewrite my bio with AI{p.hasMemberAccess ? "" : " (free plan: one use)"}</Button><AiActionNote>Takes about a minute.</AiActionNote></div>
           {bioOut && (["linkedin_about", "website_bio", "signature_line"] as const).map((k) => (
             <div key={k} className="flex flex-col gap-1">
-              <div className="flex items-center justify-between"><span className="t-compact font-medium">{k === "linkedin_about" ? "LinkedIn About" : k === "website_bio" ? "Website bio" : "Signature line"}</span><Copy text={bioOut[k] ?? ""} /></div>
+              <div className="flex items-center justify-between"><span className="t-compact font-medium">{k === "linkedin_about" ? "LinkedIn About" : k === "website_bio" ? "Website bio" : "Signature line"}</span><CopyButton text={bioOut[k] ?? ""} /></div>
               <p className="t-body whitespace-pre-wrap rounded-[var(--radius)] bg-[var(--surface-2)] p-2">{bioOut[k]}</p>
             </div>
           ))}
@@ -305,6 +337,7 @@ export function Launch(p: LaunchProps) {
         </Card>
       )}
       <p className="t-metadata text-[var(--text-muted)]">Nothing here edits video; you cut any clip with your own tools, 60 seconds at most, tagged to the event's TEDx account.</p>
+      <StepFooter back={{ href: "/deliver/timer", label: "Practice timer" }} next={{ href: "/today", label: "Back to Today", verbatim: true }} lead="This is the last step." />
     </div>
   );
 }

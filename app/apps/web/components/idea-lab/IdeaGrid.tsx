@@ -6,6 +6,8 @@ import { Button, Card, RubricChip, cx } from "@onebigtalk/ui";
 import { archiveIdea, lockIdea, unlockIdea } from "@/app/(app)/find/idea-lab/actions";
 import { RUBRIC, lockCheck, rubricScores, totalScore, type StoredIdeaScore } from "@/lib/find/ideaRules";
 import { Gate, gateFor } from "@/components/Gate";
+import { ErrorNote } from "@/components/ui/ErrorNote";
+import { useUiMode } from "@/components/ui/GuidedHint";
 
 export interface IdeaRow { id: string; talk_id: string; status: "candidate" | "locked" | "archived"; title_working: string | null; throughline: string | null; score: StoredIdeaScore | null; source: string; created_at: string; batch_id: string | null }
 
@@ -32,10 +34,9 @@ export function IdeaGrid({ ideas, compare }: { ideas: IdeaRow[]; compare?: boole
             <ScoreLine score={locked.score} />
             <UnlockButton talkId={locked.talk_id} onDone={() => router.refresh()} />
           </div>
-          <div><Link href="/find/events" className="inline-flex min-h-11 items-center justify-center rounded-[var(--radius)] bg-[var(--primary)] px-4 t-compact font-medium text-[var(--primary-foreground)]">Next: find events that fit it</Link></div>
         </Card>
       )}
-      {msg && (gateFor(msg.code, msg.message, "Idea Lock") ? <Gate {...gateFor(msg.code, msg.message, "Idea Lock")!} onNotNow={() => setMsg(null)} /> : <p role="alert" className="t-compact text-[var(--danger-text)]">{msg.message}</p>)}
+      {msg && (gateFor(msg.code, msg.message, "Idea Lock") ? <Gate {...gateFor(msg.code, msg.message, "Idea Lock")!} onNotNow={() => setMsg(null)} /> : <ErrorNote>{msg.message}</ErrorNote>)}
       {pair && (
         <Card className="grid gap-4 sm:grid-cols-2">
           {pair.map((i) => (
@@ -43,14 +44,14 @@ export function IdeaGrid({ ideas, compare }: { ideas: IdeaRow[]; compare?: boole
               <h3 className="t-section">{i.title_working}</h3>
               <p className="t-compact">{i.throughline}</p>
               <ul className="flex flex-col gap-1">
-                {RUBRIC.map((r) => { const l = rubricScores(i.score).find((s) => s.criterion === r.n)?.level; return <li key={r.n} className="flex items-center justify-between t-metadata"><span>{r.name}</span><span className="tabular">{l ? `L${l}` : "not scored"}</span></li>; })}
+                {RUBRIC.map((r) => { const l = rubricScores(i.score).find((s) => s.criterion === r.n)?.level; return <li key={r.n} className="flex items-center justify-between t-metadata"><span>{r.name}</span><span className="tabular">{l ? `Level ${l} of 4` : "not scored"}</span></li>; })}
               </ul>
             </div>
           ))}
           <div className="sm:col-span-2"><Button size="sm" variant="ghost" onClick={() => setPicked([])}>Close comparison</Button></div>
         </Card>
       )}
-      {candidates.length > 0 && <h2 className="t-section">Candidates</h2>}
+      {candidates.length > 0 && <h2 className="t-section">Ideas to choose from</h2>}
       <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {candidates.map((i) => {
           const verdict = lockCheck(i.score);
@@ -88,10 +89,11 @@ export function ScoreLine({ score }: { score: StoredIdeaScore | null }) {
 export function RubricRow({ score }: { score: StoredIdeaScore | null }) {
   // An unscored idea can still hold a score object (field authorship only): no chips then, and no crash.
   const scores = rubricScores(score);
+  const showStandard = useUiMode() === "guided";
   if (!scores.length) return null;
   return (
-    <ul className="flex flex-wrap gap-1.5" aria-label="Scorecard">
-      {RUBRIC.map((r) => { const s = scores.find((x) => x.criterion === r.n); return s ? <li key={r.n}><RubricChip criterion={r.name} level={s.level} standard={r.standard} /></li> : null; })}
+    <ul className="flex flex-col gap-1.5" aria-label="Scorecard">
+      {RUBRIC.map((r) => { const s = scores.find((x) => x.criterion === r.n); return s ? <li key={r.n}><RubricChip criterion={r.name} level={s.level} standard={r.standard} showStandard={showStandard} /></li> : null; })}
     </ul>
   );
 }
@@ -107,7 +109,7 @@ export function UnlockButton({ talkId, onDone }: { talkId: string; onDone?: () =
       <label className="t-compact">Why unlock? Your outline, pitch pack and open applications will be marked as possibly outdated; nothing is deleted.
         <input value={reason} onChange={(e) => setReason(e.target.value)} className="mt-1 h-11 w-full rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] px-3 t-body" minLength={10} required />
       </label>
-      {err && <p role="alert" className="t-compact text-[var(--danger-text)]">{err}</p>}
+      {err && <ErrorNote>{err}</ErrorNote>}
       <div className="flex gap-2"><Button size="sm" type="submit" loading={pending}>Unlock</Button><Button size="sm" type="button" variant="ghost" onClick={() => setOpen(false)}>Keep it locked</Button></div>
     </form>
   );

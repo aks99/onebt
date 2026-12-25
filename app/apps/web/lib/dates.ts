@@ -1,4 +1,5 @@
-// Readable dates for the staff screens, in the same form the member screens use ("23 Dec 2026").
+// Readable dates for the staff screens only ("23 Dec 2026"). Member and public screens use the US helpers in
+// @onebigtalk/ui (usDate and the rest) instead.
 // Everything is formatted in UTC so the server and the browser print the same text, and a calendar day
 // ("2026-12-23") is never shifted by the reader's time zone. Times say "UTC" so nobody has to guess.
 

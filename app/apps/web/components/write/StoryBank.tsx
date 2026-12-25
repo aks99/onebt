@@ -2,6 +2,8 @@
 import { useRef, useState, useTransition } from "react";
 import { Button, Card } from "@onebigtalk/ui";
 import { GuidedHint } from "@/components/ui/GuidedHint";
+import { AiActionNote } from "@/components/ui/AiActionNote";
+import { aiNote } from "@/lib/ui/copy";
 import { LinterNotice, MsgBanner, Notice, PageHead, inputClass, taClass, type LinterFlagItem, type Msg } from "@/components/amplify/shared";
 import { savedMark } from "@/lib/ui/serverState";
 import { PLACEMENTS, PLACEMENT_LABELS, STORY_PROMPTS, callPhase2bAi, postPhase2b, type Placement, type StoryCard } from "@/lib/phase2b-client";
@@ -84,9 +86,10 @@ export function StoryBank({ talkId, initial, lockedIdea }: { talkId: string; ini
         <p className="t-compact text-[var(--text-secondary)]">{prompt.prompt}</p>
         <label className="flex flex-col gap-1 t-compact">Your raw notes<textarea className={taClass} rows={6} value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
         <div className="flex flex-wrap gap-2">
-          <Button loading={pending} loadingLabel="Extracting" disabled={notes.trim().length < 20} onClick={extract}>Extract story cards with AI</Button>
+          <Button loading={pending} loadingLabel="Drafting" disabled={notes.trim().length < 20} onClick={extract}>Draft story cards with AI</Button>
           <Button variant="secondary" disabled={savingStory} onClick={() => setEditing(blank(promptKey, notes))}>Add a card by hand</Button>
         </div>
+        <AiActionNote>{aiNote()}</AiActionNote>
         {notes.trim().length < 20 && notes.length > 0 && <p className="t-metadata text-[var(--text-muted)]">Write a few more words (20 characters or more).</p>}
       </Card>
       <MsgBanner msg={msg} what="Story extraction" onClear={() => setMsg(null)} /><Notice text={ok} />

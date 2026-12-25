@@ -81,7 +81,7 @@ describe("finding 29: Save brief waits for every draft save and sends the newest
     await settle(draftB, { ok: true });
     expect(sent()).toEqual([["Snapshot A.", false], ["Snapshot B, newer.", false], ["Snapshot B, newer.", true]]);
     await settle(final, { ok: true, data: { briefId: "b1" } });
-    expect(screen.getByText(/· saved$/)).toBeTruthy();
+    expect(document.querySelector("[data-step-footer]")?.textContent).toContain("✓ Brief saved.");
   });
 
   it("text typed while waiting, without leaving the field, is in the final save too", async () => {
@@ -105,7 +105,7 @@ describe("finding 29: Save brief waits for every draft save and sends the newest
     expect(sent()).toEqual([["Start.", true]]);
     fireEvent.change(field(), { target: { value: "Start. Typed during the save." } });
     await settle(final, { ok: true, data: { briefId: "b1" } });
-    expect(screen.queryByText(/· saved$/)).toBeNull();
+    expect(document.querySelector("[data-step-footer]")).toBeNull();
   });
 });
 
@@ -300,11 +300,13 @@ describe("finding 31: Launch keeps and guards unsaved edits", () => {
   });
 
   it("a regeneration the member confirmed does replace unsaved pack edits", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const dialog = vi.spyOn(window, "confirm");
     mocks.generateUploadPack.mockResolvedValue({ ok: true, data: {} });
     const { rerender } = render(h(Launch, launch));
     fireEvent.change(description(), { target: { value: "Unsaved edit." } });
-    fireEvent.click(screen.getByRole("button", { name: "Regenerate (5 credits)" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Draft again" }).at(-1)!);
+    expect(mocks.generateUploadPack).not.toHaveBeenCalled(); expect(dialog).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Yes, replace it" }));
     // The new pack reaches the page before or after the action's result; either way it is shown.
     rerender(h(Launch, { ...launch, pack: { ...launch.pack, description: "A freshly generated description." } }));
     await flush();
@@ -312,12 +314,25 @@ describe("finding 31: Launch keeps and guards unsaved edits", () => {
     expect(screen.queryByRole("button", { name: "Save edits" })).toBeNull();
   });
 
+  it("No, keep mine keeps the unsaved pack edits and asks for nothing", async () => {
+    render(h(Launch, launch));
+    fireEvent.change(description(), { target: { value: "Unsaved edit." } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Draft again" }).at(-1)!);
+    expect(screen.getByRole("group", { name: "Confirm" }).textContent).toContain("including the edits you have not saved. It cannot be undone.");
+    fireEvent.click(screen.getByRole("button", { name: "No, keep mine" }));
+    await flush();
+    expect(mocks.generateUploadPack).not.toHaveBeenCalled(); expect(description().value).toBe("Unsaved edit.");
+    expect(screen.queryByRole("group", { name: "Confirm" })).toBeNull(); expect(screen.getByRole("button", { name: "Save edits" })).toBeTruthy();
+  });
+
   it("a failed regeneration keeps the unsaved pack edits", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const dialog = vi.spyOn(window, "confirm");
     mocks.generateUploadPack.mockResolvedValue({ ok: false, code: "TRY_AGAIN", message: "Try again." });
     render(h(Launch, launch));
     fireEvent.change(description(), { target: { value: "Unsaved edit." } });
-    fireEvent.click(screen.getByRole("button", { name: "Regenerate (5 credits)" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Draft again" }).at(-1)!);
+    expect(mocks.generateUploadPack).not.toHaveBeenCalled(); expect(dialog).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Yes, replace it" }));
     await flush();
     expect(description().value).toBe("Unsaved edit.");
     expect(screen.getByRole("button", { name: "Save edits" })).toBeTruthy();

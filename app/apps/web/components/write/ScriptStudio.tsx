@@ -10,9 +10,15 @@ import { LOCK_CRITERIA, SCRIPT_RUBRIC, coverage, cutPercent, effectiveWpm, forma
 import { Gate, gateFor } from "@/components/Gate";
 import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
 import { useOnVersionChange, useServerState } from "@/components/ui/useServerState";
+import { AiActionNote } from "@/components/ui/AiActionNote";
+import { AiResultNote } from "@/components/ui/AiResultNote";
+import { ErrorNote } from "@/components/ui/ErrorNote";
+import { StepFooter } from "@/components/ui/StepFooter";
+import { WhatToDo } from "@/components/ui/WhatToDo";
+import { GENERIC_ERROR, aiNote } from "@/lib/ui/copy";
 
 export interface VersionRow { id: string; version: number; source: string; pass_key: string | null; word_count: number; est_seconds: number; post_lock: boolean; created_at: string; rubric: ScriptRubric | null }
-export interface StudioProps { talkId: string; scriptId: string | null; outline: OutlineDoc | null; outlineFinal: boolean; outlineChangedAfterScript: boolean; doc: ScriptDoc | null; draft: ScriptDoc | null; versionId: string | null; versions: VersionRow[]; lockedVersionId: string | null; slotMinutes: number; targetWpm: number; measuredWpm: number | null; rubric: ScriptRubric | null; rubricStale?: boolean; deadline: string | null; hasMemberAccess: boolean; draftsLeft: number | null; passesLeft: number | null }
+export interface StudioProps { talkId: string; scriptId: string | null; outline: OutlineDoc | null; outlineFinal: boolean; outlineChangedAfterScript: boolean; doc: ScriptDoc | null; draft: ScriptDoc | null; versionId: string | null; versions: VersionRow[]; lockedVersionId: string | null; slotMinutes: number; targetWpm: number; measuredWpm: number | null; rubric: ScriptRubric | null; rubricStale?: boolean; deadline: string | null; hasMemberAccess: boolean; draftsLeft: number | null; passesLeft: number | null; uiMode?: "guided" | "expert" }
 
 type PassNote = { pass: string; notes: string[]; removed: string[]; changed: string[]; prevVersionId: string | null };
 // What the last action wants shown: "Edits saved", what a pass changed, a notice that the content check could not
@@ -26,7 +32,7 @@ const PASSES: { key: string; label: string; hint: string }[] = [
   { key: "add_contrast", label: "Add contrast", hint: "A what-could-be beat after each what-is." },
   { key: "sounds_like_me", label: "Sounds like me", hint: "Your rhythm from your brief and writing samples. Every fact kept." },
   { key: "sharpen_the_close", label: "Sharpen the close", hint: "The picture of the world with the idea adopted, one winnable action, a second ending point." },
-  { key: "de_pitch", label: "De-pitch", hint: "Removes anything that reads as promotion." },
+  { key: "de_pitch", label: "Remove sales talk", hint: "Removes anything that reads as promotion." },
   { key: "simplify", label: "Simplify", hint: "Grade 7 to 8 reading level without losing precision." },
 ];
 
@@ -55,6 +61,7 @@ export function ScriptStudio(p: StudioProps) {
   useUnsavedWarning(dirty);
   // The member sees "section 2: Why it matters", never an internal id.
   const writingIndex = writing && doc ? doc.sections.findIndex((s) => s.id === writing) : -1;
+  const writingStatus = writingIndex >= 0 ? `Writing section ${writingIndex + 1} of ${doc!.sections.length}${doc!.sections[writingIndex].title ? `: ${doc!.sections[writingIndex].title}` : ""}. You can keep reading.` : writing ? "Writing the next section. You can keep reading." : null;
   const writingName = writingIndex >= 0 ? `section ${writingIndex + 1}${doc!.sections[writingIndex].title ? `: ${doc!.sections[writingIndex].title}` : ""}` : writing ? "the next section" : null;
   const isLockedVersion = locked && p.lockedVersionId === p.versionId;
   const wpm = effectiveWpm(p.measuredWpm, p.targetWpm);
@@ -67,6 +74,10 @@ export function ScriptStudio(p: StudioProps) {
   const jarg = text ? jargon(text).slice(0, 8) : [];
   const qk = text ? quirks(text) : [];
   const lock = lockCheck(p.rubric, override, p.rubricStale);
+  // Guided mode groups the cards into three numbered steps; the card titles then sit one heading level below the group.
+  const guided = (p.uiMode ?? "guided") === "guided";
+  const CardTitle = guided ? "h3" : "h2";
+  const redoDraft = !!doc && p.outlineChangedAfterScript;
 
   // What belonged to the version left behind does not follow to the next one. A note stays only if it is about the
   // version now shown (the page has just moved to the version an action made).
@@ -77,7 +88,7 @@ export function ScriptStudio(p: StudioProps) {
     : drafting ? "A new draft is being written. The file is ready when the draft is complete."
     : pending ? "Wait for this step to finish. The file is made from the saved version." : null;
   const exportLink = (extension: string, label: string) => (
-    <a href={exportBlocked ? undefined : `/api/export/script/${p.versionId}.${extension}`} aria-disabled={exportBlocked ? true : undefined} title={exportBlocked ?? undefined} className={`inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact${exportBlocked ? " cursor-not-allowed opacity-50" : ""}`}>{label}</a>
+    <a href={exportBlocked ? undefined : `/api/export/script/${p.versionId}.${extension}`} aria-disabled={exportBlocked ? true : undefined} className={`inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact${exportBlocked ? " cursor-not-allowed opacity-50" : ""}`}>{label}</a>
   );
   // The deadline saves when its field loses focus; that save must not make the buttons busy, or the click that caused the blur is lost.
   const blurSave = useBlurSave();
@@ -89,7 +100,7 @@ export function ScriptStudio(p: StudioProps) {
     setMsg(null); if (!quiet) setShown({ for: p.versionId });
     const work = async () => {
       const r = await fn();
-      if (!r.ok) { setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work.", what }); return; }
+      if (!r.ok) { setMsg({ code: r.code ?? "ERROR", message: r.message ?? GENERIC_ERROR, what }); return; }
       const made = typeof r.data?.versionId === "string" ? (r.data.versionId as string) : null;
       const said = after?.(r.data) ?? {};
       if (!quiet) setShown({ for: made ?? p.versionId, ...said, ...(typeof r.data?.notice === "string" ? { notice: r.data.notice } : {}) });
@@ -111,7 +122,7 @@ export function ScriptStudio(p: StudioProps) {
       for (let i = 0; i < maxIterations; i++) {
         const r = await writeNextSection(s.data.scriptId);
         if (!r.ok) {
-          setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work.", what: "Script draft" });
+          setMsg({ code: r.code ?? "ERROR", message: r.message ?? GENERIC_ERROR, what: "Script draft" });
           if (p.versionId) router.replace("/write/script");
           break;
         }
@@ -138,30 +149,36 @@ export function ScriptStudio(p: StudioProps) {
     <div className="flex flex-col gap-4" aria-busy={pending || undefined}>
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div><h1 className="t-page-title">Script Studio</h1><p className="t-compact text-[var(--text-secondary)]">Written from your finalized outline, section by section. Every talking point is covered or listed as uncovered. You own every word.</p></div>
-        <div className="flex flex-wrap gap-2">
-          {!doc && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Starting"} onClick={() => writeAll()}>Write the script from my finalized outline{p.draftsLeft !== null ? ` (${p.draftsLeft} left)` : ""}</Button>}
-          {doc && p.outlineChangedAfterScript && <Button variant="milestone" disabled={dirty || !p.hasMemberAccess} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Starting"} onClick={writeAll}>Write a fresh draft from the finalized outline</Button>}
-          {unfinished && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Continuing"} onClick={() => writeAll()}>Continue writing ({progress.written} of {progress.total} sections written)</Button>}
-          {doc && p.versionId && !locked && !unfinished && <Button disabled={!dirty} loading={pending} onClick={() => run("Save", () => saveScriptEdit(p.scriptId!, doc, p.versionId!), () => { setDirty(false); return { saved: true }; })}>Save edits</Button>}
-          {doc && p.versionId && exportLink("pdf", "PDF")}
-          {doc && p.versionId && exportLink("docx", "DOCX")}
-          {doc && p.versionId && exportLink("txt", "Prompter text")}
+        <div className="flex flex-col gap-1">
+          <div className="flex flex-wrap gap-2">
+            {!doc && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Starting"} onClick={() => writeAll()}>Draft my script with AI</Button>}
+            {redoDraft && <Button variant="milestone" disabled={dirty || !p.hasMemberAccess} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Starting"} onClick={writeAll}>Draft again from my finalized outline</Button>}
+            {unfinished && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Continuing"} onClick={() => writeAll()}>Continue writing ({progress.written} of {progress.total} sections written)</Button>}
+            {doc && p.versionId && !locked && !unfinished && <Button disabled={!dirty} loading={pending} onClick={() => run("Save", () => saveScriptEdit(p.scriptId!, doc, p.versionId!), () => { setDirty(false); return { saved: true }; })}>Save edits</Button>}
+            {doc && p.versionId && exportLink("pdf", "PDF")}
+            {doc && p.versionId && exportLink("docx", "Word file")}
+            {doc && p.versionId && exportLink("txt", "Plain text for a teleprompter")}
+          </div>
+          {(!doc || redoDraft) && !unfinished && <AiActionNote>{aiNote({ minutes: "a few minutes and arrives one section at a time", uses: p.draftsLeft !== null ? { left: p.draftsLeft, one: "script draft", many: "script drafts" } : null, keeps: redoDraft ? "Earlier versions are kept." : null })}</AiActionNote>}
+          {doc && p.versionId && exportBlocked && <p className="t-compact text-[var(--text-secondary)]">{exportBlocked}</p>}
         </div>
       </div>
-      {!p.outlineFinal && <Card><p className="t-body text-[var(--text-secondary)]">"Write the script" opens once an outline is final. <Link href="/write/outline" className="underline">Open the Outline Builder</Link>.</p></Card>}
-      {!p.hasMemberAccess && p.outlineFinal && (!doc || unfinished || p.outlineChangedAfterScript) && <Gate what="Script drafts" reason="Members get 3 full drafts a month and 30 editing passes." />}
-      {p.outlineChangedAfterScript && <div role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">The outline was finalized again after this script was written. Re-read the sections or write a fresh draft.</div>}
-      {locked && <div role="status" className="rounded-[var(--radius)] border border-[var(--accent-outline)] bg-[var(--surface-2)] p-3 t-compact">Script locked{isLockedVersion ? "" : ` (version ${p.versions.find((v) => v.id === p.lockedVersionId)?.version ?? ""} is the locked one; you are viewing another)`}. This is the rehearsal baseline. Edits need an unlock and are marked post-lock. <Link href="/deliver/memorize" className="underline">Next: build your beat map in Memorize</Link></div>}
-      {msg && (gateFor(msg.code, msg.message, msg.what) ? <Gate {...gateFor(msg.code, msg.message, msg.what)!} onNotNow={() => setMsg(null)} /> : <p role="alert" className="rounded-[var(--radius)] border border-[var(--danger-text)] p-3 t-compact">{msg.message}</p>)}
+      {msg && (gateFor(msg.code, msg.message, msg.what) ? <Gate {...gateFor(msg.code, msg.message, msg.what)!} onNotNow={() => setMsg(null)} /> : <ErrorNote>{msg.message}</ErrorNote>)}
       {notice && <p role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] p-3 t-compact">{notice}</p>}
       {savedNote && !dirty && <p role="status" className="t-compact text-[var(--accent-text)]">Edits saved as a new version.</p>}
       {dirty && <p role="status" className="t-compact text-[var(--warning-text)]">Unsaved edits. Save before running a pass, scoring, locking, downloading or leaving this page.</p>}
+      <WhatToDo steps={["Press Draft my script with AI. It arrives one section at a time.", "Edit any section.", "Optional: try an editing pass. Each one makes a new version and keeps the old one.", "Score it, then lock it for rehearsal."]} />
+      {!p.outlineFinal && <Card><p className="t-body text-[var(--text-secondary)]">"Draft my script with AI" opens once an outline is final. <Link href="/write/outline" className="underline">Open the Outline</Link>.</p></Card>}
+      {!p.hasMemberAccess && p.outlineFinal && (!doc || unfinished || p.outlineChangedAfterScript) && <Gate what="Script drafts" reason="Members get 3 full drafts a month and 30 editing passes." />}
+      {p.outlineChangedAfterScript && <div role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">The outline was finalized again after this script was written. Re-read the sections or write a fresh draft.</div>}
+      {locked && <div role="status" className="rounded-[var(--radius)] border border-[var(--accent-outline)] bg-[var(--surface-2)] p-3 t-compact">Script locked{isLockedVersion ? "" : ` (version ${p.versions.find((v) => v.id === p.lockedVersionId)?.version ?? ""} is the locked one; you are viewing another)`}. This is the rehearsal baseline. Edits need an unlock and are marked post-lock.</div>}
       {unfinished && !pending && <div role="status" className="rounded-[var(--radius)] border border-[var(--border-strong)] bg-[var(--surface-2)] p-3 t-compact">This draft is saved as it is written: {progress.written} of {progress.total} sections so far. Continue writing picks up at the next section and uses nothing more from your allowance. You can edit every section once the draft is complete.</div>}
-      {writingName && <p role="status" className="t-compact text-[var(--ai-text)]">Writing {writingName}. Each section cites the talking points it covers.</p>}
+      {writingStatus && <p role="status" className="t-compact text-[var(--ai-text)]">{writingStatus}</p>}
 
       {doc && (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
           <div className="flex flex-col gap-3">
+            {guided && <h2 className="t-label text-[var(--text-muted)]">Step 1: Write the draft</h2>}
             <div className={cx("flex flex-wrap items-center gap-3 rounded-[var(--radius)] border p-3 t-compact", pace.over ? "border-[var(--warning-text)]" : "border-[var(--border-subtle)]")}>
               <span className="tabular"><strong>{words.toLocaleString("en-US")}</strong> words · target {budget.target.toLocaleString("en-US")}</span>
               <span>{pace.text}</span>
@@ -173,7 +190,7 @@ export function ScriptStudio(p: StudioProps) {
               return (
                 <Card key={s.id} className={cx("flex flex-col gap-2", writing === s.id && "border-[var(--ai-text)]")}>
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <h2 className="t-section">{i + 1}. {s.title}</h2>
+                    <CardTitle className="t-section">{i + 1}. {s.title}</CardTitle>
                     <span className="t-metadata tabular text-[var(--text-muted)]">{secWords} words · {formatClock(Math.round((secWords / wpm) * 60))} of {formatClock(os?.target_seconds ?? s.target_seconds)}{s.ending_point ? " · ending point" : ""}</span>
                   </div>
                   <textarea value={s.text} disabled={locked || unfinished || pending} rows={Math.max(6, Math.ceil(secWords / 14))} onChange={(e) => { setDoc({ sections: doc.sections.map((x) => x.id === s.id ? { ...x, text: e.target.value } : x) }); setDirty(true); }} className="w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-3 t-editor-body disabled:opacity-80" aria-label={`Section ${i + 1} text`} placeholder={writing ? "Writing..." : "Not written yet."} />
@@ -184,72 +201,69 @@ export function ScriptStudio(p: StudioProps) {
                 </Card>
               );
             })}
-            {passNote && (
-              <Card className="flex flex-col gap-2 t-compact">
-                <h2 className="t-section">After "{PASSES.find((x) => x.key === passNote.pass)?.label ?? passNote.pass}"</h2>
-                <p>Changed sections: {passNote.changed.join(", ") || "none"}. This is a new version; the previous one is in history.</p>
-                {passNote.notes.length > 0 && <ul className="list-disc pl-5">{passNote.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
-                {passNote.removed.length > 0 && <p><strong>Removed:</strong> {passNote.removed.join("; ")}</p>}
-                <div className="flex gap-2"><Button size="sm" onClick={() => setShown((s) => ({ ...s, passNote: null }))}>Keep this version</Button>{passNote.prevVersionId && <Button size="sm" variant="ghost" onClick={() => run("Restore", () => restoreVersion(p.scriptId!, passNote.prevVersionId!), () => ({ passNote: null }))}>Go back to the previous version</Button>}</div>
-              </Card>
-            )}
+            {passNote && <AiResultNote title={`After "${PASSES.find((x) => x.key === passNote.pass)?.label ?? passNote.pass}"`} changed={passNote.changed} notes={passNote.notes} removed={passNote.removed} busy={pending} onKeep={() => setShown((s) => ({ ...s, passNote: null }))} onGoBack={passNote.prevVersionId ? () => run("Restore", () => restoreVersion(p.scriptId!, passNote.prevVersionId!), () => ({ passNote: null })) : undefined} />}
           </div>
 
           <aside className="flex flex-col gap-4">
+            {guided && <h2 className="t-label text-[var(--text-muted)]">Step 2: Improve it (optional)</h2>}
             <Card className="flex flex-col gap-2">
-              <h2 className="t-section">Editing passes</h2>
-              <div className="flex flex-wrap gap-1">{PASSES.map((ps) => <Button key={ps.key} size="sm" variant="secondary" disabled={locked || dirty || unfinished || !p.versionId} loading={pending} title={ps.hint} onClick={() => run(ps.label, () => runPass(p.scriptId!, ps.key, p.versionId!), (d) => ({ passNote: { pass: ps.key, notes: d.notes, removed: d.removed, changed: d.changed, prevVersionId: p.versionId } }))}>{ps.label}</Button>)}</div>
-              <p className="t-metadata text-[var(--text-muted)]">{p.passesLeft !== null ? `${p.passesLeft} passes left this month. ` : ""}Each pass is a new version with what changed listed; nothing is rewritten silently.{dirty ? " Save your edits first." : ""}</p>
+              <CardTitle className="t-section">Editing passes</CardTitle>
+              <ul className="flex flex-col gap-2">{PASSES.map((ps) => <li key={ps.key} className="flex flex-col items-start gap-1"><Button size="sm" variant="secondary" disabled={locked || dirty || unfinished || !p.versionId} loading={pending} onClick={() => run(ps.label, () => runPass(p.scriptId!, ps.key, p.versionId!), (d) => ({ passNote: { pass: ps.key, notes: d.notes, removed: d.removed, changed: d.changed, prevVersionId: p.versionId } }))}>{ps.label}</Button><span className="t-compact text-[var(--text-secondary)]">{ps.hint}</span></li>)}</ul>
+              <p className="t-compact text-[var(--text-secondary)]">{p.passesLeft === null ? "Each pass makes a new version. The old one is kept." : p.passesLeft > 1 ? `Each pass uses 1 of your ${p.passesLeft} remaining editing passes this month and makes a new version. The old one is kept.` : p.passesLeft === 1 ? "Each pass uses your last editing pass this month and makes a new version. The old one is kept." : "You have no editing passes left this month. Each pass makes a new version, and the old one is kept."}{dirty ? " Save your edits first." : ""}</p>
             </Card>
 
+            {guided && <h2 className="t-label text-[var(--text-muted)]">Step 3: Score and lock</h2>}
             <Card className="flex flex-col gap-2">
-              <div className="flex items-center justify-between"><h2 className="t-section">Script rubric</h2>{p.rubric && <span className={`t-compact ${lock.failing.length === 0 && !p.rubricStale ? "text-[var(--success-text)]" : "text-[var(--warning-text)]"}`}>{p.rubricStale ? "score out of date" : lock.failing.length === 0 ? "lock gate passes" : "not ready to lock"}</span>}</div>
+              <div className="flex items-center justify-between"><CardTitle className="t-section">Script rubric</CardTitle>{p.rubric && <span className={`t-compact ${lock.failing.length === 0 && !p.rubricStale ? "text-[var(--success-text)]" : "text-[var(--warning-text)]"}`}>{p.rubricStale ? "score out of date" : lock.failing.length === 0 ? "Ready to lock" : "not ready to lock"}</span>}</div>
               {p.rubric ? (
                 <>
-                  <ul className="flex flex-wrap gap-1.5">{SCRIPT_RUBRIC.map((c) => { const s = p.rubric!.scores.find((x) => x.criterion === c.n); return s ? <li key={c.n}><RubricChip criterion={c.name} level={s.level} standard={c.standard} gated={LOCK_CRITERIA.includes(c.n)} /></li> : null; })}</ul>
+                  <ul className="flex flex-col gap-1.5">{SCRIPT_RUBRIC.map((c) => { const s = p.rubric!.scores.find((x) => x.criterion === c.n); return s ? <li key={c.n}><RubricChip criterion={c.name} level={s.level} standard={c.standard} gated={LOCK_CRITERIA.includes(c.n)} showStandard={guided} /></li> : null; })}</ul>
                   <p className="t-compact"><strong>Strongest line:</strong> {p.rubric.strongest_line}</p>
                   <p className="t-compact"><strong>Weakest line:</strong> {p.rubric.weakest_line}</p>
                   <p className="t-compact text-[var(--text-secondary)]">{p.rubric.next_step}</p>
-                  <details className="t-compact"><summary className="cursor-pointer py-3">Why these scores</summary><ul className="mt-1 flex flex-col gap-1">{p.rubric.scores.map((s) => <li key={s.criterion}><strong>{SCRIPT_RUBRIC[s.criterion - 1]?.name}</strong> L{s.level}: {s.reason}</li>)}</ul></details>
+                  <details className="t-compact"><summary className="cursor-pointer py-3">Why these scores</summary><ul className="mt-1 flex flex-col gap-1">{p.rubric.scores.map((s) => <li key={s.criterion}><strong>{SCRIPT_RUBRIC[s.criterion - 1]?.name}</strong> Level {s.level} of 4: {s.reason}</li>)}</ul></details>
                 </>
               ) : <p className="t-compact text-[var(--text-secondary)]">Eleven criteria. Locking needs Level 3 on structure, one idea, ending and compliance.</p>}
               <Button size="sm" variant="secondary" disabled={!p.versionId || dirty} loading={pending} onClick={() => run("Script rubric", () => scoreScript(p.versionId!))}>Score this version</Button>
             </Card>
 
             <Card className="flex flex-col gap-2 t-compact">
-              <h2 className="t-section">Lock</h2>
+              <CardTitle className="t-section">Lock</CardTitle>
               {locked ? (
                 <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); run("Unlock", () => unlockScript(p.scriptId!, String(f.get("reason") ?? ""))); }}>
                   <p>Locked on {p.versions.find((v) => v.id === p.lockedVersionId) ? `version ${p.versions.find((v) => v.id === p.lockedVersionId)!.version}` : "this version"}. Unlocking keeps it in history; later versions are marked post-lock.</p>
-                  <input name="reason" required minLength={10} placeholder="Why unlock (10 characters at least)" aria-label="Why unlock (10 characters at least)" className="h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3" />
+                  <input name="reason" required minLength={10} placeholder="Why unlock (10 characters at least)" aria-label="Why unlock (10 characters at least)" className="h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-body" />
                   <div><Button size="sm" type="submit" variant="ghost" loading={pending}>Unlock</Button></div>
                 </form>
               ) : (
                 <>
                   <p className={lock.ok ? "text-[var(--text-secondary)]" : "text-[var(--warning-text)]"}>{lock.reason}</p>
-                  {!lock.ok && lock.overridable && <textarea value={override} onChange={(e) => setOverride(e.target.value)} rows={2} placeholder="Why lock it anyway (20 characters at least); this is logged" aria-label="Why lock it anyway (20 characters at least)" className="w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-2" />}
-                  <Button variant="milestone" disabled={!p.versionId || dirty || !lock.ok} loading={pending} onClick={() => run("Lock", () => lockScript(p.versionId!, override || undefined))}>Lock this version as the rehearsal baseline</Button>
+                  {!lock.ok && lock.overridable && <textarea value={override} onChange={(e) => setOverride(e.target.value)} rows={2} placeholder="Why lock it anyway (20 characters at least); this is logged" aria-label="Why lock it anyway (20 characters at least)" className="w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-2 t-body" />}
+                  <Button variant="milestone" disabled={!p.versionId || dirty || !lock.ok} loading={pending} onClick={() => run("Lock", () => lockScript(p.versionId!, override || undefined))}>Lock this version for rehearsal</Button>
                 </>
               )}
-              <label>Organizer's script deadline (reminder a week before)<input type="date" defaultValue={p.deadline ?? ""} onBlur={(e) => { const next = e.target.value || null; if (next !== (p.deadline ?? null)) run("Deadline", () => setScriptDeadline(p.scriptId!, next)); }} className="mt-1 h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3" /></label>
+              <label>Organizer's script deadline (reminder a week before)<input type="date" defaultValue={p.deadline ?? ""} onBlur={(e) => { const next = e.target.value || null; if (next !== (p.deadline ?? null)) run("Deadline", () => setScriptDeadline(p.scriptId!, next)); }} className="mt-1 h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-body" /></label>
             </Card>
 
-            <Card className="flex flex-col gap-2 t-compact">
-              <h2 className="t-section">Reading level and quirks</h2>
+            <Card className="t-compact"><details>
+              <summary className="cursor-pointer py-3 t-section">Reading level and quirks</summary>
+              <div className="mt-1 flex flex-col gap-2">
               {read && <p>Grade level <strong className="tabular">{read.gradeLevel}</strong> · average sentence <strong className="tabular">{read.avgSentenceLength}</strong> words · {read.sentences} sentences</p>}
               {jarg.length > 0 && <p><strong>Jargon:</strong> {jarg.map((j) => `${j.word}${j.plain ? ` (try "${j.plain}")` : ""}`).join(", ")}</p>}
               {qk.length > 0 ? <ul className="flex flex-col gap-1">{qk.map((q) => <li key={q.key}><strong>{q.name}:</strong> "{q.quote}" <span className="text-[var(--text-secondary)]">{q.fix}</span></li>)}</ul> : <p className="text-[var(--text-secondary)]">No quirks from TED's list found.</p>}
               {cov && <p>Coverage: {cov.covered} of {cov.total} talking points covered{cov.uncovered.length ? `, ${cov.uncovered.length} listed as uncovered` : ""}{cov.missing.length ? `, ${cov.missing.length} unaccounted` : ""}.</p>}
               <Link href="/write/factcheck" className="inline-flex min-h-11 items-center underline">Fact-check the claims</Link>
-            </Card>
+              </div>
+            </details></Card>
 
             {p.versions.length > 0 && (
               <Card className="t-compact"><details><summary className="cursor-pointer py-3">Versions ({p.versions.length})</summary>
-                <ul className="mt-1 flex flex-col gap-1">{p.versions.map((v) => <li key={v.id} className="flex flex-wrap items-center gap-2"><span>v{v.version} · {v.source === "llm" ? (v.pass_key ? v.pass_key.replace(/_/g, " ") : "AI draft") : v.pass_key === "restore" ? "restored" : "your edit"} · {v.word_count} words{v.post_lock ? " · post-lock" : ""}{v.id === p.lockedVersionId ? " · locked" : ""}</span>{v.id !== p.versionId && <Link className="underline" href={`/write/script?v=${v.id}`}>open</Link>}{v.id !== p.versionId && !locked && <Button size="sm" variant="ghost" disabled={dirty} title={dirty ? "Save your edits first" : undefined} onClick={() => run("Restore", () => restoreVersion(p.scriptId!, v.id))}>Restore</Button>}</li>)}</ul></details></Card>
+                <ul className="mt-1 flex flex-col gap-1">{p.versions.map((v) => <li key={v.id} className="flex flex-wrap items-center gap-2"><span>v{v.version} · {v.source === "llm" ? (v.pass_key ? v.pass_key.replace(/_/g, " ") : "AI draft") : v.pass_key === "restore" ? "restored" : "your edit"} · {v.word_count} words{v.post_lock ? " · post-lock" : ""}{v.id === p.lockedVersionId ? " · locked" : ""}</span>{v.id !== p.versionId && <Link className="underline" href={`/write/script?v=${v.id}`}>open</Link>}{v.id !== p.versionId && !locked && <Button size="sm" variant="ghost" disabled={dirty} onClick={() => run("Restore", () => restoreVersion(p.scriptId!, v.id))}>Restore</Button>}</li>)}</ul>{dirty && <p className="mt-1 text-[var(--text-secondary)]">Save your edits first to restore a version.</p>}</details></Card>
             )}
           </aside>
         </div>
       )}
+      {locked && <StepFooter back={{ href: "/write/outline", label: "Outline" }} next={{ href: "/deliver/memorize", label: "build your beat map in Memorize" }} />}
     </div>
   );
 }

@@ -198,7 +198,7 @@ describe("runAiAction credits and allowances", () => {
   });
   it("releases the reservation when the model fails and logs the failure", async () => {
     const { deps, state } = fake({ modelFails: true });
-    await expect(runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true }, "k13", deps)).rejects.toMatchObject({ code: "MODEL_FAILED", message: "That didn't work. You weren't charged a credit. Try again." });
+    await expect(runAiAction("outline", outlineVars, member, { briefCharCount: 900, ideaLocked: true }, "k13", deps)).rejects.toMatchObject({ code: "MODEL_FAILED", message: "That did not go through. Nothing was lost and it did not count against your allowance. Please try again in a moment." });
     expect(state.released).toHaveLength(1); expect(state.settled).toHaveLength(0); expect(state.logs[0].status).toBe("error");
   });
   it("releases the reservation when the output fails the schema", async () => {

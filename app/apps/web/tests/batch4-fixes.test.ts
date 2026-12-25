@@ -166,7 +166,7 @@ describe("Batch 4 fixes (#5, #44, #49, #81)", () => {
 
     expect(read("components/admin/ui.tsx")).toContain('timeZone: "UTC"');
     expect(read("components/admin/MembersTable.tsx")).not.toContain("new Date()");
-    expect(read("components/write/OutlineEditor.tsx")).toContain("readableDateTime(v.created_at)");
+    expect(read("components/write/OutlineEditor.tsx")).toContain("usDate(v.created_at)");
     expect(read("components/deliver/TimerScreen.tsx")).toContain('timeZone: "UTC"');
     expect(read("components/amplify/Launch.tsx")).toContain('timeZone: "UTC"');
   });

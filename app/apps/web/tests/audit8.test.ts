@@ -43,7 +43,7 @@ describe("launch plan dates (audit 8)", () => {
     expect(normalizeWhen("3 days before launch")).toBe("launch day - 3");
     expect(normalizeWhen("the week before the event")).toBe("the week before the event");
     expect(whenLabel("the week before the event")).toBe("the week before the event");
-    expect(whenLabel("2027-03-01")).toBe("Mon 1 Mar");
+    expect(whenLabel("2027-03-01")).toBe("Mon, Mar 1");
     expect(whenLabel("2027-13-45")).not.toContain("Invalid");
     expect(isDatedWhen("2027-13-45")).toBe(false);
   });

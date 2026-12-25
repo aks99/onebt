@@ -18,7 +18,7 @@ async function me() {
 
 // Plan limits, in the words of the upgrade notice (gateFor shows it for TRIAL_LIMIT).
 const APPLICATION_LIMIT = { ok: false as const, code: "TRIAL_LIMIT", message: "Your free plan includes one application record. Become a member to log more." };
-const EVENT_LIMIT = { ok: false as const, code: "TRIAL_LIMIT", message: "Your trial covers three events. Become a member to track more." };
+const EVENT_LIMIT = { ok: false as const, code: "TRIAL_LIMIT", message: "Your trial covers three events. Become a member to save more." };
 
 // S1.1 + S1.2 in one write: the Talk Record with its path, and the three profile answers.
 export async function startTalk(path: OnboardingPath, q: ThreeQuestions): Promise<ActionResult<{ talkId: string }>> {
@@ -78,7 +78,7 @@ export async function trackEvent(talkId: string, eventId: string): Promise<Actio
   const { data: allowed } = await sb.rpc("trial_limit_check", { p_user: user.id, p_kind: "track_event" });
   if (allowed === false) return EVENT_LIMIT;
   const { error } = await sb.from("target_list").upsert({ user_id: user.id, event_id: eventId, talk_id: talkId }, { onConflict: "user_id,event_id" });
-  if (error) return { ok: false, code: "SAVE_FAILED", message: /50/.test(error.message) ? "Your target list holds 50 events. Remove one first." : "Could not track it. Try again." };
+  if (error) return { ok: false, code: "SAVE_FAILED", message: /50/.test(error.message) ? "Your Saved events list holds 50 events. Remove one first." : "Could not save it. Try again." };
   revalidatePath("/onboarding"); revalidatePath("/today");
   return { ok: true };
 }

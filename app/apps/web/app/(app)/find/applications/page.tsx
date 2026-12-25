@@ -3,7 +3,9 @@ import { redirect } from "next/navigation";
 import { Card, StatusBadge, type PipelineStatus } from "@onebigtalk/ui";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
-import { Board, type BoardCard } from "@/components/pipeline/Board";
+import type { BoardCard } from "@/components/pipeline/Board";
+import { ApplicationsViews } from "@/components/pipeline/ApplicationsViews";
+import { StepFooter } from "@/components/ui/StepFooter";
 import { GuidedHint } from "@/components/ui/GuidedHint";
 import { CohortStatsPanel } from "@/components/find/CohortStatsPanel";
 import { cohortRows } from "@/lib/phase2b-server";
@@ -40,21 +42,22 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
         <div><h1 className="t-page-title">Applications</h1><p className="t-compact text-[var(--text-secondary)]">One per event per year. You write, you submit on the organizer's form, you mark it applied.</p></div>
         <div className="flex flex-wrap items-center gap-3">
           <span className="t-compact tabular">Ready applications sent: <strong>{counter?.sent ?? 0}</strong> of 100</span>
-          <a href="/api/export/pipeline.csv" className="inline-flex min-h-11 items-center t-compact underline" aria-label="Download your applications as a CSV file">CSV</a>
+          <a href="/api/export/pipeline.csv" className="inline-flex min-h-11 items-center t-compact underline" >Download my list (spreadsheet)</a>
           <Link href="/find/events" className="inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact">Add from the Event Finder</Link>
         </div>
       </div>
-      <GuidedHint title="How the board works">Track each application from planned to a decision. You write and submit on the organizer's own form, then mark it applied here.</GuidedHint>
+      <GuidedHint title="How the board works">Follow each application from planned to a decision. You write and submit on the organizer's own form, then mark it applied here.</GuidedHint>
       {activeDrafts >= 5 && <div role="status" className="rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface-2)] p-3 t-compact">You have {activeDrafts} applications in Drafting or Ready. Finish or park one before starting another. Organizers get better applications that way.</div>}
       {!access && cards.length >= 1 && <div role="status" className="rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface-2)] p-3 t-compact">The free plan keeps one application record. Members keep every application, personalize each one and see the Readiness Review.</div>}
       <Card className="flex flex-col gap-2">
         <h2 className="t-section">Already applied somewhere?</h2>
         <LogExisting talkId={talk.id} open={sp.log === "1"} />
       </Card>
-      {cards.length === 0 ? <Card><p className="t-body text-[var(--text-secondary)]">Track an event to start your first application. <Link href="/find/events" className="underline">Open the Event Finder</Link>.</p></Card> : <Board cards={cards} />}
+      {cards.length === 0 ? <Card><p className="t-body text-[var(--text-secondary)]">Press Start application on an event to begin your first one. <Link href="/find/events" className="underline">Open the Event Finder</Link>.</p></Card> : <ApplicationsViews cards={cards} />}
       {/* 3D: the server RPC returns no rows to non-admins below 100 active members, so an empty result renders nothing. */}
       {cohort.length > 0 && <CohortStatsPanel rows={cohort} />}
       <p className="t-metadata text-[var(--text-muted)]">Statuses: <StatusBadge status="planned" /> <StatusBadge status="researching" /> <StatusBadge status="drafting" /> <StatusBadge status="ready" /> <StatusBadge status="applied" /> <StatusBadge status="follow_up_due" /> <StatusBadge status="interview" /> <StatusBadge status="accepted" /> <StatusBadge status="declined" /></p>
+      <StepFooter back={{ href: "/find/pitch", label: "Pitch Pack" }} next={{ href: "/write/brief", label: "write your Idea Brief" }} />
     </div>
   );
 }

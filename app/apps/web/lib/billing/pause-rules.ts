@@ -5,7 +5,7 @@ export const PAUSE_MONTHS = [1, 2, 3] as const;
 export type PauseMonths = (typeof PAUSE_MONTHS)[number];
 export const PAUSE_EVERY_DAYS = 365;
 
-export const pauseDate = (d: Date | string) => new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+export const pauseDate = (d: Date | string) => new Date(d).toLocaleDateString("en-US", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
 /** The same day of the month, n months on; the last day of the month when it has no such day (30 Nov + 3 is 28 Feb). */
 export function addMonths(from: Date, n: number): Date {

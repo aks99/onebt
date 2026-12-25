@@ -86,7 +86,7 @@ describe("finding 55: on a phone, This Week and Deadlines come before the Up nex
 });
 
 describe("finding 56: a finished Journey does not point at a launch step that is not there", () => {
-  it("shows 7 of 7 stages done with an action that is not Do the next launch step", () => {
+  it("shows 7 of 7 steps done with an action that is not Do the next launch step", () => {
     const plan = STANDARD_PLAN.map((item) => ({ ...item, done: true }));
     const input: JourneyInput = { ...JOURNEY_STATES.allDone, launchSteps: plan.length, launchTotal: plan.length };
     const { container } = render(
@@ -102,7 +102,7 @@ describe("finding 56: a finished Journey does not point at a launch step that is
     );
     const view = container.querySelector<HTMLElement>('[data-dashboard="journey"]');
     if (!view) throw new Error("the Journey view is missing");
-    expect(view.textContent).toContain("7 of 7 stages done");
+    expect(view.textContent).toContain("7 of 7 steps done");
     const bar = view.querySelector<HTMLElement>('[data-next-step="bar"]');
     if (!bar) throw new Error("the Journey action bar is missing");
     expect(bar.textContent).not.toContain("Do the next launch step");
@@ -112,7 +112,7 @@ describe("finding 56: a finished Journey does not point at a launch step that is
 });
 
 describe("finding 57: a failed saved-targets count is not shown as an empty target list", () => {
-  it("links to Targets, not to Find events, when the count could not be read", () => {
+  it("links to Saved events, not to Find events, when the count could not be read", () => {
     // Saved targets exist, no applications yet, and the count query failed: the loader passes 0 with the error.
     const { container } = render(
       React.createElement(TodayView, todayProps(JOURNEY_STATES.applyNoEvents, { savedTargetsCount: 0, savedTargetsError: true, loadError: true })),
@@ -120,10 +120,10 @@ describe("finding 57: a failed saved-targets count is not shown as an empty targ
     const empty = container.querySelector<HTMLElement>('[data-panel="deadlines"] [data-empty]');
     if (!empty) throw new Error("the deadlines empty state is missing");
     expect(empty.querySelector("a")?.getAttribute("href")).toBe("/find/targets");
-    expect(empty.querySelector("a")?.textContent).toContain("Open Targets");
+    expect(empty.querySelector("a")?.textContent).toContain("Open Saved events");
     expect(empty.querySelector('a[href="/find/events"]')).toBeNull();
     expect(empty.textContent).toContain("could not be counted right now");
-    expect(empty.textContent).not.toContain("No open deadlines tracked yet");
+    expect(empty.textContent).not.toContain("No deadlines to watch yet");
     // It does not claim a number it does not have.
     expect(empty.textContent).not.toMatch(/You have \d+ saved/);
   });

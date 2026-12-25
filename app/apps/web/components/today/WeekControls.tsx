@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState, useTransition } from "react";
 import { WeekDots } from "@onebigtalk/ui";
+import { ErrorNote } from "@/components/ui/ErrorNote";
 import { pauseWeek, setWeekTarget } from "@/app/(app)/today/actions";
 
 export function WeekControls({ completed, target, paused, message }: { completed: number; target: number; paused: boolean; message: string }) {
@@ -25,19 +26,19 @@ export function WeekControls({ completed, target, paused, message }: { completed
         onResume={() => run(() => pauseWeek(false))} />
       <div className="flex flex-wrap items-center gap-3">
         <p className="t-compact text-[var(--text-secondary)]">{message}</p>
-        <label className="t-metadata flex items-center gap-2 text-[var(--text-muted)]">Target
+        <label className="t-metadata flex items-center gap-2 text-[var(--text-muted)]">Weekly goal
           <select className="h-9 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] px-2 t-compact" value={selected}
             onChange={(e) => {
               const prev = selected;
               const n = Number(e.target.value);
               setSelected(n);
               run(() => setWeekTarget(n), () => setSelected(prev));
-            }} aria-label="Weekly target">
+            }} aria-label="Weekly goal">
             {Array.from({ length: 14 }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n} a week</option>)}
           </select>
         </label>
       </div>
-      {error && <p role="alert" className="t-compact text-[var(--danger-text)]">{error}</p>}
+      {error && <ErrorNote>{error}</ErrorNote>}
     </div>
   );
 }

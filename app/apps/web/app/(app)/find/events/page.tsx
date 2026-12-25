@@ -6,6 +6,10 @@ import { currentTalk } from "@/lib/talks";
 import { loadFinder, type Filters } from "@/lib/catalogue/load";
 import { EventCard } from "@/components/events/EventCard";
 import { Gate } from "@/components/Gate";
+import { WhatToDo } from "@/components/ui/WhatToDo";
+import { StepFooter } from "@/components/ui/StepFooter";
+import { COUNTRIES_US_FIRST } from "@/lib/onboarding/countries";
+import { CALL_STATUS_LABEL, EVENT_TYPE_LABEL } from "@/lib/catalogue/labels";
 
 export const dynamic = "force-dynamic";
 
@@ -29,28 +33,33 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
   const applyList = data.apply.map((r) => byId.get(r.eventId)!).filter(Boolean);
   const watchList = member ? data.watch.map((r) => byId.get(r.eventId)!).filter(Boolean) : [];
   const openCount = data.events.filter((e) => e.application_status === "open").length;
-  const sel = "h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-compact disabled:opacity-60";
+  const sel = "h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-body disabled:opacity-60";
+  const lab = "flex flex-col gap-0.5 t-metadata text-[var(--text-muted)]";
+  // A country value that is not in the list (an old link, a typed code) stays selectable, so it is never silently dropped.
+  const countryKnown = !sp.country || COUNTRIES_US_FIRST.some(([c]) => c === sp.country);
 
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div><h1 className="t-page-title">Event Finder</h1><p className="t-compact text-[var(--text-secondary)]">{data.idea ? `Ranked for "${data.idea.throughline ?? data.idea.title}".` : "Lock an idea in the Idea Lab and the ranking will use it."} {data.events.length} events · {openCount} open calls.</p></div>
-        <div className="flex flex-wrap gap-2">{member && <Link href={sp.local === "1" ? "/find/events" : "/find/events?local=1"} aria-current={sp.local === "1" ? "true" : undefined} className={`inline-flex h-10 items-center rounded-full border px-3 t-compact ${sp.local === "1" ? "border-[var(--accent-outline)] bg-[var(--surface-2)]" : "border-[var(--border-subtle)]"}`}>Near you: hometown, places lived, alma mater</Link>}<Link href="/find/targets" className="inline-flex min-h-10 items-center t-compact underline">Targets</Link><Link href="/open-calls" className="inline-flex min-h-10 items-center t-compact underline">Public open calls</Link></div>
+        <div className="flex flex-wrap gap-2">{member && <Link href={sp.local === "1" ? "/find/events" : "/find/events?local=1"} aria-current={sp.local === "1" ? "true" : undefined} className={`inline-flex h-10 items-center rounded-full border px-3 t-compact ${sp.local === "1" ? "border-[var(--accent-outline)] bg-[var(--surface-2)]" : "border-[var(--border-subtle)]"}`}>Near you: hometown, places lived, alma mater</Link>}<Link href="/find/targets" className="inline-flex min-h-10 items-center t-compact underline">Saved events</Link><Link href="/open-calls" className="inline-flex min-h-10 items-center t-compact underline">Public open calls</Link></div>
       </div>
+
+      <WhatToDo steps={["Look through the events under Apply.", "Press Save for later on any that interest you.", "When you are ready, press Start application on one of them."]} />
 
       <form method="get" className="grid grid-cols-2 items-end gap-2 sm:grid-cols-3 lg:grid-cols-6" aria-label="Filters">
         {sp.local === "1" && <input type="hidden" name="local" value="1" />}
-        <input name="q" defaultValue={sp.q ?? ""} placeholder="Name or theme" aria-label="Event name or theme" className={sel} disabled={!member} />
-        <input name="country" defaultValue={sp.country ?? ""} placeholder="Country code" aria-label="Country, two-letter code" maxLength={2} className={sel} disabled={!member} />
-        <input name="city" defaultValue={sp.city ?? ""} placeholder="City" aria-label="City" className={sel} disabled={!member} />
-        <select name="type" defaultValue={sp.type ?? ""} className={sel} disabled={!member} aria-label="Event type"><option value="">Any type</option>{TYPES.map((t) => <option key={t} value={t}>{t}</option>)}</select>
-        <select name="status" defaultValue={sp.status ?? ""} className={sel} disabled={!member} aria-label="Call status"><option value="">Any status</option>{STATUSES.map((s) => <option key={s} value={s}>{s.replace(/_/g, " ")}</option>)}</select>
-        <select name="deadline" defaultValue={sp.deadline ?? ""} className={sel} disabled={!member} aria-label="Deadline window"><option value="">Any deadline</option><option value="14">Within 14 days</option><option value="30">Within 30 days</option><option value="90">Within 90 days</option></select>
-        <label className="flex flex-col gap-0.5 t-metadata text-[var(--text-muted)]">Event date from<input type="date" name="from" defaultValue={sp.from ?? ""} className={sel} disabled={!member} /></label>
-        <label className="flex flex-col gap-0.5 t-metadata text-[var(--text-muted)]">Event date to<input type="date" name="to" defaultValue={sp.to ?? ""} className={sel} disabled={!member} /></label>
-        <select name="slot" defaultValue={sp.slot ?? ""} className={sel} disabled={!member} aria-label="Talk length"><option value="">Any length</option><option value="10">10+ minutes</option><option value="14">14+ minutes</option><option value="18">18 minutes</option></select>
-        <button type="submit" disabled={!member} className="h-11 rounded-[var(--radius)] bg-[var(--primary)] px-4 t-compact font-medium text-[var(--primary-foreground)] disabled:opacity-60">Apply filters</button>
-        <Link href="/find/events" className="flex h-11 items-center justify-center rounded-[var(--radius)] border border-[var(--border-subtle)] t-compact">Clear</Link>
+        <label className={lab}>Event name or theme<input name="q" defaultValue={sp.q ?? ""} placeholder="Name or theme" className={sel} disabled={!member} /></label>
+        <label className={lab}>Country<select name="country" defaultValue={sp.country ?? ""} className={sel} disabled={!member}><option value="">Any country</option>{!countryKnown && <option value={sp.country}>{sp.country}</option>}{COUNTRIES_US_FIRST.map(([c, n]) => <option key={c} value={c}>{n}</option>)}</select></label>
+        <label className={lab}>City<input name="city" defaultValue={sp.city ?? ""} placeholder="City" className={sel} disabled={!member} /></label>
+        <label className={lab}>Event type<select name="type" defaultValue={sp.type ?? ""} className={sel} disabled={!member}><option value="">Any type</option>{TYPES.map((t) => <option key={t} value={t}>{EVENT_TYPE_LABEL[t] ?? t}</option>)}</select></label>
+        <label className={lab}>Applications<select name="status" defaultValue={sp.status ?? ""} className={sel} disabled={!member}><option value="">Any status</option>{STATUSES.map((s) => <option key={s} value={s}>{CALL_STATUS_LABEL[s] ?? s.replace(/_/g, " ")}</option>)}</select></label>
+        <label className={lab}>Deadline<select name="deadline" defaultValue={sp.deadline ?? ""} className={sel} disabled={!member}><option value="">Any deadline</option><option value="14">Within 14 days</option><option value="30">Within 30 days</option><option value="90">Within 90 days</option></select></label>
+        <label className={lab}>Event date from<input type="date" name="from" defaultValue={sp.from ?? ""} className={sel} disabled={!member} /></label>
+        <label className={lab}>Event date to<input type="date" name="to" defaultValue={sp.to ?? ""} className={sel} disabled={!member} /></label>
+        <label className={lab}>Talk length<select name="slot" defaultValue={sp.slot ?? ""} className={sel} disabled={!member}><option value="">Any length</option><option value="10">10+ minutes</option><option value="14">14+ minutes</option><option value="18">18 minutes</option></select></label>
+        <button type="submit" disabled={!member} className="h-11 rounded-[var(--radius)] border border-[var(--border-strong)] px-4 t-body font-medium disabled:opacity-60">Apply filters</button>
+        <Link href="/find/events" className="flex h-11 items-center justify-center rounded-[var(--radius)] border border-[var(--border-subtle)] t-body">Clear</Link>
       </form>
       {!member && <Gate what="The full Event Finder" reason="Free members see the three best matches. Members see every event, the deadline dates, filters and the season planner." />}
 
@@ -58,17 +67,18 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
 
       <section className="flex flex-col gap-3">
         <h2 className="t-section">Apply {member ? `(${applyList.length})` : "(top 3)"}</h2>
-        {applyList.length > 0 && <p className="t-compact text-[var(--text-secondary)]">Track starts an application for the event. Save keeps it on your Targets list for later. Watch tells you when its call opens.</p>}
+        {applyList.length > 0 && <p className="t-compact text-[var(--text-secondary)]">Start application begins an application for the event. Save for later keeps it on your Saved events list. Tell me when it opens lets you know when its call opens.</p>}
         {applyList.length === 0 ? <Card><p className="t-compact text-[var(--text-secondary)]">No events match these filters. Loosen one: widen the country, drop the deadline window, or allow any type.</p></Card>
           : applyList.map((ev) => <EventCard key={ev.id} ev={ev} match={data.matches.get(ev.id) ?? null} state={data.state.get(ev.id)!} showDeadline={member} />)}
       </section>
       {member && watchList.length > 0 && (
         <section className="flex flex-col gap-3">
-          <h2 className="t-section">Watch ({watchList.length})</h2>
-          <p className="t-compact text-[var(--text-secondary)]">Closed, invitation-only, past deadline or a local rule you do not meet. Watch one to hear when its call opens.</p>
+          <h2 className="t-section">Not open yet ({watchList.length})</h2>
+          <p className="t-compact text-[var(--text-secondary)]">Closed, invitation-only, past deadline or a local rule you do not meet. Press Tell me when it opens to hear when its call opens.</p>
           {watchList.slice(0, 40).map((ev) => <EventCard key={ev.id} ev={ev} match={data.matches.get(ev.id) ?? null} state={data.state.get(ev.id)!} showDeadline />)}
         </section>
       )}
+      <StepFooter back={{ href: "/find/idea-lab", label: "Idea Lab" }} next={{ href: "/find/targets", label: "open your saved events" }} />
     </div>
   );
 }
@@ -82,7 +92,7 @@ function SeasonPlanner({ member }: { member: boolean }) {
     <Card className="flex flex-col gap-1">
       <h2 className="t-label text-[var(--text-muted)]">SEASON PLANNER</h2>
       <p className="t-compact">About 62% of events happen in the first quarter, and application windows close 3 to 7 months before the event. {phase}</p>
-      <p className="t-compact text-[var(--text-secondary)]">A 90-day sprint at 2 ready applications a week reaches about 25 events. {member ? "Set the weekly target on Today." : "Members set the weekly target on Today."}</p>
+      <p className="t-compact text-[var(--text-secondary)]">A 90-day sprint at 2 ready applications a week reaches about 25 events. {member ? "Set the weekly goal on Today." : "Members set the weekly goal on Today."}</p>
     </Card>
   );
 }

@@ -126,8 +126,8 @@ describe("ASTRA-29: the review is promised from the day of submission", () => {
   it("the submission email carries the date, counted from submission", () => {
     const m = reviewSubmittedEmail(site, { kind: "script_review", dueOn: "2026-12-30" });
     expect(m.subject).toBe("We have what you sent for your script review");
-    expect(m.text).toContain("by 30 December 2026"); expect(m.text).toContain(`${PRICING.addons.slaBusinessDays} business days from the day you submitted it`);
-    expect(noticeCopy({ kind: "review_submitted", addon: "application_review", dueOn: "2026-12-30" }, site).text).toContain("30 December 2026");
+    expect(m.text).toContain("by December 30, 2026"); expect(m.text).toContain(`${PRICING.addons.slaBusinessDays} business days from the day you submitted it`);
+    expect(noticeCopy({ kind: "review_submitted", addon: "application_review", dueOn: "2026-12-30" }, site).text).toContain("December 30, 2026");
     expect(NOTICE_RULES.review_submitted).toEqual({});   // every submission gets its own
   });
 

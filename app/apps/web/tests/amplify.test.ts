@@ -72,9 +72,9 @@ import { memberLocalText, zonedToUtc } from "@onebigtalk/ui";
 describe("deadline in two timezones (11.8)", () => {
   it("converts 23:59 in New York to the member's time in Kolkata", () => {
     expect(zonedToUtc("2026-12-09", "23:59", "America/New_York")?.toISOString()).toBe("2026-12-10T04:59:00.000Z");
-    expect(memberLocalText("2026-12-09", "23:59", "America/New_York", "Asia/Kolkata")).toBe("10 Dec, 10:29 your time");
+    expect(memberLocalText("2026-12-09", "23:59", "America/New_York", "Asia/Kolkata")).toBe("Dec 10, 10:29 AM your time");
     expect(memberLocalText("2026-12-09", "23:59", "America/New_York", "America/New_York")).toBe("");
-    expect(memberLocalText("2026-07-01", "12:00", "Europe/London", "Asia/Kolkata")).toBe("1 Jul, 16:30 your time"); // BST
+    expect(memberLocalText("2026-07-01", "12:00", "Europe/London", "Asia/Kolkata")).toBe("Jul 1, 4:30 PM your time"); // BST
   });
 });
 

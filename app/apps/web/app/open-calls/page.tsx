@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Card } from "@onebigtalk/ui";
+import { Card, usDateShort, usMonthYearLong } from "@onebigtalk/ui";
 import { PublicDataUnavailable, isBuildPrerender, supabasePublic } from "@/lib/supabase/public";
 import { PRODUCT_NAME } from "@/lib/product";
 
@@ -43,8 +43,8 @@ export default async function OpenCallsPage() {
         {!callsError && ((calls ?? []) as OpenCall[]).map((c) => (
           <li key={c.id}><Card className="flex flex-col gap-1">
             <h2 className="t-section">{c.name}</h2>
-            <p className="t-compact text-[var(--text-secondary)]">{[c.city, c.country_code].filter(Boolean).join(", ")}{c.event_date ? ` · event ${new Date(c.event_date + "T00:00:00Z").toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" })}` : ""}{c.theme ? ` · theme "${c.theme}"` : ""}</p>
-            <p className="t-compact">Call open · deadline shown to members · verified {c.last_verified_at ? new Date(c.last_verified_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "recently"}</p>
+            <p className="t-compact text-[var(--text-secondary)]">{[c.city, c.country_code].filter(Boolean).join(", ")}{c.event_date ? ` · event ${usMonthYearLong(c.event_date)}` : ""}{c.theme ? ` · theme "${c.theme}"` : ""}</p>
+            <p className="t-compact">Call open · deadline shown to members · verified {c.last_verified_at ? usDateShort(c.last_verified_at) : "recently"}</p>
             <p className="t-metadata"><Link href={`/events/${c.id}`} className="underline">Organizer of this event? Suggest an update</Link></p>
           </Card></li>
         ))}

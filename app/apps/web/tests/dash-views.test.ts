@@ -77,7 +77,7 @@ describe("dashboard views", () => {
     );
     const empty1 = c1.querySelector('[data-panel="deadlines"] [data-empty]');
     expect(empty1?.textContent).toContain("Open Applications");
-    expect(empty1?.textContent).not.toContain("Open Targets");
+    expect(empty1?.textContent).not.toContain("Open Saved events");
     u1();
 
     const { container: c2 } = render(
@@ -98,7 +98,7 @@ describe("dashboard views", () => {
     );
     const empty2 = c2.querySelector('[data-panel="deadlines"] [data-empty]');
     expect(empty2?.textContent).toContain("3 saved events");
-    expect(empty2?.textContent).toContain("Open Targets");
+    expect(empty2?.textContent).toContain("Open Saved events");
   });
 
   it("agrees between PathMeter and StageTiles when all stages are done (High #9)", () => {
@@ -118,7 +118,7 @@ describe("dashboard views", () => {
     expect(container.querySelectorAll('[data-seg="done"]')).toHaveLength(7);
     expect(container.querySelectorAll('[data-seg="here"]')).toHaveLength(0);
     expect(container.querySelectorAll('[aria-current="step"]')).toHaveLength(0);
-    expect(container.textContent).not.toContain("you are here");
+    expect(container.textContent).not.toMatch(/you are here/i);
   });
 
   it("keeps completed Readiness rows and Journey Application rows clickable (UX #6)", () => {

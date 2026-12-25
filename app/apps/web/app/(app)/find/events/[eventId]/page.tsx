@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { Card, DeadlineChip } from "@onebigtalk/ui";
+import { Card, DeadlineChip, usDate } from "@onebigtalk/ui";
+import { CALL_STATUS_LABEL } from "@/lib/catalogue/labels";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
 import { scoreEvent } from "@/lib/catalogue/matching";
@@ -37,7 +38,7 @@ export default async function EventDetailPage({ params }: { params: Promise<{ ev
     { ...ev, theme_history: (ev.theme_history as any[]) ?? [], tags: (tags ?? []).map((t) => t.tag), remote_friendly: null });
   const call = calls?.[0];
   const organizer = (org as any)?.organizers;
-  const fmt = (d: string) => new Date(d + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  const fmt = usDate;
   const verified = ev.last_verified_at ? Math.floor((Date.now() - new Date(ev.last_verified_at).getTime()) / 86400000) : null;
   const fields = (ev.form_fields as { key?: string; label?: string; limit?: number; limit_type?: string; required?: boolean }[]) ?? [];
   const statusSourceUrl = safeHttpUrl(ev.status_source_url);
@@ -64,7 +65,7 @@ export default async function EventDetailPage({ params }: { params: Promise<{ ev
       <div className="grid gap-4 md:grid-cols-2">
         <Card className="flex flex-col gap-2 t-compact">
           <h2 className="t-section">The call</h2>
-          <p>Status: <strong>{ev.application_status.replace(/_/g, " ")}</strong>{ev.call_opens_on ? `, opens ${fmt(ev.call_opens_on)}` : ""}{ev.status_evidence ? <span className="block text-[var(--text-secondary)]">"{ev.status_evidence}"{statusSourceUrl && <> · <a className="underline" href={statusSourceUrl} target="_blank" rel="noreferrer">source</a></>}</span> : null}</p>
+          <p>Status: <strong>{CALL_STATUS_LABEL[ev.application_status] ?? ev.application_status.replace(/_/g, " ")}</strong>{ev.call_opens_on ? `, opens ${fmt(ev.call_opens_on)}` : ""}{ev.status_evidence ? <span className="block text-[var(--text-secondary)]">"{ev.status_evidence}"{statusSourceUrl && <> · <a className="underline" href={statusSourceUrl} target="_blank" rel="noreferrer">source</a></>}</span> : null}</p>
           {ev.application_deadline && <div>Deadline: {member ? <DeadlineChip deadline={ev.application_deadline} deadlineTime={ev.deadline_time} organizerTimezone={ev.deadline_timezone} timezoneStatus={ev.deadline_timezone_status} verifiedAt={ev.last_verified_at} sourceType="curator" /> : <span>shown to members</span>}</div>}
           {member && formUrl && ev.application_status !== "invitation_only" && <p><a className="underline" href={formUrl} target="_blank" rel="noreferrer">Open the organizer's form</a> {ev.form_type ? `(${ev.form_type.replace(/_/g, " ")})` : ""}. You submit it yourself; the app never submits for you.</p>}
           {fields.length > 0 && <p>Form asks for: {fields.map((f) => `${f.label ?? f.key}${f.limit ? ` (${f.limit} ${f.limit_type ?? "chars"})` : ""}`).join(", ")}</p>}

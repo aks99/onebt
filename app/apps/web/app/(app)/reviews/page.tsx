@@ -3,6 +3,7 @@ import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
 import { MemberReviews, type ReviewChoice } from "@/components/reviews/MemberReviews";
 import { PRICING } from "@/lib/product";
+import { WhatToDo } from "@/components/ui/WhatToDo";
 
 export const dynamic = "force-dynamic";
 
@@ -25,6 +26,7 @@ export default async function ReviewsPage() {
   return (
     <div className="flex flex-col gap-4">
       <div><h1 className="t-page-title">Human reviews</h1><p className="t-compact text-[var(--text-secondary)]">${PRICING.addons.applicationReview} each. Written by a person on our team, returned in writing within {PRICING.addons.slaBusinessDays} business days.</p></div>
+      <WhatToDo steps={["Buy a review when you want a person on our team to read your application or script.", "Send us what you want reviewed, using the form on this page.", "Your written notes appear here when they are ready."]} />
       <MemberReviews applications={applications} scripts={scriptChoices} canBuy={!!planError || paid === true} />
     </div>
   );

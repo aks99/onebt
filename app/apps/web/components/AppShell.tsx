@@ -1,12 +1,16 @@
 "use client";
+import { Fragment } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cx } from "@onebigtalk/ui";
 import { PRODUCT_NAME } from "@/lib/product";
+import { GuideBar } from "@/components/guide/GuideBar";
+import { useUiMode } from "@/components/ui/GuidedHint";
 
 // Navigation (5.2): a left rail with five top-level items on desktop, a bottom tab bar on phones
-// (Today, Journey, Find, Write, Deliver, Amplify; Reviews and Me in the header). Built phone-first: 16px gutters, 44px targets,
-// no horizontal scroll. The rail shows under md (768px) as tabs.
+// (Today, Journey, Find, Write, Deliver, Amplify; Reviews and My account in the header). Built phone-first: 16px gutters, 44px targets,
+// no horizontal scroll. The rail shows under md (768px) as tabs. In Guided mode a line under the navigation says which
+// of the 7 steps the screen belongs to and what comes next (GuideBar).
 
 interface Item { href: string; label: string; short: string; glyph: string; tour?: "journey" | "pillars" }
 const ITEMS: Item[] = [
@@ -17,19 +21,29 @@ const ITEMS: Item[] = [
   { href: "/deliver/memorize", label: "DELIVER", short: "Deliver", glyph: "▷", tour: "pillars" },
   { href: "/amplify/launch", label: "AMPLIFY", short: "Amplify", glyph: "↗", tour: "pillars" },
 ];
-const SUB: Record<string, { href: string; label: string }[]> = {
+// The numbered entries are the main path, in order; the rest are listed after "More tools". Each label is the title of
+// the screen it opens.
+interface SubItem { href: string; label: string; step?: number }
+const SUB: Record<string, SubItem[]> = {
   "/find": [
-    { href: "/find/idea-lab", label: "Idea Lab" }, { href: "/find/events", label: "Event Finder" }, { href: "/find/targets", label: "Targets" },
-    { href: "/find/applications", label: "Applications" }, { href: "/find/pitch", label: "Pitch Pack" }, { href: "/find/prior-stages", label: "Prior Stages" },
-    { href: "/find/interview-prep", label: "Interview Prep" }, { href: "/find/research", label: "Research" }, { href: "/find/one-sheet", label: "One-Sheet" }, { href: "/find/stage-ladder", label: "Stage Ladder" },
+    { href: "/find/idea-lab", label: "Idea Lab", step: 1 }, { href: "/find/events", label: "Event Finder", step: 2 }, { href: "/find/targets", label: "Saved events", step: 3 },
+    { href: "/find/pitch", label: "Pitch Pack", step: 4 }, { href: "/find/applications", label: "Applications", step: 5 }, { href: "/find/prior-stages", label: "Prior stages" },
+    { href: "/find/interview-prep", label: "Interview prep" }, { href: "/find/research", label: "Organizer research" }, { href: "/find/one-sheet", label: "Speaker one-sheet" }, { href: "/find/stage-ladder", label: "Stage ladder" },
   ],
-  "/write": [{ href: "/write/brief", label: "Idea Brief" }, { href: "/write/outline", label: "Outline" }, { href: "/write/script", label: "Script Studio" }, { href: "/write/factcheck", label: "Fact-check" }, { href: "/write/slides", label: "Slides & Redact" }, { href: "/write/stories", label: "Stories" }, { href: "/write/titles", label: "Titles" }],
-  "/deliver": [{ href: "/deliver/memorize", label: "Memorize" }, { href: "/deliver/timer", label: "Practice timer" }],
+  "/write": [
+    { href: "/write/brief", label: "Idea Brief", step: 1 }, { href: "/write/outline", label: "Outline", step: 2 }, { href: "/write/script", label: "Script Studio", step: 3 },
+    { href: "/write/factcheck", label: "Fact-check" }, { href: "/write/slides", label: "Slides & Redact" }, { href: "/write/stories", label: "Story bank" }, { href: "/write/titles", label: "Titles and catchphrase" },
+  ],
+  "/deliver": [{ href: "/deliver/memorize", label: "Memorize", step: 1 }, { href: "/deliver/timer", label: "Practice timer", step: 2 }],
   "/amplify": [
-    { href: "/amplify/launch", label: "Launch plan" }, { href: "/amplify/clips", label: "Clips & Quotes" }, { href: "/amplify/press-kit", label: "Press kit" },
+    { href: "/amplify/launch", label: "Launch plan", step: 1 }, { href: "/amplify/clips", label: "Clips & Quotes" }, { href: "/amplify/press-kit", label: "Press kit" },
     { href: "/amplify/pitches", label: "Pitches" }, { href: "/amplify/stats", label: "Stats & Outcomes" },
   ],
 };
+// The open screen is marked by more than its background: a bar along the edge.
+const RAIL_ACTIVE = "bg-[var(--surface-2)] font-medium shadow-[inset_3px_0_0_var(--text)]";
+const SUB_ACTIVE = "bg-[var(--surface-2)] font-medium shadow-[inset_0_-3px_0_var(--text)]";
+const TAB_ACTIVE = "text-[var(--text)] font-medium shadow-[inset_0_3px_0_var(--text)]";
 
 function activeFor(path: string, item: Item) {
   const root = "/" + item.href.split("/")[1];
@@ -49,21 +63,24 @@ export function AppShell({ children, talkTitle, rings, staff, admin, featureFlag
   const path = usePathname() ?? "";
   const section = "/" + path.split("/")[1];
   const enabled = new Set(featureFlags);
+  const mode = useUiMode();
   const visibleItems = ITEMS;
   const showCurate = !!staff || path.startsWith("/curate") || path.startsWith("/admin");
   const showAdmin = !!admin || path.startsWith("/admin");
   const sub = SUB[section]?.filter((link) => !LINK_FLAGS[link.href] || LINK_FLAGS[link.href].some((flag) => enabled.has(flag)));
+  const firstTool = sub?.findIndex((link) => !link.step) ?? -1;
   return (
     <div data-app-shell className="min-h-dvh bg-[var(--bg)] text-[var(--text)]">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded focus:bg-[var(--surface)] focus:p-2">Skip to content</a>
-      <header data-tour-chrome="top" className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface)] px-4 md:pl-[calc(var(--rail)+16px)]">
+      {/* On a phone with large text the links drop to a second line instead of running into the product name. */}
+      <header data-tour-chrome="top" className="sticky top-0 z-30 flex min-h-14 flex-wrap items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface)] px-4 sm:flex-nowrap md:pl-[calc(var(--rail)+16px)]">
         <div className="flex min-w-0 items-center gap-3">
           <Link href="/today" className="t-title shrink-0 whitespace-nowrap md:hidden">{PRODUCT_NAME}</Link>
-          {talkTitle && <span className="t-compact truncate text-[var(--text-secondary)]">Talk: {talkTitle}</span>}
+          {talkTitle && <span className="hidden t-compact truncate text-[var(--text-secondary)] sm:inline">Talk: {talkTitle}</span>}
         </div>
-        <div className="flex items-center">
+        <div className="ml-auto flex items-center">
           <Link href="/reviews" aria-current={path.startsWith("/reviews") ? "page" : undefined} className="flex h-11 min-w-11 items-center justify-center rounded-[var(--radius)] px-3 t-compact hover:bg-[var(--surface-2)] md:hidden">Reviews</Link>
-          <Link href="/me/plan" data-tour="me" aria-current={path.startsWith("/me") ? "page" : undefined} className={cx("flex h-11 min-w-11 items-center justify-center rounded-[var(--radius)] px-3 t-compact hover:bg-[var(--surface-2)]", path.startsWith("/me") && "bg-[var(--surface-2)] font-medium")} aria-label="Me: plan, settings and log out">Me</Link>
+          <Link href="/me/plan" data-tour="me" aria-current={path.startsWith("/me") ? "page" : undefined} className={cx("flex h-11 min-w-11 items-center justify-center whitespace-nowrap rounded-[var(--radius)] px-3 t-compact hover:bg-[var(--surface-2)]", path.startsWith("/me") && "bg-[var(--surface-2)] font-medium")} aria-label="My account: plan, settings and log out">My account</Link>
         </div>
       </header>
 
@@ -86,33 +103,38 @@ export function AppShell({ children, talkTitle, rings, staff, admin, featureFlag
           const ring = rings?.[ringKey];
           return (
             <Link key={it.href} href={it.href} data-tour={it.tour} aria-current={active ? "page" : undefined}
-              className={cx("mb-1 flex h-11 items-center justify-between rounded-[var(--radius)] px-3 t-body", active ? "bg-[var(--surface-2)] font-medium" : "hover:bg-[var(--surface-2)]")}>
+              className={cx("mb-1 flex h-11 items-center justify-between rounded-[var(--radius)] px-3 t-body", active ? RAIL_ACTIVE : "hover:bg-[var(--surface-2)]")}>
               <span className="flex items-center gap-2"><span aria-hidden>{it.glyph}</span>{it.label}</span>
               {typeof ring === "number" && <span className="t-metadata tabular text-[var(--text-muted)]" aria-label={`${ring}% complete`}>{ring}%</span>}
             </Link>
           );
         })}
         <div className="mt-auto flex flex-col gap-1">
-          {showCurate && <Link href="/curate" aria-current={path.startsWith("/curate") ? "page" : undefined} className={cx("flex h-11 items-center rounded-[var(--radius)] px-3 t-body", path.startsWith("/curate") ? "bg-[var(--surface-2)] font-medium" : "hover:bg-[var(--surface-2)]")}>Curator Console</Link>}
-          {showAdmin && <Link href="/admin" aria-current={path.startsWith("/admin") ? "page" : undefined} className={cx("flex h-11 items-center rounded-[var(--radius)] px-3 t-body", path.startsWith("/admin") ? "bg-[var(--surface-2)] font-medium" : "hover:bg-[var(--surface-2)]")}>Admin</Link>}
-          <Link href="/reviews" aria-current={path.startsWith("/reviews") ? "page" : undefined} className={cx("flex h-11 items-center rounded-[var(--radius)] px-3 t-body", path.startsWith("/reviews") ? "bg-[var(--surface-2)] font-medium" : "hover:bg-[var(--surface-2)]")}>Reviews</Link>
-          <Link href="/me/plan" aria-current={path.startsWith("/me") ? "page" : undefined} className={cx("flex h-11 items-center rounded-[var(--radius)] px-3 t-body", path.startsWith("/me") ? "bg-[var(--surface-2)] font-medium" : "hover:bg-[var(--surface-2)]")}>Me</Link>
+          {showCurate && <Link href="/curate" aria-current={path.startsWith("/curate") ? "page" : undefined} className={cx("flex h-11 items-center rounded-[var(--radius)] px-3 t-body", path.startsWith("/curate") ? RAIL_ACTIVE : "hover:bg-[var(--surface-2)]")}>Curator Console</Link>}
+          {showAdmin && <Link href="/admin" aria-current={path.startsWith("/admin") ? "page" : undefined} className={cx("flex h-11 items-center rounded-[var(--radius)] px-3 t-body", path.startsWith("/admin") ? RAIL_ACTIVE : "hover:bg-[var(--surface-2)]")}>Admin</Link>}
+          <Link href="/reviews" aria-current={path.startsWith("/reviews") ? "page" : undefined} className={cx("flex h-11 items-center rounded-[var(--radius)] px-3 t-body", path.startsWith("/reviews") ? RAIL_ACTIVE : "hover:bg-[var(--surface-2)]")}>Reviews</Link>
+          <Link href="/me/plan" aria-current={path.startsWith("/me") ? "page" : undefined} className={cx("flex h-11 items-center rounded-[var(--radius)] px-3 t-body", path.startsWith("/me") ? RAIL_ACTIVE : "hover:bg-[var(--surface-2)]")}>My account</Link>
         </div>
       </nav>
 
-      {/* Section sub-navigation (scrolls sideways on phones, never the page) */}
+      {/* Section sub-navigation: scrolls sideways on phones (never the page), wraps from tablet width up. */}
       {sub && (
         <nav aria-label="Section" className="border-b border-[var(--border-subtle)] bg-[var(--surface)] md:pl-[var(--rail)]">
-          <ul className="flex gap-1 overflow-x-auto px-4 py-2 [scrollbar-width:none]">
-            {sub.map((s) => (
-              <li key={s.href} className="shrink-0">
-                <Link href={s.href} aria-current={path.startsWith(s.href) ? "page" : undefined}
-                  className={cx("flex h-10 items-center rounded-[var(--radius)] px-3 t-compact", path.startsWith(s.href) ? "bg-[var(--surface-2)] font-medium" : "hover:bg-[var(--surface-2)]")}>{s.label}</Link>
-              </li>
+          <ul className="flex gap-1 overflow-x-auto px-4 py-2 [scrollbar-width:none] md:flex-wrap md:overflow-visible">
+            {sub.map((s, i) => (
+              <Fragment key={s.href}>
+                {i === firstTool && <li className="flex h-10 shrink-0 items-center px-3 t-compact text-[var(--text-secondary)]">More tools</li>}
+                <li className="shrink-0">
+                  <Link href={s.href} aria-current={path.startsWith(s.href) ? "page" : undefined}
+                    className={cx("flex h-10 items-center rounded-[var(--radius)] px-3 t-compact", path.startsWith(s.href) ? SUB_ACTIVE : "hover:bg-[var(--surface-2)]")}>{s.step ? `${s.step}. ${s.label}` : s.label}</Link>
+                </li>
+              </Fragment>
             ))}
           </ul>
         </nav>
       )}
+
+      {mode === "guided" && <GuideBar path={path} />}
 
       <main id="main" className="mx-auto w-full max-w-[var(--content-max)] px-4 pb-24 pt-6 md:pb-10 md:pl-[calc(var(--rail)+24px)] md:pr-6">
         {!memberAccess && MEMBER_TOOL_PATHS.includes(path) && (
@@ -127,8 +149,8 @@ export function AppShell({ children, talkTitle, rings, staff, admin, featureFlag
           const active = activeFor(path, it);
           return (
             <Link key={it.href} href={it.href} data-tour={it.tour} aria-current={active ? "page" : undefined}
-              className={cx("flex h-14 min-w-0 flex-col items-center justify-center gap-0.5 t-metadata", active ? "text-[var(--text)] font-medium" : "text-[var(--text-secondary)]")}>
-              <span aria-hidden className="text-[18px] leading-none">{it.glyph}</span>{it.short}
+              className={cx("flex h-14 min-w-0 flex-col items-center justify-center gap-0.5 t-metadata text-[length:min(0.75rem,4.4vw)]!", active ? TAB_ACTIVE : "text-[var(--text-secondary)]")}>
+              <span aria-hidden className="text-[1.125rem] leading-none">{it.glyph}</span>{it.short}
             </Link>
           );
         })}

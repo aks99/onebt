@@ -2,10 +2,11 @@
 import { useState } from "react";
 import { Button } from "@onebigtalk/ui";
 import { Gate, gateFor } from "@/components/Gate";
+import { ErrorNote } from "@/components/ui/ErrorNote";
 import { TEDX_COMPLIANCE_LINE } from "@/lib/phase2-client";
 
 export const taClass = "w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-2 t-body";
-export const inputClass = "h-11 w-full min-w-0 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 t-compact";
+export const inputClass = "h-11 w-full min-w-0 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 t-body";
 
 // Copies text and says so: "Copied" for a moment, or a plain note when the browser refuses the clipboard.
 export function CopyButton({ text, label = "Copy", variant = "ghost", compact = false }: { text: string; label?: string; variant?: "ghost" | "secondary"; compact?: boolean }) {
@@ -18,7 +19,7 @@ export type Msg = { code: string; message: string } | null;
 export function MsgBanner({ msg, what, onClear }: { msg: Msg; what: string; onClear: () => void }) {
   if (!msg) return null;
   const gate = gateFor(msg.code, msg.message, what);
-  return gate ? <Gate {...gate} onNotNow={onClear} /> : <p role="alert" className="t-compact text-[var(--danger-text)]">{msg.message}</p>;
+  return gate ? <Gate {...gate} onNotNow={onClear} /> : <ErrorNote>{msg.message}</ErrorNote>;
 }
 export function ComplianceNote({ extra }: { extra?: string }) {
   return <p className="t-metadata rounded-[var(--radius)] bg-[var(--surface-2)] p-3 text-[var(--text-secondary)]">{TEDX_COMPLIANCE_LINE}{extra ? " " + extra : ""}</p>;

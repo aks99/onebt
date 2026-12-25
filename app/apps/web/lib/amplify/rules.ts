@@ -97,9 +97,9 @@ export function normalizeWhen(when: string): string {
   if (around) return `launch day ${around[2].toLowerCase() === "before" ? "-" : "+"} ${around[1]}`;
   return w.slice(0, 40);
 }
-/** How a plan item's day is shown: "Mon 1 Mar" for a calendar day, otherwise the words as they are. */
+/** How a plan item's day is shown: "Mon, Mar 1" for a calendar day, otherwise the words as they are. */
 export function whenLabel(when: string): string {
-  return isDatedWhen(when) ? new Date(`${when.trim()}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }) : String(when ?? "").trim();
+  return isDatedWhen(when) ? new Date(`${when.trim()}T00:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }) : String(when ?? "").trim();
 }
 export function datePlan(items: PlanItem[], launchIso: string): PlanItem[] {
   const base = new Date(launchIso + "T00:00:00Z");

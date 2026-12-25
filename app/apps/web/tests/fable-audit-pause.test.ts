@@ -57,7 +57,7 @@ describe("M5: the rules the screens share", () => {
     expect(nextPauseAt(null, now)).toBeNull();
   });
   it("says until when, and copes with a pause that has no end", () => {
-    expect(pausedUntilText("2027-02-24T12:00:00Z")).toBe("until 24 February 2027");
+    expect(pausedUntilText("2027-02-24T12:00:00Z")).toBe("until February 24, 2027");
     expect(pausedUntilText(PAUSED_WITHOUT_END)).toBe("until you resume it");
     expect(isPaused(PAUSED_WITHOUT_END, now)).toBe(true); expect(isPaused("2026-12-01T00:00:00Z", now)).toBe(false); expect(isPaused(null, now)).toBe(false);
   });
@@ -83,7 +83,7 @@ describe("M5: pausing", () => {
     expect(state.calls).not.toContain("set");
   });
   it("the yearly limit says when the next pause can start", async () => {
-    await expect(pausePlanWith(fake({ claim: { status: "PAUSE_LIMIT", next_at: "2027-06-01T00:00:00Z" } }).deps, "u1", 1, now)).rejects.toThrow("1 June 2027");
+    await expect(pausePlanWith(fake({ claim: { status: "PAUSE_LIMIT", next_at: "2027-06-01T00:00:00Z" } }).deps, "u1", 1, now)).rejects.toThrow("June 1, 2027");
   });
   it("four months is not a choice", async () => { expect(await code(pausePlanWith(fake().deps, "u1", 4 as never, now))).toBe("INVALID_LENGTH"); });
   it("when Stripe refuses, the claim goes back and nothing is stored as paused", async () => {

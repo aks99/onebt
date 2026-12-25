@@ -7,6 +7,7 @@ import { realAiDeps } from "./deps";
 import { loadGateContext, loadMember, type ActionRequest } from "./context";
 import { AiActionError, runAiAction, type AiResult } from "./runAiAction";
 import { activePreviewRole } from "@/lib/preview/server";
+import { AI_FAILED } from "@/lib/ui/copy";
 
 // Server actions call the AI through here. Same door as /api/ai/<action>: member and gate facts are read from
 // the database, never trusted from the client. Returns either the result or a plain-language error.
@@ -67,7 +68,7 @@ export async function runActionForUser<T = unknown>(action: string, req: ActionR
       return { ok: false, code: e.code, message: e.message, detail: e.detail };
     }
     reportError(e, "ai_action", { action, code: "UNEXPECTED" });
-    return { ok: false, code: "MODEL_FAILED", message: "That didn't work. You weren't charged a credit. Try again." };
+    return { ok: false, code: "MODEL_FAILED", message: AI_FAILED };
   }
 }
 

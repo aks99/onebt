@@ -148,13 +148,14 @@ describe("U35 to U37: unsaved work and deletes on the other editors", () => {
     for (const f of ["components/write/StoryBank.tsx", "components/find/InterviewPrep.tsx", "components/find/OrganizerResearch.tsx", "components/amplify/StatsOutcomes.tsx"])
       expect(read(f), f).toContain("window.confirm(");
   });
-  it("Script Studio holds downloads and Restore, and the Outline holds Regenerate, while edits are unsaved", () => {
+  it("Script Studio holds downloads and Restore, and the Outline holds Draft again, while edits are unsaved", () => {
     const studio = read("components/write/ScriptStudio.tsx");
     // One rule for all three downloads: no link while the text on screen is not the saved version (unsaved edits, a
     // step that is running, or a new draft being written).
     expect(studio).toContain('const exportBlocked = dirty ? "Save your edits first. The file is made from the saved version."');
     expect(studio).toContain("href={exportBlocked ? undefined : `/api/export/script/${p.versionId}.${extension}`}");
-    expect(studio).toContain('variant="ghost" disabled={dirty} title={dirty ? "Save your edits first" : undefined}');
+    expect(studio).toContain('variant="ghost" disabled={dirty} onClick={() => run("Restore"');
+    expect(studio).toContain("Save your edits first to restore a version.");
     expect(read("components/write/OutlineEditor.tsx")).toContain("disabled={!hasBrief || dirty}");
   });
 });
@@ -176,10 +177,10 @@ describe("UX pass 3", () => {
   });
 
   it("shows calendar days as written, never shifted by a time zone", () => {
-    expect(shortDate("2026-12-23")).toBe("23 Dec 2026");
+    expect(shortDate("2026-12-23")).toBe("Dec 23, 2026");
     expect(shortDate("not-a-date")).toBe("not-a-date");
     const t = formatStatsTrend([{ on_date: "2026-12-01", views: 100, likes: null, comments: null }, { on_date: "2026-12-23", views: 150, likes: null, comments: null }] as any);
-    expect(t.summary).toContain("between 1 Dec 2026 and 23 Dec 2026");
+    expect(t.summary).toContain("between Dec 1, 2026 and Dec 23, 2026");
     expect(t.summary).not.toMatch(/\d{4}-\d{2}-\d{2}/);
   });
 
@@ -189,10 +190,10 @@ describe("UX pass 3", () => {
     expect(c.slice(-1)[0].key).toBe("script_locked");
   });
 
-  it("keeps the drill queue fixed for the whole run and sends tracked events to Targets", () => {
+  it("keeps the drill queue fixed for the whole run and sends saved events to Saved events", () => {
     const src = (f: string) => readFileSync(join(process.cwd(), f), "utf8");
     expect(src("components/deliver/DrillRunner.tsx")).toContain("drillQueue(startRows, onlyDue)");
-    expect(src("lib/journey/recommender.ts")).toMatch(/Start an application for a tracked event[^\n]*href: "\/find\/targets"/);
+    expect(src("lib/journey/recommender.ts")).toMatch(/Start an application for a saved event[^\n]*href: "\/find\/targets"/);
     expect(src("app/(app)/find/events/actions.ts")).toContain("trialAllows(sb, user.id, eventId)");
   });
 });
@@ -203,16 +204,16 @@ describe("UX retest 4 fixes", () => {
     const { weekMessage, computeJourney } = await import("@/lib/journey/recommender");
     expect(weekMessage({ weekCompleted: 9, weekTarget: 3, weekPaused: false }, false)).toBe("Week done: you met your target of 3 and did 6 extra.");
     expect(weekMessage({ weekCompleted: 3, weekTarget: 3, weekPaused: false }, false)).toMatch(/^Week done: 3 of 3/);
-    expect(read("../../packages/ui/src/primitives.tsx")).toContain("blocks, plus ${extra} extra");
+    expect(read("../../packages/ui/src/primitives.tsx")).toContain("this week, plus ${extra} extra");
     const base = { path: "published" as const, stage: "amplify" as const, ideaCount: 0, ideaLocked: false, dossierChars: 0, trackedEvents: 0, applications: [], priorStages: 0, briefChars: 0, briefSaved: false, outlineFinal: false, scriptLocked: false, fitToTime: null, beatsMastered: 0, beatsTotal: 0, eventDate: null, published: true, launchSteps: 0, weekCompleted: 0, weekTarget: 3, weekPaused: false, now: new Date("2026-12-23T12:00:00Z") };
     const j = computeJourney(base);
     expect(j[1].note).toBe("skipped (talk published)");
     expect(j.slice(0, 6).every((s) => s.state === "done" && !/not started|no idea yet|brief 0/.test(s.note))).toBe(true);
-    expect(computeJourney({ ...base, path: "invited", published: false, eventDate: "2027-06-02" })[5].note).toBe("event 2 Jun 2027");
+    expect(computeJourney({ ...base, path: "invited", published: false, eventDate: "2027-06-02" })[5].note).toBe("event Jun 2, 2027");
   });
   it("removals ask first, and screen-reader text cannot widen the page", () => {
     expect(read("components/find/StageLadder.tsx")).toContain('window.confirm("Remove this step from your ladder?');
-    expect(read("components/events/TargetRow.tsx")).toMatch(/window\.confirm\(`Remove \$\{t\.name\} from your Targets\?/);
+    expect(read("components/events/TargetRow.tsx")).toMatch(/window\.confirm\(`Remove \$\{t\.name\} from your Saved events\?/);
     expect(read("components/amplify/StatsOutcomes.tsx")).toMatch(/delStat = [^\n]*window\.confirm/);
     expect(read("components/amplify/StatsOutcomes.tsx")).toContain('className="relative -mx-2 overflow-x-auto"');
   });
@@ -267,8 +268,7 @@ describe("UX retest 4 fixes", () => {
   });
   it("the interview save note sits below the buttons, so it cannot move Next prompt mid-click", () => {
     const form = read("components/idea-lab/InterviewForm.tsx");
-    expect(form.indexOf("Next prompt</Button>")).toBeLessThan(form.indexOf("Saved {Math.max"));
-    expect(form.indexOf("Next prompt</Button>")).toBeLessThan(form.indexOf('{saveError && <p role="alert"'));
+    expect(form.indexOf("Next prompt</Button>")).toBeLessThan(form.indexOf("<SaveStatus"));
     expect(form).not.toContain("answered{savedAt");
   });
   it("autosaved text is saved when the member leaves the field, not only after the delay", () => {

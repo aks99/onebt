@@ -274,7 +274,7 @@ describe("finding 56: a finished launch plan has no next launch step", () => {
     expect(plan).toHaveLength(15);
     const input = { ...published, launchSteps: plan.filter((i) => i.done).length, launchTotal: plan.length };
     const summary = summarizePath(computeJourney(input));
-    expect(stagesDoneText(summary.done, summary.total)).toBe("7 of 7 stages done");
+    expect(stagesDoneText(summary.done, summary.total)).toBe("7 of 7 steps done");
     const action = nextBestAction(input);
     expect(action.title).not.toBe("Do the next launch step");
     expect(action.title).toBe("Look back over your finished launch plan");

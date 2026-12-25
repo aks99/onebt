@@ -9,6 +9,16 @@
   --font-mono: var(--font-mono);
 }
 
+/* Text size (lib/ui/textSize.ts). Every size in the app is in rem, so the root size scales all of it. 100% and not 16px:
+   the member's own browser text size keeps working. No attribute means Standard. */
+html { font-size: 100%; }
+html[data-text-size="large"] { font-size: 112.5%; }
+html[data-text-size="xl"] { font-size: 125%; }
+
+/* Typed text is never under 16px: iOS Safari zooms the page when a smaller field is focused. */
+input:not([type="checkbox"]):not([type="radio"]):not(.t-editor-body), select:not(.t-editor-body), textarea:not(.t-editor-body) { font-size: max(1rem, 16px); }
+textarea:not(.t-editor-body) { line-height: 1.5; }
+
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 
 /* Touch screens: 44px targets for form controls and button-like links (owner instruction 1 Nov 2026). */

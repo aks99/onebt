@@ -86,7 +86,7 @@ function daysBetween(a: string, b: string) { return Math.round((new Date(b + "T0
 
 // The follow-up is a status enquiry, never a second pitch (F1.3.7). A template, so the restraint is certain.
 export function followUpDraft(p: { memberName: string; eventName: string; appliedAt: string | null; oneSentence: string | null }) {
-  const when = p.appliedAt ? ` on ${new Date(p.appliedAt + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" })}` : "";
+  const when = p.appliedAt ? ` on ${new Date(p.appliedAt + "T00:00:00Z").toLocaleDateString("en-US", { day: "numeric", month: "long", timeZone: "UTC" })}` : "";
   return {
     subject: `${p.eventName} speaker application: a short check-in`,
     body: `Hello ${p.eventName} team,\n\nI applied to speak at ${p.eventName}${when}${p.oneSentence ? ` with the idea "${p.oneSentence}"` : ""}. I know you are reading many applications, so this is only a brief note to confirm it arrived and to say I am still very glad to be considered.\n\nIf there is anything you need from me, I am happy to send it.\n\nThank you for the work you put into the event.\n\n${p.memberName}`,

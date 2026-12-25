@@ -30,14 +30,14 @@ function escapeHtml(s: string) { return s.replace(/&/g, "&amp;").replace(/</g, "
 // Deadline reminder copy (5.6, F1.2.4). One event per message. Facts only; no urgency theatre.
 export function deadlineReminderText(eventName: string, deadline: string, days: number, siteUrl: string) {
   const when = days === 1 ? "tomorrow" : `in ${days} days`;
-  const date = new Date(deadline + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  const date = new Date(deadline + "T00:00:00Z").toLocaleDateString("en-US", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
   return {
     subject: `${eventName}: application deadline ${when}`,
     text: `The application deadline for ${eventName} is ${when}, on ${date}.\n\nIf your application is ready, submit it on the organizer's form and mark it as applied in your pipeline. If it is not ready, the Readiness Review will show you what is missing.\n\nOpen your applications: ${siteUrl}/find/applications\n\nWe show the deadline as the organizer published it. Check the organizer's page for the time of day and the timezone.`,
   };
 }
 
-const longDate = (iso: string) => new Date(iso + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+const longDate = (iso: string) => new Date(iso + "T00:00:00Z").toLocaleDateString("en-US", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
 // Re-apply reminder (F1.3.9): the member ticked "Remind me to re-apply next cycle" when logging a decline. One message
 // per application and date. We do not know the organizer's new dates, and the copy says so.

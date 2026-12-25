@@ -73,14 +73,14 @@ describe("M2: the published link in onboarding", () => {
   it("says which links work before anything is typed, and at the field when one does not", async () => {
     render(h(PathAndQuestions, { initialPath: "published" }));
     expect(screen.getByText(OFFICIAL_LINK_HINT)).toBeTruthy();
-    fill("http://www.youtube.com/watch?v=abcDEF12345"); await click("Continue");
+    fill("http://www.youtube.com/watch?v=abcDEF12345"); await click(/^Continue/);
     expect(screen.getByRole("alert").textContent).toBe(OFFICIAL_LINK_ERROR);
     expect(mocks.startTalk).not.toHaveBeenCalled();
   });
   it("shows the server's refusal once, at the field", async () => {
     mocks.startTalk.mockResolvedValue({ ok: false, code: "OFFICIAL_LINK_REQUIRED", message: OFFICIAL_LINK_ERROR, detail: { publishedUrl: OFFICIAL_LINK_ERROR } });
     render(h(PathAndQuestions, { initialPath: "published" }));
-    fill("https://m.youtube.com/watch?v=abcDEF12345"); await click("Continue");
+    fill("https://m.youtube.com/watch?v=abcDEF12345"); await click(/^Continue/);
     expect(mocks.startTalk).toHaveBeenCalledOnce();
     expect(screen.getAllByRole("alert").map((e) => e.textContent)).toEqual([OFFICIAL_LINK_ERROR]);
   });
@@ -101,7 +101,7 @@ describe("L7: the plan limit in the quick application form", () => {
     mocks.logExisting.mockResolvedValue({ ok: false, code: "SAVE_FAILED", message: "Could not log it. Try again." });
     render(h(ExistingApplicationForm, { talkId: "talk", onDone: vi.fn() }));
     type("Event", "TEDxLeeds"); await click("Save");
-    expect(screen.getByRole("alert").textContent).toBe("Could not log it. Try again.");
+    expect(screen.getByRole("alert").textContent).toContain("Could not log it. Try again.");
   });
 });
 
@@ -109,59 +109,59 @@ describe("M3: Clips and quotes", () => {
   const clip = (title: string) => ({ title, start_cue: "", end_cue: "", duration_seconds: 30, hook: "", quotable_line: "", post_text: "@TEDx" });
   const props = (over: Partial<ClipsQuotesProps> = {}): ClipsQuotesProps => ({ talkId: "talk", initialClips: [], initialPlan: { id: null, revision: null }, initialQuotes: [], initialCarousel: [], scriptText: "words", scriptLocked: true, speakerName: "Ada", ...over });
   const replaced = () => mocks.ai.mock.calls.map((c) => c[3]);
-  const confirm = (answer: boolean) => { const f = vi.fn((_question: string) => answer); vi.stubGlobal("confirm", f); return f; };
+  // The question is on the page, never the browser's own dialog.
+  const question = () => screen.queryByRole("group", { name: "Confirm" });
+  const yes = () => click("Yes, replace it"), no = () => click("No, keep mine");
+  beforeEach(() => { vi.stubGlobal("confirm", () => { throw new Error("the browser dialog must not open"); }); });
   const title = () => (screen.getByLabelText("Title") as HTMLInputElement).value;
 
-  it("each Regenerate names the draft it replaces", async () => {
-    confirm(true);
+  it("each new draft names the one it replaces", async () => {
     mocks.ai.mockResolvedValueOnce({ ok: true, output: { clips: [clip("one")] }, generation: "g1" }).mockResolvedValueOnce({ ok: true, output: { clips: [clip("two")] }, generation: "g2" }).mockResolvedValueOnce({ ok: true, output: { clips: [clip("three")] }, generation: "g3" });
     render(h(ClipsQuotes, props()));
-    await click("Draft clips"); await click("Regenerate"); expect(title()).toBe("two"); await click("Regenerate");
+    await click("Draft clips with AI"); await click("Draft again"); await yes(); expect(title()).toBe("two"); expect(question()).toBeNull(); await click("Draft again"); await yes();
     expect(replaced()).toEqual([null, "g1", "g2"]); expect(title()).toBe("three");
   });
   it("after a reload the saved plan stands in for the id", async () => {
     mocks.ai.mockResolvedValue({ ok: true, output: { clips: [clip("new")] }, generation: "g1" });
     render(h(ClipsQuotes, props({ initialClips: [clip("saved")] })));
-    await click("Regenerate");
+    await click("Draft again");
     expect(replaced()).toEqual([savedMark([clip("saved")])]); expect(title()).toBe("new");
   });
   it("asks before it replaces unsaved edits, and does nothing when the answer is no", async () => {
-    const ask = confirm(false);
     render(h(ClipsQuotes, props({ initialClips: [clip("saved")] })));
-    type("Title", "my edit"); await click("Regenerate");
-    expect(ask).toHaveBeenCalledOnce(); expect(ask.mock.calls[0][0]).toContain("not saved");
+    type("Title", "my edit"); await click("Draft again");
+    expect(question()?.textContent).toContain("not saved"); await no(); expect(question()).toBeNull();
     expect(mocks.ai).not.toHaveBeenCalled(); expect(title()).toBe("my edit");
   });
   it("saved work is replaced without a question", async () => {
-    const ask = confirm(false);
     mocks.ai.mockResolvedValue({ ok: true, output: { clips: [clip("new")] }, generation: "g1" });
-    render(h(ClipsQuotes, props({ initialClips: [clip("saved")] }))); await click("Regenerate");
-    expect(ask).not.toHaveBeenCalled(); expect(title()).toBe("new");
+    render(h(ClipsQuotes, props({ initialClips: [clip("saved")] }))); await click("Draft again");
+    expect(question()).toBeNull(); expect(title()).toBe("new");
   });
   it("edits made while the draft was being written are kept, and the same draft can still be had", async () => {
-    const ask = confirm(false); let done!: (v: unknown) => void;
+    let done!: (v: unknown) => void;
     mocks.ai.mockReturnValue(new Promise((r) => { done = r; }));
     render(h(ClipsQuotes, props({ initialClips: [clip("saved")] })));
-    await click("Regenerate"); type("Title", "typed meanwhile");
+    await click("Draft again"); type("Title", "typed meanwhile");
     await act(async () => { done({ ok: true, output: { clips: [clip("new")] }, generation: "g1" }); });
-    expect(ask).toHaveBeenCalledOnce(); expect(title()).toBe("typed meanwhile"); expect(screen.getByText(/Your edits were kept/)).toBeTruthy();
-    confirm(true); mocks.ai.mockResolvedValue({ ok: true, output: { clips: [clip("new")] }, generation: "g1" });
-    await click("Regenerate");
+    expect(question()?.textContent).toContain("while the new draft was being written"); expect(title()).toBe("typed meanwhile"); await no();
+    expect(title()).toBe("typed meanwhile"); expect(screen.getByText(/Your edits were kept/)).toBeTruthy();
+    mocks.ai.mockResolvedValue({ ok: true, output: { clips: [clip("new")] }, generation: "g1" });
+    await click("Draft again"); await yes();
     expect(replaced()[1]).toBe(replaced()[0]);   // the same request: the saved draft, not a second charge
     expect(title()).toBe("new");
   });
   it("a refused plan moves on, so the next try is a new one", async () => {
     mocks.ai.mockResolvedValue({ ok: false, code: "INVALID_CLIP_PLAN", message: "Clip durations must be 60 seconds or less.", generation: "bad" });
-    render(h(ClipsQuotes, props())); await click("Draft clips"); await click("Draft clips");
+    render(h(ClipsQuotes, props())); await click("Draft clips with AI"); await click("Draft clips with AI");
     expect(replaced()).toEqual([null, "bad"]);
   });
   it("quotes and carousel follow the same rules, on their own", async () => {
-    const ask = confirm(false);
     mocks.ai.mockResolvedValueOnce({ ok: true, output: { quotes: [{ text: "q1" }], carousel: [] }, generation: "k1" });
-    render(h(ClipsQuotes, props())); await click("Draft quotes"); await click("Regenerate");
-    expect(ask).toHaveBeenCalledOnce(); expect(mocks.ai).toHaveBeenCalledOnce();
-    confirm(true); mocks.ai.mockResolvedValueOnce({ ok: true, output: { quotes: [{ text: "q2" }], carousel: [] }, generation: "k2" });
-    await click("Regenerate");
+    render(h(ClipsQuotes, props())); await click("Draft quotes with AI"); await click("Draft again");
+    expect(question()).toBeTruthy(); expect(mocks.ai).toHaveBeenCalledOnce();
+    mocks.ai.mockResolvedValueOnce({ ok: true, output: { quotes: [{ text: "q2" }], carousel: [] }, generation: "k2" });
+    await yes();
     expect(replaced()).toEqual([null, "k1"]); expect((screen.getByLabelText("Quote") as HTMLTextAreaElement).value).toBe("q2");
   });
 });
@@ -172,19 +172,19 @@ describe("M3: the other tools name what they replace", () => {
   it("Pitches", async () => {
     mocks.ai.mockResolvedValue({ ok: true, output: { article_title: "T", article_body: "B", podcast_pitches: [] }, generation: "g1" });
     render(h(ArticlePitches, { talkId: "talk", initialTitle: "", initialBody: "", initialPitches: [] }));
-    await click("Draft article and pitches"); await click("Regenerate from my talk"); expect(third(mocks.ai)).toEqual([null, "g1"]);
+    await click("Draft article and pitches with AI"); await click("Draft again"); await click("Yes, replace it"); expect(third(mocks.ai)).toEqual([null, "g1"]);
   });
   it("Titles", async () => {
     mocks.ai2b.mockResolvedValue({ ok: true, data: { candidates: [{ title: "T", catchphrase: "C", angle: "", tedx_compliant: true, notes: "" }] }, generation: "g1" });
     render(h(TitleWorkshop, { talkId: "talk", lockedIdea: "Idea", initialCandidates: [], initialWinner: null }));
-    await click(/Generate title/); await click(/Generate title/); expect(third(mocks.ai2b)).toEqual([null, "g1"]);
+    await click(/Draft titles/); await click(/Draft titles/); expect(third(mocks.ai2b)).toEqual([null, "g1"]);
   });
   it("Stories move on only when cards were saved", async () => {
     mocks.ai2b.mockResolvedValue({ ok: true, data: { stories: [{ title: "S", moment: "", turning_point: "", takeaway: "", placement: "hook" }] }, generation: "g1" });
     mocks.post2b.mockResolvedValueOnce({ ok: false, code: "SAVE_FAILED", message: "no" }).mockResolvedValue({ ok: true, data: { id: "s1" } });
     render(h(StoryBank, { talkId: "talk", initial: [], lockedIdea: "Idea" }));
     type("Your raw notes", "A long enough note about a turning point.");
-    await click(/Extract story cards/); await click(/Extract story cards/); await click(/Extract story cards/);
+    await click(/Draft story cards/); await click(/Draft story cards/); await click(/Draft story cards/);
     expect(third(mocks.ai2b)).toEqual([null, null, "g1"]);
   });
   it("Interview feedback", async () => {
@@ -197,7 +197,7 @@ describe("M3: the other tools name what they replace", () => {
     mocks.ai2b.mockResolvedValue({ ok: true, data: { steps: [{ stage_type: "local_talk", title: "Library", why_it_helps: "", target_timing: "" }] }, generation: "g1" });
     mocks.post2b.mockResolvedValueOnce({ ok: false, code: "SAVE_FAILED", message: "no" }).mockResolvedValue({ ok: true });
     render(h(StageLadder, { talkId: "talk", lockedIdea: "Idea", priorStages: [], initial: [] }));
-    for (let i = 0; i < 3; i++) await click(/Generate stepping-stone plan/);
+    for (let i = 0; i < 3; i++) await click(/Draft a stepping-stone plan with AI/);
     expect(third(mocks.ai2b)).toEqual([null, null, "g1"]);
   });
 });
@@ -213,20 +213,20 @@ describe("M4 and M5: the Plan page", () => {
   afterEach(() => { vi.useRealTimers(); });
   it("a running plan renews and can be paused", async () => {
     const text = await show();
-    expect(text).toContain("Renews 10 Jun 2027."); expect(text).not.toContain("Ends "); expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy();
+    expect(text).toContain("Renews Jun 10, 2027."); expect(text).not.toContain("Ends "); expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy();
   });
   it("a canceled plan ends, is not charged again and cannot be paused", async () => {
     const text = await show({}, { cancel_at: soon, canceled_at: "2027-05-19T00:00:00Z" });
-    expect(text).toContain("Ends 10 Jun 2027. You will not be charged again."); expect(text).not.toContain("Renews"); expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+    expect(text).toContain("Ends Jun 10, 2027. You will not be charged again."); expect(text).not.toContain("Renews"); expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
   });
-  it("canceled_at alone is enough; the date is then the end of the period", async () => { expect(await show({}, { canceled_at: "2027-05-19T00:00:00Z" })).toContain("Ends 10 Jun 2027."); });
-  it("an old, ended subscription says nothing about the plan of today", async () => { expect(await show({}, { status: "canceled", cancel_at: "2026-01-01T00:00:00Z", canceled_at: "2026-01-01T00:00:00Z" })).toContain("Renews 10 Jun 2027."); });
+  it("canceled_at alone is enough; the date is then the end of the period", async () => { expect(await show({}, { canceled_at: "2027-05-19T00:00:00Z" })).toContain("Ends Jun 10, 2027."); });
+  it("an old, ended subscription says nothing about the plan of today", async () => { expect(await show({}, { status: "canceled", cancel_at: "2026-01-01T00:00:00Z", canceled_at: "2026-01-01T00:00:00Z" })).toContain("Renews Jun 10, 2027."); });
   it("a paused plan says until when and offers Resume, not Renews or Pause", async () => {
     const text = await show({ paused_until: "2027-07-20T12:00:00Z", last_paused_at: "2027-05-20T12:00:00Z" });
-    expect(text).toContain("paused until 20 July 2027"); expect(text).not.toContain("Renews");
+    expect(text).toContain("paused until July 20, 2027"); expect(text).not.toContain("Renews");
     expect(screen.getByRole("button", { name: "Resume now" })).toBeTruthy(); expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
   });
-  it("a pause used this year says when the next one can start", async () => { expect(await show({ last_paused_at: "2027-01-01T00:00:00Z" })).toContain("You can pause again from 1 January 2028."); });
+  it("a pause used this year says when the next one can start", async () => { expect(await show({ last_paused_at: "2027-01-01T00:00:00Z" })).toContain("You can pause again from January 1, 2028."); });
   it("a plan without a subscription has nothing to pause", async () => { await show({}, null); expect(screen.queryByRole("button", { name: "Pause" })).toBeNull(); });
 });
 
@@ -257,7 +257,7 @@ describe("M7: the claims queue", () => {
   const show = async (over: Record<string, unknown>) => { vi.stubGlobal("fetch", json({ claims: [{ ...claim, ...over }] })); const r = render(h(ClaimsQueue)); await screen.findByRole("heading", { level: 3 }); return r.container.textContent!; };
   it("names the event with its place and date, and shows both domains", async () => {
     const text = await show({ events: { name: "TEDxLeeds", city: "Leeds", country_code: "GB", event_date: "2027-03-01" }, official_domain: "tedxleeds.org", domain_matches_event: false });
-    expect(screen.getByRole("heading", { level: 3 }).textContent).toBe("TEDxLeeds"); expect(text).toContain("Leeds, GB · 1 Mar 2027");
+    expect(screen.getByRole("heading", { level: 3 }).textContent).toBe("TEDxLeeds"); expect(text).toContain("Leeds, GB · Mar 1, 2027");
     expect(text).toContain("Claimant domainstranger.example"); expect(text).toContain("Official event domaintedxleeds.org"); expect(text).toContain("does not match");
   });
   it("does not call the claimant's domain official when the event has none", async () => {

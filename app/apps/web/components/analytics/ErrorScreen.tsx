@@ -13,7 +13,7 @@ export function ErrorScreen({ error, reset, bare = false }: { error: Error & { d
   const box: React.CSSProperties = { maxWidth: 560, margin: "0 auto", padding: "64px 16px", fontFamily: bare ? "system-ui, sans-serif" : undefined };
   return (
     <main style={box}>
-      <h1 className="t-page-title" style={bare ? { fontSize: 24 } : undefined}>That page did not load</h1>
+      <h1 className="t-page-title" style={bare ? { fontSize: "1.5rem" } : undefined}>That page did not load</h1>
       <p className="t-body" style={{ marginTop: 12 }}>Something went wrong on our side. Your work is saved; nothing you wrote is lost.</p>
       <p style={{ marginTop: 20, display: "flex", gap: 12, flexWrap: "wrap" }}>
         <button type="button" onClick={() => reset()} style={{ minHeight: 44, padding: "0 16px", borderRadius: 8, border: "1px solid currentColor", background: "transparent", color: "inherit", cursor: "pointer" }}>Try again</button>

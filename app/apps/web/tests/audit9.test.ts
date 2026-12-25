@@ -16,14 +16,14 @@ describe("a free member on a member tool is told why (audit 9)", () => {
       const message = (r as { message?: string }).message ?? "";
       expect(r.ok).toBe(false);
       expect(message).toContain("member tool");
-      expect(message).not.toContain("That didn't work");
+      expect(message).not.toContain("That did not go through");
     }
   });
   it("a server message still wins, and an unknown code keeps the general line", async () => {
     stub(402, { error: "ALLOWANCE_EXHAUSTED", message: "You have used this month's 5." });
     expect((await postAi("clip_plan", "t")).message).toBe("You have used this month's 5.");
     stub(500, { error: "SOMETHING_ELSE" });
-    expect((await postAmplify("clip_plan", "t", {})).message).toBe("That didn't work. Try again.");
+    expect((await postAmplify("clip_plan", "t", {})).message).toBe("That did not go through. Nothing was lost. Please try again in a moment.");
   });
   it("the shell shows the notice on the member tools when the member has no access", () => {
     const shell = src("components/AppShell.tsx");
@@ -42,7 +42,7 @@ describe("the script rubric label follows the scores (audit 9)", () => {
     const rubric = { scores: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((n) => ({ criterion: n, level: 1 as const, reason: "" })), lock_gate_passed: true, quirks: [], strongest_line: "", weakest_line: "", next_step: "" } satisfies ScriptRubric;
     expect(lockCheck(rubric).failing.length).toBeGreaterThan(0);
     const studio = src("components/write/ScriptStudio.tsx");
-    expect(studio).toContain('lock.failing.length === 0 ? "lock gate passes" : "not ready to lock"');
+    expect(studio).toContain('lock.failing.length === 0 ? "Ready to lock" : "not ready to lock"');
     expect(studio).not.toContain("p.rubric.lock_gate_passed ?");
   });
 });

@@ -4,10 +4,12 @@ import { Card } from "@onebigtalk/ui";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { TargetRow, type TargetData } from "@/components/events/TargetRow";
 import { CalendarLink } from "@/components/events/CalendarLink";
+import { WhatToDo } from "@/components/ui/WhatToDo";
+import { StepFooter } from "@/components/ui/StepFooter";
 
 export const dynamic = "force-dynamic";
 
-// F1.2.5 Target List: up to 50 saved events with a private note and a priority. Track turns one into a planned
+// F1.2.5 Target List: up to 50 saved events with a private note and a priority. Start application turns one into a planned
 // application. Sorted by priority then deadline.
 export default async function TargetsPage() {
   const user = await currentUser();
@@ -24,10 +26,12 @@ export default async function TargetsPage() {
     .sort((a, b) => a.priority - b.priority || (a.application_deadline ?? "9999").localeCompare(b.application_deadline ?? "9999"));
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-end justify-between gap-2"><div><h1 className="t-page-title">Targets</h1><p className="t-compact text-[var(--text-secondary)]">{rows.length} of 50 saved. Priority 1 is "apply first".</p></div><Link href="/find/events" className="inline-flex min-h-11 items-center t-compact underline">Find more events</Link></div>
-      {rows.length === 0 ? <Card><p className="t-body text-[var(--text-secondary)]">Nothing saved yet. In the Event Finder, Save keeps an event here; Track starts an application.</p></Card>
+      <div className="flex flex-wrap items-end justify-between gap-2"><div><h1 className="t-page-title">Saved events</h1><p className="t-compact text-[var(--text-secondary)]">{rows.length} of 50 saved. Priority 1 is "apply first".</p></div><Link href="/find/events" className="inline-flex min-h-11 items-center t-compact underline">Find more events</Link></div>
+      <WhatToDo steps={["These are the events you saved for later.", "Set a priority so you know which to apply to first.", "Press Start application on the one you want to apply to next."]} />
+      {rows.length === 0 ? <Card><p className="t-body text-[var(--text-secondary)]">Nothing saved yet. In the Event Finder, press Save for later on any event that interests you. That is normal at this point.</p></Card>
         : <ul className="flex flex-col gap-2">{rows.map((r) => <li key={r.eventId}><TargetRow t={r} showDeadline={!!access} /></li>)}</ul>}
       <Card><CalendarLink /></Card>
+      <StepFooter back={{ href: "/find/events", label: "Event Finder" }} next={{ href: "/find/pitch", label: "build your Pitch Pack" }} />
     </div>
   );
 }

@@ -4,6 +4,8 @@ import { fingerprint, savedMark } from "@/lib/ui/serverState";
 import { useState, useTransition } from "react";
 import { Button, Card } from "@onebigtalk/ui";
 import { GuidedHint } from "@/components/ui/GuidedHint";
+import { AiActionNote } from "@/components/ui/AiActionNote";
+import { aiNote } from "@/lib/ui/copy";
 import { LinterNotice, MsgBanner, Notice, PageHead, inputClass, taClass, type LinterFlagItem, type Msg } from "@/components/amplify/shared";
 import { TEDX_REMINDER, callPhase2bAi, postPhase2b, type TitleCandidate } from "@/lib/phase2b-client";
 
@@ -51,14 +53,14 @@ export function TitleWorkshop({ talkId, lockedIdea, initialCandidates, initialWi
 
   return (
     <div className="flex flex-col gap-4" aria-busy={pending || undefined}>
-      <PageHead title="Title & catchphrase workshop">Shape a short title and one catchphrase for your locked idea.</PageHead>
+      <PageHead title="Titles and catchphrase">Shape a short title and one catchphrase for your locked idea.</PageHead>
       <GuidedHint title="TEDx reminder" compliance>{TEDX_REMINDER}</GuidedHint>
-      <GuidedHint title="How it works">Tell us who you are speaking to and the angle you like. Generate a shortlist, edit the wording, and choose one winner. Short, concrete and curious beats clever.</GuidedHint>
+      <GuidedHint title="How it works">Tell us who you are speaking to and the angle you like. Draft a shortlist, edit the wording, and choose one winner. Short, concrete and curious beats clever.</GuidedHint>
       {!lockedIdea && <Card><p className="t-compact text-[var(--text-secondary)]">Lock an idea in the Idea Lab first so the titles have something to work from.</p></Card>}
       <Card className="flex flex-col gap-3">
         <label className="flex flex-col gap-1 t-compact">Audience<input className={inputClass} value={audience} onChange={(e) => setAudience(e.target.value)} placeholder="e.g. students, local business owners" /></label>
         <label className="flex flex-col gap-1 t-compact">Angle or notes<textarea className={taClass} rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
-        <div><Button loading={pending} loadingLabel="Generating" disabled={!lockedIdea} onClick={generate}>Generate title & catchphrase ideas</Button></div>
+        <div className="flex flex-col gap-1"><div><Button loading={pending} loadingLabel="Drafting" disabled={!lockedIdea} onClick={generate}>Draft titles with AI</Button></div><AiActionNote>{aiNote()}</AiActionNote></div>
       </Card>
       <MsgBanner msg={msg} what="Title workshop" onClear={() => setMsg(null)} /><Notice text={ok} />
       {lint && <LinterNotice linterRan={lint.linterRan} flags={lint.flags} />}

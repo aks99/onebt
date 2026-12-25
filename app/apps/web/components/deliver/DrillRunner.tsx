@@ -1,10 +1,12 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Button, Card, DrillCard } from "@onebigtalk/ui";
+import { Button, Card, DrillCard, usDateShort } from "@onebigtalk/ui";
 import { drillResult, logDrillBlock } from "@/app/(app)/deliver/actions";
 import { BLANK_LEVELS, DRILLS, blankFill, chainingRounds, drillQueue, scoreTyped, type BeatRow, type DrillKind } from "@/lib/deliver/rules";
 import { Gate, gateFor } from "@/components/Gate";
+import { ErrorNote } from "@/components/ui/ErrorNote";
+import { StepFooter } from "@/components/ui/StepFooter";
 import { recordSampleResult } from "@/components/deliver/sample-progress";
 
 // S5.2 Drill: one card per beat, two large targets, keyboard G and M. Four variants share this runner:
@@ -13,8 +15,7 @@ import { recordSampleResult } from "@/components/deliver/sample-progress";
 // each round). Results go to the spaced schedule. Nothing is recorded.
 
 function dueLabel(next: string) {
-  const d = /^\d{4}-\d{2}-\d{2}/.test(next) ? new Date(next.slice(0, 10) + "T00:00:00Z") : null;
-  return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) : "tomorrow";
+  return /^\d{4}-\d{2}-\d{2}/.test(next) ? usDateShort(next.slice(0, 10)) : "tomorrow";
 }
 
 type Outcome = { beat: BeatRow; result: "hit" | "miss"; next: string };
@@ -98,12 +99,9 @@ export function DrillRunner({ kind, rows, onlyDue, sample, talkId }: { kind: Dri
         <p className="t-body">{outcomes.length === 0 ? "No beats were marked in this run, so nothing was logged toward your week." : `${up.length} marked got it, ${down.length} missed. Missed beats are due again tomorrow; the rest moved to their next review date.`}</p>
         {down.length > 0 && <ul className="t-compact flex flex-col gap-1">{down.map((o) => <li key={o.beat.id}>{o.beat.order} "{o.beat.first_words} ..." due {dueLabel(o.next)}</li>)}</ul>}
         {kind === "blank_fill" && level + 1 < BLANK_LEVELS.length && <p className="t-compact text-[var(--text-secondary)]">Next time this drill removes {BLANK_LEVELS[level + 1]} percent of the words.</p>}
-        {unsaved > 0 && <p role="alert" className="t-compact text-[var(--danger-text)]">{unsaved} {unsaved === 1 ? "result was" : "results were"} not saved because the connection dropped. Those beats keep their earlier review dates; run the drill again to record them.</p>}
+        {unsaved > 0 && <ErrorNote>{unsaved} {unsaved === 1 ? "result was" : "results were"} not saved because the connection dropped. Those beats keep their earlier review dates; run the drill again to record them.</ErrorNote>}
         {sample && <p className="t-metadata text-[var(--text-muted)]">Sample progress is kept in this browser only.</p>}
-        <div className="flex flex-wrap gap-2">
-          <Link href="/deliver/memorize" className="inline-flex min-h-11 items-center rounded-[var(--radius)] bg-[var(--primary)] px-4 t-compact font-medium text-[var(--primary-foreground)]">Back to Memorize</Link>
-          <Link href="/deliver/timer" className="inline-flex min-h-11 items-center rounded-[var(--radius)] border border-[var(--border)] px-4 t-compact">Do a timed run</Link>
-        </div>
+        <StepFooter back={{ href: "/deliver/memorize", label: "Memorize" }} next={{ href: "/deliver/timer", label: "do a timed run" }} />
       </Card>
     );
   }
@@ -138,7 +136,7 @@ export function DrillRunner({ kind, rows, onlyDue, sample, talkId }: { kind: Dri
         onEnd={() => { if (!submitting.current) setDone(true); }}
       />
       {gateErr && gateFor(gateErr.code, gateErr.message, "Deliver drills") && <Gate {...gateFor(gateErr.code, gateErr.message, "Deliver drills")!} onNotNow={() => setGateErr(null)} />}
-      {unsaved > 0 && <p role="alert" className="t-compact text-[var(--danger-text)]">That result could not be saved. Check your connection; you can keep going and repeat the beat later.</p>}
+      {unsaved > 0 && <ErrorNote>That result could not be saved. Check your connection; you can keep going and repeat the beat later.</ErrorNote>}
       {reduced && <p className="t-metadata text-[var(--text-muted)]">Reduced motion: cards swap without animation.</p>}
     </div>
   );

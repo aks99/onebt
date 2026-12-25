@@ -33,7 +33,7 @@ export async function saveTarget(eventId: string, priority = 2, note = ""): Prom
   const talk = await currentTalk(user.id);
   if (!(await trialAllows(sb, user.id, eventId))) return { ok: false, code: "TRIAL_LIMIT", message: "Your trial covers three events. Become a member to save more." };
   const { error } = await sb.from("target_list").upsert({ user_id: user.id, event_id: eventId, talk_id: talk?.id ?? null, priority, note: note || null }, { onConflict: "user_id,event_id" });
-  if (error) return { ok: false, code: "SAVE_FAILED", message: /TARGET_LIMIT/.test(error.message) ? "Your target list holds 50 events. Remove one first." : /TRIAL_EVENT_LIMIT/.test(error.message) ? "The free trial can track up to three different events. Remove one before adding another." : "Could not save. Try again." };
+  if (error) return { ok: false, code: "SAVE_FAILED", message: /TARGET_LIMIT/.test(error.message) ? "Your Saved events list holds 50 events. Remove one first." : /TRIAL_EVENT_LIMIT/.test(error.message) ? "The free trial covers up to three different events. Remove one before adding another." : "Could not save. Try again." };
   bump();
   return { ok: true };
 }
@@ -41,7 +41,7 @@ export async function saveTarget(eventId: string, priority = 2, note = ""): Prom
 export async function removeTarget(eventId: string): Promise<ActionResult> {
   const { user, sb } = await me();
   const { error } = await sb.from("target_list").delete().eq("user_id", user.id).eq("event_id", eventId);
-  if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not remove this target." };
+  if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not remove this event from your Saved events." };
   bump();
   return { ok: true };
 }
@@ -60,13 +60,13 @@ export async function trackEvent(eventId: string): Promise<ActionResult<{ applic
   const talk = await currentTalk(user.id);
   if (!talk) return { ok: false, code: "NO_TALK", message: "Finish onboarding first." };
   const { data: appAllowed } = await sb.rpc("trial_limit_check", { p_user: user.id, p_kind: "application" });
-  if (appAllowed === false) return { ok: false, code: "TRIAL_LIMIT", message: "Your Spark plan includes one application record. Become a member to track more." };
-  if (!(await trialAllows(sb, user.id, eventId))) return { ok: false, code: "TRIAL_LIMIT", message: "Your trial covers three events. Become a member to track more." };
+  if (appAllowed === false) return { ok: false, code: "TRIAL_LIMIT", message: "Your Spark plan includes one application record. Become a member to start more." };
+  if (!(await trialAllows(sb, user.id, eventId))) return { ok: false, code: "TRIAL_LIMIT", message: "Your trial covers three events. Become a member to start more." };
   const { data: ev } = await sb.rpc("finder_event_by_id", { p_event: eventId }).maybeSingle<{ application_status: string; event_date: string | null; expired?: boolean }>();
   if (!ev) return { ok: false, code: "NOT_FOUND", message: "That event is not available." };
   if (ev.expired || ev.application_status === "closed" || ev.application_status === "invitation_only" || ev.application_status === "nomination") return { ok: false, code: "NOT_OPEN_CALL", message: "This event does not take applications. You can watch it instead." };
   const { data, error } = await sb.from("applications").insert({ user_id: user.id, talk_id: talk.id, event_id: eventId, status: "planned", event_date: ev.event_date }).select("id").single();
-  if (error || !data) return { ok: false, code: "SAVE_FAILED", message: /one_per_cycle/.test(error?.message ?? "") ? "You already have an application for this event this year." : "Could not track it. Try again." };
+  if (error || !data) return { ok: false, code: "SAVE_FAILED", message: /one_per_cycle/.test(error?.message ?? "") ? "You already have an application for this event this year." : "Could not start it. Try again." };
   await sb.from("target_list").upsert({ user_id: user.id, event_id: eventId, talk_id: talk.id }, { onConflict: "user_id,event_id" });
   trackLater("event_tracked", user.id, { call_status: ev.application_status });
   bump();

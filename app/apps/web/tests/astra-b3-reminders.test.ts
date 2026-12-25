@@ -72,7 +72,7 @@ describe("ASTRA-21 the promised reminders are sent and recorded", () => {
       "script_deadline_reminders_due", "claim_member_reminder", "finish_member_reminder"]);
     expect(mocks.sent.map((m) => [m.to, m.kind, m.userId])).toEqual([["u1@example.org", "reapply_reminder", "u1"], ["u2@example.org", "script_deadline_reminder", "u2"]]);
     expect(mocks.sent[0].subject).toBe("TEDxPune: time to look at applying again");
-    expect(mocks.sent[1].text).toContain('"The stop rule" by 28 December 2026');
+    expect(mocks.sent[1].text).toContain('"The stop rule" by December 28, 2026');
     expect(mocks.sent[1].text).toContain("https://onebigtalk.test/write/script");
     // One row per reminder and date: the key the due queries read to leave it out next time.
     expect(logged()).toEqual([
@@ -137,7 +137,7 @@ describe("ASTRA-21 the reminder copy", () => {
     expect(scriptDeadlineReminderText("The stop rule", "2026-12-28", site, "2026-12-27").subject).toBe("Your script is due to the organizer tomorrow");
     const today = scriptDeadlineReminderText(null, "2026-12-28", site, "2026-12-28");
     expect(today.subject).toBe("Your script is due to the organizer today");
-    expect(today.text).toContain("the script of your talk by 28 December 2026. That is today.");
+    expect(today.text).toContain("the script of your talk by December 28, 2026. That is today.");
     expect(today.text).toContain(`${site}/write/script`);
   });
   it("keeps the house style: no exclamation marks, no promises", () => {

@@ -2,9 +2,11 @@
 import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
 import { fingerprint, savedMark } from "@/lib/ui/serverState";
 import { onRadioGroupKeyDown, radioTabIndex } from "@/lib/ui/radiogroup";
-import { useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Button, Card, cx } from "@onebigtalk/ui";
 import { DEFAULT_QUOTE_THEME, MAX_CLIP_SECONDS, QUOTE_THEMES, buildQuoteCardSvg, clipProblems, clipsValid, emptyClip, postAi, postAmplify, svgDataUrl, svgToPngBlob, type CarouselSlide, type Clip, type Quote, type QuoteThemeKey } from "@/lib/phase2-client";
+import { InlineConfirm } from "@/components/ui/InlineConfirm";
+import { GENERIC_ERROR } from "@/lib/ui/copy";
 import { ComplianceNote, CopyButton, LinterNotice, MsgBanner, Notice, PageHead, inputClass, taClass, type LinterFlagItem, type Msg } from "./shared";
 
 // F4.5 Clip Plan (cues and captions only; the member cuts with their own tools) and F4.6 Quote Cards + 7-slide carousel.
@@ -25,7 +27,7 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
   const [sel, setSel] = useState(0);
   const sourceText = source === "script" ? p.scriptText : pasted;
 
-  const fail = (r: { code?: string; message?: string }) => setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work." });
+  const fail = (r: { code?: string; message?: string }) => setMsg({ code: r.code ?? "ERROR", message: r.message ?? GENERIC_ERROR });
   const run = (fn: () => Promise<void>) => { setMsg(null); setOk(null); start(fn); };
 
   const [savedClips, setSavedClips] = useState(() => fingerprint(p.initialClips));
@@ -39,32 +41,46 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
   const onScreen = useRef({ clips: "", kit: "" });
   onScreen.current = { clips: fingerprint(clips), kit: fingerprint({ quotes, carousel }) };
   // Unsaved work is never replaced without asking: before the request, and again if it was edited while the request
-  // ran. When the member keeps their edits the new draft is not lost: the next Regenerate hands it over at no charge.
-  const mayReplace = (what: string) => window.confirm(`Your ${what} has changes that are not saved. Regenerate and replace them?`);
-  const mayStillReplace = (what: string) => window.confirm(`You changed your ${what} while the new draft was being written. Replace your changes with the new draft?`);
-  const KEPT = "Your edits were kept. Regenerate again to get the new draft; it is not charged twice.";
-  const genClips = () => { if (clipsDirty && clips.length > 0 && !mayReplace("clip plan")) return; const before = fingerprint(clips); run(async () => {
+  // ran. When the member keeps their edits the new draft is not lost: the next draft hands it over at no charge.
+  const KEPT = "Your edits were kept. Draft again to get the new draft; it is not charged twice.";
+  // The one question that is open. "before" stays (busy) while the request runs; "after" holds the draft that came back.
+  const [ask, setAsk] = useState<{ tool: "clips" | "kit"; phase: "before" | "after" } | null>(null);
+  // Only the newest request may apply a held draft: a second draft, a talk change or leaving the page makes it stale.
+  const seq = useRef(0); const held = useRef<(() => void) | null>(null);
+  useEffect(() => { seq.current += 1; held.current = null; setAsk(null); return () => { seq.current += 1; held.current = null; }; }, [p.talkId]);
+  const what = (tool: "clips" | "kit") => (tool === "clips" ? "clip plan" : "quote kit");
+  const genClips = (confirmed = false) => { if (!confirmed && clipsDirty && clips.length > 0) { setAsk({ tool: "clips", phase: "before" }); return; }
+    const mine = ++seq.current; held.current = null; if (!confirmed) setAsk(null); const before = fingerprint(clips); run(async () => {
     setLint(null);
     const r = await postAi("clip_plan", p.talkId, { source: source === "script" ? "locked_script" : "transcript", transcript: source === "paste" ? pasted : "" }, clipsGeneration);
-    if (!r.ok) { if (r.generation) setClipsGeneration(r.generation); return fail(r); }
-    if (onScreen.current.clips !== before && !mayStillReplace("clip plan")) return setOk(KEPT);
-    if (r.generation) setClipsGeneration(r.generation);
-    setLint({ linterRan: r.linterRan, flags: r.flags });
-    const out = (r.output?.clips ?? []) as Clip[]; setClips(out); setOk(`${out.length} clips drafted. Check each one against the ${MAX_CLIP_SECONDS}-second cap, then save.`);
+    if (mine !== seq.current) return;
+    if (!r.ok) { setAsk(null); if (r.generation) setClipsGeneration(r.generation); return fail(r); }
+    const apply = () => {
+      if (r.generation) setClipsGeneration(r.generation);
+      setLint({ linterRan: r.linterRan, flags: r.flags });
+      const out = (r.output?.clips ?? []) as Clip[]; setClips(out); setOk(`${out.length} clips drafted. Check each one against the ${MAX_CLIP_SECONDS}-second cap, then save.`);
+    };
+    if (onScreen.current.clips !== before) { held.current = apply; setAsk({ tool: "clips", phase: "after" }); return; }
+    setAsk(null); apply();
   }); };
   const [plan, setPlan] = useState<ClipPlanRef>(p.initialPlan);
   const saveClips = () => run(async () => {
     const r = await postAmplify("clip_plan", p.talkId, { clips, plan_id: plan.id, revision: plan.revision }); if (!r.ok) return fail(r);
     setPlan({ id: r.data?.id ?? null, revision: r.data?.revision ?? null }); setSavedClips(fingerprint(clips)); setOk("Clip plan saved.");
   });
-  const genQuotes = () => { if (kitDirty && (quotes.length > 0 || carousel.length > 0) && !mayReplace("quote kit")) return; const before = fingerprint({ quotes, carousel }); run(async () => {
+  const genQuotes = (confirmed = false) => { if (!confirmed && kitDirty && (quotes.length > 0 || carousel.length > 0)) { setAsk({ tool: "kit", phase: "before" }); return; }
+    const mine = ++seq.current; held.current = null; if (!confirmed) setAsk(null); const before = fingerprint({ quotes, carousel }); run(async () => {
     setLint(null);
     const r = await postAi("quote_carousel", p.talkId, { source: source === "script" ? "locked_script" : "transcript", transcript: source === "paste" ? pasted : "" }, kitGeneration);
-    if (!r.ok) return fail(r);
-    if (onScreen.current.kit !== before && !mayStillReplace("quote kit")) return setOk(KEPT);
-    if (r.generation) setKitGeneration(r.generation);
-    setLint({ linterRan: r.linterRan, flags: r.flags });
-    setQuotes((r.output?.quotes ?? []) as Quote[]); setCarousel((r.output?.carousel ?? []) as CarouselSlide[]); setSel(0); setOk("Quotes and carousel drafted. Edit, then save.");
+    if (mine !== seq.current) return;
+    if (!r.ok) { setAsk(null); return fail(r); }
+    const apply = () => {
+      if (r.generation) setKitGeneration(r.generation);
+      setLint({ linterRan: r.linterRan, flags: r.flags });
+      setQuotes((r.output?.quotes ?? []) as Quote[]); setCarousel((r.output?.carousel ?? []) as CarouselSlide[]); setSel(0); setOk("Quotes and carousel drafted. Edit, then save.");
+    };
+    if (onScreen.current.kit !== before) { held.current = apply; setAsk({ tool: "kit", phase: "after" }); return; }
+    setAsk(null); apply();
   }); };
   const saveKit = () => run(async () => {
     const r = await postAmplify("quote_kit", p.talkId, { quotes, carousel }); if (!r.ok) return fail(r); setSavedKit(fingerprint({ quotes, carousel })); setOk("Quote kit saved.");
@@ -85,6 +101,9 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
   };
   const carouselText = carousel.map((s) => `${s.slide}. ${s.heading}\n${s.body}`).join("\n\n");
   const valid = clipsValid(clips);
+  const confirmFor = (a: { tool: "clips" | "kit"; phase: "before" | "after" }) => a.phase === "before"
+    ? <InlineConfirm question={`Your ${what(a.tool)} has changes that are not saved. Draft again and replace them?`} yes="Yes, replace it" no="No, keep mine" busy={pending} onYes={() => (a.tool === "clips" ? genClips(true) : genQuotes(true))} onNo={() => setAsk(null)} />
+    : <InlineConfirm question={`You changed your ${what(a.tool)} while the new draft was being written. Replace your changes with the new draft?`} yes="Yes, replace it" no="No, keep mine" onYes={() => { const apply = held.current; held.current = null; setAsk(null); apply?.(); }} onNo={() => { held.current = null; setAsk(null); setOk(KEPT); }} />;
 
   return (
     <div className="flex flex-col gap-4" aria-busy={pending || undefined}>
@@ -126,10 +145,11 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="t-section">Clip plan</h2>
           <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" loading={pending} disabled={!sourceText.trim()} onClick={genClips}>{clips.length ? "Regenerate" : "Draft clips"}</Button>
+            <Button variant="secondary" loading={pending} disabled={!sourceText.trim()} onClick={() => genClips()}>{clips.length ? "Draft again" : "Draft clips with AI"}</Button>
             <Button variant="ghost" onClick={() => setClips((c) => [...c, emptyClip()])}>Add clip</Button>
           </div>
         </div>
+        {ask?.tool === "clips" && confirmFor(ask)}
         <p className="t-metadata text-[var(--text-secondary)]">Post each clip natively, tag @TEDx, keep it to {MAX_CLIP_SECONDS} seconds or less, and use the official video only. No TED or TEDx logo.</p>
         {clips.length === 0 && <p className="t-compact text-[var(--text-secondary)]">No clips yet. Draft from your script or add one by hand.</p>}
         <ul className="flex flex-col gap-3">
@@ -164,10 +184,11 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="t-section">Quote cards & carousel</h2>
           <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" loading={pending} disabled={!sourceText.trim()} onClick={genQuotes}>{quotes.length ? "Regenerate" : "Draft quotes"}</Button>
+            <Button variant="secondary" loading={pending} disabled={!sourceText.trim()} onClick={() => genQuotes()}>{quotes.length ? "Draft again" : "Draft quotes with AI"}</Button>
             <Button variant="ghost" onClick={() => { setQuotes((q) => [...q, { text: "" }]); setSel(quotes.length); }}>Add quote</Button>
           </div>
         </div>
+        {ask?.tool === "kit" && confirmFor(ask)}
         {quotes.length === 0 ? <p className="t-compact text-[var(--text-secondary)]">No quotes yet. Draft from your script or add one by hand.</p> : (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <div className="flex min-w-0 flex-col gap-2">

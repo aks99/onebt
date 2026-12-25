@@ -5,6 +5,10 @@ import { Button, Card, CharCountField } from "@onebigtalk/ui";
 import { generateIdeas, saveInterviewAnswer } from "@/app/(app)/find/idea-lab/actions";
 import { INTERVIEW_PROMPTS, interviewProgress, type Answers } from "@/lib/find/interview";
 import { Gate, gateFor } from "@/components/Gate";
+import { ErrorNote } from "@/components/ui/ErrorNote";
+import { SaveStatus } from "@/components/ui/SaveStatus";
+import { AiActionNote } from "@/components/ui/AiActionNote";
+import { AUTOSAVE_NOTE } from "@/lib/ui/copy";
 
 // S3.2 Idea Interview: eight prompts, one at a time, autosaved 1.5 s after typing stops. Partial saves resume.
 export function InterviewForm({ talkId, initial }: { talkId: string; initial: Answers }) {
@@ -27,6 +31,7 @@ export function InterviewForm({ talkId, initial }: { talkId: string; initial: An
 
   function onChange(v: string) {
     setAnswers((a) => ({ ...a, [p.key]: v }));
+    setSavedAt(null); setSaveError(null);
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => { timer.current = null; save(p.key, v); }, 1500);
   }
@@ -35,7 +40,8 @@ export function InterviewForm({ talkId, initial }: { talkId: string; initial: An
   function flush() { if (timer.current) { clearTimeout(timer.current); timer.current = null; save(p.key, value); } }
   async function save(key: string, v: string): Promise<boolean> {
     const r = await saveInterviewAnswer(talkId, key, v);
-    if (r.ok) { setSavedAt(new Date()); setSaveError(null); return true; }
+    // Words typed while this save was on its way are not saved yet: their own save says so when it lands.
+    if (r.ok) { if (!timer.current) setSavedAt(new Date()); setSaveError(null); return true; }
     setSaveError(r.message);
     return false;
   }
@@ -51,6 +57,7 @@ export function InterviewForm({ talkId, initial }: { talkId: string; initial: An
         <h1 className="t-title">Idea Interview</h1>
         <p className="t-compact tabular text-[var(--text-secondary)]" aria-live="polite">{progress.answered} of {progress.total} answered</p>
       </div>
+      <p className="t-compact text-[var(--text-secondary)]">{AUTOSAVE_NOTE}</p>
       <ol className="flex gap-1" aria-label="Progress">
         {INTERVIEW_PROMPTS.map((q, k) => <li key={q.key} aria-current={k === i ? "step" : undefined} className={`h-1.5 flex-1 rounded-full ${(answers[q.key] ?? "").trim().length >= q.minChars ? "bg-[var(--accent-solid)]" : k === i ? "bg-[var(--text)]" : "bg-[var(--surface-2)]"}`} />)}
       </ol>
@@ -61,14 +68,14 @@ export function InterviewForm({ talkId, initial }: { talkId: string; initial: An
           ? <Button onClick={next} disabled={!ok}>Next prompt</Button>
           : <Button variant="milestone" disabled={!progress.complete || pending} loading={pending} loadingLabel="Writing your five ideas"
               onClick={() => { if (generating.current) return; generating.current = true; if (timer.current) { clearTimeout(timer.current); timer.current = null; } start(async () => { const saved = await save(p.key, value); if (!saved) { generating.current = false; return; } const r = await generateIdeas(talkId); generating.current = false; if (!r.ok) setGenError(r); else router.push("/find/idea-lab"); }); }}>
-              Generate ideas from this interview</Button>}
+              Draft five ideas with AI</Button>}
       </div>
       {/* The save note and any save error sit below the buttons: a save often lands between pressing and releasing
           a button, and text appearing above would move the button out from under the click. */}
-      {saveError && <p role="alert" className="t-compact text-[var(--danger-text)]">{saveError}</p>}
-      {savedAt && !saveError && <p role="status" className="t-metadata tabular text-[var(--text-muted)]">Saved {Math.max(0, Math.round((Date.now() - savedAt.getTime()) / 1000))} s ago</p>}
+      <SaveStatus state={saveError ? "error" : savedAt ? "saved" : "idle"} errorText={saveError ?? undefined} />
+      {i === INTERVIEW_PROMPTS.length - 1 && <AiActionNote>Takes about a minute.</AiActionNote>}
       {!ok && <p className="t-metadata text-[var(--text-muted)]">Next opens at {p.minChars} characters. Specifics make better ideas.</p>}
-      {genError && (gateFor(genError.code, genError.message, "Idea batches") ? <Gate {...gateFor(genError.code, genError.message, "Idea batches")!} onNotNow={() => setGenError(null)} /> : <p role="alert" className="t-compact text-[var(--danger-text)]">{genError.message}</p>)}
+      {genError && (gateFor(genError.code, genError.message, "Sets of ideas") ? <Gate {...gateFor(genError.code, genError.message, "Sets of ideas")!} onNotNow={() => setGenError(null)} /> : <ErrorNote>{genError.message}</ErrorNote>)}
     </Card>
   );
 }

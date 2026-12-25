@@ -1,4 +1,5 @@
 import * as React from "react";
+import { usDateShort } from "./dates";
 import { Button, cx } from "./primitives";
 
 // DELIVER components for the first release (blueprint 8.3 F3.1 to F3.7, 11.7): BeatRow, DrillCard,
@@ -44,7 +45,7 @@ export function BeatRow(p: BeatRowProps) {
           ))}
         </span>
         <span className="t-metadata text-[var(--text-secondary)] sm:w-20 sm:text-right">
-          {p.dueToday ? "due today" : p.nextReviewOn ? `due ${new Date(p.nextReviewOn + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}` : p.state}
+          {p.dueToday ? "due today" : p.nextReviewOn ? `due ${usDateShort(p.nextReviewOn)}` : p.state}
         </span>
         {p.onEditNote && <Button size="sm" variant="ghost" onClick={p.onEditNote} aria-label={`Edit stage note for beat ${p.order}`}>Note</Button>}
       </div>

@@ -12,12 +12,12 @@ export function UpNext({ items }: { items: UpNextItem[] }) {
             <span className="flex items-center gap-2">
               <span
                 aria-hidden="true"
-                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[var(--border)] text-[12px] font-medium text-[var(--text-muted)]"
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[var(--border)] text-[0.75rem] font-medium text-[var(--text-muted)]"
               >
                 {it.number}
               </span>
               <span className="t-body font-medium">
-                <span className="sr-only">Stage {it.number}: </span>
+                Step {it.number}:{" "}
                 {it.label}
               </span>
             </span>

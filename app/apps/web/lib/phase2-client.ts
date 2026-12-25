@@ -1,4 +1,5 @@
 // Phase 2A client-safe types and pure helpers (no server imports, no I/O). Used by the Amplify and Write screens and unit tests.
+import { GENERIC_ERROR } from "@/lib/ui/copy";
 
 export const TEDX_COMPLIANCE_LINE = "An independently organized TEDx event. Clips stay at 60 seconds or less, tag @TEDx, and never carry the TED or TEDx logo.";
 export const MAX_CLIP_SECONDS = 60;
@@ -162,21 +163,21 @@ export function outcomeTotals(rows: OutcomeRow[]) {
 }
 export const dollarsToCents = (s: string): number | null => { const n = Number(s.replace(/[$,\s]/g, "")); return s.trim() && Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : null; };
 
-// A calendar day ("2026-12-23") as "23 Dec 2026", never shifted by the reader's time zone.
+// A calendar day ("2026-12-23") as "Dec 23, 2026", never shifted by the reader's time zone.
 export function shortDate(iso: string): string {
   const d = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? new Date(iso + "T00:00:00Z") : null;
-  return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : iso;
+  return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : iso;
 }
 
 // ---------------- Shared fetch helper ----------------
 // Server codes that have a plain sentence of their own. Anything else falls back to the general line.
 const AMPLIFY_CODE_TEXT: Record<string, string> = {
-  MEMBERSHIP_REQUIRED: "This is a member tool. Choose a plan on the Me page to save and draft here.",
+  MEMBERSHIP_REQUIRED: "This is a member tool. Choose a plan on the My account page to save and draft here.",
   FEATURE_OFF: "This tool is not switched on yet.",
   CLIP_PLAN_CHANGED: "This clip plan was changed in another tab. Reload the page to see the latest plan, then make your change again.",
   GATE_CHECK_FAILED: "We could not check your plan just now. Nothing was lost; try again in a moment.",
 };
-const failText = (j: any) => j.message ?? AMPLIFY_CODE_TEXT[String(j.error ?? j.code ?? "")] ?? "That didn't work. Try again.";
+const failText = (j: any) => j.message ?? AMPLIFY_CODE_TEXT[String(j.error ?? j.code ?? "")] ?? GENERIC_ERROR;
 export async function postAmplify(resource: string, talkId: string, payload: unknown): Promise<{ ok: boolean; code?: string; message?: string; data?: any }> {
   try {
     const r = await fetch("/api/phase2/amplify", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ resource, talkId, payload }) });

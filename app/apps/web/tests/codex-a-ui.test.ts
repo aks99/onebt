@@ -44,7 +44,9 @@ function elements(root: unknown) {
   return tree;
 }
 const label = (children: unknown) => (Array.isArray(children) ? children.join("") : children);
-const downloads = (root: unknown) => elements(root).filter(({ type, props }) => type === "a" && ["PDF", "DOCX", "Prompter text"].includes(String(label(props.children)))).map(({ props }) => props);
+const downloads = (root: unknown) => elements(root).filter(({ type, props }) => type === "a" && ["PDF", "Word file", "Plain text for a teleprompter"].includes(String(label(props.children)))).map(({ props }) => props);
+// Why the downloads are held is said on the page, under them, not in a hover title.
+const onPage = (root: unknown, text: string) => elements(root).some(({ props }) => props.children === text);
 const button = (root: unknown, text: string) => elements(root).find(({ props }) => props.onClick && label(props.children) === text)!.props;
 const settle = () => new Promise((done) => setTimeout(done, 0));
 
@@ -69,7 +71,7 @@ it("finding 12: while a fresh draft is replacing the text, no download of the ol
   hooks.writeNextSection
     .mockResolvedValueOnce({ ok: true, data: { doc: fresh, sectionId: "hook", done: false, notice: null } })
     .mockReturnValueOnce(new Promise((done) => { finish = done; }));
-  button(show(studio), "Write a fresh draft from the finalized outline").onClick();
+  button(show(studio), "Draft again from my finalized outline").onClick();
   await settle();
 
   // The first new section is on screen; the page still names v1, the version the files would be made from.
@@ -80,8 +82,9 @@ it("finding 12: while a fresh draft is replacing the text, no download of the ol
   for (const link of held) {
     expect(link.href).toBeUndefined();
     expect(link["aria-disabled"]).toBe(true);
-    expect(link.title).toBe("A new draft is being written. The file is ready when the draft is complete.");
+    expect(link.title).toBeUndefined();
   }
+  expect(onPage(during, "A new draft is being written. The file is ready when the draft is complete.")).toBe(true);
 
   // The draft is complete and saved as v2: the page moves to it, and the downloads are of v2.
   finish({ ok: true, data: { doc: fresh, sectionId: "hook", done: true, versionId: "v2", notice: null } });
@@ -93,8 +96,9 @@ it("finding 12: while a fresh draft is replacing the text, no download of the ol
 
 it("finding 12: unsaved edits and a step that is still running hold the downloads too, each with its own reason", () => {
   elements(show(studio)).find(({ props }) => props["aria-label"] === "Section 1 text")!.props.onChange({ target: { value: "Edited and not saved." } });
-  for (const link of downloads(show(studio))) { expect(link.href).toBeUndefined(); expect(link.title).toBe("Save your edits first. The file is made from the saved version."); }
+  const held = () => { const root = show(studio); expect(downloads(root)).toHaveLength(3); for (const link of downloads(root)) expect(link.href).toBeUndefined(); return root; };
+  expect(onPage(held(), "Save your edits first. The file is made from the saved version.")).toBe(true);
 
   hooks.slots = []; hooks.pending = true;
-  for (const link of downloads(show(studio))) { expect(link.href).toBeUndefined(); expect(link.title).toBe("Wait for this step to finish. The file is made from the saved version."); }
+  expect(onPage(held(), "Wait for this step to finish. The file is made from the saved version.")).toBe(true);
 });

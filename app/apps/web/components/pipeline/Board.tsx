@@ -2,7 +2,8 @@
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Button, Card, StatusBadge, type PipelineStatus } from "@onebigtalk/ui";
+import { Button, Card, daysLeftText, usDateShort, type PipelineStatus } from "@onebigtalk/ui";
+import { ErrorNote } from "@/components/ui/ErrorNote";
 import { moveStatus } from "@/app/(app)/find/applications/actions";
 
 export interface BoardCard { id: string; status: PipelineStatus; name: string; city: string | null; deadline: string | null; appliedAt: string | null; followUpAt: string | null; followUpSent: boolean; outcomeAt: string | null; eventDate: string | null; readinessLevel: number | null; readinessPassed: boolean; counts: boolean; stale: boolean; expired: boolean }
@@ -20,7 +21,7 @@ export function Board({ cards }: { cards: BoardCard[] }) {
   const [pending, start] = useTransition();
   const router = useRouter();
   const days = (iso: string) => Math.ceil((new Date(iso + "T00:00:00Z").getTime() - Date.now()) / 86400000);
-  const fmt = (iso: string) => new Date(iso + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+  const fmt = (iso: string) => usDateShort(iso);
   function move(id: string, to: PipelineStatus, confirmed = false) {
     setMsg(null);
     // One tap must not log a decision by accident: these moves cannot be taken back from the board.
@@ -35,14 +36,14 @@ export function Board({ cards }: { cards: BoardCard[] }) {
   const visible = COLUMNS.filter((c) => cards.some((k) => k.status === c.key) || ["planned", "drafting", "applied"].includes(c.key));
   return (
     <div className="flex flex-col gap-3" aria-busy={pending || undefined}>
-      {msg && <p role="alert" className="t-compact text-[var(--danger-text)]">{msg}</p>}
+      {msg && <ErrorNote>{msg}</ErrorNote>}
       <div className="flex flex-col gap-4 md:grid md:auto-cols-[minmax(220px,1fr)] md:grid-flow-col md:overflow-x-auto md:pb-2">
         {visible.map((col) => {
           const items = cards.filter((k) => k.status === col.key);
           return (
             <section key={col.key} aria-label={col.label} className="flex min-w-0 flex-col gap-2">
               <h2 className="t-label text-[var(--text-muted)]">{col.label.toUpperCase()} ({items.length})</h2>
-              {items.length === 0 && <p className="t-metadata text-[var(--text-muted)]">none</p>}
+              {items.length === 0 && <p className="t-metadata text-[var(--text-muted)]">Nothing here yet</p>}
               {items.map((k) => (
                 <Card key={k.id} className="flex flex-col gap-1">
                   <Link href={`/find/applications/${k.id}`} className="t-body font-medium">{k.name}</Link>
@@ -50,12 +51,12 @@ export function Board({ cards }: { cards: BoardCard[] }) {
                     {k.city && <span>{k.city}</span>}
                     {k.expired && <span className="text-[var(--warning-text)]">event cancelled or past</span>}
                     {k.stale && <span className="text-[var(--warning-text)]">may be outdated</span>}
-                    {k.deadline && ["planned", "researching", "drafting", "ready"].includes(k.status) && <span className="tabular">{days(k.deadline) >= 0 ? `${days(k.deadline)} d` : "deadline passed"}</span>}
-                    {k.readinessLevel != null && ["drafting", "ready"].includes(k.status) && <span className="tabular">L{k.readinessLevel}</span>}
+                    {k.deadline && ["planned", "researching", "drafting", "ready"].includes(k.status) && <span className="tabular">{days(k.deadline) >= 0 ? daysLeftText(days(k.deadline)) : "deadline passed"}</span>}
+                    {k.readinessLevel != null && ["drafting", "ready"].includes(k.status) && <span className="tabular">Level {k.readinessLevel} of 4</span>}
                     {k.appliedAt && <span>applied {fmt(k.appliedAt)}</span>}
                     {k.followUpAt && k.status === "applied" && !k.followUpSent && <span>follow-up {fmt(k.followUpAt)}</span>}
                     {k.outcomeAt && <span>{fmt(k.outcomeAt)}</span>}
-                    {k.counts && <span className="text-[var(--accent-text)]">counts</span>}
+                    {k.counts && <span className="text-[var(--accent-text)]">counts toward your 100</span>}
                   </div>
                   <div className="flex flex-wrap gap-1">
                     {(MOVES[k.status] ?? []).map((to) => <Button key={to} size="sm" variant="ghost" onClick={() => move(k.id, to)}>{labelFor(to)}</Button>)}
@@ -74,4 +75,4 @@ export function Board({ cards }: { cards: BoardCard[] }) {
     </div>
   );
 }
-function labelFor(s: PipelineStatus) { return ({ researching: "Research", drafting: "Draft", ready: "Mark ready", applied: "Mark applied", interview: "Interview", accepted: "Accepted", declined: "Declined" } as Record<string, string>)[s] ?? s; }
+function labelFor(s: PipelineStatus) { return ({ researching: "Move to Researching", drafting: "Move to Drafting", ready: "Move to Ready", applied: "Move to Applied", interview: "Move to Interview", accepted: "Mark as accepted", declined: "Mark as declined" } as Record<string, string>)[s] ?? s; }

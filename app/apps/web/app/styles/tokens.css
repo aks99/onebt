@@ -184,21 +184,21 @@
   --space-10: 64px;
 }
 
-body { background: var(--bg); color: var(--text); font-family: var(--font-ui); font-size: 16px; line-height: 24px; }
+body { background: var(--bg); color: var(--text); font-family: var(--font-ui); font-size: 1rem; line-height: 1.5rem; }
 .tabular { font-variant-numeric: tabular-nums; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* Type scale (blueprint 11.2) */
-.t-display { font-family: var(--font-display); font-size: 40px; line-height: 44px; font-weight: 600; letter-spacing: -0.02em; }
-.t-page-title { font-family: var(--font-ui); font-size: 28px; line-height: 36px; font-weight: 600; letter-spacing: -0.015em; }
-.t-title { font-family: var(--font-ui); font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
-.t-section { font-family: var(--font-ui); font-size: 18px; line-height: 26px; font-weight: 600; letter-spacing: 0em; }
-.t-lede { font-family: var(--font-editorial); font-size: 18px; line-height: 28px; font-weight: 400; letter-spacing: 0em; }
-.t-body { font-family: var(--font-ui); font-size: 16px; line-height: 24px; font-weight: 400; letter-spacing: 0em; }
-.t-editor-body { font-family: var(--font-editorial); font-size: 19px; line-height: 30px; font-weight: 400; letter-spacing: 0em; max-width: 66ch; }
-.t-compact { font-family: var(--font-ui); font-size: 14px; line-height: 20px; font-weight: 400; letter-spacing: 0em; }
-.t-label { font-family: var(--font-ui); font-size: 13px; line-height: 18px; font-weight: 500; letter-spacing: 0.01em; }
-.t-metadata { font-family: var(--font-ui); font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: 0.02em; }
-.t-timer { font-family: var(--font-mono); font-size: 64px; line-height: 72px; font-weight: 500; letter-spacing: 0em; }
+.t-display { font-family: var(--font-display); font-size: 2.5rem; line-height: 2.75rem; font-weight: 600; letter-spacing: -0.02em; }
+.t-page-title { font-family: var(--font-ui); font-size: 1.75rem; line-height: 2.25rem; font-weight: 600; letter-spacing: -0.015em; }
+.t-title { font-family: var(--font-ui); font-size: 1.375rem; line-height: 1.75rem; font-weight: 600; letter-spacing: -0.01em; }
+.t-section { font-family: var(--font-ui); font-size: 1.125rem; line-height: 1.625rem; font-weight: 600; letter-spacing: 0em; }
+.t-lede { font-family: var(--font-editorial); font-size: 1.125rem; line-height: 1.75rem; font-weight: 400; letter-spacing: 0em; }
+.t-body { font-family: var(--font-ui); font-size: 1rem; line-height: 1.5rem; font-weight: 400; letter-spacing: 0em; }
+.t-editor-body { font-family: var(--font-editorial); font-size: 1.1875rem; line-height: 1.875rem; font-weight: 400; letter-spacing: 0em; max-width: 66ch; }
+.t-compact { font-family: var(--font-ui); font-size: 0.875rem; line-height: 1.25rem; font-weight: 400; letter-spacing: 0em; }
+.t-label { font-family: var(--font-ui); font-size: 0.8125rem; line-height: 1.125rem; font-weight: 500; letter-spacing: 0.01em; }
+.t-metadata { font-family: var(--font-ui); font-size: 0.75rem; line-height: 1rem; font-weight: 500; letter-spacing: 0.02em; }
+.t-timer { font-family: var(--font-mono); font-size: 4rem; line-height: 4.5rem; font-weight: 500; letter-spacing: 0em; }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; } }

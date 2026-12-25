@@ -4,6 +4,7 @@ import { currentTalk, loadJourneyInput } from "@/lib/talks";
 import { JourneyView } from "@/components/dashboard/JourneyView";
 import { safeSelect } from "@/lib/phase2-server";
 import { computeActiveCelebrations } from "@/lib/phase2b-client";
+import { usDateShort } from "@onebigtalk/ui";
 import { computeJourney, nextBestAction } from "@/lib/journey/recommender";
 
 export const dynamic = "force-dynamic";
@@ -28,8 +29,8 @@ export default async function JourneyPage() {
   const celebrations = computeActiveCelebrations({ ideaLocked: input.ideaLocked, applicationsCount: input.applications.filter((a) => !!a.appliedAt).length, scriptLocked: input.scriptLocked, talkPublished: input.published, dismissedKeys: (dismissals ?? []).map((d) => d.milestone_key) });
   const action = nextBestAction(input);
   const stages = computeJourney(input);
-  // Date-only values (applied, follow-up) are calendar days: format them in UTC so the day never slips.
-  const fmt = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) ? new Date(d + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) : new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  // usDateShort reads date-only values as calendar days in UTC, so the day never slips.
+  const fmt = usDateShort;
   const milestoneEmpty = input.path === "published"
     ? { text: "Your talk is already out. Milestones you earn from here on are listed here.", href: "/amplify/launch", action: "Open the launch plan" }
     : { text: "Your first milestone is a locked idea. It is earned, not ticked.", href: "/find/idea-lab", action: "Open the Idea Lab" };

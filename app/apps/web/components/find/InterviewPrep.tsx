@@ -67,7 +67,7 @@ export function InterviewPrep({ talkId, lockedIdea, initial }: { talkId: string;
   });
   return (
     <div className="flex flex-col gap-4" aria-busy={pending || undefined}>
-      <PageHead title="Interview & audition prep">Practice the questions organizers ask, in writing.</PageHead>
+      <PageHead title="Interview prep">Practice the questions organizers ask, in writing.</PageHead>
       <GuidedHint title="Text-only practice" compliance>This is typed practice only. Nothing is recorded: no camera, microphone, audio or video. Answer in your own words and we will give written feedback. It does not predict or guarantee any organizer's decision.</GuidedHint>
       <GuidedHint title="How it works">Choose a question or write your own, type a 100 to 200 word answer, and get feedback on strength, what to tighten, the likely follow-up and a readiness score from 1 to 5.</GuidedHint>
       <Card className="flex flex-col gap-3">
@@ -88,7 +88,7 @@ export function InterviewPrep({ talkId, lockedIdea, initial }: { talkId: string;
       {fb && <FeedbackCard fb={fb} />}
       <section className="flex flex-col gap-2">
         <h2 className="t-section">Practice log</h2>
-        {log.length === 0 ? <p className="t-compact text-[var(--text-secondary)]">No saved practice yet.</p> : (
+        {log.length === 0 ? <p className="t-compact text-[var(--text-secondary)]">Nothing saved yet. Answer one question above and press Save to log.</p> : (
           <ul className="flex flex-col gap-2">{log.map((row, i) => (
             <li key={row.id ?? i}><Card className="flex flex-col gap-2">
               <p className="t-body font-medium">{row.question}</p><p className="t-compact whitespace-pre-wrap text-[var(--text-secondary)]">{row.answer}</p>

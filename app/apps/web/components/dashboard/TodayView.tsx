@@ -3,6 +3,7 @@ import type { JourneyStage, NextAction } from "@/lib/journey/recommender";
 import { pillarProgress, summarizePath, upNext, type PipelineGroup, type ReadinessItem, type UpNextItem } from "@/lib/journey/progress";
 import { WeekControls } from "@/components/today/WeekControls";
 import { CelebrationBanner } from "@/components/celebrations/CelebrationBanner";
+import { ErrorNote } from "@/components/ui/ErrorNote";
 import { GuidedHint } from "@/components/ui/GuidedHint";
 import type { Celebration } from "@/lib/phase2b-client";
 import { NextStepCard } from "./NextStep";
@@ -81,7 +82,7 @@ export function TodayView(p: TodayViewProps) {
         <PathStrip stages={p.stages} summary={summary} />
         <CelebrationBanner talkId={p.talkId} items={p.celebrations} />
         <GuidedHint title="How Today works">
-          One next action, picked from where you are on your path. Do that, and the rest of the page keeps track of your week, deadlines and pipeline.
+          One next action, picked from where you are on your path. Do that, and the rest of the page keeps track of your week, deadlines and applications.
         </GuidedHint>
       </section>
 
@@ -104,25 +105,25 @@ export function TodayView(p: TodayViewProps) {
           <Card data-panel="deadlines">
             <h2 className="t-label mb-3 text-[var(--text-muted)]">DEADLINES</h2>
             {p.deadlinesError ? (
-              <p role="alert" className="t-compact text-[var(--danger-text)]">Could not load your upcoming deadlines right now. Refresh in a moment.</p>
+              <ErrorNote>Could not load your upcoming deadlines right now. Refresh in a moment.</ErrorNote>
             ) : p.deadlines.length === 0 ? (
               p.savedTargetsError ? (
-                <EmptyAction href="/find/targets" action="Open Targets">
-                  No open deadlines to show. Your saved events could not be counted right now, so open Targets to check them.
+                <EmptyAction href="/find/targets" action="Open Saved events">
+                  No open deadlines to show. Your saved events could not be counted right now, so open Saved events to check them.
                 </EmptyAction>
               ) : p.savedTargetsCount > 0 ? (
-                <EmptyAction href="/find/targets" action="Open Targets">
+                <EmptyAction href="/find/targets" action="Open Saved events">
                   Deadlines show here once you start an application. You have {p.savedTargetsCount} saved{" "}
                   {p.savedTargetsCount === 1 ? "event" : "events"}.
                 </EmptyAction>
               ) : p.applicationsCount > 0 ? (
                 <EmptyAction href="/find/applications" action="Open Applications">
-                  No open deadlines right now. You have {p.applicationsCount} tracked{" "}
+                  No open deadlines right now. You have {p.applicationsCount}{" "}
                   {p.applicationsCount === 1 ? "application" : "applications"}.
                 </EmptyAction>
               ) : (
                 <EmptyAction href="/find/events" action="Find events">
-                  No open deadlines tracked yet.
+                  No deadlines to watch yet. They appear here once you start an application.
                 </EmptyAction>
               )
             ) : (
@@ -150,10 +151,10 @@ export function TodayView(p: TodayViewProps) {
           <UpNextSection items={next} slot="narrow" />
 
           <Card data-panel="pipeline">
-            <h2 className="t-label mb-3 text-[var(--text-muted)]">PIPELINE</h2>
+            <h2 className="t-label mb-3 text-[var(--text-muted)]">YOUR APPLICATIONS</h2>
             {p.applicationsCount === 0 ? (
               <EmptyAction href="/find/applications?log=1" action="Already applied somewhere? Log it.">
-                No applications yet.
+                No applications yet. When you have picked an event, your applications show here.
               </EmptyAction>
             ) : (
               <>
@@ -183,6 +184,7 @@ export function TodayView(p: TodayViewProps) {
         <section className="flex min-w-0 flex-col gap-2 sm:gap-3">
           <SectionHeader title="Your workspace" note="Four parts, one talk" />
           <PillarCards items={pillarProgress(p.stages)} />
+          <RowLink href="/journey/checklist">Print my checklist</RowLink>
         </section>
       </div>
     </div>

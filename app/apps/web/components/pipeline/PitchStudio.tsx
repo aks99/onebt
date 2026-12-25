@@ -1,6 +1,14 @@
 "use client";
 import { useBlurSave } from "@/components/ui/useBlurSave";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { SaveStatus, type SaveState } from "@/components/ui/SaveStatus";
+import { ErrorNote } from "@/components/ui/ErrorNote";
+import { InlineConfirm } from "@/components/ui/InlineConfirm";
+import { AiActionNote } from "@/components/ui/AiActionNote";
+import { StepFooter } from "@/components/ui/StepFooter";
+import { WhatToDo } from "@/components/ui/WhatToDo";
+import { useUiMode } from "@/components/ui/GuidedHint";
+import { AUTOSAVE_NOTE, GENERIC_ERROR, aiNote } from "@/lib/ui/copy";
 import { useRouter } from "next/navigation";
 import { AIDraftBlock, Button, Card } from "@onebigtalk/ui";
 import { generatePack, resetPackField, savePitchKit, saveWritingSample, updatePackField, type PackFields } from "@/app/(app)/find/pitch/actions";
@@ -32,13 +40,18 @@ export function PitchStudio({ pack, hasLockedIdea, hasSample, packsLeft }: { pac
   const [drafts, setDrafts, noteSent] = useServerFields(serverFields);
   const [msg, setMsg] = useState<{ code: string; message: string; what: string } | null>(null);
   const [steer, setSteer] = useState("");
+  const [confirmRedo, setConfirmRedo] = useState(false);
+  const guided = useUiMode() === "guided";
+  // Per box: "✓ Saved" only after the server said ok, and back to idle as soon as that box is edited again.
+  const [fieldState, setFieldState] = useState<Record<string, SaveState>>({});
+  const editSeq = useRef<Record<string, number>>({});
   const [sample, setSample] = useState("");
   const [pending, start] = useTransition();
   const router = useRouter();
   const blurSave = useBlurSave();
   // "Edit" saves fire when a field loses focus, often because a button is being pressed: they must not make the buttons busy.
   const [notice, setNotice] = useState<string | null>(null);
-  const run = (what: string, fn: () => Promise<{ ok: boolean; code?: string; message?: string; data?: { notice?: string | null } }>) => { setMsg(null); const work = async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work.", what }); else { if (what === "Pitch Pack") setNotice(r.data?.notice ?? null); router.refresh(); } }; if (what === "Edit") blurSave.save(work); else start(work); };
+  const run = (what: string, fn: () => Promise<{ ok: boolean; code?: string; message?: string; data?: { notice?: string | null } }>) => { setMsg(null); const work = async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? GENERIC_ERROR, what }); else { if (what === "Pitch Pack") setNotice(r.data?.notice ?? null); router.refresh(); } }; if (what === "Edit") blurSave.save(work); else start(work); };
   // The free plan includes one Pitch Pack: with none left the existing pack stays, and the button does not run.
   const noPacksLeft = packsLeft === 0;
   const label = (k: string) => pack?.field_sources?.[k] === "user" ? "your_words" : "ai_draft";
@@ -46,16 +59,23 @@ export function PitchStudio({ pack, hasLockedIdea, hasSample, packsLeft }: { pac
   return (
     <div className="flex flex-col gap-4" aria-busy={pending || undefined}>
       <div className="flex flex-wrap items-end justify-between gap-2">
-        <div><h1 className="t-page-title">Pitch Pack</h1><p className="t-compact text-[var(--text-secondary)]">The reusable material every form asks for, written from your locked idea and your own words. Personalize it per event from each application.</p></div>
-        <div className="flex w-full flex-col gap-1 sm:w-auto sm:items-end">
-          <div className="flex flex-wrap gap-2"><input value={steer} onChange={(e) => setSteer(e.target.value)} placeholder="Steer (optional): plainer, warmer, for a health audience" aria-label="Steer the pack (optional)" className="h-11 w-full min-w-0 sm:w-64 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-compact" /><Button variant={pack ? "secondary" : "milestone"} disabled={!hasLockedIdea || noPacksLeft} loading={pending} loadingLabel="Writing your pack" onClick={() => run("Pitch Pack", () => generatePack(steer))}>{pack ? `Regenerate (v${pack.version + 1})` : "Generate from my idea"}</Button></div>
-          {packsLeft !== null && <span className="t-metadata text-[var(--text-muted)]">{packsLeft === 0 ? "Free plan: one generation. Members regenerate as they like." : ""}</span>}
+        <div className="flex flex-col gap-2"><h1 className="t-page-title">Pitch Pack</h1><p className="t-compact text-[var(--text-secondary)]">The reusable material every form asks for, written from your locked idea and your own words. Personalize it per event from each application.</p><p className="t-compact text-[var(--text-secondary)]">{AUTOSAVE_NOTE}</p></div>
+        <div className="flex w-full flex-col gap-1 sm:w-auto sm:items-start">
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="flex w-full min-w-0 flex-col gap-1 t-compact sm:w-72">Anything you want it to focus on? (optional)<input value={steer} onChange={(e) => setSteer(e.target.value)} placeholder="For example: plainer, warmer, for a health audience" className="h-11 w-full min-w-0 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-body" /></label>
+            <Button variant={pack ? "secondary" : "milestone"} disabled={!hasLockedIdea || noPacksLeft} loading={pending && !confirmRedo} loadingLabel="Writing your pack" onClick={() => (pack ? setConfirmRedo(true) : run("Pitch Pack", () => generatePack(steer)))}>{pack ? "Draft again" : "Draft my Pitch Pack with AI"}</Button>
+          </div>
+          {confirmRedo && <InlineConfirm question="This writes a new version of your Pitch Pack. Parts you changed may be rewritten. Draft it again?" yes="Yes, replace it" no="No, keep mine" busy={pending} onYes={() => { setConfirmRedo(false); run("Pitch Pack", () => generatePack(steer)); }} onNo={() => setConfirmRedo(false)} />}
+          {pending && <p role="status" className="t-compact">Writing your Pitch Pack. You can stay on this page and wait.</p>}
+          <AiActionNote>{aiNote({})}</AiActionNote>
+          {packsLeft !== null && <span className="t-metadata text-[var(--text-muted)]">{packsLeft === 0 ? "Free plan: one draft. Members draft again as often as they like." : ""}</span>}
         </div>
       </div>
+      <WhatToDo steps={["Press Draft my Pitch Pack with AI. It takes about a minute.", "Read each part and change anything that does not sound like you. Your changes are saved when you leave a box.", "Press Copy to paste a part into an organizer's form."]} />
       {!hasLockedIdea && <Card><p className="t-body text-[var(--text-secondary)]">Lock an idea in the Idea Lab first. The pack is written only from the locked idea, your interview and your Prior Stages.</p></Card>}
-      {pack?.stale && <div role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">Your idea or Prior Stages changed after this pack was written. Regenerate the accomplishment and why-you blocks, or edit them.</div>}
+      {pack?.stale && <div role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">Your idea or Prior Stages changed after this pack was written. Draft it again, or edit the accomplishment and why-you blocks.</div>}
       {notice && <p role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">{notice}</p>}
-      {msg && (gateFor(msg.code, msg.message, msg.what) ? <Gate {...gateFor(msg.code, msg.message, msg.what)!} onNotNow={() => setMsg(null)} /> : <p role="alert" className="rounded-[var(--radius)] border border-[var(--danger-text)] p-3 t-compact">{msg.message}</p>)}
+      {msg && (gateFor(msg.code, msg.message, msg.what) ? <Gate {...gateFor(msg.code, msg.message, msg.what)!} onNotNow={() => setMsg(null)} /> : <ErrorNote>{msg.message}</ErrorNote>)}
 
       {!hasSample && (
         <Card className="flex flex-col gap-2">
@@ -71,12 +91,14 @@ export function PitchStudio({ pack, hasLockedIdea, hasSample, packsLeft }: { pac
           {BLOCKS.map((b) => {
             const v = drafts[b.key] ?? "";
             return (
-              <AIDraftBlock key={b.key} label={b.key === "links" ? "your_words" : label(b.key)} title={b.title} whyThis={b.hint || undefined}>
-                <textarea rows={b.rows ?? 4} value={v} onChange={(e) => setDrafts({ ...drafts, [b.key]: e.target.value })} onBlur={() => { if (v !== (flatten(pack.fields)[b.key] ?? "")) { noteSent(b.key, v); run("Edit", () => updatePackField(pack.id, b.key, v)); } }} className="w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-3 t-body" aria-label={b.title} />
+              <AIDraftBlock key={b.key} label={b.key === "links" ? "your_words" : label(b.key)} title={b.title} whyThis={b.hint || undefined} defaultWhyOpen={guided}>
+                <textarea rows={b.rows ?? 4} value={v} onChange={(e) => { editSeq.current[b.key] = (editSeq.current[b.key] ?? 0) + 1; setFieldState((m) => ({ ...m, [b.key]: "idle" })); setDrafts({ ...drafts, [b.key]: e.target.value }); }} onBlur={() => { if (v !== (flatten(pack.fields)[b.key] ?? "")) { noteSent(b.key, v); const seq = editSeq.current[b.key] ?? 0; setFieldState((m) => ({ ...m, [b.key]: "saving" })); run("Edit", async () => { let ok = false; try { const r = await updatePackField(pack.id, b.key, v); ok = r.ok; return r; } finally { if ((editSeq.current[b.key] ?? 0) === seq) setFieldState((m) => ({ ...m, [b.key]: ok ? "saved" : "error" })); } }); } }} className="w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-3 t-body" aria-label={b.title} />
                 <div className="mt-1 flex flex-wrap items-center gap-2 t-metadata text-[var(--text-muted)]">
                   <span className="tabular">{words(v)} words</span>
                   <CopyButton compact text={v} />
                   {pack.field_sources?.[b.key] === "user" && (pack.ai_fields as any)?.[b.key] !== undefined && <Button size="sm" variant="ghost" onClick={() => run("Reset", () => resetPackField(pack.id, b.key))}>Reset to AI version</Button>}
+                  {/* After the buttons: the note appears as the member leaves the box, and must not move Copy mid-click. */}
+                  <SaveStatus state={fieldState[b.key] ?? "idle"} />
                 </div>
               </AIDraftBlock>
             );
@@ -85,6 +107,7 @@ export function PitchStudio({ pack, hasLockedIdea, hasSample, packsLeft }: { pac
           <PitchKit key={pack.id} pack={pack} onSave={(kit) => run("Pitch kit", () => savePitchKit(pack.id, kit))} pending={pending} />
         </>
       )}
+      <StepFooter back={{ href: "/find/targets", label: "Saved events" }} next={{ href: "/find/applications", label: "use it in an application" }} />
     </div>
   );
 }
@@ -114,7 +137,7 @@ function PitchKit({ pack, onSave, pending }: { pack: PackRow; onSave: (kit: { le
         {len !== 90 && <span className="text-[var(--text-muted)]">The script below is written for 90 seconds; aim for about {scaled}% of its length.</span>}
       </div>
       <AIDraftBlock label="ai_draft" title="Script: idea (0 to 30 s), why it matters (30 to 60 s), why you (60 to 90 s)">
-        <p className="t-body whitespace-pre-wrap">{script || "Generate the pack to get the script."}</p>
+        <p className="t-body whitespace-pre-wrap">{script || "Draft the pack to get the script."}</p>
       </AIDraftBlock>
       {script && <Pacer text={script} seconds={len} />}
       <div className="grid gap-2 sm:grid-cols-2">

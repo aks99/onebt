@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Card } from "@onebigtalk/ui";
+import { Card, usMonthYearLong } from "@onebigtalk/ui";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { activePreviewRole, orPreview } from "@/lib/preview/server";
 import { OrganizerClaimForm } from "@/components/events/OrganizerClaimForm";
@@ -22,7 +22,7 @@ export default async function PublicEventPage({ params }: { params: Promise<{ ev
   const { data: ev } = await (await orPreview(supabaseAdmin)).from("events").select("id, name, city, country_code, event_date, theme, application_status, event_url").eq("id", eventId).eq("curator_verified", true).eq("expired", false).maybeSingle();
   if (!ev) notFound();
   const where = [ev.city, ev.country_code].filter(Boolean).join(", ");
-  const date = ev.event_date ? new Date(ev.event_date + "T00:00:00Z").toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }) : null;
+  const date = ev.event_date ? usMonthYearLong(ev.event_date) : null;
   const eventUrl = safeHttpUrl(ev.event_url);
   return (
     <main className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-4 py-10">

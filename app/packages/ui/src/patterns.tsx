@@ -1,4 +1,5 @@
 import * as React from "react";
+import { usDate } from "./dates";
 import { Button, Card, cx } from "./primitives";
 
 // The global patterns the screen inventory says the designer delivers once (Section 10 there):
@@ -30,6 +31,15 @@ export function daysSince(iso: string, now = new Date()) {
   return Math.floor((now.getTime() - new Date(iso).getTime()) / 86400000);
 }
 
+/** "12 days left", "1 day left", "closes today" or "closed". */
+export function daysLeftText(days: number) {
+  return days < 0 ? "closed" : days === 0 ? "closes today" : `${days} ${days === 1 ? "day" : "days"} left`;
+}
+/** "today", "1 day ago" or "12 days ago". */
+export function daysAgoText(days: number) {
+  return days <= 0 ? "today" : `${days} ${days === 1 ? "day" : "days"} ago`;
+}
+
 // A wall-clock time in one timezone as a UTC instant (two passes handle DST on the day itself).
 function tzOffsetMs(utcMs: number, timeZone: string) {
   const parts = new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(new Date(utcMs));
@@ -50,7 +60,7 @@ export function memberLocalText(dateIso: string, hhmm: string, organizerTz: stri
   if (!memberTz || memberTz === organizerTz) return "";
   const utc = zonedToUtc(dateIso, hhmm, organizerTz);
   if (!utc) return "";
-  try { return new Intl.DateTimeFormat("en-GB", { timeZone: memberTz, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(utc) + " your time"; } catch { return ""; }
+  try { return new Intl.DateTimeFormat("en-US", { timeZone: memberTz, day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(utc) + " your time"; } catch { return ""; }
 }
 
 export function DeadlineChip(p: DeadlineChipProps) {
@@ -58,18 +68,18 @@ export function DeadlineChip(p: DeadlineChipProps) {
   const days = daysUntil(p.deadline, now);
   const verifiedDays = p.verifiedAt ? Math.max(0, daysSince(p.verifiedAt, now)) : null;
   const urgent = days <= 7;
-  const dateText = p.hidden ? "date shown to members" : new Date(p.deadline + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  const dateText = p.hidden ? "date shown to members" : usDate(p.deadline);
   const stated = !p.hidden && p.timezoneStatus === "stated" && !!p.deadlineTime && !!p.organizerTimezone;
   const timeText = stated ? ` ${p.deadlineTime} ${p.organizerTimezone}` : "";
   const localText = stated ? memberLocalText(p.deadline, p.deadlineTime!, p.organizerTimezone!, p.memberTimezone) : "";
   return (
-    <span className={cx("inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-[var(--radius)] border px-2 py-1 text-[13px] leading-[18px]",
+    <span className={cx("inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-[var(--radius)] border px-2 py-1 text-[0.8125rem] leading-[1.125rem]",
       urgent ? "border-[var(--warning-text)]" : "border-[var(--border-subtle)]", "bg-[var(--surface)]")}>
-      <span className="font-medium tabular">{days >= 0 ? `${days} d left` : "closed"}</span>
+      <span className="font-medium tabular">{daysLeftText(days)}</span>
       <span className="text-[var(--text-secondary)]">{dateText}{timeText}</span>
       {localText && <span className="text-[var(--text-muted)]">{localText}</span>}
       {!p.hidden && p.timezoneStatus === "unknown" && <span className="text-[var(--text-muted)]">timezone not stated by the organizer</span>}
-      <span className="text-[var(--text-muted)]">{verifiedDays === null ? `verification date unknown, ${sourceLabel[p.sourceType]}` : `verified ${verifiedDays === 0 ? "today" : `${verifiedDays} d ago`}, ${sourceLabel[p.sourceType]}`}</span>
+      <span className="text-[var(--text-muted)]">{verifiedDays === null ? `check date unknown, ${sourceLabel[p.sourceType]}` : `checked ${daysAgoText(verifiedDays)}, ${sourceLabel[p.sourceType]}`}</span>
     </span>
   );
 }
@@ -92,11 +102,12 @@ export interface AIDraftBlockProps {
   onStop?: () => void;
   onNotRight?: (reason: string) => void;
   allowanceNote?: string;            // "7 of 15 left this month"
+  defaultWhyOpen?: boolean;          // Guided mode shows "Why this" without a press
 }
 const labelText: Record<DraftLabel, string> = { ai_draft: "AI draft", ai_assisted: "AI-assisted", your_words: "Your words" };
 
 export function AIDraftBlock(p: AIDraftBlockProps) {
-  const [why, setWhy] = React.useState(false);
+  const [why, setWhy] = React.useState(!!p.defaultWhyOpen);
   const [notRight, setNotRight] = React.useState(false);
   const isAi = p.label !== "your_words";
   return (
@@ -129,7 +140,7 @@ export function AIDraftBlock(p: AIDraftBlockProps) {
         <footer className="mt-3 flex flex-wrap items-center gap-2">
           {p.onRegenerate && (
             <>
-              <Button size="sm" variant="secondary" onClick={() => p.onRegenerate?.()}>Regenerate</Button>
+              <Button size="sm" variant="secondary" onClick={() => p.onRegenerate?.()}>Draft again</Button>
               {(p.steers ?? []).map((s) => (
                 <Button key={s} size="sm" variant="ghost" onClick={() => p.onRegenerate?.(s)}>{s}</Button>
               ))}
@@ -186,7 +197,7 @@ export function GateNotice(p: GateNoticeProps) {
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
         {unknown ? (
-          <a href="/me/plan" className="inline-flex h-9 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 text-[14px] font-medium text-[var(--text)] hover:bg-[var(--surface-2)]">See the plans</a>
+          <a href="/me/plan" className="inline-flex h-9 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 text-[0.875rem] font-medium text-[var(--text)] hover:bg-[var(--surface-2)]">See the plans</a>
         ) : founding ? (
           <>
             <Button size="sm" variant="secondary" loading={p.busyPlan === "monthly"} disabled={!!p.busyPlan} onClick={() => p.onChoosePlan?.("monthly")}>$17 a month</Button>
@@ -259,7 +270,7 @@ export function CharCountField({ label, value, onChange, minChars = 0, maxChars,
         aria-describedby={`${fieldId}-count`}
         className="t-editor-body min-h-[120px] w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-3 text-[var(--text)]" {...rest} />
       <p id={`${fieldId}-count`} className={cx("t-metadata tabular", short ? "text-[var(--warning-text)]" : "text-[var(--text-muted)]")} aria-live="polite">
-        {minChars > 0 ? `${n} / ${minChars} minimum${short ? `, ${minChars - n} more characters needed` : ""}` : `${n} characters`}
+        {minChars > 0 ? short ? `${n} of ${minChars} characters. About ${Math.round(minChars / 6)} words is enough. ${minChars - n} characters to go.` : `${n} of ${minChars} characters. That is enough.` : `${n} characters`}
         {maxChars ? ` (max ${maxChars})` : ""}
       </p>
     </div>

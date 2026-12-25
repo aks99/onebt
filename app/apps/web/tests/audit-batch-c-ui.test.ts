@@ -94,7 +94,7 @@ const studio: StudioProps = {
 it("BUG-12 the fresh-draft button rebinds an existing script before writing any sections", async () => {
   hooks.startScript.mockResolvedValue({ ok: true, data: { scriptId: "bound" } });
   hooks.nextSection.mockResolvedValue({ ok: true, data: { done: true, doc, sectionId: "hook", versionId: "ver-2" } });
-  const fresh = control(render(() => ScriptStudio(studio)), "Write a fresh draft from the finalized outline");
+  const fresh = control(render(() => ScriptStudio(studio)), "Draft again from my finalized outline");
   expect(fresh.disabled).toBe(false);
   fresh.onClick();
   await hooks.work;

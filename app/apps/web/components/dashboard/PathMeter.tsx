@@ -1,6 +1,6 @@
 import { cx } from "@onebigtalk/ui";
 import type { JourneyStage } from "@/lib/journey/recommender";
-import { stagesDoneText, type PathSummary } from "@/lib/journey/progress";
+import { STAGE_PLAIN, stagesDoneText, type PathSummary } from "@/lib/journey/progress";
 import { LinkCard } from "./links";
 
 export function PathMeter({ stages, summary }: { stages: JourneyStage[]; summary: PathSummary }) {
@@ -44,9 +44,9 @@ export function PathStrip({ stages, summary }: { stages: JourneyStage[]; summary
       <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <PathMeter stages={stages} summary={summary} />
         {!summary.allDone && summary.here && (
-          <span className="t-metadata text-[var(--text-muted)]">You are here: {summary.here.label}</span>
+          <span className="t-compact text-[var(--text-secondary)]">You are on Step {summary.hereIndex + 1} of {summary.total}: {STAGE_PLAIN[summary.here.stage]}</span>
         )}
-        <span className="t-compact font-medium sm:ml-auto">See your path</span>
+        <span className="t-compact font-medium sm:ml-auto">See your journey</span>
       </span>
     </LinkCard>
   );

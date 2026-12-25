@@ -1,4 +1,4 @@
-import { AllowanceMeter, Card } from "@onebigtalk/ui";
+import { AllowanceMeter, Card, usDate, usDateShort } from "@onebigtalk/ui";
 import { PRICING } from "@/lib/product";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { readAllowances } from "@/lib/allowances";
@@ -6,6 +6,7 @@ import { AddonButtons, PauseControl, PlanButtons, PortalButton, ResumeButton } f
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { UiModeToggle } from "@/components/me/UiModeToggle";
+import { TextSizeControl } from "@/components/me/TextSizeControl";
 import { currentTalk } from "@/lib/talks";
 import { safeSelect } from "@/lib/phase2-server";
 import { isFoundingGrace, preferredSubscription } from "@/lib/billing/subscription-selection";
@@ -71,10 +72,10 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
   const running = !!sub && isHeldSubscriptionStatus(sub.status);
   const endsAt: string | null = running ? sub.cancel_at ?? (sub.canceled_at ? m?.plan_ends_at ?? null : null) : null;
   const pausedUntil: string | null = paid && isPaused(m?.paused_until) ? m.paused_until : null;
-  const longDate = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  const longDate = (iso: string) => usDate(iso);
   return (
     <div className="mx-auto max-w-3xl">
-      <h1 className="t-page-title mb-4">Me: plan and settings</h1>
+      <h1 className="t-page-title mb-4">My account</h1>
       {talk && prof?.expectation_acknowledged_at && (
         <Card className="mb-4 flex flex-wrap items-center justify-between gap-3 p-3 sm:p-4" data-tour-replay-card>
           <div className="min-w-0">
@@ -125,20 +126,20 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
               {running && !dunning && !endsAt && !pausedUntil && <PauseControl nextPauseAt={nextPauseAt(m.last_paused_at)?.toISOString() ?? null} />}
               <PortalButton label="Cancel" variant="ghost" />
             </div>
-            {moneyBackDeadline && moneyBackDeadline > new Date() && <p className="t-metadata mt-2 text-[var(--text-muted)]">Money-back until {moneyBackDeadline.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}. Write to us and it is done.</p>}
+            {moneyBackDeadline && moneyBackDeadline > new Date() && <p className="t-metadata mt-2 text-[var(--text-muted)]">Money-back until {usDateShort(moneyBackDeadline)}. Write to us and it is done.</p>}
           </>
         ) : extensionActive ? (
           <>
             <h2 className="t-title">100-Application Extension</h2>
             <p className="t-compact text-[var(--text-secondary)]">
               Your free access extension is active while you keep applying with ready applications every week.
-              {m.extension_until ? ` Currently active until ${new Date(m.extension_until).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}.` : ""}
+              {m.extension_until ? ` Currently active until ${usDate(m.extension_until)}.` : ""}
             </p>
           </>
         ) : (
           <>
             <h2 className="t-title">Free{trialActive ? ", trial active" : ""}</h2>
-            {trialActive && <p className="t-compact text-[var(--text-secondary)]">Member tools are open for one idea and three events until {new Date(m.trial_ends_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}.</p>}
+            {trialActive && <p className="t-compact text-[var(--text-secondary)]">Member tools are open for one idea and three events until {usDateShort(m.trial_ends_at)}.</p>}
             <div className="mt-4">{seats == null ? <p className="t-compact text-[var(--text-secondary)]">Plan availability is temporarily unavailable. Please try again shortly.</p> : <PlanButtons seatsRemaining={seats} foundingGrace={grace} signedIn />}</div>
           </>
         )}
@@ -160,6 +161,24 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
         <h2 className="t-section mb-1">Workspace mode</h2>
         <p className="t-compact mb-3 text-[var(--text-secondary)]">Switch any time. Your work is the same in both.</p>
         <UiModeToggle talkId={talk?.id ?? null} initial={uiMode} />
+      </Card>
+      <Card className="mt-6">
+        <h2 className="t-section mb-1">Text size</h2>
+        <p className="t-compact mb-3 text-[var(--text-secondary)]">Choose the size that is comfortable to read. It changes every screen on this device.</p>
+        <TextSizeControl />
+      </Card>
+      <Card className="mt-6 flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="t-section">My checklist</h2>
+          <p className="t-compact text-[var(--text-secondary)]">One page with your 7 steps and a box to tick for each. You can print it.</p>
+        </div>
+        <Link
+          href="/journey/checklist"
+          className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-[var(--radius)] border border-[var(--border-strong)] px-4 t-compact font-medium hover:bg-[var(--surface-2)]"
+        >
+          Open my checklist
+          <span aria-hidden="true">→</span>
+        </Link>
       </Card>
       {paid && (
         <Card className="mt-6">

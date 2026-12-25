@@ -8,6 +8,7 @@ import { OVERLAP_THRESHOLD, topicOverlap } from "@/lib/find/ideaRules";
 import { safeHttpUrl } from "@/lib/security/safeUrl";
 import { Gate, gateFor } from "@/components/Gate";
 import { CopyButton } from "@/components/amplify/shared";
+import { ErrorNote } from "@/components/ui/ErrorNote";
 
 export interface StageRow { id: string; month: number | null; year: number | null; city: string | null; country_code: string | null; organization: string; audience_size: number | null; topic: string; result_line: string | null; link: string | null }
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -30,8 +31,8 @@ export function PriorStages({ talkId, stages, lockedIdeaText, hasMemberAccess, o
     <div className="flex flex-col gap-4" aria-busy={pending || undefined}>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="t-page-title">Prior stages <span className="t-compact text-[var(--text-muted)]">(optional)</span></h1>
-          <p className="t-compact text-[var(--text-secondary)]">This idea stays fresh. We describe your other talks as other topics.</p>
+          <h1 className="t-page-title">Prior stages</h1>
+          <p className="t-compact text-[var(--text-secondary)]">Optional. This idea stays fresh. We describe your other talks as other topics.</p>
         </div>
         {editing === null && <Button onClick={() => setEditing("new")}>Add a stage</Button>}
       </div>
@@ -73,7 +74,7 @@ export function PriorStages({ talkId, stages, lockedIdeaText, hasMemberAccess, o
         })}
       </ul>
 
-      {msg && (gateFor(msg.code, msg.message, msg.what) ? <Gate {...gateFor(msg.code, msg.message, msg.what)!} onNotNow={() => setMsg(null)} /> : <p role="alert" className="rounded-[var(--radius)] border border-[var(--danger-text)] p-3 t-compact">{msg.message}</p>)}
+      {msg && (gateFor(msg.code, msg.message, msg.what) ? <Gate {...gateFor(msg.code, msg.message, msg.what)!} onNotNow={() => setMsg(null)} /> : <ErrorNote>{msg.message}</ErrorNote>)}
 
       <div className="grid gap-4 md:grid-cols-2">
         <Card className="flex flex-col gap-3">
@@ -83,13 +84,13 @@ export function PriorStages({ talkId, stages, lockedIdeaText, hasMemberAccess, o
             <AIDraftBlock label="ai_draft" title="Framing" onRegenerate={() => run("Framing", async () => { const r = await generateFraming(talkId, framing.generation); if (r.ok && r.data) setFraming(r.data); return r; })}
               whyThis="Written only from the stages you logged and your locked idea. Prior talks are described as other topics (rule R10).">
               <p className="t-body">{framing.experience} {framing.firstTime}</p>
-              {framing.violations.length > 0 && <p role="alert" className="mt-2 t-compact text-[var(--danger-text)]">This draft ties a prior stage to the idea, which breaks the fresh-idea rule. Regenerate or edit before using it. Sentence: "{framing.violations[0]}"</p>}
+              {framing.violations.length > 0 && <ErrorNote className="mt-2">This draft ties a prior stage to the idea, which breaks the fresh-idea rule. Draft it again or edit it before using it. Sentence: "{framing.violations[0]}"</ErrorNote>}
               {framing.notice && <p role="status" className="mt-2 t-compact text-[var(--warning-text)]">{framing.notice}</p>}
               {framing.overlap.length > 0 && <p className="mt-2 t-compact text-[var(--warning-text)]">Left out as overlapping: {framing.overlap.map((o) => o.why).join("; ")}</p>}
               <div className="mt-2"><CopyButton compact variant="secondary" text={`${framing.experience} ${framing.firstTime}`} /></div>
             </AIDraftBlock>
           )}
-          {!framing && <div><Button variant="secondary" loading={pending} disabled={stages.length === 0 || !hasMemberAccess} onClick={() => run("Framing", async () => { const r = await generateFraming(talkId); if (r.ok && r.data) setFraming(r.data); return r; })}>Generate framing</Button></div>}
+          {!framing && <div><Button variant="secondary" loading={pending} disabled={stages.length === 0 || !hasMemberAccess} onClick={() => run("Framing", async () => { const r = await generateFraming(talkId); if (r.ok && r.data) setFraming(r.data); return r; })}>Draft framing with AI</Button></div>}
           {!framing && hasMemberAccess && stages.length === 0 && <p className="t-metadata text-[var(--text-muted)]">Add a stage first; the framing is written from what you log.</p>}
           {!hasMemberAccess && <p className="t-metadata text-[var(--text-muted)]">The log is free. Framing and the summary are member tools.</p>}
         </Card>
@@ -100,11 +101,11 @@ export function PriorStages({ talkId, stages, lockedIdeaText, hasMemberAccess, o
             <AIDraftBlock label="ai_draft" title={`${summary.wordCount} words`} onRegenerate={() => run("Summary", async () => { const r = await generateExperienceSummary(talkId, summary.generation); if (r.ok && r.data) setSummary(r.data); return r; })}>
               <p className="t-body">{summary.paragraph}</p>
               {summary.notice && <p role="status" className="mt-2 t-compact text-[var(--warning-text)]">{summary.notice}</p>}
-              {summary.violations.length > 0 && <p role="alert" className="mt-2 t-compact text-[var(--danger-text)]">This draft breaks the fresh-idea rule. Regenerate before using it.</p>}
+              {summary.violations.length > 0 && <ErrorNote className="mt-2">This draft breaks the fresh-idea rule. Draft it again before using it.</ErrorNote>}
               <div className="mt-2"><CopyButton compact variant="secondary" text={summary.paragraph} /></div>
             </AIDraftBlock>
           )}
-          {!summary && <div><Button variant="secondary" loading={pending} disabled={!hasMemberAccess} onClick={() => run("Summary", async () => { const r = await generateExperienceSummary(talkId); if (r.ok && r.data) setSummary(r.data); return r; })}>Generate</Button></div>}
+          {!summary && <div><Button variant="secondary" loading={pending} disabled={!hasMemberAccess} onClick={() => run("Summary", async () => { const r = await generateExperienceSummary(talkId); if (r.ok && r.data) setSummary(r.data); return r; })}>Draft the summary with AI</Button></div>}
         </Card>
       </div>
     </div>
@@ -151,7 +152,7 @@ function StageForm({ initial, id, lockedIdeaText, onClose }: { initial: StageInp
         </label>
         <label className="t-compact sm:col-span-2">Result (one line, optional)<input className={inputCls} value={v.resultLine} onChange={(e) => set("resultLine", e.target.value)} maxLength={200} placeholder="for example: the hospital adopted the checklist in two units" /></label>
         <label className="t-compact sm:col-span-2">Public link (optional; a link, never a file)<input className={inputCls} inputMode="url" value={v.link} onChange={(e) => set("link", e.target.value)} />{errors.link && <span className="text-[var(--danger-text)]"> {errors.link}</span>}</label>
-        {serverMsg && <p role="alert" className="t-compact text-[var(--danger-text)] sm:col-span-2">{serverMsg}</p>}
+        {serverMsg && <ErrorNote className="sm:col-span-2">{serverMsg}</ErrorNote>}
         <div className="flex gap-2 sm:col-span-2"><Button type="submit" loading={pending}>Save</Button><Button type="button" variant="ghost" onClick={onClose}>Cancel</Button></div>
       </form>
     </Card>

@@ -7,7 +7,7 @@ import { PRICING, PRODUCT_NAME, THE_PROMISE } from "@/lib/product";
 export interface MailCopy { subject: string; text: string }
 
 function longDate(iso: string | Date) {
-  return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  return new Date(iso).toLocaleDateString("en-US", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 }
 const periodWords: Record<string, string> = { monthly: "a month", six_month: "for six months", twelve_month: "for twelve months" };
 const foundingPrice: Record<string, number> = { monthly: PRICING.founding.monthly, six_month: PRICING.founding.sixMonth, twelve_month: PRICING.founding.twelveMonth };
