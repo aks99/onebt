@@ -15,5 +15,5 @@ export default async function BriefPage() {
     sb.from("idea_briefs").select("*").eq("talk_id", talk.id).order("version", { ascending: false }).limit(1).maybeSingle(),
     sb.from("outlines").select("structure_template").eq("talk_id", talk.id).limit(1).maybeSingle(),
   ]);
-  return <BriefForm talkId={talk.id} briefId={brief?.id ?? null} initial={(brief?.answers as Record<string, string>) ?? {}} isDraft={brief?.is_draft ?? true} completeness={(brief?.completeness as any) ?? null} slotMinutes={talk.slot_minutes} targetWpm={(talk as any).target_wpm ?? 150} measuredWpm={(talk as any).measured_wpm ?? null} template={outline?.structure_template ?? "ted_four_beat"} />;
+  return <BriefForm talkId={talk.id} briefId={brief?.id ?? null} revision={brief?.revision ?? null} initial={(brief?.answers as Record<string, string>) ?? {}} isDraft={brief?.is_draft ?? true} completeness={(brief?.completeness as any) ?? null} slotMinutes={talk.slot_minutes} targetWpm={(talk as any).target_wpm ?? 150} measuredWpm={(talk as any).measured_wpm ?? null} template={outline?.structure_template ?? "ted_four_beat"} />;
 }

@@ -18,6 +18,8 @@ const LABELS: Record<string, string> = { call_status: "Call status", application
 export function ClaimsQueue() {
   const [claims, setClaims] = useState<Claim[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  // Said after an approval that went to another event because of a merge (A2-M28).
+  const [notice, setNotice] = useState<string | null>(null);
   const load = useCallback(async () => {
     try {
       const r = await fetch("/api/curate/claims", { cache: "no-store" }); if (!r.ok) throw new Error("load");
@@ -31,21 +33,23 @@ export function ClaimsQueue() {
       <h2 className="t-section">Organizer claims</h2>
       <p className="t-compact text-[var(--text-secondary)]">Public updates from organizers. Approve only when the email domain matches the event's official domain, or you have checked it another way. Approving changes the event here. The weekly sheet sync will not undo it, but please update the Google Sheet as well so that both say the same.</p>
       {err && <p role="alert" className="t-compact text-[var(--danger-text)]">{err}</p>}
+      {notice && <p role="status" className="rounded-[var(--radius)] border border-[var(--border-strong)] p-3 t-compact">{notice}</p>}
       {claims === null && !err && <p className="t-compact text-[var(--text-secondary)]">Loading…</p>}
       {claims?.length === 0 && <Card><p className="t-compact text-[var(--text-secondary)]">No pending claims.</p></Card>}
-      {claims?.map((c) => <ClaimItem key={c.id} claim={c} onDone={load} />)}
+      {claims?.map((c) => <ClaimItem key={c.id} claim={c} onDone={(message) => { setNotice(message ?? null); void load(); }} />)}
     </section>
   );
 }
 
-function ClaimItem({ claim: c, onDone }: { claim: Claim; onDone: () => void }) {
+function ClaimItem({ claim: c, onDone }: { claim: Claim; onDone: (message?: string) => void }) {
   const [note, setNote] = useState(""); const [busy, setBusy] = useState<"approved" | "rejected" | null>(null); const [err, setErr] = useState<string | null>(null);
   const entries = Object.entries(c.proposed_updates ?? {}).filter(([, v]) => v !== "" && v != null);
   const decide = async (decision: "approved" | "rejected") => {
     setBusy(decision); setErr(null);
     try {
       const r = await fetch(`/api/curate/claims/${c.id}/decide`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision, review_note: note.trim() || undefined }) });
-      if (!r.ok) { const j = await r.json().catch(() => ({})); setErr(j?.message ?? "That didn't work. Please try again."); } else onDone();
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) setErr(j?.message ?? "That didn't work. Please try again."); else onDone(j?.movedToEvent ? j.message : undefined);
     } catch { setErr("We couldn't reach the server. Please try again."); } finally { setBusy(null); }
   };
   const match = c.domain_matches_event;

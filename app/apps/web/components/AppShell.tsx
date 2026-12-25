@@ -54,17 +54,27 @@ function useSectionTabs(path: string) {
     const ul = list.current;
     if (!ul) return;
     const measure = () => setEdges({ start: ul.scrollLeft > 1, end: ul.scrollLeft + ul.clientWidth < ul.scrollWidth - 1 });
-    const active = ul.querySelector<HTMLElement>('[aria-current="page"]');
-    if (active && ul.scrollWidth > ul.clientWidth) {
-      const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduced = () => typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const center = (smooth: boolean) => {
+      const active = ul.querySelector<HTMLElement>('[aria-current="page"]');
+      if (!active || ul.scrollWidth <= ul.clientWidth) return;
       const left = Math.max(0, Math.min(ul.scrollWidth - ul.clientWidth, active.offsetLeft - (ul.clientWidth - active.offsetWidth) / 2));
-      if (typeof ul.scrollTo === "function") ul.scrollTo({ left, behavior: reduced ? "auto" : "smooth" });
+      if (typeof ul.scrollTo === "function") ul.scrollTo({ left, behavior: smooth && !reduced() ? "smooth" : "auto" });
       else ul.scrollLeft = left;
-    }
+    };
+    // A new screen glides to its tab. A change of width (a turned phone, a new text size) puts the tab back in the
+    // middle at once: a glide on every resize step would jump about.
+    center(true);
     measure();
+    const onResize = () => { center(false); measure(); };
     ul.addEventListener("scroll", measure, { passive: true });
-    window.addEventListener("resize", measure);
-    return () => { ul.removeEventListener("scroll", measure); window.removeEventListener("resize", measure); };
+    // The row itself and each tab are watched: a larger text size widens the tabs, not the row.
+    // An observer reports once as soon as it starts; that first report is skipped so it does not cut the glide short.
+    let started = false;
+    const watcher = typeof ResizeObserver === "function" ? new ResizeObserver(() => { if (started) onResize(); started = true; }) : null;
+    if (watcher) { watcher.observe(ul); Array.from(ul.children).forEach((c) => watcher.observe(c)); }
+    else window.addEventListener("resize", onResize);
+    return () => { ul.removeEventListener("scroll", measure); watcher?.disconnect(); window.removeEventListener("resize", onResize); };
   }, [path]);
   return { list, edges };
 }
@@ -96,7 +106,7 @@ export function AppShell({ children, talkTitle, rings, staff, admin, featureFlag
   const firstTool = sub?.findIndex((link) => !link.main) ?? -1;
   return (
     <div data-app-shell className="min-h-dvh bg-[var(--bg)] text-[var(--text)]">
-      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded focus:bg-[var(--surface)] focus:p-2">Skip to content</a>
+      <a href="#main" className="sr-only skip-link">Skip to content</a>
       {/* On a phone with large text the links drop to a second line instead of running into the product name. Under 375px the
           logo is a little smaller, so at Standard text size the header still fits on one line. */}
       <header data-tour-chrome="top" className="sticky top-0 z-30 flex min-h-14 flex-wrap items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface)] px-4 sm:flex-nowrap md:pl-[calc(var(--rail)+16px)]">
@@ -149,10 +159,10 @@ export function AppShell({ children, talkTitle, rings, staff, admin, featureFlag
           <ul ref={tabs.list} className="relative flex gap-1 overflow-x-auto px-4 py-2 [scrollbar-width:none] md:flex-wrap md:overflow-visible">
             {sub.map((s, i) => (
               <Fragment key={s.href}>
-                {i === firstTool && <li className="flex h-10 shrink-0 items-center px-3 t-compact text-[var(--text-secondary)]">More tools</li>}
+                {i === firstTool && <li className="flex h-11 shrink-0 items-center px-3 t-compact text-[var(--text-secondary)]">More tools</li>}
                 <li className="shrink-0">
                   <Link href={s.href} aria-current={path.startsWith(s.href) ? "page" : undefined}
-                    className={cx("flex h-10 items-center rounded-[var(--radius)] px-3 t-compact", path.startsWith(s.href) ? SUB_ACTIVE : "hover:bg-[var(--surface-2)]")}>{s.label}</Link>
+                    className={cx("flex h-11 items-center rounded-[var(--radius)] px-3 t-compact", path.startsWith(s.href) ? SUB_ACTIVE : "hover:bg-[var(--surface-2)]")}>{s.label}</Link>
                 </li>
               </Fragment>
             ))}

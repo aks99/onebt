@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { keepKnownSplit, splitBeats, verifyBeats, type EarlierBeat } from "@/lib/deliver/rules";
 import { FieldAutosave } from "@/lib/pipeline/autosave";
-import { callIsOpenNow } from "@/components/events/EventCard";
+import { callIsOpenNow } from "@/lib/catalogue/openNow";
 import type { ScriptDoc } from "@/lib/write/rules";
 
 // Fable 5.2 Max audit: checks on the places where two fixes meet.

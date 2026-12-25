@@ -15,6 +15,8 @@ import { isPaused, nextPauseAt, pausedUntilText } from "@/lib/billing/pause-rule
 import { isHeldSubscriptionStatus } from "@/lib/billing/webhook";
 import { signOut } from "@/app/(auth)/login/actions";
 import { Button } from "@onebigtalk/ui";
+import { freeIdeasLine } from "@/lib/access";
+import { SUPPORT_EMAIL } from "@/lib/legal/content";
 import { TOUR_REPLAY_ACTION, TOUR_REPLAY_BODY, TOUR_REPLAY_HEADING } from "@/lib/tour/copy";
 
 export const dynamic = "force-dynamic";
@@ -26,7 +28,7 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
   const user = await currentUser();
   if (!user) redirect("/login?next=/me/plan");
   const sb = await supabaseServer();
-  const [{ data: m }, { data: subs }, { data: counts }, { data: ready }, { rows, resetsOn }, { data: inv }, { data: hasPaidPlan }] = await Promise.all([
+  const [{ data: m }, { data: subs }, { data: counts }, { data: ready }, { rows, resetsOn, freePlan }, { data: inv }, { data: hasPaidPlan }] = await Promise.all([
     sb.from("memberships").select("*").eq("user_id", user.id).single(),
     sb.from("subscriptions").select("*").eq("user_id", user.id).order("updated_at", { ascending: false }),
     sb.from("public_counts").select("*").maybeSingle(),
@@ -71,8 +73,20 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
   // it ends (cancel_at), or at least the fact that it was canceled (canceled_at), and there is no renewal to announce.
   const running = !!sub && isHeldSubscriptionStatus(sub.status);
   const endsAt: string | null = running ? sub.cancel_at ?? (sub.canceled_at ? m?.plan_ends_at ?? null : null) : null;
+  // A1-M1. The subscription still runs at Stripe, but its last prepaid renewal was not charged (a pause or a cancel there).
+  // The member keeps the billing controls and is told, whatever the plan says.
+  const unpaidRenewal = running && !!sub.unpaid_period_end;
+  const coveredUntil: string | null = unpaidRenewal ? sub.covered_until ?? null : null;
+  const coveredAhead = !!coveredUntil && new Date(coveredUntil) > new Date();
   const pausedUntil: string | null = paid && isPaused(m?.paused_until) ? m.paused_until : null;
   const longDate = (iso: string) => usDate(iso);
+  const unpaidNotice = unpaidRenewal && (
+    <div role="status" className="mt-2 rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">
+      <p className="font-medium">Your last renewal was not charged.</p>
+      <p>Nothing was taken for it. This can happen when a plan is paused over its renewal day. {coveredUntil ? (coveredAhead ? `Your access runs until ${longDate(coveredUntil)}.` : `Your access ended on ${longDate(coveredUntil)}.`) : ""}</p>
+      <p>To go on, write to <a href={`mailto:${SUPPORT_EMAIL}`} className="underline">{SUPPORT_EMAIL}</a> and we will set it right with you. Or cancel the subscription below, so it does not run on.</p>
+    </div>
+  );
   return (
     <div className="mx-auto max-w-3xl">
       <h1 className="t-page-title mb-4">My account</h1>
@@ -120,13 +134,23 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
               </div>
             )}
             {!dunning && endsAt && <p className="t-compact text-[var(--text-secondary)]">Ends {longDate(endsAt)}. You will not be charged again.</p>}
-            {!dunning && !endsAt && !pausedUntil && m.plan_ends_at && <p className="t-compact text-[var(--text-secondary)]">Renews {longDate(m.plan_ends_at)}.</p>}
+            {!dunning && !endsAt && !pausedUntil && unpaidRenewal && coveredAhead && unpaidNotice}
+            {!dunning && !endsAt && !pausedUntil && !unpaidRenewal && m.plan_ends_at && <p className="t-compact text-[var(--text-secondary)]">Renews {longDate(m.plan_ends_at)}.</p>}
             <div className="mt-4 flex flex-wrap gap-2">
-              {pausedUntil ? <p className="t-compact basis-full text-[var(--text-secondary)]">To change your billing period, resume your plan first.</p> : <PortalButton label="Change period" />}
-              {running && !dunning && !endsAt && !pausedUntil && <PauseControl nextPauseAt={nextPauseAt(m.last_paused_at)?.toISOString() ?? null} period={sub?.billing_period ?? m.billing_period} renewsAt={sub?.current_period_end ?? m.plan_ends_at} />}
+              {unpaidRenewal ? <PortalButton label="Update card" task="card" /> : pausedUntil ? <p className="t-compact basis-full text-[var(--text-secondary)]">To change your billing period, resume your plan first.</p> : <PortalButton label="Change period" />}
+              {running && !dunning && !endsAt && !pausedUntil && !unpaidRenewal && <PauseControl nextPauseAt={nextPauseAt(m.last_paused_at)?.toISOString() ?? null} period={sub?.billing_period ?? m.billing_period} renewsAt={sub?.current_period_end ?? m.plan_ends_at} />}
               {!(pausedUntil && (endsAt || dunning)) && <PortalButton label="Cancel" variant="ghost" />}
             </div>
             {moneyBackDeadline && moneyBackDeadline > new Date() && <p className="t-metadata mt-2 text-[var(--text-muted)]">Money-back until {usDateShort(moneyBackDeadline)}. Write to us and it is done.</p>}
+          </>
+        ) : unpaidRenewal ? (
+          <>
+            <h2 className="t-title">Billing needs your attention</h2>
+            {unpaidNotice}
+            <div className="mt-4 flex flex-wrap gap-2">
+              <PortalButton label="Update card" task="card" />
+              <PortalButton label="Cancel" variant="ghost" />
+            </div>
           </>
         ) : extensionActive ? (
           <>
@@ -151,10 +175,15 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
         {/* Parked under decision 16C: the "Request the extension" link (to /me/extension) stays hidden until that page is built. */}
       </Card>
       <Card className="mt-6">
-        <h2 className="t-section mb-3">Allowances {resetsOn && <span className="t-compact text-[var(--text-secondary)]">(reset {resetsOn})</span>}</h2>
+        <h2 className="t-section mb-3">Allowances {resetsOn && !freePlan && <span className="t-compact text-[var(--text-secondary)]">(reset {resetsOn})</span>}</h2>
         {!paid && !trialActive && !m?.extension_active && <p className="t-compact mb-3 text-[var(--text-secondary)]">These are a member's monthly allowances. On the free plan the tools they count stay locked, apart from what the free plan includes; they open again with a membership.</p>}
         <div className="grid gap-4 sm:grid-cols-2">
-          {rows.map((r) => <AllowanceMeter key={r.key} label={r.label} used={r.used} allowed={r.allowed} resetsOn={resetsOn} />)}
+          {rows.map((r) => {
+            // A1-M7. The free plan's one set of ideas is for good and never resets. A locked tool has no reset date either.
+            const lifetime = freePlan && r.key === "idea_batch";
+            return <AllowanceMeter key={r.key} label={r.label} used={r.used} allowed={r.allowed} resetsOn={lifetime || r.allowed === 0 ? "" : resetsOn}
+              {...(lifetime ? { note: `${freeIdeasLine(r.used >= 1)} It is one set in all. It does not reset.` } : {})} />;
+          })}
         </div>
       </Card>
       <Card className="mt-6">

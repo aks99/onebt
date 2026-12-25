@@ -191,6 +191,14 @@ function launchStore(start: { url: string | null; plan?: PlanItem[]; kit?: CopyK
       state.url = args.p_url;
       return { data: null, error: null };
     }
+    // Migration 39: the kit is written through save_launch_kit, which answers with what it did.
+    if (name === "save_launch_kit") {
+      if (start.failKit?.()) return { data: null, error: { message: "timeout" } };
+      if (args.p_link !== state.url) return { data: "link_changed", error: null };
+      if (args.p_seen && JSON.stringify(args.p_seen) !== JSON.stringify(state.kit)) return { data: "changed", error: null };
+      state.kit = args.p_value;
+      return { data: "saved", error: null };
+    }
     if (name === "save_launch_text") {
       if (start.failKit?.()) return { data: null, error: { message: "timeout" } };
       state.kit = args.p_value;

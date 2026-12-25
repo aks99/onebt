@@ -16,6 +16,9 @@ export interface JourneyInput {
   ideaLocked: boolean;
   dossierChars: number;              // interview answers plus pasted material
   trackedEvents: number;             // target list + applications with an event
+  // Saved events that can still be started: on the target list, no application for them, not past. Absent in older
+  // callers: the combined count is used then.
+  savedEventsActionable?: number;
   applications: { id?: string; status: string; appliedAt?: string | null; followUpAt?: string | null; followUpSentAt?: string | null; decisionDate?: string | null; noEnquiries?: boolean; hasPublicForm?: boolean; eventName: string; deadline?: string | null }[];
   priorStages: number;
   briefChars: number;                // 0 if none; 500 is the minimum
@@ -119,7 +122,9 @@ export function nextBestAction(s: JourneyInput): NextAction {
     const drafting = s.applications.filter((a) => ["planned", "researching", "drafting", "ready"].includes(a.status)).length;
     if (!accepted) {
       if (drafting > 0) return { title: "Work on your next application", minutes: 25, reason: `because ${plural(drafting, "application")} are in progress and ${sent} ${sent === 1 ? "has" : "have"} been sent`, href: "/find/applications", alt: { title: "Save another event", minutes: 5, href: "/find/events" } };
-      return { title: "Start an application for a saved event", minutes: 20, reason: `because you saved ${plural(s.trackedEvents, "event")} and have sent ${plural(sent, "application")}`, href: "/find/targets", alt: { title: "Build your Pitch Pack", minutes: 15, href: "/find/pitch" } };
+      const startable = s.savedEventsActionable ?? s.trackedEvents;
+      if (startable < 1) return { title: "Find an event to apply to", minutes: 8, reason: `because you have no saved events left to start from and have sent ${plural(sent, "application")}`, href: "/find/events", alt: { title: "Build your Pitch Pack", minutes: 15, href: "/find/pitch" } };
+      return { title: "Start an application for a saved event", minutes: 20, reason: `because you saved ${plural(startable, "event")} and have sent ${plural(sent, "application")}`, href: "/find/targets", alt: { title: "Build your Pitch Pack", minutes: 15, href: "/find/pitch" } };
     }
     if (s.briefChars < 500) return { title: "Write your Idea Brief", minutes: 15, reason: `because you have been accepted and the outline is written only from your brief (${s.briefChars} of 500 characters so far)`, href: "/write/brief" };
     if (!s.briefSaved && !s.outlineFinal) return saveBrief;

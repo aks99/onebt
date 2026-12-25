@@ -84,6 +84,8 @@ export async function verifyLoginCode(form: FormData) {
   const { error } = await sb.auth.verifyOtp({ email, token: code, type: "email" });
   if (error) redirect(back("code"));
   if (shown) store.set(pendingLoginCookieName(shown), "", { path: "/login", maxAge: 0 });
+  // A real sign-in ends a preview, as the middleware does for /auth/ requests (A1-M5).
+  store.set(PREVIEW_COOKIE, "", { httpOnly: true, sameSite: "lax", path: "/", maxAge: 0 });
   redirect(await finishLogin(sb, next || "/today"));
 }
 

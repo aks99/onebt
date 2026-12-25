@@ -6,8 +6,9 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 import { orPreview } from "@/lib/preview/server";
 import { attemptToken, complianceNotice, runActionForUser, profileText } from "@/lib/ai/server";
 import { PRODUCT_NAME } from "@/lib/product";
-import { AI_PROHIBITED_MESSAGE, RESEARCH_QUESTIONS, aiDraftingProhibited, authorship, authorshipNote, DRAFT_LIMIT_MESSAGE, PARKABLE_STATUSES, REOPEN_LIMIT_MESSAGE, canMove, feedbackRequestDraft, followUpDraft, isParked, isRealIsoDate, outcomePatch, readinessPassed, reopenTarget, researchComplete, type Outcome, type PipelineStatus, type Readiness } from "@/lib/pipeline/rules";
+import { APPLIED_DATE_REQUIRED_MESSAGE, APPLIED_DATE_UNSENT_MESSAGE, AI_PROHIBITED_MESSAGE, FOLLOW_UP_REASONS, RESEARCH_QUESTIONS, aiDraftingProhibited, appliedDateEditable, authorship, authorshipNote, DRAFT_LIMIT_MESSAGE, PARKABLE_STATUSES, REOPEN_LIMIT_MESSAGE, canMove, feedbackRequestDraft, followUpDraft, isParked, isRealIsoDate, outcomePatch, readinessPassed, reopenTarget, researchComplete, sentDateProblem, type Outcome, type PipelineStatus, type Readiness } from "@/lib/pipeline/rules";
 import { fieldsForEvent, normalizePackFields, prefill, type PitchFields } from "@/lib/pipeline/formMapper";
+import { LIMITS, LIMIT_LABELS, STORAGE_LIMIT_MESSAGE, checkLength } from "@/lib/pipeline/limits";
 import { renderDossier, type Answers } from "@/lib/find/interview";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
 
@@ -43,8 +44,10 @@ async function resolveEventAiPolicy(app: any): Promise<string> {
 const RESEARCH_KEYS = new Set<string>(RESEARCH_QUESTIONS.map((q) => q.key));
 export async function saveResearch(appId: string, changed: Record<string, string>): Promise<ActionResult<{ complete: boolean }>> {
   const { user, sb } = await me();
-  const patch = Object.fromEntries(Object.entries(changed ?? {}).filter(([k]) => RESEARCH_KEYS.has(k)).map(([k, v]) => [k, String(v ?? "").slice(0, 2000)]));
+  const patch = Object.fromEntries(Object.entries(changed ?? {}).filter(([k]) => RESEARCH_KEYS.has(k)).map(([k, v]) => [k, String(v ?? "")]));
   if (Object.keys(patch).length === 0) return { ok: false, code: "INVALID", message: "That research note is not here." };
+  // A2-M9: text over the limit is refused with a message, never cut.
+  for (const v of Object.values(patch)) { const c = checkLength(v, LIMITS.research, LIMIT_LABELS.research); if (!c.ok) return c; }
   for (let attempt = 0; attempt < 3; attempt++) {
     const { data: current } = await sb.from("applications").select("research_answers, updated_at").eq("id", appId).eq("user_id", user.id).maybeSingle();
     if (!current) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
@@ -66,7 +69,6 @@ type AnswerSource = "user" | "llm" | "ai_assisted";
 // "auto": the database works the source out from the AI original it holds at the moment of the save (migration 34).
 interface AnswerEntry { key: string; text: string; source: AnswerSource | "auto"; ai_original?: string; expected?: string }
 interface SavedAnswers { answers: Record<string, string>; answer_sources: Record<string, string>; ai_originals: Record<string, string>; status: PipelineStatus; changed: number }
-const MAX_ANSWER_CHARS = 20000;
 
 async function saveAnswers(sb: Awaited<ReturnType<typeof supabaseServer>>, appId: string, entries: AnswerEntry[], onlyEmpty = false): Promise<{ ok: true; saved: SavedAnswers } | { ok: false; code: string; message: string }> {
   const { data, error } = await sb.rpc("save_application_answers", { p_application: appId, p_entries: entries, p_only_empty: onlyEmpty });
@@ -77,6 +79,7 @@ async function saveAnswers(sb: Awaited<ReturnType<typeof supabaseServer>>, appId
     if (/APPLICATION_NOT_FOUND/.test(m)) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
     // P2-M1: the first answer in a sixth application is refused. Say where Park is; the screen keeps the typed text.
     if (/DRAFT_LIMIT/.test(m)) return { ok: false, code: "DRAFT_LIMIT_REACHED", message: DRAFT_LIMIT_MESSAGE };
+    if (/MEMBER_ROW_LIMIT/.test(m)) return { ok: false, code: "MEMBER_ROW_LIMIT", message: STORAGE_LIMIT_MESSAGE };
     return { ok: false, code: "SAVE_FAILED", message: "Could not save." };
   }
   const row = (data ?? {}) as Partial<SavedAnswers>;
@@ -123,7 +126,9 @@ export async function prefillFromPack(appId: string): Promise<ActionResult<{ fil
 export async function saveAnswer(appId: string, key: string, text: string, expected?: string): Promise<ActionResult<{ yourWords: number }>> {
   const { sb } = await me();
   if (typeof key !== "string" || !key.trim() || key.length > 200) return { ok: false, code: "INVALID", message: "That field is not here." };
-  const value = String(text ?? "").slice(0, MAX_ANSWER_CHARS);
+  const value = String(text ?? "");
+  const long = checkLength(value, LIMITS.answer, LIMIT_LABELS.answer);
+  if (!long.ok) return long;
   const r = await saveAnswers(sb, appId, [{ key, text: value, source: "auto", ...(typeof expected === "string" ? { expected } : {}) }]);
   if (!r.ok) return r;
   bump(appId);
@@ -142,7 +147,9 @@ export async function applyReadinessFix(appId: string, key: string, text: string
   if (!app) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
   const aiPolicy = await resolveEventAiPolicy(app);
   if (aiDraftingProhibited({ ai_policy: aiPolicy })) return { ok: false, code: "AI_PROHIBITED_BY_ORGANIZER", message: AI_PROHIBITED_MESSAGE };
-  const value = String(text ?? "").slice(0, MAX_ANSWER_CHARS);
+  const value = String(text ?? "");
+  const long = checkLength(value, LIMITS.answer, LIMIT_LABELS.answer);
+  if (!long.ok) return long;
   const inserted = String(fix ?? "").trim();
   if (!inserted || !value.includes(inserted)) return { ok: false, code: "INVALID", message: "That suggestion is not in the answer." };
   // The AI text of this field is what was there as an AI draft, plus the wording inserted now.
@@ -197,7 +204,9 @@ export async function acceptVariantField(appId: string, key: string, text: strin
   if (!app) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
   const aiPolicy = await resolveEventAiPolicy(app);
   if (aiDraftingProhibited({ ai_policy: aiPolicy })) return { ok: false, code: "AI_PROHIBITED_BY_ORGANIZER", message: AI_PROHIBITED_MESSAGE };
-  const value = String(text ?? "").slice(0, MAX_ANSWER_CHARS);
+  const value = String(text ?? "");
+  const long = checkLength(value, LIMITS.answer, LIMIT_LABELS.answer);
+  if (!long.ok) return long;
   const r = await saveAnswers(sb, appId, [{ key, text: value, source: "llm", ai_original: value, expected: typeof expected === "string" ? expected : "" }]);
   if (!r.ok) return r;
   bump(appId);
@@ -281,18 +290,34 @@ export async function moveStatus(appId: string, to: PipelineStatus, extra?: { ap
 }
 
 
-export async function updateDates(appId: string, patch: { appliedAt?: string | null; followUpAt?: string | null; decisionDate?: string | null; noEnquiries?: boolean; eventDate?: string | null; notes?: string }): Promise<ActionResult> {
+export async function updateDates(appId: string, patch: { appliedAt?: string | null; followUpAt?: string | null; decisionDate?: string | null; noEnquiries?: boolean; eventDate?: string | null; notes?: string }, timezoneOffset?: number): Promise<ActionResult> {
   const { user, sb } = await me();
   const row: Record<string, unknown> = {};
-  if (patch.appliedAt !== undefined) row.applied_at = patch.appliedAt || null;
+  if (patch.appliedAt !== undefined) {
+    // A2-M14, A2-M15: only a sent application has a sent date, and a sent one cannot lose it.
+    const { data: cur, error: curError } = await sb.from("applications").select("status, applied_at, send_logged_at, parked_at").eq("id", appId).eq("user_id", user.id).maybeSingle();
+    if (curError) return { ok: false, code: "SAVE_FAILED", message: "Could not save." };
+    if (!cur) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
+    if (!appliedDateEditable(cur)) return { ok: false, code: "APPLIED_DATE_UNSENT", message: APPLIED_DATE_UNSENT_MESSAGE };
+    if (!patch.appliedAt) return { ok: false, code: "APPLIED_DATE_REQUIRED", message: APPLIED_DATE_REQUIRED_MESSAGE };
+    const offset = typeof timezoneOffset === "number" && Number.isFinite(timezoneOffset) ? timezoneOffset : 0;
+    const problem = sentDateProblem(patch.appliedAt, new Date(Date.now() - offset * 60_000).toISOString().slice(0, 10));
+    if (problem) return { ok: false, code: "INVALID", message: problem };
+    row.applied_at = patch.appliedAt;
+  }
   if (patch.followUpAt !== undefined) row.follow_up_at = patch.followUpAt || null;
   if (patch.decisionDate !== undefined) row.decision_date = patch.decisionDate || null;
   if (patch.noEnquiries !== undefined) row.no_enquiries = patch.noEnquiries;
   // P2-M3: while the application is accepted the database carries this date to the talk, so it must be a real day.
   if (patch.eventDate !== undefined) { if (patch.eventDate && !isRealIsoDate(patch.eventDate)) return { ok: false, code: "INVALID", message: "That is not a real date. Pick the day from the calendar." }; row.event_date = patch.eventDate || null; }
-  if (patch.notes !== undefined) row.notes = patch.notes.slice(0, 5000);
+  if (patch.notes !== undefined) { const long = checkLength(patch.notes, LIMITS.notes, LIMIT_LABELS.notes); if (!long.ok) return long; row.notes = patch.notes; }
   const { data, error } = await sb.from("applications").update(row).eq("id", appId).eq("user_id", user.id).select("id").maybeSingle();
-  if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save." };
+  if (error) {
+    const m = error.message ?? "";
+    if (/APPLIED_DATE_UNSENT/.test(m)) return { ok: false, code: "APPLIED_DATE_UNSENT", message: APPLIED_DATE_UNSENT_MESSAGE };
+    if (/APPLIED_DATE_REQUIRED/.test(m)) return { ok: false, code: "APPLIED_DATE_REQUIRED", message: APPLIED_DATE_REQUIRED_MESSAGE };
+    return { ok: false, code: "SAVE_FAILED", message: "Could not save." };
+  }
   if (!data) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
   bump(appId);
   return { ok: true };
@@ -303,7 +328,7 @@ export async function draftFollowUp(appId: string): Promise<ActionResult<{ subje
   const { user, sb } = await me();
   const [{ data: allowed }, app, { data: profile }] = await Promise.all([sb.rpc("follow_up_allowed", { p_app: appId }), loadApp(sb, user.id, appId), sb.from("profiles").select("display_name").eq("user_id", user.id).maybeSingle()]);
   if (!app) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
-  if (allowed !== "OK") return { ok: false, code: String(allowed), message: ({ NOT_APPLIED: "Follow-ups start once the application is sent.", ALREADY_SENT: "One follow-up per application. You have sent it.", ORGANIZER_SAYS_NO: "This organizer asked applicants not to enquire.", BEFORE_DECISION_DATE: "The organizer gave a decision date. Wait for it.", NO_PUBLIC_FORM: "Follow-ups are only for applications made through a public form.", TOO_EARLY: "Give them two weeks." } as Record<string, string>)[String(allowed)] ?? "Not now." };
+  if (allowed !== "OK") return { ok: false, code: String(allowed), message: ({ ...FOLLOW_UP_REASONS, ORGANIZER_SAYS_NO: "This organizer asked applicants not to enquire.", TOO_EARLY: "Give them two weeks." } as Record<string, string>)[String(allowed)] ?? "Not now." };
   const draft = followUpDraft({ memberName: profile?.display_name ?? user.email ?? "", eventName: app.events?.name ?? app.event_name_manual ?? "the event", appliedAt: app.applied_at, oneSentence: (app.answers as Record<string, string>)?.one_sentence ?? null });
   const { data: saved, error } = await sb.from("applications").update({ follow_up_draft: `${draft.subject}\n\n${draft.body}` }).eq("id", appId).eq("user_id", user.id).select("id").maybeSingle();
   if (error || !saved) return { ok: false, code: "SAVE_FAILED", message: "Could not save the follow-up draft." };
@@ -314,7 +339,7 @@ export async function markFollowUpSent(appId: string): Promise<ActionResult> {
   const { user, sb } = await me();
   const { data: allowed, error: gateError } = await sb.rpc("follow_up_allowed", { p_app: appId });
   if (gateError) return { ok: false, code: "CHECK_FAILED", message: "Could not check whether a follow-up is allowed." };
-  if (allowed !== "OK") return { ok: false, code: String(allowed), message: "A follow-up is not allowed for this application right now." };
+  if (allowed !== "OK") return { ok: false, code: String(allowed), message: (FOLLOW_UP_REASONS as Record<string, string>)[String(allowed)] ?? "A follow-up is not allowed for this application right now." };
   const { data: app, error: readError } = await sb.from("applications").select("status").eq("id", appId).eq("user_id", user.id).maybeSingle();
   if (readError) return { ok: false, code: "CHECK_FAILED", message: "Could not check whether a follow-up is allowed." };
   if (!app) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
@@ -345,13 +370,16 @@ export async function logOutcome(appId: string, outcome: Outcome, date: string, 
   if (eventDate && !isRealIsoDate(eventDate)) return { ok: false, code: "INVALID", message: "That event date is not a real date." };
   const offset = typeof timezoneOffset === "number" && Number.isFinite(timezoneOffset) ? timezoneOffset : 0;
   const localToday = new Date(Date.now() - offset * 60_000).toISOString().slice(0, 10);
+  const long = checkLength((reason ?? "").trim(), LIMITS.outcomeReason, LIMIT_LABELS.outcomeReason);
+  if (!long.ok) return long;
   const patch = outcomePatch(app, { outcome, date: date || localToday, reason: reason ?? "", eventDate, reapply });
   const { data, error } = await sb.from("applications").update(patch).eq("id", appId).eq("user_id", user.id).eq("status", app.status).select("id").maybeSingle();
   if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not log the outcome." };
   if (!data) return { ok: false, code: "MOVE_CONFLICT", message: MOVED_ELSEWHERE };
   trackLater("outcome_logged", user.id, { outcome });
   bump(appId);
-  if (outcome === "declined" && app.status !== "declined") {
+  // A2-L6: also when the board set "declined" first and these are the details that had not been recorded yet.
+  if (outcome === "declined" && (app.status !== "declined" || !app.outcome_at) && !app.feedback_requested_at) {
     const { data: profile } = await sb.from("profiles").select("display_name").eq("user_id", user.id).maybeSingle();
     return { ok: true, data: { feedbackDraft: feedbackRequestDraft({ memberName: profile?.display_name ?? "", eventName: app.events?.name ?? app.event_name_manual ?? "the event" }) } };
   }
@@ -396,7 +424,7 @@ export async function reopenApplication(appId: string): Promise<ActionResult<{ s
   if (!app) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
   if (!isParked(app)) return { ok: false, code: "REOPEN_REFUSED", message: app.status === "withdrawn" ? "This application was sent before it was withdrawn, so it cannot be reopened." : "This application is not parked." };
   const to = reopenTarget(app.answers);
-  const { data, error } = await sb.from("applications").update({ status: to, outcome: null, outcome_at: null, outcome_reason: null }).eq("id", appId).eq("user_id", user.id).eq("status", "withdrawn").is("applied_at", null).is("send_logged_at", null).select("id").maybeSingle();
+  const { data, error } = await sb.from("applications").update({ status: to, outcome: null, outcome_at: null, outcome_reason: null }).eq("id", appId).eq("user_id", user.id).eq("status", "withdrawn").not("parked_at", "is", null).is("send_logged_at", null).select("id").maybeSingle();
   if (error) return { ok: false, code: /DRAFT_LIMIT/.test(error.message ?? "") ? "DRAFT_LIMIT_REACHED" : "SAVE_FAILED", message: /DRAFT_LIMIT/.test(error.message ?? "") ? REOPEN_LIMIT_MESSAGE : "Could not reopen it." };
   if (!data) return { ok: false, code: "MOVE_CONFLICT", message: MOVED_ELSEWHERE };
   bump(appId);

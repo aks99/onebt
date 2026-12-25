@@ -10,6 +10,8 @@ import { DedupPanel, DiffPanel, OrganizersPanel, SourcesPanel, TagsPanel, Ticket
 
 import { readableDateTime, readableValue, runLabel } from "@/lib/dates";
 import { isRejectedRun } from "@/lib/catalogue/import";
+import { ORGANIZER_PAGE_SIZE, pageNumber } from "@/lib/catalogue/search";
+import { loadOrganizerPage } from "@/lib/catalogue/organizers";
 import { ClaimsQueue } from "@/components/curate/ClaimsQueue";
 
 export const dynamic = "force-dynamic";
@@ -20,7 +22,7 @@ type Tab = typeof TABS[number][0];
 // S8.3 Curator Console: turn the owner's sheet and crawler files into a verified catalogue. Role-gated
 // (curator or admin); the service role reads here because curators see across members' interest counts only
 // as numbers, never as names. Tabs are URL state so each one is linkable and the page stays light on phones.
-export default async function CuratePage({ searchParams }: { searchParams: Promise<{ tab?: string; run?: string }> }) {
+export default async function CuratePage({ searchParams }: { searchParams: Promise<{ tab?: string; run?: string; q?: string; page?: string }> }) {
   const preview = await activePreviewRole();
   if (preview && preview !== "admin") return <PreviewStaffOnly role={preview} area="The Curator Console" needs="curators and admins" />;
   await requireCurator();
@@ -86,6 +88,13 @@ export default async function CuratePage({ searchParams }: { searchParams: Promi
             <details className="t-compact"><summary className="cursor-pointer py-3">Problems in the latest run</summary>
               <ul className="list-disc pl-5">{((latest.report as any).columnProblems ?? []).map((p: string, i: number) => <li key={`c${i}`}>{p}</li>)}{((latest.report as any).problems ?? []).slice(0, 50).map((p: any, i: number) => <li key={i}>row {p.row} ({p.key}): {p.problem}</li>)}</ul></details>
           )}
+          {(((latest?.report as any)?.ignoredColumns?.length ?? 0) > 0 || ((latest?.report as any)?.notes?.length ?? 0) > 0) && (
+            <details className="t-compact"><summary className="cursor-pointer py-3">Notes from the latest run (nothing was skipped because of these)</summary>
+              <ul className="list-disc pl-5">{((latest!.report as any).ignoredColumns ?? []).map((p: string, i: number) => <li key={`i${i}`}>{p}</li>)}{((latest!.report as any).notes ?? []).slice(0, 50).map((p: string, i: number) => <li key={`n${i}`}>{p}</li>)}</ul></details>
+          )}
+          {((latest?.report as any)?.incomplete?.length ?? 0) > 0 && (
+            <p role="alert" className="rounded-[var(--radius)] border border-[var(--danger-text)] p-3 t-compact">The latest run is only partly finished: {((latest!.report as any).incomplete as string[]).join("; ")}. Run the sync again.</p>
+          )}
           {((latest?.report as any)?.kept?.length ?? 0) > 0 && (
             <details className="t-compact"><summary className="cursor-pointer py-3">The sheet is behind in {(latest!.report as any).kept.length} {(latest!.report as any).kept.length === 1 ? "place" : "places"}: please update it</summary>
               <p className="text-[var(--text-secondary)]">A curator or an organizer changed these in the app, and the sheet still has the older value. The sync left them as they are.</p>
@@ -98,7 +107,7 @@ export default async function CuratePage({ searchParams }: { searchParams: Promi
       {tab === "diff" && <DiffTab db={db} runId={sp.run ?? null} />}
       {tab === "verify" && <VerifyTab db={db} />}
       {tab === "dedup" && <DedupTab db={db} />}
-      {tab === "organizers" && <OrganizersTab db={db} />}
+      {tab === "organizers" && <OrganizersTab db={db} q={sp.q ?? ""} page={pageNumber(sp.page)} />}
       {tab === "tickets" && <TicketsTab db={db} />}
       {tab === "claims" && <ClaimsQueue />}
       {tab === "tags" && <TagsTab db={db} />}
@@ -167,28 +176,11 @@ async function DedupTab({ db }: { db: Db }) {
   return <DedupPanel rows={undecidedPairs(rows, (decisions ?? []) as PairDecision[])} />;
 }
 
-async function OrganizersTab({ db }: { db: Db }) {
-  const { data: orgs, error: orgsErr } = await db.from("organizers").select("id, name, website_domain, city, country_code, removal_requested_at, removal_due_at").order("removal_requested_at", { ascending: false, nullsFirst: false }).order("name").limit(200);
-  if (orgsErr) return <TabError what="organizers" />;
-  const orgList = orgs ?? [];
-  const orgIds = orgList.map((o) => o.id);
-  const { data: contacts, error: contactsErr } = orgIds.length
-    ? await db.from("organizer_contacts").select("organizer_id, public_contact_email, public_contact_role, contact_source_url, contact_seen_at, lawful_basis_note").in("organizer_id", orgIds)
-    : { data: [] as any[], error: null };
-  if (contactsErr) return <TabError what="organizer contacts" />;
-  const count = new Map<string, number>();
-  if (orgIds.length) {
-    const pageSize = 1000;
-    for (let from = 0; ; from += pageSize) {
-      const { data: evs, error: evsErr } = await db.from("events").select("organizer_id").eq("expired", false).in("organizer_id", orgIds).range(from, from + pageSize - 1);
-      if (evsErr) return <TabError what="organizer event counts" />;
-      for (const e of evs ?? []) if (e.organizer_id) count.set(e.organizer_id, (count.get(e.organizer_id) ?? 0) + 1);
-      if ((evs ?? []).length < pageSize) break;
-    }
-  }
-  const contactBy = new Map((contacts ?? []).map((c: any) => [c.organizer_id, c]));
-  const rows: OrganizerRow[] = orgList.map((o) => ({ ...o, contact: (contactBy.get(o.id) as any) ?? null, events: count.get(o.id) ?? 0 }));
-  return <OrganizersPanel rows={rows} />;
+// A2-M29: the list is searched and paged on the server, so every organizer can be reached, not only the first 200.
+async function OrganizersTab({ db, q, page }: { db: Db; q: string; page: number }) {
+  const result = await loadOrganizerPage(db, q, page);
+  if (!result.ok) return <TabError what={result.what} />;
+  return <OrganizersPanel rows={result.rows} total={result.total} page={page} pageSize={ORGANIZER_PAGE_SIZE} q={q} />;
 }
 
 async function TicketsTab({ db }: { db: Db }) {

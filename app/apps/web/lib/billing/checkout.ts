@@ -33,7 +33,7 @@ import type { Period, Tier } from "./webhook";
 // The work is a pure function over injected dependencies so every rule is unit-tested without Stripe or a database.
 
 export class CheckoutError extends Error {
-  constructor(public code: "ALREADY_MEMBER" | "FOUNDING_SEATS_HELD" | "RATE_LIMITED" | "CHECKOUT_IN_PROGRESS" | "CHECKOUT_UNCONFIRMED" | "MEMBERSHIP_REQUIRED" | "RENEWAL_NOT_CHARGED", message: string) { super(message); }
+  constructor(public code: "ALREADY_MEMBER" | "FOUNDING_SEATS_HELD" | "RATE_LIMITED" | "CHECKOUT_IN_PROGRESS" | "CHECKOUT_UNCONFIRMED" | "MEMBERSHIP_REQUIRED" | "RENEWAL_NOT_CHARGED" | "TERMS_CHANGED", message: string) { super(message); }
 }
 
 // A claim with no Stripe session after this long belongs to a request that died. The same limit is in claim_plan_checkout.
@@ -128,7 +128,7 @@ export async function reconcileStaleCheckouts(d: Pick<CheckoutDeps, "staleReserv
   return released;
 }
 
-export async function createPlanCheckoutWith(d: CheckoutDeps, userId: string, email: string, period: Period, origin: string) {
+export async function createPlanCheckoutWith(d: CheckoutDeps, userId: string, email: string, period: Period, origin: string, expectedTier?: Tier) {
   if (await d.hasPaidPlan(userId)) throw new CheckoutError("ALREADY_MEMBER", "You already have a plan. Change or cancel it under Me, Plan.");
   // P1-H1: a running subscription whose last renewal was voided by a pause. A second one beside it would be charged and
   // then sorted out as a duplicate, so a person puts this right instead.
@@ -163,6 +163,12 @@ export async function createPlanCheckoutWith(d: CheckoutDeps, userId: string, em
     throw e;
   }
   const seatHeld = tier === "founding" && !foundingGrace;
+  // A1-M3. The last seat went while the request was on its way: the member chose founding, or a period only founding has.
+  // Nothing is opened. The claim and the hold go back and the member chooses again from what is offered now.
+  if (tier === "regular" && (expectedTier === "founding" || period !== "monthly")) {
+    await giveBack(seatHeld);
+    throw new CheckoutError("TERMS_CHANGED", "The last founding seat was just taken, so that price is no longer available. Nothing was charged. Look at the plan below and choose again if you still want it.");
+  }
   // Regular members only have a monthly price until the owner sets six- and twelve-month regular prices [NEEDS CONFIRMATION]
   const effectivePeriod: Period = tier === "regular" ? "monthly" : period;
   let session: Awaited<ReturnType<CheckoutDeps["createSession"]>>;
@@ -293,9 +299,9 @@ export async function enforceCheckoutLimit(userId: string): Promise<void> {
     throw new CheckoutError("RATE_LIMITED", "That is a lot of checkouts in one hour. Try again later. Nothing was charged.");
 }
 
-export async function createPlanCheckout(userId: string, email: string, period: Period, origin: string) {
+export async function createPlanCheckout(userId: string, email: string, period: Period, origin: string, expectedTier?: Tier) {
   await enforceCheckoutLimit(userId);
-  return createPlanCheckoutWith(realCheckoutDeps(), userId, email, period, origin);
+  return createPlanCheckoutWith(realCheckoutDeps(), userId, email, period, origin, expectedTier);
 }
 
 export async function createAddonCheckout(userId: string, email: string, kind: "application_review" | "script_review", origin: string) {

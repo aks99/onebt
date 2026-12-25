@@ -16,6 +16,8 @@ import { Gate, gateFor } from "@/components/Gate";
 import { CopyButton } from "@/components/amplify/shared";
 import { useServerFields } from "@/components/ui/useServerState";
 import { useAutosave } from "@/components/ui/useAutosave";
+import { LIMITS } from "@/lib/pipeline/limits";
+import { LimitCounter } from "@/components/pipeline/LimitCounter";
 
 export interface PackRow { id: string; version: number; fields: PackFields; ai_fields: PackFields; field_sources: Record<string, string>; stale: boolean; pitch_kit: { length_seconds?: number; checklist?: Record<string, boolean>; self_review?: Record<string, string>; link?: string | null } | null; created_at: string }
 
@@ -96,6 +98,7 @@ export function PitchStudio({ pack, hasLockedIdea, hasSample, packsLeft }: { pac
                 <textarea rows={b.rows ?? 4} value={v} onChange={(e) => { editSeq.current[b.key] = (editSeq.current[b.key] ?? 0) + 1; setFieldState((m) => ({ ...m, [b.key]: "idle" })); setDrafts({ ...drafts, [b.key]: e.target.value }); }} onBlur={() => { if (v !== (flatten(pack.fields)[b.key] ?? "")) { noteSent(b.key, v); const seq = editSeq.current[b.key] ?? 0; setFieldState((m) => ({ ...m, [b.key]: "saving" })); run("Edit", async () => { let ok = false; try { const r = await updatePackField(pack.id, b.key, v); ok = r.ok; return r; } finally { if ((editSeq.current[b.key] ?? 0) === seq) setFieldState((m) => ({ ...m, [b.key]: ok ? "saved" : "error" })); } }); } }} className="w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-3 t-body" aria-label={b.title} />
                 <div className="mt-1 flex flex-wrap items-center gap-2 t-metadata text-[var(--text-muted)]">
                   <span className="tabular">{words(v)} words</span>
+                  <LimitCounter length={v.length} limit={LIMITS.packField} />
                   <CopyButton compact text={v} />
                   {pack.field_sources?.[b.key] === "user" && (pack.ai_fields as any)?.[b.key] !== undefined && <Button size="sm" variant="ghost" onClick={() => run("Reset", () => resetPackField(pack.id, b.key))}>Reset to AI version</Button>}
                   {/* After the buttons: the note appears as the member leaves the box, and must not move Copy mid-click. */}
@@ -138,7 +141,8 @@ function PitchKit({ pack }: { pack: PackRow }) {
   const autosave = useAutosave(async (_key, value) => {
     const kit = JSON.parse(value) as Kit;
     setStatus("saving"); setError(null);
-    const r = await savePitchKit(pack.id, { ...kit, linkPasted: LINK_OK.test(kit.linkPasted ?? "") ? kit.linkPasted : undefined });
+    // A2-M10: the box is sent as typed. An empty box clears the link; half a link keeps the stored one (the server says so).
+    const r = await savePitchKit(pack.id, { ...kit, linkPasted: (kit.linkPasted ?? "").trim() });
     if (r.ok) { confirmed.current = value; setStatus("saved"); } else { setStatus("error"); setError(r.message ?? GENERIC_ERROR); }
     return { ok: r.ok };
   });
@@ -164,10 +168,10 @@ function PitchKit({ pack }: { pack: PackRow }) {
       {script && <Pacer text={script} seconds={len} />}
       <div className="grid gap-2 sm:grid-cols-2">
         <div><h3 className="t-label mb-1 text-[var(--text-muted)]">SHOT CHECKLIST</h3><ul className="flex flex-col gap-1 t-compact">{CHECKLIST.map((c) => <li key={c}><label className="flex items-center gap-2"><input type="checkbox" className="h-6 w-6" checked={!!checks[c]} onChange={(e) => { const next = { ...checks, [c]: e.target.checked }; setChecks(next); commit({ checklist: next }); }} />{c}</label></li>)}</ul></div>
-        <div><h3 className="t-label mb-1 text-[var(--text-muted)]">SELF-REVIEW AFTER FILMING</h3><div className="flex flex-col gap-2">{SELF_REVIEW.map((q) => <label key={q.key} className="t-compact">{q.q}<input value={review[q.key] ?? ""} onChange={(e) => { const next = { ...review, [q.key]: e.target.value }; setReview(next); commit({ selfReview: next }); }} onBlur={() => { void autosave.flush("kit"); }} className="mt-1 h-10 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2" /></label>)}</div></div>
+        <div><h3 className="t-label mb-1 text-[var(--text-muted)]">SELF-REVIEW AFTER FILMING</h3><div className="flex flex-col gap-2">{SELF_REVIEW.map((q) => <label key={q.key} className="t-compact">{q.q}<input value={review[q.key] ?? ""} onChange={(e) => { const next = { ...review, [q.key]: e.target.value }; setReview(next); commit({ selfReview: next }); }} onBlur={() => { void autosave.flush("kit"); }} className="mt-1 h-10 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2" /><LimitCounter length={(review[q.key] ?? "").length} limit={LIMITS.selfReview} /></label>)}</div></div>
       </div>
       <label className="t-compact">Unlisted link, if a form asks for the video (a link, never a file)<input value={link} onChange={(e) => { setLink(e.target.value); commit({ linkPasted: e.target.value.trim() }); }} onBlur={() => { void autosave.flush("kit"); }} inputMode="url" placeholder="https://" className="mt-1 h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3" /></label>
-      {linkBad && <p className="t-metadata text-[var(--text-muted)]">The link is saved once it starts with http:// or https://. Paste a link, never a file.</p>}
+      {linkBad && <p role="status" className="t-metadata text-[var(--text-muted)]">Not saved yet: paste the whole link, starting with http:// or https://. Your earlier link is kept until then. Paste a link, never a file.</p>}
       {error && <ErrorNote>{error}</ErrorNote>}
       <div className="flex flex-wrap items-center gap-3"><Button size="sm" variant="secondary" onClick={() => { if (!autosave.dirty) setStatus("saved"); void autosave.flush("kit"); }}>Save kit</Button><SaveStatus state={status} /></div>
     </Card>

@@ -246,7 +246,7 @@ const ANSWERS = {
 function applications(p: PreviewProfile, evs: Row[], now: Date): Row[] {
   const blank = { user_id: p.userId, talk_id: p.talkId, event_name_manual: null, answers: {}, answer_sources: {}, ai_originals: {}, research_answers: null, readiness: null, readiness_passed: false,
     applied_at: null, follow_up_at: null, follow_up_sent_at: null, follow_up_draft: null, decision_date: null, no_enquiries: false, outcome: null, outcome_at: null, outcome_reason: null,
-    event_date: null, notes: null, authorship: null, counts_toward_100: false, stale: false, feedback_requested_at: null, pitch_variant_id: null };
+    event_date: null, notes: null, authorship: null, counts_toward_100: false, stale: false, feedback_requested_at: null, pitch_variant_id: null, parked_at: null, cycle_year: now.getUTCFullYear() };
   const research = { theme_in_own_words: "They are asking what it takes to mend something instead of replacing it.", past_talk_watched: "Last year's talk on repair cafes: she opened with an object in her hand.", why_this_audience: "A city audience that mostly lives close to people it has stopped talking to." };
   const forEvent = (i: number) => ({ event_id: evs[i].id, events: tracked(evs[i]), event_date: evs[i].event_date });
   if (p.role === "trial") {
@@ -384,6 +384,7 @@ function adminData(now: Date, evs: Row[]) {
       events: Object.fromEntries(evs.map((e) => [String(e.id), String(e.name)])), owners: {},
     },
     billing: {
+      unmatched_checkouts: [], unpaid_renewals: [],
       founding_seats_remaining: 12, revenue_this_month_cents: 160400, tax_this_month_cents: 12800, refunds_this_month_cents: 1700, disputes_this_month_cents: 0,
       overlapping_subscriptions: [], subscriptions: subs, addons,
       invoices: [
@@ -482,14 +483,14 @@ function build(role: PreviewRole, now: Date): PreviewDataset {
       { id: uuid(17, 2), user_id: p.userId, month: 10, year: now.getUTCFullYear() - 2, city: "Cardiff", country_code: "GB", organization: "Mediation Network Conference", audience_size: 300, topic: "What forty people said first", result_line: null, link: null },
     ] : [],
     idea_briefs: [full
-      ? { id: PREVIEW_IDS.brief, talk_id: p.talkId, user_id: p.userId, version: 2, answers: BRIEF_ANSWERS, is_draft: false, char_count: Object.values(BRIEF_ANSWERS).join("").length, completeness: null, created_at: timeFrom(now, -22) }
-      : { id: PREVIEW_IDS.brief, talk_id: p.talkId, user_id: p.userId, version: 1, answers: { idea: BRIEF_ANSWERS.idea, story: BRIEF_ANSWERS.story }, is_draft: true, char_count: (BRIEF_ANSWERS.idea + BRIEF_ANSWERS.story).length, completeness: null, created_at: timeFrom(now, -1) }],
+      ? { id: PREVIEW_IDS.brief, talk_id: p.talkId, user_id: p.userId, version: 2, revision: 1, answers: BRIEF_ANSWERS, is_draft: false, char_count: Object.values(BRIEF_ANSWERS).join("").length, completeness: null, created_at: timeFrom(now, -22) }
+      : { id: PREVIEW_IDS.brief, talk_id: p.talkId, user_id: p.userId, version: 1, revision: 1, answers: { idea: BRIEF_ANSWERS.idea, story: BRIEF_ANSWERS.story }, is_draft: true, char_count: (BRIEF_ANSWERS.idea + BRIEF_ANSWERS.story).length, completeness: null, created_at: timeFrom(now, -1) }],
     outlines: full ? [{ id: PREVIEW_IDS.outline, talk_id: p.talkId, user_id: p.userId, structure_template: "ted_four_beat" }] : [],
     outline_versions: full ? [
       { id: PREVIEW_IDS.outlineVersions[1], outline_id: PREVIEW_IDS.outline, version: 2, status: "final", source: "user", created_at: timeFrom(now, -19), finalized_at: timeFrom(now, -18), doc: outlineDoc(), outlines: { talk_id: p.talkId } },
       { id: PREVIEW_IDS.outlineVersions[0], outline_id: PREVIEW_IDS.outline, version: 1, status: "draft", source: "llm", created_at: timeFrom(now, -20), finalized_at: null, doc: outlineDoc(), outlines: { talk_id: p.talkId } },
     ] : [],
-    scripts: full ? [{ id: PREVIEW_IDS.script, talk_id: p.talkId, user_id: p.userId, locked_version_id: PREVIEW_IDS.scriptVersions[2], outline_version_id: PREVIEW_IDS.outlineVersions[1], draft_doc: null, organizer_script_deadline: null }] : [],
+    scripts: full ? [{ id: PREVIEW_IDS.script, talk_id: p.talkId, user_id: p.userId, locked_version_id: PREVIEW_IDS.scriptVersions[2], outline_version_id: PREVIEW_IDS.outlineVersions[1], draft_doc: null, draft_outline_version_id: null, organizer_script_deadline: null }] : [],
     script_versions: full ? [version(2, 3, "user", null, 8, scriptRubric()), version(1, 2, "llm", "kill_the_jargon", 10, null), version(0, 1, "llm", null, 12, null)] : [],
     claims: full ? [
       { id: uuid(18, 1), script_version_id: PREVIEW_IDS.scriptVersions[2], section_id: "s1", text: "My neighbour and I did not speak for eleven years.", claim_type: "personal", risk: "low", status: "verified", source_url: null, note: "My own account.", r5_flag: false, overclaim_flag: false, created_at: timeFrom(now, -7) },
@@ -524,7 +525,7 @@ function build(role: PreviewRole, now: Date): PreviewDataset {
     has_full_catalogue_access: () => p.fullCatalogue,
     is_spark_free: () => p.sparkFree,
     trial_limit_check: () => true,
-    follow_up_allowed: () => true,
+    follow_up_allowed: () => "OK",
     // Reads the screens make through functions.
     spark_event_preview: () => spark,
     finder_event_by_id: (a) => evs.find((e) => e.id === a.p_event) ?? evs[0],
@@ -543,6 +544,11 @@ function build(role: PreviewRole, now: Date): PreviewDataset {
     // P2-M6: the preview is read-only, so reading a review marks nothing.
     mark_review_opened: () => null,
     set_talk_event_date: () => null,
+    // Migration 0039: saves that answer with what they did. The preview stores nothing and says "saved", as its other saves do.
+    save_idea_brief: (a) => ({ status: "saved", id: PREVIEW_IDS.brief, version: 1, revision: Number(a.p_revision ?? 1), is_draft: a.p_final !== true, char_count: 0 }),
+    save_brief_completeness: () => true,
+    save_idea_score: () => "saved",
+    save_launch_kit: () => "saved",
     // P2-M7: the one allowances reader. The same numbers as the sample allowances row, plus free_plan (trial over).
     my_allowances: () => ({
       period_start: periodStart, resets_at: resetsAt,

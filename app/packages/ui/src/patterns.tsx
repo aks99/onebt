@@ -245,7 +245,7 @@ export function GateNotice(p: GateNoticeProps) {
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {p.trialAvailable && <Button size="sm" variant="milestone" onClick={p.onStartTrial}>Start 3-day free trial</Button>}
         {/* Held while a checkout request runs: dismissing then would not stop the request from opening checkout. */}
-        <Button size="sm" variant="ghost" disabled={!!p.busyPlan} onClick={p.onNotNow}>Not now</Button>
+        {p.onNotNow && <Button size="sm" variant="ghost" disabled={!!p.busyPlan} onClick={p.onNotNow}>Not now</Button>}
       </div>
       <p className="mt-2 t-metadata text-[var(--text-muted)]">We do not guarantee a stage. One promise: 100 ready applications and no yes, and your access is extended free while you keep applying.</p>
     </div>
@@ -255,7 +255,7 @@ export function GateNotice(p: GateNoticeProps) {
 // ---------------------------------------------------------------
 // AllowanceMeter: used and allowed, reset date, courtesy at 80%, exhausted (10.3). Never credits.
 // ---------------------------------------------------------------
-export function AllowanceMeter({ label, used, allowed, resetsOn }: { label: string; used: number; allowed: number; resetsOn: string }) {
+export function AllowanceMeter({ label, used, allowed, resetsOn, note }: { label: string; used: number; allowed: number; resetsOn: string; note?: string }) {
   const ratio = allowed === 0 ? 1 : Math.min(1, used / allowed);
   const left = Math.max(0, allowed - used);
   const state = left === 0 ? "exhausted" : ratio >= 0.8 ? "courtesy" : "ok";
@@ -268,9 +268,10 @@ export function AllowanceMeter({ label, used, allowed, resetsOn }: { label: stri
       <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--surface-2)]" role="progressbar" aria-valuemin={0} aria-valuemax={allowed} aria-valuenow={used} aria-label={`${label}: ${used} of ${allowed} used`}>
         <div className={cx("h-full rounded-full", state === "exhausted" ? "bg-[var(--text-muted)]" : "bg-[var(--accent-solid)]")} style={{ width: `${ratio * 100}%` }} />
       </div>
-      <span className="t-metadata text-[var(--text-muted)]">
-        {state === "exhausted" ? `Used up. Resets ${resetsOn}.` : state === "courtesy" ? `Nearly there. Resets ${resetsOn}.` : `Resets ${resetsOn}.`}
-      </span>
+      {/* A note replaces the reset text; with no reset date (a lifetime or unavailable allowance) there is none to show. */}
+      {(note || resetsOn) && <span className="t-metadata text-[var(--text-muted)]">
+        {note ? note : state === "exhausted" ? `Used up. Resets ${resetsOn}.` : state === "courtesy" ? `Nearly there. Resets ${resetsOn}.` : `Resets ${resetsOn}.`}
+      </span>}
     </div>
   );
 }

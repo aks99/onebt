@@ -319,13 +319,15 @@ describe("finding 23: a research note is saved on its own", () => {
     expect(apps.eq).toHaveBeenCalledWith("updated_at", "t1");
   });
 
-  it("keys that are not research questions are refused, and long notes are cut", async () => {
+  it("keys that are not research questions are refused, and long notes are refused, never cut", async () => {
     const apps = table({ data: { research_answers: {}, updated_at: "t1" } }, { data: { id: "a1" } });
     mocks.from.mockReturnValue(apps);
     expect(await saveResearch("a1", { status: "applied" })).toMatchObject({ ok: false, code: "INVALID" });
     expect(await saveResearch("a1", {})).toMatchObject({ ok: false, code: "INVALID" });
     expect(apps.update).not.toHaveBeenCalled();
-    await saveResearch("a1", { why_this_audience: "x".repeat(2500), notes: "no" });
+    expect(await saveResearch("a1", { why_this_audience: "x".repeat(2500), notes: "no" })).toMatchObject({ ok: false, code: "TOO_LONG" });
+    expect(apps.update).not.toHaveBeenCalled();
+    await saveResearch("a1", { why_this_audience: "x".repeat(2000), notes: "no" });
     expect(apps.update.mock.calls[0][0]).toEqual({ research_answers: { why_this_audience: "x".repeat(2000) } });
   });
 
@@ -465,7 +467,7 @@ describe("finding 27: text typed while an earlier save was on its way is kept", 
   it("the three blur-saved editors report their sends", () => {
     const detail = read("components/pipeline/ApplicationDetail.tsx");
     expect(detail).toContain("const [dateDrafts, setDateDrafts, noteDateSent] = useServerFields(serverDates);");
-    expect(detail).toContain('noteDateSent("notes", value.slice(0, 5000))');
+    expect(detail).toContain('noteDateSent("notes", value)');
     expect(detail).toContain("noteAnswerSent(key, text)");
     expect(read("components/pipeline/PitchStudio.tsx")).toContain("noteSent(b.key, v)");
   });

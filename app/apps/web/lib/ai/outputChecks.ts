@@ -1,5 +1,6 @@
 import { complianceFlags } from "../amplify/rules";
 import { validateClipPlan } from "../amplify/phase2";
+import { outlineUsable } from "../write/rules";
 
 // Checks on a structured output that its JSON schema cannot express. runAiAction runs them right after schema
 // validation, so a failure is BAD_OUTPUT: the reservation is released, nothing is saved for a retry and nothing is
@@ -41,7 +42,18 @@ function clipsWithinSixtySeconds(output: unknown) {
   if (!validateClipPlan((output as { clips?: unknown } | null)?.clips)) throw new Error("clip_plan: a clip is over 60 seconds or incomplete");
 }
 
-const CHECKS: Record<string, (output: unknown) => void> = { script_rubric: completeRubric, upload_pack: launchCopyPasses("upload_pack"), launch_copy: launchCopyPasses("launch_copy"), clip_plan: clipsWithinSixtySeconds };
+// A script section with no words is not a section: the draft would go on treating it as unwritten and the member
+// would be charged for nothing (A2-M5). The same check runs on a result saved earlier.
+function sectionHasWords(output: unknown) {
+  const text = (output as { text?: unknown } | null)?.text;
+  if (typeof text !== "string" || !text.trim()) throw new Error("script_section: the text is empty");
+}
+
+function outlineHasContent(output: unknown) {
+  if (!outlineUsable(output)) throw new Error("outline: no section has a purpose or a talking point");
+}
+
+const CHECKS: Record<string, (output: unknown) => void> = { script_rubric: completeRubric, upload_pack: launchCopyPasses("upload_pack"), launch_copy: launchCopyPasses("launch_copy"), clip_plan: clipsWithinSixtySeconds, script_section: sectionHasWords, outline: outlineHasContent, bio_updater: launchCopyPasses("bio_updater") };
 
 /** Throws when the output of this action is structurally valid but not usable. */
 export function checkOutput(actionKey: string, output: unknown): void {

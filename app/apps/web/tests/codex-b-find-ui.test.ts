@@ -65,7 +65,7 @@ describe("finding 5: the Idea Card and the grid show an idea that was edited bef
     render(h(IdeaCardDetail, { idea, expansion: null, canLock: true, scorecardsLeft: 3 }));
     expect(screen.getByRole("heading", { name: "Stop rules" })).toBeTruthy();
     expect(screen.queryByLabelText("Scorecard")).toBeNull();
-    expect(screen.getByText("Score this idea before locking it.")).toBeTruthy();
+    expect(screen.getByText("This idea has no score. If you changed its wording, the old score was cleared. Press Score again, then lock it.")).toBeTruthy();
     // The edited field is the member's; the untouched ones are still the AI draft.
     expect(screen.getByLabelText("Your idea in one sentence, Your words")).toBeTruthy();
     expect(screen.getByLabelText("Who disagrees, AI draft")).toBeTruthy();

@@ -3,6 +3,7 @@ import { useBlurSave } from "@/components/ui/useBlurSave";
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { draftProgress } from "@/lib/write/draft";
+import { editSectionText, sectionsWaiting, settleSection } from "@/lib/write/coverage";
 import { useRouter } from "next/navigation";
 import { Button, Card, RubricChip, cx } from "@onebigtalk/ui";
 import { discardDraft, lockScript, restoreVersion, runPass, saveScriptEdit, scoreScript, setScriptDeadline, startScript, undoDraftStart, unlockScript, writeNextSection, type DraftStartUndo } from "@/app/(app)/write/actions";
@@ -19,7 +20,7 @@ import { WhatToDo } from "@/components/ui/WhatToDo";
 import { GENERIC_ERROR, aiNote } from "@/lib/ui/copy";
 
 export interface VersionRow { id: string; version: number; source: string; pass_key: string | null; word_count: number; est_seconds: number; post_lock: boolean; created_at: string; rubric: ScriptRubric | null }
-export interface StudioProps { talkId: string; scriptId: string | null; outline: OutlineDoc | null; outlineFinal: boolean; outlineChangedAfterScript: boolean; doc: ScriptDoc | null; draft: ScriptDoc | null; versionId: string | null; versions: VersionRow[]; lockedVersionId: string | null; slotMinutes: number; targetWpm: number; measuredWpm: number | null; rubric: ScriptRubric | null; rubricStale?: boolean; deadline: string | null; hasMemberAccess: boolean; draftsLeft: number | null; passesLeft: number | null; uiMode?: "guided" | "expert"; draftId?: string | null; canDiscard?: boolean; redoAfterFailure?: boolean }
+export interface StudioProps { talkId: string; scriptId: string | null; outline: OutlineDoc | null; outlineFinal: boolean; outlineChangedAfterScript: boolean; doc: ScriptDoc | null; draft: ScriptDoc | null; versionId: string | null; versions: VersionRow[]; lockedVersionId: string | null; slotMinutes: number; targetWpm: number; measuredWpm: number | null; rubric: ScriptRubric | null; rubricStale?: boolean; deadline: string | null; hasMemberAccess: boolean; draftsLeft: number | null; passesLeft: number | null; uiMode?: "guided" | "expert"; draftId?: string | null; canDiscard?: boolean; redoAfterFailure?: boolean; draftFromEarlierOutline?: boolean }
 
 type PassNote = { pass: string; notes: string[]; removed: string[]; changed: string[]; prevVersionId: string | null };
 // What the last action wants shown: "Edits saved", what a pass changed, a notice that the content check could not
@@ -46,8 +47,15 @@ export function ScriptStudio(p: StudioProps) {
   // A saved version if there is one; otherwise the draft in progress, which the server keeps section by section.
   // It follows the server, so an editing pass, a restore or another version shows without a reload.
   // The text belongs to the version on screen (ASTRA-7): another version starts from its own saved text.
-  const [doc, setDoc] = useServerState<ScriptDoc | null>(p.doc ?? p.draft, p.versionId);
   const [dirty, setDirty] = useState(false);
+  // Unsaved text is not replaced by what the server sends for the same version (A2-H2).
+  const [doc, setDoc] = useServerState<ScriptDoc | null>(p.doc ?? p.draft, p.versionId, { dirty });
+  // Sections the member checked by hand ("I checked this section"): id -> the text they checked. A section stays settled
+  // only while its text is still that text. `ticks` are the talking points ticked for a section that is being checked.
+  const [settled, setSettled] = useState<Record<string, string>>({});
+  const [ticks, setTicks] = useState<Record<string, string[]>>({});
+  const savedDoc = p.doc ?? p.draft;
+  const settledIds = doc ? doc.sections.filter((x) => settled[x.id] !== undefined && settled[x.id] === x.text).map((x) => x.id) : [];
   // True while the text on screen is a draft being written and no longer the saved version `versionId` names
   // (Codex audit, finding 12). The downloads are made from that saved version, so they wait until the two agree.
   const [drafting, setDrafting] = useState(false);
@@ -59,6 +67,8 @@ export function ScriptStudio(p: StudioProps) {
   const [msg, setMsg] = useState<{ code: string; message: string; what: string } | null>(null);
   const progress = draftProgress(doc);
   const unfinished = !!p.draft;
+  // A partly written draft that was started from another outline version is never continued (A2-H3).
+  const earlierDraft = unfinished && !!p.draftFromEarlierOutline;
   const [pending, start] = useTransition();
   const router = useRouter();
   const locked = !!p.lockedVersionId;
@@ -73,6 +83,7 @@ export function ScriptStudio(p: StudioProps) {
   const budget = wordBudget(p.slotMinutes, wpm);
   const pace = paceLine(words, p.slotMinutes, wpm, p.measuredWpm != null);
   const cov = p.outline && doc ? coverage(p.outline, doc) : null;
+  const waitingCount = sectionsWaiting(doc);
   const text = doc ? doc.sections.map((s) => s.text).join("\n\n") : "";
   const read = text ? readability(text) : null;
   const jarg = text ? jargon(text).slice(0, 8) : [];
@@ -92,7 +103,7 @@ export function ScriptStudio(p: StudioProps) {
 
   // What belonged to the version left behind does not follow to the next one. A note stays only if it is about the
   // version now shown (the page has just moved to the version an action made).
-  useOnVersionChange(p.versionId, () => { setDirty(false); setDrafting(false); setOverride(""); setShown((s) => (s.for === p.versionId ? s : { for: p.versionId })); });
+  useOnVersionChange(p.versionId, () => { setDirty(false); setDrafting(false); setOverride(""); setSettled({}); setTicks({}); setShown((s) => (s.for === p.versionId ? s : { for: p.versionId })); });
   // A download is the saved version, never the text on screen: it is offered only when the two are the same, so not
   // with unsaved edits, not while an action is running and not while a new draft is replacing the text.
   const exportBlocked = dirty ? "Save your edits first. The file is made from the saved version."
@@ -121,11 +132,11 @@ export function ScriptStudio(p: StudioProps) {
   };
 
   // Section-by-section writing: each call writes one section and returns; the UI shows which one is being written.
-  function writeAll() {
+  function writeAll(fresh = false) {
     setMsg(null); setShown({ for: p.versionId });
     start(async () => {
       let unchecked: string | null = null;
-      const s = await startScript(p.talkId);
+      const s = fresh ? await startScript(p.talkId, true) : await startScript(p.talkId);
       if (!s.ok) { setMsg({ code: s.code, message: s.message, what: "Script draft" }); return; }
       if (!s.data) { setMsg({ code: "ERROR", message: "Could not start.", what: "Script draft" }); return; }
       const maxIterations = Math.max(12, (p.outline?.sections.length ?? 0) + 2);
@@ -167,17 +178,18 @@ export function ScriptStudio(p: StudioProps) {
         <div className="flex flex-col gap-1">
           <div className="flex flex-wrap gap-2">
             {!doc && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess || startBlocked} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Starting"} onClick={() => writeAll()}>Draft my script with AI</Button>}
-            {redoDraft && <Button variant="milestone" disabled={dirty || !p.hasMemberAccess || startBlocked} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Starting"} onClick={writeAll}>Draft again from my finalized outline</Button>}
-            {unfinished && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess || continueBlocked} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Continuing"} onClick={() => writeAll()}>Continue writing ({progress.written} of {progress.total} sections written)</Button>}
+            {redoDraft && <Button variant="milestone" disabled={dirty || !p.hasMemberAccess || startBlocked} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Starting"} onClick={() => writeAll()}>Draft again from my finalized outline</Button>}
+            {unfinished && !earlierDraft && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess || continueBlocked} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Continuing"} onClick={() => writeAll()}>Continue writing ({progress.written} of {progress.total} sections written)</Button>}
+            {earlierDraft && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess || startBlocked} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Starting"} onClick={() => writeAll(true)}>Start again from my current outline</Button>}
             {p.canDiscard && p.scriptId && p.draftId && !confirmDiscard && <Button variant="ghost" disabled={pending} onClick={() => setConfirmDiscard(true)}>Discard this draft</Button>}
-            {doc && p.versionId && !locked && !unfinished && <Button disabled={!dirty} loading={pending} onClick={() => run("Save", () => saveScriptEdit(p.scriptId!, doc, p.versionId!), () => { setDirty(false); return { saved: true }; })}>Save edits</Button>}
+            {doc && p.versionId && !locked && !unfinished && <Button disabled={!dirty} loading={pending} onClick={() => run("Save", () => saveScriptEdit(p.scriptId!, doc, p.versionId!, settledIds), () => { setDirty(false); return { saved: true }; })}>Save edits</Button>}
             {doc && p.versionId && exportLink("pdf", "PDF")}
             {doc && p.versionId && exportLink("docx", "Word file")}
             {doc && p.versionId && exportLink("txt", "Plain text for a teleprompter")}
           </div>
           {confirmDiscard && p.scriptId && p.draftId && <InlineConfirm busy={pending} question={p.versions.length > 0 ? "Discard this unfinished draft? Your saved versions are not touched." : `Discard this unfinished draft? ${progress.written} of ${progress.total} sections are written and nothing else is saved yet.`} yes="Discard the draft" no="Keep it" onYes={() => { setConfirmDiscard(false); run("Discard", () => discardDraft(p.scriptId!, p.draftId!)); }} onNo={() => setConfirmDiscard(false)} />}
-          {((!doc || redoDraft) && startBlocked || unfinished && continueBlocked) && p.hasMemberAccess && <p role="status" className="t-compact text-[var(--warning-text)]">You have no script drafts left this month, so a new draft cannot start. They reset on the first of next month. {p.versions.length > 0 ? "Your saved script stays as it is." : ""}</p>}
-          {(!doc || redoDraft) && !unfinished && <AiActionNote>{aiNote({ minutes: "a few minutes and arrives one section at a time", uses: p.draftsLeft !== null ? { left: p.draftsLeft, one: "script draft", many: "script drafts" } : null, keeps: redoDraft ? "Earlier versions are kept." : null })}</AiActionNote>}
+          {((!doc || redoDraft) && startBlocked || earlierDraft && startBlocked || unfinished && !earlierDraft && continueBlocked) && p.hasMemberAccess && <p role="status" className="t-compact text-[var(--warning-text)]">You have no script drafts left this month, so a new draft cannot start. They reset on the first of next month. {p.versions.length > 0 ? "Your saved script stays as it is." : ""}</p>}
+          {(!doc || redoDraft || earlierDraft) && (!unfinished || earlierDraft) && <AiActionNote>{aiNote({ minutes: "a few minutes and arrives one section at a time", uses: p.draftsLeft !== null ? { left: p.draftsLeft, one: "script draft", many: "script drafts" } : null, keeps: redoDraft || earlierDraft ? "Earlier versions are kept." : null })}</AiActionNote>}
           {doc && p.versionId && exportBlocked && <p className="t-compact text-[var(--text-secondary)]">{exportBlocked}</p>}
         </div>
       </div>
@@ -190,7 +202,8 @@ export function ScriptStudio(p: StudioProps) {
       {!p.hasMemberAccess && p.outlineFinal && (!doc || unfinished || p.outlineChangedAfterScript) && <Gate what="Script drafts" reason="Members get 3 full drafts a month and 30 editing passes." />}
       {p.outlineChangedAfterScript && <div role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">The outline was finalized again after this script was written. Re-read the sections or write a fresh draft.</div>}
       {locked && <div role="status" className="rounded-[var(--radius)] border border-[var(--accent-outline)] bg-[var(--surface-2)] p-3 t-compact">Script locked{isLockedVersion ? "" : ` (version ${p.versions.find((v) => v.id === p.lockedVersionId)?.version ?? ""} is the locked one; you are viewing another)`}. This is the rehearsal baseline. Edits need an unlock and are marked post-lock.</div>}
-      {unfinished && !pending && <div role="status" className="rounded-[var(--radius)] border border-[var(--border-strong)] bg-[var(--surface-2)] p-3 t-compact">This draft is saved as it is written: {progress.written} of {progress.total} sections so far. Continue writing picks up at the next section and uses nothing more from your allowance. You can edit every section once the draft is complete.</div>}
+      {earlierDraft && !pending && <div role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">This draft was written from an earlier outline: {progress.written} of {progress.total} sections. Your outline has changed since, so it cannot be continued. Start again from your current outline (this uses one script draft), or discard it. Your saved versions are not touched.</div>}
+      {unfinished && !earlierDraft && !pending && <div role="status" className="rounded-[var(--radius)] border border-[var(--border-strong)] bg-[var(--surface-2)] p-3 t-compact">This draft is saved as it is written: {progress.written} of {progress.total} sections so far. Continue writing picks up at the next section and uses nothing more from your allowance. You can edit every section once the draft is complete.</div>}
       {writingStatus && <p role="status" className="t-compact text-[var(--ai-text)]">{writingStatus}</p>}
 
       {doc && (
@@ -202,17 +215,26 @@ export function ScriptStudio(p: StudioProps) {
               <span>{pace.text}</span>
               {pace.over && p.versionId && !locked && !unfinished && <Button size="sm" variant="secondary" disabled={dirty} loading={pending} onClick={() => run("Cut to time", () => runPass(p.scriptId!, "cut_to_time", p.versionId!), (d) => ({ passNote: { pass: "cut_to_time", notes: d.notes, removed: d.removed, changed: d.changed, prevVersionId: p.versionId } }))}>Cut {cutPercent(words, p.slotMinutes, wpm)}% to time</Button>}
             </div>
+            {waitingCount > 0 && <p role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] p-3 t-compact">{waitingCount} section{waitingCount === 1 ? " has" : "s have"} new text, so what it covers has not been checked since the text changed. Open "Covers" under {waitingCount === 1 ? "it" : "each"} and tick what the text now covers, then press "I checked this section".</p>}
             {doc.sections.map((s, i) => {
               const os = p.outline?.sections.find((x) => x.id === s.id);
               const secWords = wordsIn(s.text);
+              const waiting = s.coverage_checked === false;
               return (
                 <Card key={s.id} className={cx("flex flex-col gap-2", writing === s.id && "border-[var(--ai-text)]")}>
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <CardTitle className="t-section">{i + 1}. {s.title}</CardTitle>
                     <span className="t-metadata tabular text-[var(--text-muted)]">{secWords} words · {formatClock(Math.round((secWords / wpm) * 60))} of {formatClock(os?.target_seconds ?? s.target_seconds)}{s.ending_point ? " · ending point" : ""}</span>
                   </div>
-                  <textarea value={s.text} disabled={locked || unfinished || pending} rows={Math.max(6, Math.ceil(secWords / 14))} onChange={(e) => { setDoc({ sections: doc.sections.map((x) => x.id === s.id ? { ...x, text: e.target.value } : x) }); setDirty(true); }} className="w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-3 t-editor-body disabled:opacity-80" aria-label={`Section ${i + 1} text`} placeholder={writing ? "Writing..." : "Not written yet."} />
-                  {os && (
+                  <textarea value={s.text} disabled={locked || unfinished || pending} rows={Math.max(6, Math.ceil(secWords / 14))} onChange={(e) => { setDoc(editSectionText(savedDoc, doc, s.id, e.target.value)); setDirty(true); }} className="w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-3 t-editor-body disabled:opacity-80" aria-label={`Section ${i + 1} text`} placeholder={writing ? "Writing..." : "Not written yet."} />
+                  {os && waiting && (
+                    <details className="t-metadata text-[var(--warning-text)]" open><summary className="cursor-pointer py-3">Coverage not checked since the text changed</summary>
+                      <p className="mt-1">The text of this section changed, so the points it covered before may not be in it any more. They are not counted as covered. Tick the talking points the text now covers.</p>
+                      <ul className="mt-1 flex flex-col gap-1">{os.talking_points.map((tp) => { const on = (ticks[s.id] ?? s.covered_point_ids).includes(tp.id); return <li key={tp.id}><label className="flex items-start gap-2"><input type="checkbox" className="mt-0.5 h-6 w-6" disabled={locked || pending} checked={on} onChange={(e) => setTicks((t) => { const cur = t[s.id] ?? s.covered_point_ids; return { ...t, [s.id]: e.target.checked ? [...cur, tp.id] : cur.filter((id) => id !== tp.id) }; })} /><span>{tp.text}</span></label></li>; })}</ul>
+                      <div className="mt-2"><Button size="sm" variant="secondary" disabled={locked || pending} onClick={() => { const ids = os.talking_points.map((tp) => tp.id); setDoc({ sections: doc.sections.map((x) => x.id === s.id ? settleSection(x, ids, ticks[s.id] ?? s.covered_point_ids) : x) }); setSettled((m) => ({ ...m, [s.id]: s.text })); setDirty(true); }}>I checked this section</Button></div>
+                    </details>
+                  )}
+                  {os && !waiting && (
                     <details className="t-metadata text-[var(--text-muted)]"><summary className="cursor-pointer py-3">Covers {s.covered_point_ids.length} of {os.talking_points.length} talking points{s.uncovered.length ? `, ${s.uncovered.length} uncovered` : ""}</summary>
                       <ul className="mt-1 list-disc pl-5">{os.talking_points.map((tp) => <li key={tp.id} className={s.covered_point_ids.includes(tp.id) ? "" : "text-[var(--warning-text)]"}>{tp.text}{s.uncovered.find((u) => u.id === tp.id) ? ` (uncovered: ${s.uncovered.find((u) => u.id === tp.id)!.why})` : ""}</li>)}</ul></details>
                   )}
@@ -270,7 +292,7 @@ export function ScriptStudio(p: StudioProps) {
               {read && <p>Grade level <strong className="tabular">{read.gradeLevel}</strong> · average sentence <strong className="tabular">{read.avgSentenceLength}</strong> words · {read.sentences} sentences</p>}
               {jarg.length > 0 && <p><strong>Jargon:</strong> {jarg.map((j) => `${j.word}${j.plain ? ` (try "${j.plain}")` : ""}`).join(", ")}</p>}
               {qk.length > 0 ? <ul className="flex flex-col gap-1">{qk.map((q) => <li key={q.key}><strong>{q.name}:</strong> "{q.quote}" <span className="text-[var(--text-secondary)]">{q.fix}</span></li>)}</ul> : <p className="text-[var(--text-secondary)]">No quirks from TED's list found.</p>}
-              {cov && <p>Coverage: {cov.covered} of {cov.total} talking points covered{cov.uncovered.length ? `, ${cov.uncovered.length} listed as uncovered` : ""}{cov.missing.length ? `, ${cov.missing.length} unaccounted` : ""}.</p>}
+              {cov && <p>Coverage: {cov.covered} of {cov.total} talking points covered{cov.uncovered.length ? `, ${cov.uncovered.length} listed as uncovered` : ""}{cov.missing.length ? `, ${cov.missing.length} unaccounted` : ""}{cov.waiting ? `. ${cov.waiting} section${cov.waiting === 1 ? " waits" : "s wait"} for a coverage check, so ${cov.waiting === 1 ? "its" : "their"} points are not counted` : ""}.</p>}
               <Link href="/write/factcheck" className="inline-flex min-h-11 items-center underline">Fact-check the claims</Link>
               </div>
             </details></Card>

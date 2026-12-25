@@ -66,7 +66,7 @@ describe("ASTRA-7 an edit, a pass and a restore act on the version on screen", (
     expect(versions.eq).toHaveBeenCalledWith("script_id", "script");
     expect(versions.eq).toHaveBeenCalledWith("user_id", "member");
     expect(versions.order).not.toHaveBeenCalled();
-    expect(versions.insert).toHaveBeenCalledWith(expect.objectContaining({ parent_version_id: "v1", doc: edited, source: "user", script_id: "script", user_id: "member" }));
+    expect(versions.insert).toHaveBeenCalledWith(expect.objectContaining({ parent_version_id: "v1", doc: { sections: [{ ...edited.sections[0], coverage_checked: false }, v1.sections[1]] }, source: "user", script_id: "script", user_id: "member" }));
   });
 
   it("saving the text exactly as the base version has it makes no new version", async () => {
@@ -97,7 +97,7 @@ describe("ASTRA-7 an edit, a pass and a restore act on the version on screen", (
     expect(request.vars.sections_json).not.toContain("Version two");
     expect(request.idempotencyKey).toBe("editing:script:simplify:v1:10:150:0");
     expect(versions.insert).toHaveBeenCalledWith(expect.objectContaining({ parent_version_id: "v1", pass_key: "simplify", source: "llm",
-      doc: { sections: [{ ...v1.sections[0], text: "Tighter opening." }, v1.sections[1]] } }));
+      doc: { sections: [{ ...v1.sections[0], text: "Tighter opening.", coverage_checked: false }, v1.sections[1]] } }));
   });
 
   it("a restore returns the version it made, so the page can show that one", async () => {
@@ -110,13 +110,13 @@ describe("ASTRA-7 an edit, a pass and a restore act on the version on screen", (
   it("the editors bind their text to the version shown and move to the version an action made", () => {
     const outline = read("components/write/OutlineEditor.tsx");
     const studio = read("components/write/ScriptStudio.tsx");
-    expect(outline).toContain("useServerState<OutlineDoc | null>(initial, versionId)");
-    expect(studio).toContain("useServerState<ScriptDoc | null>(p.doc ?? p.draft, p.versionId)");
+    expect(outline).toContain("useServerState<OutlineDoc | null>(initial, versionId, { dirty })");
+    expect(studio).toContain("useServerState<ScriptDoc | null>(p.doc ?? p.draft, p.versionId, { dirty })");
     expect(outline).toContain("router.replace(`/write/outline?v=${made}`)");
     expect(studio).toContain("router.replace(`/write/script?v=${made}`)");
     expect(studio).toContain("router.replace(`/write/script?v=${r.data!.versionId}`)");
     // Every version-making call names the version on screen.
-    expect(studio).toContain("saveScriptEdit(p.scriptId!, doc, p.versionId!)");
+    expect(studio).toContain("saveScriptEdit(p.scriptId!, doc, p.versionId!, settledIds)");
     expect(studio.match(/runPass\(p\.scriptId!, [^)]*\)/g)).toEqual(['runPass(p.scriptId!, "cut_to_time", p.versionId!)', "runPass(p.scriptId!, ps.key, p.versionId!)"]);
     // The pages read only this member's outline and script.
     expect(read("app/(app)/write/outline/page.tsx")).toContain('sb.from("outlines").select("id").eq("talk_id", talk.id).eq("user_id", user.id)');
@@ -185,7 +185,7 @@ describe("ASTRA-12 blocked drafts are not saved, and unchecked drafts say so", (
 
     const outline: OutlineDoc = { sections: [{ id: "hook", kind: "hook", purpose: "Open", talking_points: [], story_slot: false, target_seconds: 60, target_words: 150, ending_point: false }, { id: "close", kind: "close", purpose: "Close", talking_points: [], story_slot: false, target_seconds: 60, target_words: 150, ending_point: false }] };
     const draft: ScriptDoc = { sections: [section("hook", ""), section("close", "")] };
-    tables({ scripts: table({ data: { ...script, outline_version_id: "final", draft_doc: draft, draft_id: "draft-1", draft_revision: 1, outline_versions: { doc: outline, status: "final" } } }), profiles: table({ data: null }), writing_samples: table({ data: null }), idea_briefs: table({ data: null }) });
+    tables({ scripts: table({ data: { ...script, outline_version_id: "final", draft_doc: draft, draft_id: "draft-1", draft_outline_version_id: "final", draft_revision: 1, outline_versions: { doc: outline, status: "final" } } }), profiles: table({ data: null }), writing_samples: table({ data: null }), idea_briefs: table({ data: null }) });
     mocks.runAction.mockResolvedValue({ ok: true, result: { output: { text: "Opening.", word_count: 1, covered_point_ids: [], uncovered: [], claims: [] }, linterRan: false } });
     mocks.rpc.mockImplementation(async (name: string) => ({ data: name === "save_script_section" ? { doc: { sections: [section("hook", "Opening."), section("close", "")] }, revision: 2 } : null, error: null }));
     expect(await writeNextSection("script")).toMatchObject({ ok: true, data: { done: false, sectionId: "hook", notice: COMPLIANCE_NOTICE } });
@@ -213,14 +213,14 @@ describe("ASTRA-22 one outline and one script per talk", () => {
   it("a second first request that loses the race continues with the script the first one made", async () => {
     // No script on the first read; the insert hits the unique index; the second read finds the winner's script.
     const scripts = table({ data: null }, { error: { message: "duplicate key value violates unique constraint \"scripts_one_per_talk\"", code: "23505" } }, { data: { id: "existing", outline_version_id: "final" } });
-    tables({ outline_versions: table({ data: { id: "final", doc: { sections: [] } } }), scripts });
+    tables({ outline_versions: table({ data: { id: "final", doc: { sections: [{ id: "hook", purpose: "Open", talking_points: [] }] } } }), scripts });
     expect(await startScript("talk")).toEqual({ ok: true, data: { scriptId: "existing" } });
     expect(scripts.insert).toHaveBeenCalledTimes(1);
     expect(scripts.update).not.toHaveBeenCalled();
   });
 
   it("any other insert failure is still a failure", async () => {
-    tables({ outline_versions: table({ data: { id: "final", doc: { sections: [] } } }), scripts: table({ data: null }, { error: { message: "permission denied", code: "42501" } }) });
+    tables({ outline_versions: table({ data: { id: "final", doc: { sections: [{ id: "hook", purpose: "Open", talking_points: [] }] } } }), scripts: table({ data: null }, { error: { message: "permission denied", code: "42501" } }) });
     expect(await startScript("talk")).toMatchObject({ ok: false, code: "SAVE_FAILED" });
   });
 });

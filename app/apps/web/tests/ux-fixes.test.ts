@@ -26,8 +26,8 @@ describe("editors follow the server (lib/ui/serverState)", () => {
     expect(fingerprint(null)).toBe(fingerprint(undefined));
   });
   it("the editors that showed stale text after an AI action now use the server-following state", () => {
-    expect(read("components/write/OutlineEditor.tsx")).toContain("useServerState<OutlineDoc | null>(initial, versionId)");
-    expect(read("components/write/ScriptStudio.tsx")).toContain("useServerState<ScriptDoc | null>(p.doc ?? p.draft, p.versionId)");
+    expect(read("components/write/OutlineEditor.tsx")).toContain("useServerState<OutlineDoc | null>(initial, versionId, { dirty })");
+    expect(read("components/write/ScriptStudio.tsx")).toContain("useServerState<ScriptDoc | null>(p.doc ?? p.draft, p.versionId, { dirty })");
     expect(read("components/pipeline/PitchStudio.tsx")).toContain("useServerFields(serverFields)");
     expect(read("components/pipeline/ApplicationDetail.tsx")).toContain("useServerFields(app.answers ?? EMPTY)");
   });
@@ -262,7 +262,7 @@ describe("UX retest 4 fixes", () => {
     expect(form).not.toContain("!p.isDraft && <Button");
     // The save before the check goes through saveFinalBrief, which waits for draft saves and sends the latest text.
     expect(form).toMatch(/if \(p\.isDraft \|\| edited\.current\) \{\s+const \{ r: s, current \} = await saveFinalBrief\(\);/);
-    expect(read("app/(app)/write/actions.ts")).toContain("data: { chars, saved: finalSave, briefId }");
+    expect(read("app/(app)/write/actions.ts")).toContain("data: { id: row.id ?? null, briefId: row.id ?? null, revision: Number(row.revision ?? 0), isDraft: row.is_draft !== false, chars, saved: finalSave }");
     // The save note sits after the buttons, so "draft saved" appearing cannot move a button mid-click.
     expect(form.indexOf("Check completeness</Button>")).toBeLessThan(form.indexOf("more before Save opens"));
   });
@@ -281,7 +281,7 @@ describe("UX retest 4 fixes", () => {
     expect(hook).not.toContain("useTransition");
     for (const f of ["components/pipeline/ApplicationDetail.tsx", "components/pipeline/PitchStudio.tsx", "components/events/TargetRow.tsx", "components/write/FactcheckPanel.tsx", "components/write/ScriptStudio.tsx", "components/write/BriefForm.tsx"]) expect(read(f), f).toContain("blurSave.save(");
     expect(read("components/pipeline/ApplicationDetail.tsx")).toContain("if (AUTOSAVED.includes(what)) blurSave.save(work); else start(work);");
-    expect(read("components/write/BriefForm.tsx")).toMatch(/function flushDraft\(\) \{[^}]*void saveBrief\(/);
+    expect(read("components/write/BriefForm.tsx")).toMatch(/function flushDraft\(\) \{[^}]*void sendDraft\(/);
   });
   it("a member who arrived with a published talk is not shown an empty writing checklist", () => {
     expect(read("app/(app)/today/page.tsx")).toContain('input.path === "published" && input.briefChars === 0');

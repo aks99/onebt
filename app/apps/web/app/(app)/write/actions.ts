@@ -5,9 +5,11 @@ import { revalidatePath } from "next/cache";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
 import { attemptToken, complianceNotice, runActionForUser, profileText } from "@/lib/ai/server";
-import { BRIEF_MIN, briefChars, coverage, cutPercent, defaultSections, effectiveWpm, estimateSeconds, jargon, outlineForBudget, quirks, readability, renderBrief, scriptWords, wordBudget, type OutlineDoc, type ScriptDoc, type ScriptRubric, type ScriptSection } from "@/lib/write/rules";
+import { BRIEF_MIN, OUTLINE_EMPTY_MESSAGE, briefChars, coverage, cutPercent, defaultSections, effectiveWpm, estimateSeconds, jargon, outlineForBudget, outlineUsable, quirks, readability, renderBrief, scriptWords, wordBudget, type OutlineDoc, type ScriptDoc, type ScriptRubric } from "@/lib/write/rules";
 import { SLOT_RANGE, WPM_RANGE, usableLength } from "@/lib/write/length";
-import { draftMatchesOutline, draftProgress, nextEmptySection, sectionKey, skeletonFromOutline } from "@/lib/write/draft";
+import { draftFromEarlierOutline, draftMatchesOutline, draftProgress, nextEmptySection, sectionKey, skeletonFromOutline, startableOutline } from "@/lib/write/draft";
+import { coverageOnSave, markChangedSections } from "@/lib/write/coverage";
+import { TALK_TRY_AGAIN, isTalkLoadError } from "@/lib/pipeline/talkLoad";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
 
 // WRITE actions (Section 7). The two-step rule is enforced three times: here, in runAiAction's gates and in
@@ -21,34 +23,48 @@ async function me() {
 function bump() { for (const p of ["/write/brief", "/write/outline", "/write/script", "/write/factcheck", "/today", "/journey"]) revalidatePath(p); }
 
 // --- Idea Brief (F2.0) ------------------------------------------------------------------------
-// Autosave keeps a draft row (may be short). Save makes it a real brief (500+ characters, database rule).
-export async function saveBrief(talkId: string, answers: Record<string, string>, finalSave: boolean): Promise<ActionResult<{ chars: number; saved: boolean; briefId: string | null }>> {
+// Autosave keeps a draft row (may be short). Save makes it a real brief (500+ meaningful characters, database rule).
+// The screen says which brief and which revision it was made from. The database writes only if that is still the
+// latest brief at that revision; otherwise nothing is written and the stored answers come back as a CONFLICT, so an
+// older tab can never write over a newer one (A2-H1).
+export type BriefBase = { briefId: string | null; revision: number | null };
+export type BriefSaved = { id: string | null; briefId: string | null; revision: number; isDraft: boolean; chars: number; saved: boolean };
+export type BriefConflict = { briefId: string | null; revision: number; isDraft: boolean; answers: Record<string, string> };
+export async function saveBrief(talkId: string, answers: Record<string, string>, finalSave: boolean, base: BriefBase = { briefId: null, revision: null }): Promise<ActionResult<BriefSaved>> {
   const { user, sb } = await me();
   const clean = Object.fromEntries(Object.entries(answers).map(([k, v]) => [k, String(v ?? "").slice(0, 12000)]));
   const chars = briefChars(clean);
   if (finalSave && chars < BRIEF_MIN) return { ok: false, code: "BRIEF_TOO_SHORT", message: `${chars} of ${BRIEF_MIN} characters. The brief is what the outline is written from; a little more, please.` };
-  const { data: latest } = await sb.from("idea_briefs").select("id, version, is_draft").eq("talk_id", talkId).eq("user_id", user.id).order("version", { ascending: false }).limit(1).maybeSingle();
-  let error; let briefId: string | null = latest?.id ?? null;
-  if (latest && (latest.is_draft || !finalSave)) {
-    // keep editing the latest row; a saved brief that is edited again becomes a draft until saved again
-    ({ error } = await sb.from("idea_briefs").update({ answers: clean, is_draft: !finalSave }).eq("id", latest.id));
-  } else {
-    const ins = await sb.from("idea_briefs").insert({ user_id: user.id, talk_id: talkId, version: (latest?.version ?? 0) + 1, answers: clean, is_draft: !finalSave }).select("id").maybeSingle();
-    error = ins.error; briefId = ins.data?.id ?? null;
+  const { data, error } = await sb.rpc("save_idea_brief", { p_talk: talkId, p_brief: base.briefId ?? null, p_revision: base.revision ?? null, p_answers: clean, p_final: finalSave });
+  if (error) {
+    const m = error.message ?? "";
+    if (/idea_brief_minimum/.test(m)) return { ok: false, code: "BRIEF_TOO_SHORT", message: `${chars} of ${BRIEF_MIN} characters.` };
+    if (/MEMBER_ROW_LIMIT/.test(m)) return { ok: false, code: "SAVE_FAILED", message: "You have reached the limit of saved brief versions. Your text is still in the form." };
+    return { ok: false, code: "SAVE_FAILED", message: "Could not save. Your text is still in the form." };
   }
-  if (error) return { ok: false, code: "SAVE_FAILED", message: /idea_brief_minimum/.test(error.message) ? `${chars} of ${BRIEF_MIN} characters.` : "Could not save. Your text is still in the form." };
+  const row = data as { status?: string; id?: string | null; revision?: number; is_draft?: boolean; char_count?: number; answers?: Record<string, string> } | null;
+  if (!row || (row.status !== "saved" && row.status !== "conflict")) return { ok: false, code: "SAVE_FAILED", message: "Could not save. Your text is still in the form." };
+  if (row.status === "conflict") {
+    const detail: BriefConflict = { briefId: row.id ?? null, revision: Number(row.revision ?? 0), isDraft: row.is_draft !== false, answers: (row.answers ?? {}) as Record<string, string> };
+    return { ok: false, code: "CONFLICT", message: "This brief was changed in another tab. Nothing was overwritten.", detail };
+  }
   if (finalSave) { await sb.rpc("log_activity", { p_kind: "brief_saved", p_talk: talkId }); trackLater("brief_saved", user.id, { chars }); }
   bump();
-  return { ok: true, data: { chars, saved: finalSave, briefId } };
+  return { ok: true, data: { id: row.id ?? null, briefId: row.id ?? null, revision: Number(row.revision ?? 0), isDraft: row.is_draft !== false, chars, saved: finalSave } };
 }
 
 export async function briefCompleteness(briefId: string): Promise<ActionResult<{ answers: { key: string; present: boolean; strength: string; ask: string }[]; ready_for_outline: boolean; note: string }>> {
   const { user, sb } = await me();
   const { data: b } = await sb.from("idea_briefs").select("*").eq("id", briefId).eq("user_id", user.id).maybeSingle();
   if (!b) return { ok: false, code: "NOT_FOUND", message: "That brief is not here." };
-  const r = await runActionForUser<{ answers: { key: string; present: boolean; strength: string; ask: string }[]; ready_for_outline: boolean; note: string }>("brief_completeness", { talkId: b.talk_id, briefId, idempotencyKey: `brief-completeness:${briefId}`, vars: { char_count: String(b.char_count), brief_json: JSON.stringify(b.answers) } });
+  // The advice belongs to this revision of the answers: it is part of the retry identity, and it is stored only while
+  // the answers are still at this revision (A2-M2).
+  const revision = Number(b.revision ?? 1);
+  const r = await runActionForUser<{ answers: { key: string; present: boolean; strength: string; ask: string }[]; ready_for_outline: boolean; note: string }>("brief_completeness", { talkId: b.talk_id, briefId, idempotencyKey: `brief-completeness:${briefId}:${revision}`, vars: { char_count: String(b.char_count), brief_json: JSON.stringify(b.answers) } });
   if (!r.ok) return r;
-  await sb.from("idea_briefs").update({ completeness: r.result.output }).eq("id", briefId);
+  const { data: stored, error } = await sb.rpc("save_brief_completeness", { p_brief: briefId, p_revision: revision, p_completeness: r.result.output });
+  if (error) return { ok: false, code: "SAVE_FAILED", message: "The check ran but its advice could not be saved. Nothing extra was charged; press Check completeness again." };
+  if (stored !== true) return { ok: false, code: "BRIEF_CHANGED", message: "Your answers changed while they were being checked, so the advice was not kept. Press Check completeness again." };
   bump();
   return { ok: true, data: r.result.output };
 }
@@ -93,13 +109,20 @@ const OUTLINE_VERSION_ATTEMPTS = 3;
 // version is saved, "Regenerate" is a new generation. The browser sends nothing.
 export async function generateOutline(talkId: string): Promise<ActionResult<{ versionId: string; version: number; notice: string | null }>> {
   const { user, sb } = await me();
-  const [talk, { data: brief }, { data: idea }, { data: profile }, { data: outline }] = await Promise.all([
-    currentTalk(user.id, talkId),
-    sb.from("idea_briefs").select("*").eq("talk_id", talkId).eq("is_draft", false).order("version", { ascending: false }).limit(1).maybeSingle(),
-    sb.from("ideas").select("*").eq("talk_id", talkId).eq("status", "locked").maybeSingle(),
-    sb.from("profiles").select("display_name, expertise_line, city, country_code").eq("user_id", user.id).maybeSingle(),
-    sb.from("outlines").select("*").eq("talk_id", talkId).eq("user_id", user.id).limit(1).maybeSingle(),
-  ]);
+  let loaded;
+  try {
+    loaded = await Promise.all([
+      currentTalk(user.id, talkId),
+      sb.from("idea_briefs").select("*").eq("talk_id", talkId).eq("is_draft", false).order("version", { ascending: false }).limit(1).maybeSingle(),
+      sb.from("ideas").select("*").eq("talk_id", talkId).eq("status", "locked").maybeSingle(),
+      sb.from("profiles").select("display_name, expertise_line, city, country_code").eq("user_id", user.id).maybeSingle(),
+      sb.from("outlines").select("*").eq("talk_id", talkId).eq("user_id", user.id).limit(1).maybeSingle(),
+    ]);
+  } catch (e) {
+    if (isTalkLoadError(e)) return TALK_TRY_AGAIN;
+    throw e;
+  }
+  const [talk, { data: brief }, { data: idea }, { data: profile }, { data: outline }] = loaded;
   if (!talk) return { ok: false, code: "NOT_FOUND", message: "Talk not found." };
   if (!brief) return { ok: false, code: "BRIEF_TOO_SHORT", message: "Save your Idea Brief first (500 characters at least). The outline is written only from it." };
   if (!idea) return { ok: false, code: "IDEA_NOT_LOCKED", message: "Lock your idea in the Idea Lab first." };
@@ -166,6 +189,8 @@ export async function saveOutline(versionId: string, doc: OutlineDoc): Promise<A
   const { user, sb } = await me();
   const { data: v } = await sb.from("outline_versions").select("outline_id, status, doc").eq("id", versionId).eq("user_id", user.id).maybeSingle();
   if (!v) return { ok: false, code: "NOT_FOUND", message: "That outline is not here." };
+  // Deleting the last section is allowed while editing, but an outline with nothing in it is not saved (A2-M4).
+  if (!outlineUsable(doc)) return { ok: false, code: "OUTLINE_EMPTY", message: `${OUTLINE_EMPTY_MESSAGE} Nothing was saved; your text is still on this page.` };
   if (JSON.stringify(v.doc) === JSON.stringify(doc)) return { ok: true, data: { versionId, version: 0 } };
   const { data: vnum } = await sb.rpc("next_outline_version", { p_outline: v.outline_id });
   const { data: nv, error } = await sb.from("outline_versions").insert({ user_id: user.id, outline_id: v.outline_id, version: Number(vnum ?? 1), doc, status: "draft", source: "user" }).select("id, version").single();
@@ -176,8 +201,10 @@ export async function saveOutline(versionId: string, doc: OutlineDoc): Promise<A
 
 export async function finalizeOutline(versionId: string): Promise<ActionResult> {
   const { user, sb } = await me();
+  const { data: v } = await sb.from("outline_versions").select("doc").eq("id", versionId).eq("user_id", user.id).maybeSingle();
+  if (v && !outlineUsable(v.doc)) return { ok: false, code: "OUTLINE_EMPTY", message: OUTLINE_EMPTY_MESSAGE };
   const { error } = await sb.rpc("finalize_outline", { p_version: versionId });
-  if (error) return { ok: false, code: "FINALIZE_FAILED", message: "Could not finalize. Try again." };
+  if (error) return /OUTLINE_EMPTY/.test(error.message ?? "") ? { ok: false, code: "OUTLINE_EMPTY", message: OUTLINE_EMPTY_MESSAGE } : { ok: false, code: "FINALIZE_FAILED", message: "Could not finalize. Try again." };
   trackLater("outline_finalized", user.id);
   bump();
   return { ok: true };
@@ -198,15 +225,23 @@ async function scriptFor(sb: Awaited<ReturnType<typeof supabaseServer>>, userId:
   return { script, finalV };
 }
 
-// What "Draft again" replaced, handed back so a first section that fails can put it back (P2-M2).
-export type DraftStartUndo = { draftId: string; prev: { outlineVersionId: string; draftDoc: ScriptDoc | null; draftId: string | null; draftStartedAt: string | null } };
+// What "Draft again" replaced, handed back so a first section that fails can put it back (P2-M2). The outline version
+// the old draft was started from goes with it (A2-H3): the database keeps it with the draft, and it is sent back as it was.
+export type DraftStartUndo = { draftId: string; prev: { outlineVersionId: string; draftDoc: ScriptDoc | null; draftId: string | null; draftStartedAt: string | null; draftOutlineVersionId?: string | null } };
 
-export async function startScript(talkId: string): Promise<ActionResult<{ scriptId: string; undo?: DraftStartUndo }>> {
+const DRAFT_FROM_EARLIER_MESSAGE = "This draft was written from an earlier outline, so it cannot be continued. Start again from your current outline, or discard the draft.";
+const SCRIPT_OUTLINE_CHANGED_MESSAGE = "The outline changed after this draft was started, so the draft cannot be finished. Nothing more was used from your allowance. Start again from your current outline, or discard the draft.";
+const isOutlineChanged = (m: unknown) => /SCRIPT_OUTLINE_CHANGED/.test(String((m as { message?: string } | null)?.message ?? m ?? ""));
+
+// fresh: the member asked to start again from the current outline although a draft from an earlier outline is there.
+export async function startScript(talkId: string, fresh = false): Promise<ActionResult<{ scriptId: string; undo?: DraftStartUndo }>> {
   const { user, sb } = await me();
   const found = await scriptFor(sb, user.id, talkId);
   const { finalV } = found;
   let script = found.script;
   if (!finalV) return { ok: false, code: "OUTLINE_NOT_FINAL", message: "Finalize your outline first. The script is written only from it." };
+  // A script is never started from an outline with nothing in it (A2-M4).
+  if (!startableOutline(finalV.doc as OutlineDoc)) return { ok: false, code: "OUTLINE_EMPTY", message: OUTLINE_EMPTY_MESSAGE };
   if (!script) {
     const { data, error } = await sb.from("scripts").insert({ user_id: user.id, talk_id: talkId, outline_version_id: finalV.id }).select("id").single();
     if (data) { bump(); return { ok: true, data: { scriptId: data.id } }; }
@@ -216,17 +251,19 @@ export async function startScript(talkId: string): Promise<ActionResult<{ script
     script = (await scriptFor(sb, user.id, talkId)).script;
     if (!script) return { ok: false, code: "SAVE_FAILED", message: "Could not start the script." };
   }
-  if (script.outline_version_id !== finalV.id) {
-    // A revised outline may reuse section IDs. Start a new draft and allowance scope even then.
+  if (script.outline_version_id !== finalV.id || (fresh && draftFromEarlierOutline(script))) {
+    // A revised outline may reuse section IDs. Start a new draft and allowance scope even then. The database gives the
+    // new draft the script's current outline as its origin.
     const draftId = randomUUID();
-    const { data, error } = await sb.from("scripts").update({
+    const query = sb.from("scripts").update({
       outline_version_id: finalV.id,
       draft_doc: skeletonFromOutline(finalV.doc as OutlineDoc),
       draft_id: draftId,
       draft_started_at: new Date().toISOString(),
-    }).eq("id", script.id).eq("user_id", user.id).eq("outline_version_id", script.outline_version_id).select("id").maybeSingle();
+    }).eq("id", script.id).eq("user_id", user.id).eq("outline_version_id", script.outline_version_id);
+    const { data, error } = await (script.draft_id ? query.eq("draft_id", script.draft_id) : query.is("draft_id", null)).select("id").maybeSingle();
     if (error || !data) return { ok: false, code: "SAVE_FAILED", message: "Could not start from the revised outline. Refresh and try again." };
-    return { ok: true, data: { scriptId: script.id, undo: { draftId, prev: { outlineVersionId: script.outline_version_id, draftDoc: (script.draft_doc as ScriptDoc | null) ?? null, draftId: (script.draft_id as string | null) ?? null, draftStartedAt: (script.draft_started_at as string | null) ?? null } } } };
+    return { ok: true, data: { scriptId: script.id, undo: { draftId, prev: { outlineVersionId: script.outline_version_id, draftDoc: (script.draft_doc as ScriptDoc | null) ?? null, draftId: (script.draft_id as string | null) ?? null, draftStartedAt: (script.draft_started_at as string | null) ?? null, draftOutlineVersionId: (script.draft_outline_version_id as string | null) ?? null } } } };
   }
   return { ok: true, data: { scriptId: script.id } };
 }
@@ -241,13 +278,16 @@ export async function undoDraftStart(scriptId: string, undo: DraftStartUndo): Pr
   if (draftProgress(row.draft_doc as ScriptDoc | null).written > 0) return { ok: true };
   const prev = undo.prev;
   const prevDoc = prev.draftDoc && Array.isArray((prev.draftDoc as ScriptDoc).sections) ? prev.draftDoc : null;
-  const restoreDraft = { draft_doc: prevDoc, draft_id: prevDoc ? prev.draftId : null, draft_started_at: prevDoc ? prev.draftStartedAt : null };
+  // The old draft goes back with the outline version it was started from (null when that is not known). Without it
+  // the database would give the restored draft the outline the script stands on now, and the old text would look like
+  // it belonged to the new outline (A2-H3).
+  const restoreDraft = { draft_doc: prevDoc, draft_id: prevDoc ? prev.draftId : null, draft_started_at: prevDoc ? prev.draftStartedAt : null, draft_outline_version_id: prevDoc ? (prev.draftOutlineVersionId ?? null) : null };
   // The database refuses to point a script at an outline version that is no longer final (scripts_final_gate).
   const back = await sb.from("scripts").update({ outline_version_id: prev.outlineVersionId, ...restoreDraft }).eq("id", scriptId).eq("user_id", user.id).eq("draft_id", undo.draftId).select("id").maybeSingle();
   if (!back.error && back.data) { bump(); return { ok: true }; }
   // The earlier outline is gone from "final", so the script stays pointed at the current one. A partly written earlier
-  // draft stays as it was; an empty one is left as the empty slot "Draft again" made, which the page does not show
-  // in place of the saved version and which "Draft again" still starts from.
+  // draft stays as it was, still marked as written from the earlier outline; an empty one is left as the empty slot
+  // "Draft again" made, which the page does not show in place of the saved version and which "Draft again" still starts from.
   if (prevDoc && draftProgress(prevDoc).written > 0) await sb.from("scripts").update(restoreDraft).eq("id", scriptId).eq("user_id", user.id).eq("draft_id", undo.draftId);
   bump();
   return { ok: true };
@@ -264,7 +304,9 @@ export async function discardDraft(scriptId: string, draftId: string): Promise<A
 
 // Writes the next unwritten section; the client calls this repeatedly to "stream" section by section.
 // notice: set when the content guidelines check could not run on the section just written (contract A2).
-export async function writeNextSection(scriptId: string): Promise<ActionResult<{ doc: ScriptDoc; done: boolean; sectionId: string | null; versionId?: string; notice?: string | null }>> {
+// startFresh: the member asked to start again from the current outline. Without it a draft that was written from an
+// earlier outline is never continued and never replaced (A2-H3).
+export async function writeNextSection(scriptId: string, startFresh = false): Promise<ActionResult<{ doc: ScriptDoc; done: boolean; sectionId: string | null; versionId?: string; notice?: string | null }>> {
   const { user, sb } = await me();
   const { data: script } = await sb.from("scripts").select("*, outline_versions(doc, status), talks(measured_wpm)").eq("id", scriptId).eq("user_id", user.id).maybeSingle();
   if (!script) return { ok: false, code: "NOT_FOUND", message: "Script not found." };
@@ -276,7 +318,10 @@ export async function writeNextSection(scriptId: string): Promise<ActionResult<{
   // The draft in progress is read from the script row, never from the browser, and saved after every section.
   let draft = (script.draft_doc as ScriptDoc | null) ?? null;
   let draftId = (script.draft_id as string | null) ?? null;
-  if (!draft || !draftId || !draftMatchesOutline(draft, outline)) {
+  const stale = !!draft && !!draftId && (draftFromEarlierOutline(script) || !draftMatchesOutline(draft, outline));
+  if (stale && !startFresh) return { ok: false, code: "DRAFT_FROM_EARLIER_OUTLINE", message: DRAFT_FROM_EARLIER_MESSAGE };
+  if (!draft || !draftId || stale) {
+    if (!startableOutline(outline)) return { ok: false, code: "OUTLINE_EMPTY", message: OUTLINE_EMPTY_MESSAGE };
     draft = skeletonFromOutline(outline); draftId = randomUUID();
     const query = sb.from("scripts").update({ draft_doc: draft, draft_id: draftId, draft_started_at: new Date().toISOString() })
       .eq("id", scriptId).eq("user_id", user.id).eq("outline_version_id", script.outline_version_id);
@@ -307,6 +352,8 @@ export async function writeNextSection(scriptId: string): Promise<ActionResult<{
     p_script: scriptId, p_draft: draftId, p_section: next.id,
     p_patch: { text: o.text, covered_point_ids: o.covered_point_ids ?? [], uncovered: o.uncovered ?? [] },
   });
+  if (isOutlineChanged(error)) return { ok: false, code: "SCRIPT_OUTLINE_CHANGED", message: SCRIPT_OUTLINE_CHANGED_MESSAGE };
+  if (/SECTION_EMPTY/.test(error?.message ?? "")) return { ok: false, code: "BAD_OUTPUT", message: "That section came back empty and was not saved. Try again." };
   if (error || !saved) return { ok: false, code: "SAVE_FAILED", message: "That section was written but could not be saved. Refresh to continue from the current draft." };
   const { doc: updated, revision } = saved as { doc: ScriptDoc; revision: number };
   const notice = complianceNotice(r.result);
@@ -325,7 +372,8 @@ async function finishDraft(sb: Awaited<ReturnType<typeof supabaseServer>>, userI
     bump();
     trackLater("script_drafted", userId, { sections: doc.sections.length, words: scriptWords(doc) });
     return { ok: true, data: { doc, done: true, sectionId, versionId: version.id, notice } };
-  } catch {
+  } catch (e) {
+    if (isOutlineChanged(e)) return { ok: false, code: "SCRIPT_OUTLINE_CHANGED", message: SCRIPT_OUTLINE_CHANGED_MESSAGE };
     return { ok: false, code: "SAVE_FAILED", message: "Could not save the completed draft. Refresh to continue from the current draft." };
   }
 }
@@ -334,7 +382,9 @@ async function saveVersionInternal(sb: Awaited<ReturnType<typeof supabaseServer>
   const words = scriptWords(doc);
   const text = doc.sections.map((s) => s.text).join("\n\n");
   const cov = coverage(((script as any).outline_versions?.doc as OutlineDoc) ?? { sections: [] }, doc);
-  const metrics = { word_count: words, est_seconds: estimateSeconds(words, effectiveWpm(script.talks?.measured_wpm, script.target_wpm)), coverage: { covered_point_ids: doc.sections.flatMap((s) => s.covered_point_ids), uncovered: doc.sections.flatMap((s) => s.uncovered), missing: cov.missing }, readability: readability(text), quirks: quirks(text) };
+  // A section marked as not checked since its text changed counts as neither covered nor uncovered (A2-M6).
+  const checked = doc.sections.filter((s) => s.coverage_checked !== false);
+  const metrics = { word_count: words, est_seconds: estimateSeconds(words, effectiveWpm(script.talks?.measured_wpm, script.target_wpm)), coverage: { covered_point_ids: checked.flatMap((s) => s.covered_point_ids ?? []), uncovered: checked.flatMap((s) => s.uncovered ?? []), missing: cov.missing, waiting: cov.waiting }, readability: readability(text), quirks: quirks(text) };
   if (draft) {
     const { data, error } = await sb.rpc("finish_script_draft", { p_script: script.id, p_draft: draft.id, p_revision: draft.revision, p_metrics: metrics });
     if (error || !data) throw new Error(error?.message ?? "Draft changed");
@@ -356,14 +406,17 @@ async function baseVersion(sb: Awaited<ReturnType<typeof supabaseServer>>, userI
   return (data as { id: string; doc: ScriptDoc; word_count: number } | null) ?? null;
 }
 
-export async function saveScriptEdit(scriptId: string, doc: ScriptDoc, baseVersionId: string): Promise<ActionResult<{ versionId: string; version: number }>> {
+// settledSectionIds: the sections whose coverage the member checked by hand ("I checked this section"); their ticked
+// talking points are kept. Every other section with new text is marked as not checked (A2-M6).
+export async function saveScriptEdit(scriptId: string, doc: ScriptDoc, baseVersionId: string, settledSectionIds: string[] = []): Promise<ActionResult<{ versionId: string; version: number }>> {
   const { user, sb } = await me();
   const { data: script } = await sb.from("scripts").select("*, outline_versions(doc), talks(measured_wpm)").eq("id", scriptId).eq("user_id", user.id).maybeSingle();
   if (!script) return { ok: false, code: "NOT_FOUND", message: "Script not found." };
   const base = await baseVersion(sb, user.id, scriptId, baseVersionId);
   if (!base) return { ok: false, code: "NOT_FOUND", message: "The version you were editing is not here. Refresh and try again; your text is still on this page." };
-  if (JSON.stringify(base.doc) === JSON.stringify(doc)) return { ok: true, data: { versionId: base.id, version: 0 } };
-  try { const v = await saveVersionInternal(sb, user.id, script, doc, "user", null, base.id); bump(); return { ok: true, data: { versionId: v.id, version: v.version } }; }
+  const next = coverageOnSave(base.doc, doc, ((script as any).outline_versions?.doc as OutlineDoc | null) ?? null, settledSectionIds);
+  if (JSON.stringify(base.doc) === JSON.stringify(next)) return { ok: true, data: { versionId: base.id, version: 0 } };
+  try { const v = await saveVersionInternal(sb, user.id, script, next, "user", null, base.id); bump(); return { ok: true, data: { versionId: v.id, version: v.version } }; }
   catch { return { ok: false, code: "SAVE_FAILED", message: "Could not save the edit." }; }
 }
 
@@ -396,7 +449,8 @@ export async function runPass(scriptId: string, passKey: string, baseVersionId: 
   });
   if (!r.ok) return r;
   const patch = new Map(r.result.output.sections.map((s) => [s.id, s.text]));
-  const nd: ScriptDoc = { sections: doc.sections.map((s) => patch.has(s.id) ? { ...s, text: patch.get(s.id)! } : s) };
+  // A section whose text the pass changed no longer has coverage that was worked out for its old text (A2-M6).
+  const nd: ScriptDoc = markChangedSections(doc, { sections: doc.sections.map((s) => patch.has(s.id) ? { ...s, text: patch.get(s.id)! } : s) });
   try {
     const v = await saveVersionInternal(sb, user.id, script, nd, "llm", passKey, base.id);
     bump();

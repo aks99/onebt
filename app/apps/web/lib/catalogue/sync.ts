@@ -41,9 +41,15 @@ export async function syncSource(db: SupabaseClient, sourceId: string, actorId: 
   }
 }
 
+// A source list that cannot be read is a failure, never "no sources": the scheduled job would report success and
+// nothing would have been synced (A2-M31).
 export async function syncAllEnabled(db: SupabaseClient) {
-  const { data: sources } = await db.from("import_sources").select("id").eq("enabled", true).eq("kind", "google_sheet");
+  const { data: sources, error } = await db.from("import_sources").select("id").eq("enabled", true).eq("kind", "google_sheet");
+  if (error) throw new Error(`Could not read the list of sheet sources: ${error.message}`);
   const out: Record<string, SyncOutcome> = {};
   for (const s of sources ?? []) out[s.id] = await syncSource(db, s.id, null);
   return out;
 }
+
+/** A source finished when the import ran and none of its closing work failed. */
+export function finished(o: SyncOutcome): boolean { return o.ok && o.result.incomplete.length === 0; }

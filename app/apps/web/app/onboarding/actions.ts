@@ -1,4 +1,5 @@
 "use server";
+import { STORAGE_LIMIT_MESSAGE } from "@/lib/pipeline/limits";
 import { trackLater } from "@/lib/analytics/server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
@@ -37,6 +38,17 @@ export async function startTalk(path: OnboardingPath, q: ThreeQuestions): Promis
   // validateThreeQuestions applies the same rule, so this is the database having the last word. It names the field.
   if (error && /OFFICIAL_LINK_REQUIRED/.test(error.message ?? "")) return { ok: false, code: "OFFICIAL_LINK_REQUIRED", message: OFFICIAL_LINK_ERROR, detail: { publishedUrl: OFFICIAL_LINK_ERROR } };
   if (error || !talkId) return { ok: false, code: "SAVE_FAILED", message: "Could not create your Talk Record. Try again." };
+  // start_onboarding_talk returns the talk the member already has and ignores the link. When the published link was
+  // edited, set_publication is the only way to change it (A1-L1).
+  if (path === "published" && q.publishedUrl) {
+    const url = normalizeOfficialUrl(q.publishedUrl);
+    const { data: existing } = await sb.from("talks").select("published_url").eq("id", String(talkId)).eq("user_id", user.id).maybeSingle();
+    if (existing && existing.published_url !== url) {
+      const { error: pubError } = await sb.rpc("set_publication", { p_talk: String(talkId), p_state: "published", p_url: url });
+      if (pubError && /OFFICIAL_LINK_REQUIRED/.test(pubError.message ?? "")) return { ok: false, code: "OFFICIAL_LINK_REQUIRED", message: OFFICIAL_LINK_ERROR, detail: { publishedUrl: OFFICIAL_LINK_ERROR } };
+      if (pubError) return { ok: false, code: "SAVE_FAILED", message: "Could not save your link. Try again." };
+    }
+  }
   revalidatePath("/onboarding");
   trackLater("profile_saved", user.id, { path });
   return { ok: true, data: { talkId: String(talkId) } };
@@ -66,6 +78,7 @@ export async function logExistingApplication(talkId: string, a: ExistingApplicat
   // The database checks the same limits again (another tab may have used the last one in the meantime).
   if (error && /SPARK_APPLICATION_LIMIT/.test(error.message ?? "")) return APPLICATION_LIMIT;
   if (error && /TRIAL_EVENT_LIMIT|SPARK_EVENT_LIMIT/.test(error.message ?? "")) return EVENT_LIMIT;
+  if (error && /MEMBER_ROW_LIMIT/.test(error.message ?? "")) return { ok: false, code: "MEMBER_ROW_LIMIT", message: STORAGE_LIMIT_MESSAGE };
   if (error || !data) return { ok: false, code: "SAVE_FAILED", message: /one_per_cycle/.test(error?.message ?? "") ? "You already logged an application to this event for that year." : "Could not log it. Try again." };
   await sb.rpc("log_activity", { p_kind: "application_logged", p_talk: talkId });
   revalidatePath("/onboarding"); revalidatePath("/today"); revalidatePath("/journey");

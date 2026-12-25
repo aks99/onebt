@@ -37,6 +37,8 @@ export async function syncNow(sourceId: string): Promise<ActionResult<{ runId: s
   const r = await syncSource(await orPreview(supabaseAdmin), sourceId, userId);
   revalidatePath("/curate");
   if (!r.ok) return { ok: false, code: "SYNC_FAILED", message: r.message };
+  // A2-M31: the rows were imported, but the closing work did not finish. Say so instead of reporting success.
+  if (r.result.incomplete.length) return { ok: false, code: "SYNC_PARTIAL", message: `The sheet was imported, but the run is only partly finished: ${r.result.incomplete.join("; ")}. Press Sync now again.` };
   return { ok: true, data: { runId: r.result.runId, summary: r.result.summary as unknown as Record<string, number>, pending: r.result.pending } };
 }
 
@@ -59,6 +61,7 @@ export async function uploadCsv(form: FormData): Promise<ActionResult<{ runId: s
     return { ok: false, code: "IMPORT_FAILED", message: `The import stopped part-way. ${e instanceof Error ? e.message : "Try again."} Check Import runs before uploading again.` };
   }
   revalidatePath("/curate");
+  if (result.incomplete.length) return { ok: false, code: "IMPORT_PARTIAL", message: `The files were imported, but the run is only partly finished: ${result.incomplete.join("; ")}. Check Import runs before uploading again.` };
   return { ok: true, data: { runId: result.runId, summary: result.summary as unknown as Record<string, number>, pending: result.pending, problems: result.problems.length } };
 }
 
@@ -79,11 +82,20 @@ export async function acceptHighConfidence(runId: string): Promise<ActionResult<
   return { ok: true, data: { accepted: n } };
 }
 
-export async function verifyEvent(eventId: string, status: string | null, deadline: string | null, note: string): Promise<ActionResult> {
+// A2-M26: a deadline left empty means "leave it alone". Removing one is a separate, explicit instruction.
+// Plain words for the two merge refusals (A2-M26). Not exported: this file exports server actions only.
+function mergeMessage(raw: string | undefined): string | null {
+  if (/EVENT_ALREADY_MERGED/.test(raw ?? "")) return "One of these events was already merged into another event. Nothing was changed. Refresh the list.";
+  if (/EVENT_MERGED/.test(raw ?? "")) return "This event was merged into another event, so it can no longer be verified. Open the event it was merged into. Nothing was changed.";
+  return null;
+}
+
+export async function verifyEvent(eventId: string, status: string | null, deadline: string | null, note: string, clearDeadline = false): Promise<ActionResult> {
   await assertCurator();
+  if (clearDeadline && deadline) return { ok: false, code: "INVALID", message: "Choose a new deadline or remove it, not both." };
   const sb = await supabaseServer();
-  const { error } = await sb.rpc("verify_event", { p_event: eventId, p_status: status || null, p_deadline: deadline || null, p_note: note || null });
-  if (error) return { ok: false, code: "VERIFY_FAILED", message: error.message };
+  const { error } = await sb.rpc("verify_event", { p_event: eventId, p_status: status || null, p_deadline: clearDeadline ? null : deadline || null, p_note: note || null, p_clear_deadline: clearDeadline === true });
+  if (error) return { ok: false, code: /EVENT_MERGED/.test(error.message ?? "") ? "EVENT_MERGED" : "VERIFY_FAILED", message: mergeMessage(error.message) ?? error.message };
   revalidatePath("/curate");
   return { ok: true };
 }
@@ -92,7 +104,7 @@ export async function mergeEvents(keepId: string, dupId: string): Promise<Action
   await assertCurator();
   const sb = await supabaseServer();
   const { error } = await sb.rpc("merge_events", { p_keep: keepId, p_dup: dupId });
-  if (error) return { ok: false, code: "MERGE_FAILED", message: error.message };
+  if (error) return { ok: false, code: /EVENT_ALREADY_MERGED/.test(error.message ?? "") ? "EVENT_ALREADY_MERGED" : "MERGE_FAILED", message: mergeMessage(error.message) ?? error.message };
   revalidatePath("/curate");
   return { ok: true };
 }

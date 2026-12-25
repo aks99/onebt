@@ -13,6 +13,9 @@ const NEW_ACCOUNT_OK = ["/pricing"];
 /** The path a new account lands on: the pricing page (with its query) when that is where they were headed, else onboarding. */
 export function newAccountLanding(next: string): string {
   const path = next.split(/[?#]/)[0];
+  // The return from checkout (lib/billing/checkout.ts success_url): the exact path with the purchase marker, which is
+  // kept so a buyer whose session ran out on the way back still sees "Payment received" (A1-M4). Nothing else on /me.
+  if (path === "/me/plan" && new URLSearchParams(next.split("#")[0].split("?")[1] ?? "").get("purchased") === "1") return "/me/plan?purchased=1";
   return NEW_ACCOUNT_OK.includes(path) ? next : "/onboarding";
 }
 

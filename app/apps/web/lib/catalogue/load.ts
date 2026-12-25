@@ -1,6 +1,8 @@
 import { supabaseServer } from "@/lib/supabase/server";
 import { rankEvents, type MatchEvent, type MatchIdea, type MatchProfile, type MatchResult } from "./matching";
 import type { EventCardData, MemberState } from "@/components/events/EventCard";
+import { eventSearchFilter } from "./search";
+import { applicationsByEvent, earlierLinks } from "@/lib/pipeline/cycle";
 
 // Loads what the Event Finder needs with RLS on: the catalogue slice, the member's locked idea and profile,
 // accepted tags, and the member's own target, watch and application sets. Ranks in memory (a few thousand rows).
@@ -29,9 +31,10 @@ export async function loadFinder(userId: string, talkId: string | null, f: Filte
     if (f.from) q = q.gte("event_date", f.from);
     if (f.to) q = q.lte("event_date", f.to);
     if (f.q) {
-      // PostgREST's .or() accepts a filter expression, so pass only plain search characters.
-      const search = f.q.replace(/[^\p{L}\p{N} ]/gu, "").trim().slice(0, 100);
-      if (search) q = q.or(`name.ilike.%${search}%,theme.ilike.%${search}%`);
+      // A2-L5: punctuation in the search becomes the one-character wildcard, so "O'Brien" finds O’Brien and "Coca-Cola" finds
+      // Coca-Cola. Nothing that has a meaning inside PostgREST's .or() text gets through (see search.ts).
+      const filter = eventSearchFilter(f.q);
+      if (filter) q = q.or(filter);
     }
     return q;
   }
@@ -41,7 +44,7 @@ export async function loadFinder(userId: string, talkId: string | null, f: Filte
     sb.from("profiles").select("city, region, country_code, travel_radius_km, hometown, alma_mater, places_lived").eq("user_id", userId).maybeSingle(),
     sb.from("target_list").select("event_id").eq("user_id", userId),
     sb.from("event_watches").select("event_id").eq("user_id", userId),
-    sb.from("applications").select("id, event_id, created_at").eq("user_id", userId).not("event_id", "is", null).order("created_at", { ascending: true }),
+    sb.from("applications").select("id, event_id, status, cycle_year, created_at, applied_at").eq("user_id", userId).not("event_id", "is", null).order("created_at", { ascending: true }),
   ]);
   if (eventsError) throw new Error(eventsError.message);
   // F1.4.4 Local-connection finder: events in the member's city, hometown, places lived, or at the alma mater.
@@ -69,14 +72,24 @@ export async function loadFinder(userId: string, talkId: string | null, f: Filte
     parts: { theme: 0, geography: 0, deadline: 0, openCall: 0 },
     why: [], caution: null, daysToDeadline: null, distanceKm: null,
   }));
-  const watch = ranked?.watch ?? [];
-  if (member && f.deadlineWithin) apply = apply.filter((r) => r.daysToDeadline !== null && r.daysToDeadline <= f.deadlineWithin!);
-  if (member && f.slot) { const byId = new Map(matchEvents.map((e) => [e.id, e])); apply = apply.filter((r) => { const t = byId.get(r.eventId)?.talk_length_target; if (!t) return true; const nums = t.match(/\d+/g)?.map(Number) ?? []; return nums.length === 0 || nums.some((n) => n >= f.slot!); }); }
+  let watch = ranked?.watch ?? [];
+  // A2-M24: the deadline and talk-length filters apply to both lists. An event with no deadline does not pass "deadline
+  // within", and a deadline that has passed is not within anything.
+  const byEventId = new Map(matchEvents.map((e) => [e.id, e]));
+  const passes = (r: MatchResult) => {
+    if (f.deadlineWithin && !(r.daysToDeadline !== null && r.daysToDeadline >= 0 && r.daysToDeadline <= f.deadlineWithin)) return false;
+    if (f.slot) { const t = byEventId.get(r.eventId)?.talk_length_target; if (t) { const nums = t.match(/\d+/g)?.map(Number) ?? []; if (nums.length > 0 && !nums.some((n) => n >= f.slot!)) return false; } }
+    return true;
+  };
+  if (member) { apply = apply.filter(passes); watch = watch.filter(passes); }
   const matches = new Map<string, MatchResult>([...apply, ...watch].map((r) => [r.eventId, r]));
-  const tSet = new Set((targets ?? []).map((t) => t.event_id)), wSet = new Set((watches ?? []).map((w) => w.event_id)), aSet = new Set((apps ?? []).map((a) => a.event_id as string));
-  // The newest application per event wins, so "Tracked" opens this cycle's application directly.
-  const appIdBy = new Map<string, string>((apps ?? []).map((a: any) => [a.event_id as string, a.id as string]));
-  const state = new Map<string, MemberState>(ids.map((id) => [id, { targeted: tSet.has(id), tracked: aSet.has(id), watched: wSet.has(id), applicationId: appIdBy.get(id) ?? null }]));
-  return { events: list as EventCardData[], matches: member ? matches : new Map(), state,
+  const tSet = new Set((targets ?? []).map((t) => t.event_id)), wSet = new Set((watches ?? []).map((w) => w.event_id));
+  // A2-M13: "tracked" means an application for the current cycle. An earlier year's application is a separate link.
+  const appsByEvent = applicationsByEvent(((apps ?? []) as any[]).map((a) => ({ id: a.id as string, event_id: a.event_id as string, status: String(a.status ?? ""), cycle_year: (a.cycle_year as number | null) ?? null, created_at: (a.created_at as string | null) ?? null, applied_at: (a.applied_at as string | null) ?? null })), now);
+  const state = new Map<string, MemberState>(ids.map((id) => { const g = appsByEvent.get(id); return [id, { targeted: tSet.has(id), tracked: !!g?.current, watched: wSet.has(id), applicationId: g?.current?.id ?? null, earlier: earlierLinks(g?.earlier ?? []) }]; }));
+  // What is shown is what is counted: a member's lists, or the spark preview as it came.
+  const shownIds = new Set([...apply, ...watch].map((r) => r.eventId));
+  const shown = member ? list.filter((e) => shownIds.has(e.id)) : list;
+  return { events: shown as EventCardData[], matches: member ? matches : new Map(), state,
     apply, watch, idea: matchIdea, hasMemberAccess: member, profile: mp };
 }

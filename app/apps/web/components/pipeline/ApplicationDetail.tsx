@@ -7,7 +7,7 @@ import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AIDraftBlock, Button, Card, LinterFlag, RubricChip, StatusBadge, usDate, type PipelineStatus } from "@onebigtalk/ui";
 import { acceptVariantField, applyReadinessFix, archiveApplication, dismissVariantField, authorshipNoteFor, checkReadiness, draftFollowUp, logOutcome, markFeedbackRequested, markFollowUpSent, moveStatus, personalize, prefillFromPack, reopenApplication, saveAnswer, saveResearch, updateDates } from "@/app/(app)/find/applications/actions";
-import { APPLICATION_RUBRIC, FOLLOW_UP_REASONS, PARKABLE_STATUSES, RESEARCH_MIN, RESEARCH_QUESTIONS, aiDraftingProhibited, authorship, followUpAllowed, isParked, readinessPanel, researchComplete, type FollowUpVerdict, type Readiness } from "@/lib/pipeline/rules";
+import { APPLICATION_RUBRIC, APPLIED_DATE_REQUIRED_MESSAGE, FOLLOW_UP_REASONS, PARKABLE_STATUSES, RESEARCH_MIN, RESEARCH_QUESTIONS, aiDraftingProhibited, appliedDateEditable, authorship, followUpAllowed, isParked, readinessPanel, researchComplete, type FollowUpVerdict, type Readiness } from "@/lib/pipeline/rules";
 import { expectedAnswer, knownAnswers, noteSaved, noteServer } from "@/lib/pipeline/answerSync";
 import { countFor, overLimit, type FormField } from "@/lib/pipeline/formMapper";
 import { Gate, gateFor } from "@/components/Gate";
@@ -22,11 +22,13 @@ import { AiActionNote } from "@/components/ui/AiActionNote";
 import { useUiMode } from "@/components/ui/GuidedHint";
 import { AUTOSAVE_NOTE, GENERIC_ERROR, aiNote } from "@/lib/ui/copy";
 import { applicationStepText } from "@/lib/pipeline/steps";
+import { LIMITS } from "@/lib/pipeline/limits";
+import { LimitCounter } from "@/components/pipeline/LimitCounter";
 
 export interface AppDetail {
   id: string; status: PipelineStatus; answers: Record<string, string>; answer_sources: Record<string, string>; ai_originals: Record<string, string>; research_answers: Record<string, string> | null;
   readiness: Readiness | null; readiness_passed: boolean; applied_at: string | null; follow_up_at: string | null; follow_up_sent_at: string | null; follow_up_draft: string | null; decision_date: string | null; no_enquiries: boolean;
-  outcome: string | null; outcome_at: string | null; outcome_reason: string | null; event_date: string | null; notes: string | null; authorship: { your_words_pct?: number } | null; counts_toward_100: boolean; stale: boolean; feedback_requested_at: string | null; send_logged_at?: string | null; reapply_at?: string | null;
+  outcome: string | null; outcome_at: string | null; outcome_reason: string | null; event_date: string | null; notes: string | null; authorship: { your_words_pct?: number } | null; counts_toward_100: boolean; stale: boolean; feedback_requested_at: string | null; send_logged_at?: string | null; reapply_at?: string | null; parked_at?: string | null;
 }
 export interface AppEvent { id: string | null; name: string; city: string | null; country_code: string | null; theme: string | null; form_url: string | null; application_deadline: string | null; ai_policy: string; ai_policy_snippet: string | null; talk_length_target: string | null; local_connection_required: boolean | null; pitch_video_required: boolean | null; expired: boolean }
 
@@ -54,6 +56,7 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
   const [outcomeOpen, setOutcomeOpen] = useState(outcomeNeedsDetails);
   const [outcomeChoice, setOutcomeChoice] = useState<string>(outcomeStatus ? app.status : "");
   const [parkOpen, setParkOpen] = useState(false);
+  const [reasonLength, setReasonLength] = useState((app.outcome_reason ?? "").length);
   const parked = isParked(app);
   const [feedback, setFeedback] = useState<{ subject: string; body: string } | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -122,8 +125,8 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
   const autosave = useAutosave((key, value) => {
     const name = key.slice(2);
     if (key.startsWith("a:")) return persist("Edit", saveField(name, value));
-    if (key.startsWith("r:")) { noteResearchSent(name, value.slice(0, 2000)); return persist("Research", async () => { const r = await saveResearch(app.id, { [name]: value }); if (r.ok) confirmedOther.current[key] = value; return r; }); }
-    noteDateSent("notes", value.slice(0, 5000));
+    if (key.startsWith("r:")) { noteResearchSent(name, value); return persist("Research", async () => { const r = await saveResearch(app.id, { [name]: value }); if (r.ok) confirmedOther.current[key] = value; return r; }); }
+    noteDateSent("notes", value);
     return persist("Dates", async () => { const r = await updateDates(app.id, { notes: value }); if (r.ok) confirmedOther.current[key] = value; return r; });
   });
   const saveState = (area?: string): SaveState => { if (area && saveArea !== area) return "idle"; return (area ? blurSave.saving : pending || blurSave.saving) ? "saving" : saveFailed ? "error" : savedNote ? "saved" : "idle"; };
@@ -158,6 +161,7 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
               <label key={q.key} className="flex flex-col gap-1 t-compact">{q.label}<span className="text-[var(--text-muted)]">{q.help}</span>
                 <textarea rows={2} value={research[q.key] ?? ""} onChange={(e) => { const v = e.target.value; touched(); setResearch((r) => ({ ...r, [q.key]: v })); autosave.change(`r:${q.key}`, v, confirmedOther.current[`r:${q.key}`] ?? app.research_answers?.[q.key] ?? ""); }} onBlur={() => { void autosave.flush(`r:${q.key}`); }} className={input} />
                 <span className="t-metadata tabular text-[var(--text-muted)]">{(research[q.key] ?? "").trim().length} / {RESEARCH_MIN} minimum</span>
+                <LimitCounter length={(research[q.key] ?? "").length} limit={LIMITS.research} />
               </label>
             ))}
             <SaveStatus state={saveState("Research")} />
@@ -191,6 +195,7 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
                 <AIDraftBlock key={f.key} label={label(f.key)} title={`${f.label}${f.required || /\(optional\)\s*$/i.test(f.label) ? "" : " (optional)"}`}>
                   <textarea rows={f.key === "links" || f.key === "video_link" ? 2 : 5} value={v} onChange={(e) => { const nv = e.target.value; touched(); setDrafts({ ...drafts, [f.key]: nv }); autosave.change(`a:${f.key}`, nv, expectedAnswer(known.current, f.key)); }} onBlur={() => { void autosave.flush(`a:${f.key}`); }} className={input} aria-label={f.label} placeholder={f.key === "video_link" ? "Paste an unlisted YouTube or Vimeo link if the form asks for one" : ""} />
                   <p className={`t-metadata tabular ${over ? "text-[var(--danger-text)]" : "text-[var(--text-muted)]"}`}>{f.limit ? `${n} / ${f.limit} ${f.limit_type}${over ? ", over the limit" : ""}` : `${n} characters`}</p>
+                  <LimitCounter length={v.length} limit={LIMITS.answer} />
                   {pv && !aiOff && pv.text.trim() !== v.trim() && (
                     <div className="mt-2 rounded-[var(--radius)] border border-[var(--accent-outline)] bg-[var(--surface)] p-2">
                       <p className="t-metadata text-[var(--ai-text)]">Personalized for {ev.name}</p>
@@ -254,13 +259,16 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
 
           <Card className="flex flex-col gap-2 t-compact">
             <h2 className="t-section">Dates</h2>
-            <label>Applied on<input type="date" className={input} value={dateDrafts.applied_at ?? ""} onChange={(e) => { touched(); setDateDrafts((d) => ({ ...d, applied_at: e.target.value })); }} onBlur={(e) => { const v = e.target.value; if (v !== (app.applied_at ?? "")) { noteDateSent("applied_at", v); run("Dates", () => updateDates(app.id, { appliedAt: v })); } }} /></label>
+            {appliedDateEditable(app)
+              ? <label>Applied on<input type="date" required className={input} value={dateDrafts.applied_at ?? ""} onChange={(e) => { touched(); setDateDrafts((d) => ({ ...d, applied_at: e.target.value })); }} onBlur={(e) => { const v = e.target.value; if (v === (app.applied_at ?? "")) return; if (!v) { setDateDrafts((d) => ({ ...d, applied_at: app.applied_at ?? "" })); setMsg({ code: "APPLIED_DATE_REQUIRED", message: APPLIED_DATE_REQUIRED_MESSAGE, what: "Dates" }); return; } noteDateSent("applied_at", v); run("Dates", () => updateDates(app.id, { appliedAt: v }, new Date().getTimezoneOffset())); }} /></label>
+              : <p>Applied on: <span className="text-[var(--text-secondary)]">Set when you mark it applied</span></p>}
             <label>Follow-up on<input type="date" className={input} value={dateDrafts.follow_up_at ?? ""} onChange={(e) => { touched(); setDateDrafts((d) => ({ ...d, follow_up_at: e.target.value })); }} onBlur={(e) => { const v = e.target.value; if (v !== (app.follow_up_at ?? "")) { noteDateSent("follow_up_at", v); run("Dates", () => updateDates(app.id, { followUpAt: v })); } }} /></label>
             <label>Organizer's decision date (if stated)<input type="date" className={input} value={dateDrafts.decision_date ?? ""} onChange={(e) => { touched(); setDateDrafts((d) => ({ ...d, decision_date: e.target.value })); }} onBlur={(e) => { const v = e.target.value; if (v !== (app.decision_date ?? "")) { noteDateSent("decision_date", v); run("Dates", () => updateDates(app.id, { decisionDate: v })); } }} /></label>
             <label className="flex items-center gap-2"><input type="checkbox" className="h-6 w-6" checked={noEnquiries} onChange={(e) => { const checked = e.target.checked; setNoEnquiries(checked); run("Dates", () => updateDates(app.id, { noEnquiries: checked })); }} /> Their page says not to enquire</label>
             <label>{app.status === "accepted" ? "Date of your talk (event date)" : "Event date"}<input type="date" className={input} value={dateDrafts.event_date ?? ""} onChange={(e) => { touched(); setDateDrafts((d) => ({ ...d, event_date: e.target.value })); }} onBlur={(e) => { const v = e.target.value; if (v !== (app.event_date ?? "")) { noteDateSent("event_date", v); run("Dates", () => updateDates(app.id, { eventDate: v })); } }} /></label>
             <p className="t-metadata text-[var(--text-muted)]">{app.status === "accepted" ? (app.event_date ? "Changing the event date also changes the date of your talk, the countdown on Today and step 6 of your Journey." : "Add the event date so Today can count down to your talk and step 6 of your Journey can finish. It is saved as the date of your talk.") : "If you are accepted, this becomes the date of your talk."}</p>
             <label>Notes<textarea rows={3} className={input} value={dateDrafts.notes ?? ""} onChange={(e) => { const v = e.target.value; touched(); setDateDrafts((d) => ({ ...d, notes: v })); autosave.change("n:notes", v, confirmedOther.current["n:notes"] ?? app.notes ?? ""); }} onBlur={() => { void autosave.flush("n:notes"); }} /></label>
+            <LimitCounter length={(dateDrafts.notes ?? "").length} limit={LIMITS.notes} />
             <SaveStatus state={saveState("Dates")} />
           </Card>
 
@@ -268,7 +276,7 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
             <h2 className="t-section">Follow-up</h2>
             <p className="text-[var(--text-secondary)]">{FOLLOW_UP_REASONS[fu]}</p>
             {fu === "OK" && !followUp && <Button size="sm" variant="secondary" loading={pending} onClick={() => run("Follow-up", () => draftFollowUp(app.id), (d) => setFollowUp(d))}>Draft the follow-up</Button>}
-            {followUp && fu !== "ALREADY_SENT" && (
+            {followUp && fu === "OK" && (
               <div className="flex flex-col gap-2">
                 <p className="font-medium">{followUp.subject}</p>
                 <pre className="whitespace-pre-wrap rounded-[var(--radius)] bg-[var(--surface-2)] p-2 font-[inherit]">{followUp.body}</pre>
@@ -287,7 +295,8 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
                 <p className="t-metadata text-[var(--text-muted)]">To set aside something you never sent, use Park this application instead.</p>
                 <label>Date<input name="date" type="date" className={input} defaultValue={app.outcome_at ?? localToday()} /></label>
                 {outcomeChoice === "accepted" && <label>Event date (the date of your talk)<input name="eventDate" type="date" className={input} defaultValue={app.event_date ?? ""} /><span className="t-metadata text-[var(--text-muted)]">Also sets the date of your talk.</span></label>}
-                <label>Reason, if they gave one<input name="reason" className={input} defaultValue={app.outcome_reason ?? ""} /></label>
+                <label>Reason, if they gave one<input name="reason" className={input} defaultValue={app.outcome_reason ?? ""} onChange={(e) => setReasonLength(e.target.value.length)} /></label>
+                <LimitCounter length={reasonLength} limit={LIMITS.outcomeReason} />
                 {outcomeChoice === "declined" && <label className="flex items-center gap-2"><input name="reapply" type="checkbox" className="h-6 w-6" defaultChecked={app.status === "declined" ? !!app.reapply_at : true} /> Remind me to re-apply next cycle</label>}
                 <div className="flex gap-2"><Button size="sm" type="submit" disabled={!outcomeChoice} loading={pending}>{app.outcome ? "Save the outcome" : "Log outcome"}</Button><Button size="sm" type="button" variant="ghost" onClick={() => setOutcomeOpen(false)}>Cancel</Button></div>
               </form>

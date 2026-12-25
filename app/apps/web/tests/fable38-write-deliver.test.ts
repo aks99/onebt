@@ -50,7 +50,7 @@ describe("P2-M2 a failed first section leaves the member on their finished scrip
     tables({ scripts });
     const r = await undoDraftStart("s1", { draftId: "mine", prev: { outlineVersionId: "ov-old", draftDoc: written, draftId: "d-old", draftStartedAt: "t0" } });
     expect(r.ok).toBe(true);
-    expect(scripts.update).toHaveBeenCalledWith({ outline_version_id: "ov-old", draft_doc: written, draft_id: "d-old", draft_started_at: "t0" });
+    expect(scripts.update).toHaveBeenCalledWith({ outline_version_id: "ov-old", draft_doc: written, draft_id: "d-old", draft_started_at: "t0", draft_outline_version_id: null });
     expect(scripts.eq).toHaveBeenCalledWith("draft_id", "mine");
   });
 
@@ -70,7 +70,7 @@ describe("P2-M2 a failed first section leaves the member on their finished scrip
     tables({ scripts });
     const r = await undoDraftStart("s1", { draftId: "mine", prev: { outlineVersionId: "ov-old", draftDoc: written, draftId: "d-old", draftStartedAt: "t0" } });
     expect(r.ok).toBe(true);
-    expect(scripts.update).toHaveBeenLastCalledWith({ draft_doc: written, draft_id: "d-old", draft_started_at: "t0" });
+    expect(scripts.update).toHaveBeenLastCalledWith({ draft_doc: written, draft_id: "d-old", draft_started_at: "t0", draft_outline_version_id: null });
   });
 
   it("discard clears only the draft, guarded on its id", async () => {

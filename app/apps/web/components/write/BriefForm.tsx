@@ -9,6 +9,7 @@ import { StepFooter } from "@/components/ui/StepFooter";
 import { WhatToDo } from "@/components/ui/WhatToDo";
 import { AUTOSAVE_NOTE } from "@/lib/ui/copy";
 import { briefCompleteness, saveBrief, setStructure, setTalkLength } from "@/app/(app)/write/actions";
+import { answersSignature, mergeBriefAnswers } from "@/lib/write/briefMerge";
 import { BRIEF_MIN, BRIEF_PROMPTS, BRIEF_RECOMMENDED, TEMPLATES, briefChars, wordBudget } from "@/lib/write/rules";
 import { SLOT_RANGE, WPM_RANGE, readLengthInput } from "@/lib/write/length";
 import { Gate, gateFor } from "@/components/Gate";
@@ -16,8 +17,15 @@ import { Gate, gateFor } from "@/components/Gate";
 // What the counter line says about the last autosave. "saved" (a full save) is shown by the footer below the buttons.
 const DRAFT_NOTE = "Draft saved automatically. Press Save brief when you are ready for the outline.";
 const DRAFT_FAILED = "Draft not saved. Check your connection.";
+const PAUSED = "Saving is paused until you choose which text to keep.";
 
-export interface BriefProps { talkId: string; briefId: string | null; initial: Record<string, string>; isDraft: boolean; completeness: { answers: { key: string; present: boolean; strength: string; ask: string }[]; ready_for_outline: boolean; note: string } | null; slotMinutes: number; targetWpm: number; measuredWpm: number | null; template: string }
+type SaveResult = Awaited<ReturnType<typeof saveBrief>>;
+type Clash = { keys: string[]; theirs: Record<string, string> };
+const BRIEF_KEYS = BRIEF_PROMPTS.map((q) => q.key);
+const questionName = (k: string) => BRIEF_PROMPTS.find((q) => q.key === k)?.label ?? k;
+const excerpt = (t: string) => { const one = t.replace(/\s+/g, " ").trim(); return one.length > 160 ? `${one.slice(0, 160)}...` : one || "(empty)"; };
+
+export interface BriefProps { talkId: string; briefId: string | null; revision?: number | null; initial: Record<string, string>; isDraft: boolean; completeness: { answers: { key: string; present: boolean; strength: string; ask: string }[]; ready_for_outline: boolean; note: string } | null; slotMinutes: number; targetWpm: number; measuredWpm: number | null; template: string }
 
 // S4.1 Idea Brief: six prompts (plus one optional), live counter, Save disabled under 500 characters with
 // the reason shown, autosave of drafts, completeness advice that never blocks. Plus talk length and structure.
@@ -30,8 +38,17 @@ export function BriefForm(p: BriefProps) {
   const router = useRouter();
   const chars = briefChars(answers);
   const can = chars >= BRIEF_MIN;
-  const strength = (k: string) => p.completeness?.answers.find((a) => a.key === k)?.strength as "thin" | "adequate" | "strong" | undefined;
 
+  // The brief this screen was made from: its id, its revision and the answers the server held at that point. Every save
+  // names the brief and revision of the save before it (A2-H1); `answers` is what a merge compares against.
+  const base = useRef<{ briefId: string | null; revision: number | null; answers: Record<string, string> }>({ briefId: p.briefId, revision: p.revision ?? null, answers: p.initial });
+  // Two tabs changed the same question: saving waits until the member chooses.
+  const paused = useRef(false);
+  const [clash, setClash] = useState<Clash | null>(null);
+  // The answers the completeness advice on screen was made for. Typing makes the advice stale at once.
+  const [adviceFor, setAdviceFor] = useState<string | null>(() => p.completeness ? answersSignature(BRIEF_KEYS, p.initial) : null);
+  const adviceCurrent = !!p.completeness && adviceFor === answersSignature(BRIEF_KEYS, answers);
+  const strength = (k: string) => adviceCurrent ? p.completeness?.answers.find((a) => a.key === k)?.strength as "thin" | "adequate" | "strong" | undefined : undefined;
   const unsaved = useRef<Record<string, string> | null>(null);
   const edited = useRef(false);   // typed since the last full save
   const saveSeq = useRef(0);
@@ -44,34 +61,62 @@ export function BriefForm(p: BriefProps) {
   const wpmRef = useRef(p.targetWpm);
   useEffect(() => { slotRef.current = p.slotMinutes; }, [p.slotMinutes]);
   useEffect(() => { wpmRef.current = p.targetWpm; }, [p.targetWpm]);
-  const saveDraft = (next: Record<string, string>) => {
+  // Saves of this tab go out one at a time, in the order they were asked for (inflightDraft is the end of the line):
+  // each one must name the id and revision the save before it returned, so two of them can never be in the air together.
+  const queue = <R,>(task: () => Promise<R>): Promise<R> => {
+    const run = inflightDraft.current ? inflightDraft.current.then(task, task) : task();
+    const tail: Promise<unknown> = run.then(() => undefined, () => undefined).then(() => { if (inflightDraft.current === tail) inflightDraft.current = null; });
+    inflightDraft.current = tail;
+    return run;
+  };
+  // Puts the other tab's text on screen for the questions I had not changed, unless the member has typed in them since.
+  const showMerged = (merged: Record<string, string>, sent: Record<string, string>) => {
+    let next = latest.current; let moved = false;
+    for (const k of Object.keys(merged)) if (merged[k] !== (sent[k] ?? "") && (next[k] ?? "") === (sent[k] ?? "")) { next = { ...next, [k]: merged[k] }; moved = true; }
+    if (moved) { latest.current = next; setAnswers(next); }
+  };
+  const adopt = (r: Extract<SaveResult, { ok: true }>, sent: Record<string, string>) => {
+    base.current = { briefId: r.data?.id ?? base.current.briefId, revision: r.data?.revision ?? base.current.revision, answers: sent };
+  };
+  // One save, with the merge when another tab got there first. Runs inside the queue, and reads the form when its turn
+  // comes: a save that waited behind a merge must not put back the text from before it. After every conflict the merged
+  // text is on screen before anything else is sent, so what this tab builds on and what it shows always go together.
+  const persist = async (final: boolean): Promise<SaveResult> => {
+    if (paused.current) return { ok: false, code: "PAUSED", message: PAUSED };
+    let sent = latest.current;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const b = base.current;
+      const r = await saveBrief(p.talkId, sent, final, { briefId: b.briefId, revision: b.revision });
+      if (r.ok) { adopt(r, sent); return r; }
+      if (r.code !== "CONFLICT" || !r.detail) return r;
+      const theirs = r.detail as { briefId: string | null; revision: number; answers: Record<string, string> };
+      const { merged, clashes } = mergeBriefAnswers(b.answers, sent, theirs.answers);
+      base.current = { briefId: theirs.briefId, revision: theirs.revision, answers: theirs.answers };
+      showMerged(merged, sent);
+      if (clashes.length) {
+        paused.current = true;
+        setClash({ keys: clashes, theirs: theirs.answers });
+        return { ok: false, code: "CONFLICT", message: `Another tab changed ${clashes.length === 1 ? "the same answer" : "the same answers"} you changed. Choose which text to keep below, then save again.` };
+      }
+      // Nothing clashes: the other tab's text where I had not typed, mine where I had. Try again with that.
+      sent = merged;
+    }
+    return { ok: false, code: "CONFLICT", message: "This brief keeps changing in another tab. Your text is still here; press save once more." };
+  };
+  const noteDraft = (seq: number, r: SaveResult) => { if (seq === saveSeq.current) setSavedAt((cur) => cur === "saved" ? cur : r.ok ? DRAFT_NOTE : r.code === "PAUSED" || r.code === "CONFLICT" ? PAUSED : DRAFT_FAILED); };
+  const sendDraft = (seq: number) => queue(() => persist(false)).then((r) => { noteDraft(seq, r); return r; });
+  const saveDraft = () => {
     timer.current = null;
     unsaved.current = null;
     const seq = ++saveSeq.current;
-    start(async () => {
-      const req = saveBrief(p.talkId, next, false);
-      const tracked = req.catch(() => ({ ok: false as const }));
-      inflightDraft.current = inflightDraft.current ? inflightDraft.current.then(() => tracked) : tracked;
-      const r = await req;
-      if (seq === saveSeq.current) setSavedAt((cur) => cur === "saved" ? cur : r.ok ? DRAFT_NOTE : DRAFT_FAILED);
-    });
+    start(async () => { await sendDraft(seq); });
   };
   function onChange(key: string, v: string) {
     const next = { ...latest.current, [key]: v }; latest.current = next; editSeq.current += 1; setAnswers(next); edited.current = true; setSavedAt((cur) => (cur === "saved" ? null : cur));
     if (timer.current) clearTimeout(timer.current);
     unsaved.current = next;
-    timer.current = setTimeout(() => saveDraft(next), 1500);
+    timer.current = setTimeout(() => saveDraft(), 1500);
   }
-  // Leaving a field (to tap a link, a tab or Save) saves at once, so words typed in the last second and a half
-  // are not lost when the member moves on before the autosave delay runs out.
-  // This save runs outside the pending state on purpose: the blur comes just before the click on "Save brief",
-  // and a button that turned busy in between would swallow that click.
-  const trackInflight = () => {
-    let release!: () => void;
-    const gate = new Promise<void>((res) => { release = res; });
-    inflightDraft.current = inflightDraft.current ? inflightDraft.current.then(() => gate) : gate;
-    return release;
-  };
   // Waits until no draft save is on its way. The fields stay editable while this waits, so leaving a field can start
   // another draft save in the meantime: the check is repeated until nothing is left, instead of waiting for the one
   // save that was running when the button was clicked. Nothing is awaited between the last check and the caller's
@@ -87,15 +132,15 @@ export function BriefForm(p: BriefProps) {
       if (inflightDraft.current === waiting) inflightDraft.current = null;
     }
   };
+  // Leaving a field (to tap a link, a tab or Save) saves at once, so words typed in the last second and a half
+  // are not lost when the member moves on before the autosave delay runs out.
+  // This save runs outside the pending state on purpose: the blur comes just before the click on "Save brief",
+  // and a button that turned busy in between would swallow that click.
   function flushDraft() {
     if (!timer.current || !unsaved.current) return;
     clearTimeout(timer.current); timer.current = null;
-    const next = unsaved.current; unsaved.current = null;
-    const seq = ++saveSeq.current;
-    const release = trackInflight();
-    void saveBrief(p.talkId, next, false).then((r) => {
-      if (seq === saveSeq.current) setSavedAt((cur) => cur === "saved" ? cur : r.ok ? DRAFT_NOTE : DRAFT_FAILED);
-    }).finally(release);
+    unsaved.current = null;
+    void sendDraft(++saveSeq.current);
   }
   // The full save. It is sent after every draft save, and with the text as it is at that moment: saves from one tab
   // reach the server in the order they are sent and each writes the whole brief, so a final save holding older text
@@ -104,7 +149,8 @@ export function BriefForm(p: BriefProps) {
   async function saveFinalBrief() {
     await drainDrafts();
     const seq = editSeq.current;
-    const r = await saveBrief(p.talkId, latest.current, true);
+    // Nothing is awaited since the drain found the line empty, so this save is the next one out. It reads the form now.
+    const r = await queue(() => persist(true));
     return { r, current: seq === editSeq.current };
   }
   const noteFinalSaved = (current: boolean) => {
@@ -112,6 +158,18 @@ export function BriefForm(p: BriefProps) {
     else setSavedAt((cur) => (cur === "saved" ? null : cur));
   };
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  // Two tabs changed the same answer. Either way, nothing is dropped without the member choosing it: "keep mine" saves
+  // the text on screen over the other tab's, "use the other one" puts the other tab's text on screen first.
+  const resolveClash = (useTheirs: boolean) => {
+    if (!clash) return;
+    if (useTheirs) {
+      const next = { ...latest.current }; for (const k of clash.keys) next[k] = clash.theirs[k] ?? "";
+      latest.current = next; editSeq.current += 1; setAnswers(next);
+    }
+    paused.current = false; setClash(null); setMsg(null);
+    const seq = ++saveSeq.current;
+    start(async () => { await sendDraft(seq); });
+  };
   const budget = wordBudget(p.slotMinutes, p.measuredWpm ?? p.targetWpm);
   const [sideMsg, setSideMsg] = useState<string | null>(null);
   // Which card the last side save was for, and whether the server confirmed it: "✓ Saved" shows only after it did.
@@ -156,7 +214,15 @@ export function BriefForm(p: BriefProps) {
         {BRIEF_PROMPTS.map((q) => (
           <CharCountField key={q.key} id={`brief-${q.key}`} label={q.label} hint={q.help} value={answers[q.key] ?? ""} onChange={(v) => onChange(q.key, v)} rows={q.key === "not_claiming" ? 3 : 5} maxChars={12000} strength={strength(q.key)} />
         ))}
-        {p.completeness && (
+        {clash && (
+          <div role="alert" className="flex flex-col gap-2 rounded-[var(--radius)] border border-[var(--warning-text)] p-3 t-compact">
+            <p><strong>Another tab changed {clash.keys.length === 1 ? "an answer" : "answers"} you also changed.</strong> Nothing has been lost. Your text is still on this screen, and saving is paused until you choose.</p>
+            <ul className="list-disc pl-5">{clash.keys.map((k) => <li key={k}><strong>{questionName(k)}.</strong> The other tab has: {excerpt(clash.theirs[k] ?? "")}</li>)}</ul>
+            <div className="flex flex-wrap gap-2"><Button size="sm" onClick={() => resolveClash(false)}>Keep mine</Button><Button size="sm" variant="secondary" onClick={() => resolveClash(true)}>Use the other one</Button></div>
+          </div>
+        )}
+        {p.completeness && !adviceCurrent && <p role="status" className="t-compact text-[var(--text-secondary)]">The completeness advice was for your earlier answers. Press Check completeness to check the answers on screen.</p>}
+        {p.completeness && adviceCurrent && (
           <Card className="flex flex-col gap-1 t-compact">
             <p><strong>Completeness check:</strong> {p.completeness.note}</p>
             <ul className="list-disc pl-5">{p.completeness.answers.filter((a) => a.strength === "thin" || !a.present).map((a) => <li key={a.key}>{BRIEF_PROMPTS.find((q) => q.key === a.key)?.label}: {a.ask}</li>)}</ul>
@@ -164,17 +230,18 @@ export function BriefForm(p: BriefProps) {
         )}
         {msg && (gateFor(msg.code, msg.message, "Idea Brief") ? <Gate {...gateFor(msg.code, msg.message, "Idea Brief")!} onNotNow={() => setMsg(null)} /> : <ErrorNote>{msg.message}</ErrorNote>)}
         <div className="flex flex-wrap items-center gap-3">
-          <Button disabled={!can} loading={pending} onClick={() => start(async () => { const { r, current } = await saveFinalBrief(); if (!r.ok) setMsg(r); else { noteFinalSaved(current); setMsg(null); router.refresh(); } })}>Save brief</Button>
-          {p.briefId && can && <Button variant="ghost" size="sm" loading={pending} onClick={() => start(async () => {
+          <Button disabled={!can || !!clash} loading={pending} onClick={() => start(async () => { const { r, current } = await saveFinalBrief(); if (!r.ok) setMsg(r); else { noteFinalSaved(current); setMsg(null); router.refresh(); } })}>Save brief</Button>
+          {p.briefId && can && <Button variant="ghost" size="sm" disabled={!!clash} loading={pending} onClick={() => start(async () => {
             // An edit turns the saved brief back into a draft (often a moment before this click lands). The check
             // reads the saved brief, so save what is in the form first; the button then always does what it says.
-            let id = p.briefId!;
+            let id = (base.current.briefId ?? p.briefId)!;
             if (p.isDraft || edited.current) {
               const { r: s, current } = await saveFinalBrief();
               if (!s.ok) { setMsg(s); return; }
               noteFinalSaved(current); if (s.data?.briefId) id = s.data.briefId;
             }
-            const r = await briefCompleteness(id); if (!r.ok) { setMsg(r); router.refresh(); } else { setMsg(null); router.refresh(); }
+            const checked = answersSignature(BRIEF_KEYS, base.current.answers);
+            const r = await briefCompleteness(id); if (!r.ok) { setMsg(r); router.refresh(); } else { setAdviceFor(checked); setMsg(null); router.refresh(); }
           })}>Check completeness</Button>}
           {/* The counter and save note come last: their text changes as a save lands, and must never push a button out from under a click. */}
           <span className={`t-compact tabular ${can ? "text-[var(--text-secondary)]" : "text-[var(--warning-text)]"}`} aria-live="polite">{chars.toLocaleString("en-US")} / {BRIEF_MIN} characters{can ? "" : `; ${BRIEF_MIN - chars} more before Save opens`}{savedAt && savedAt !== "saved" ? ` · ${savedAt}` : ""}</span>

@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Card, cx, usDate } from "@onebigtalk/ui";
 import { finalizeOutline, generateOutline, reopenOutline, saveOutline } from "@/app/(app)/write/actions";
-import { formatClock, storyConsentProblems, type OutlineDoc, type OutlineSection, type TalkingPoint } from "@/lib/write/rules";
+import { OUTLINE_EMPTY_MESSAGE, formatClock, outlineUsable, storyConsentProblems, type OutlineDoc, type OutlineSection, type TalkingPoint } from "@/lib/write/rules";
 import { Gate, gateFor } from "@/components/Gate";
 import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
 import { useOnVersionChange, useServerState } from "@/components/ui/useServerState";
@@ -26,13 +26,18 @@ const CONSENT = [["not_a_story", "not a story"], ["named_with_permission", "name
 export function OutlineEditor({ talkId, versionId, doc: initial, status, versions, slotMinutes, wpm = 150, hasBrief, briefUnsaved = false, outlinesLeft, hasScript }: { talkId: string; versionId: string | null; doc: OutlineDoc | null; status: "draft" | "final" | null; versions: OutlineVersionRow[]; slotMinutes: number; wpm?: number; hasBrief: boolean; briefUnsaved?: boolean; outlinesLeft: number | null; hasScript: boolean }) {
   // Follows the server: a generated outline, a saved edit or another version shows as soon as it exists.
   // The text belongs to the version on screen (ASTRA-7): another version starts from its own saved text.
-  const [doc, setDoc] = useServerState<OutlineDoc | null>(initial, versionId);
   const [dirty, setDirty] = useState(false);
+  // Text that is typed and not saved yet is not replaced by what the server sends for the same version (A2-H2).
+  const [doc, setDoc] = useServerState<OutlineDoc | null>(initial, versionId, { dirty });
   const [msg, setMsg] = useState<{ code: string; message: string } | null>(null);
   const [pending, start] = useTransition();
   const router = useRouter();
   const final = status === "final";
   useUnsavedWarning(dirty);
+  // While a save, a new draft or a finalize runs, the text is read-only: the result of that action replaces what is on
+  // screen, so anything typed meanwhile would vanish (A2-H2). Edits made before the press are what was sent.
+  const locked = final || pending;
+  const usable = !doc || outlineUsable(doc);
   const total = doc?.sections.reduce((n, s) => n + (s.target_seconds || 0), 0) ?? 0;
   const slot = slotMinutes * 60;
   const consentIssues = doc ? storyConsentProblems(doc) : [];
@@ -58,7 +63,7 @@ export function OutlineEditor({ talkId, versionId, doc: initial, status, version
       if (made && made !== versionId) router.replace(`/write/outline?v=${made}`); else router.refresh();
     });
   };
-  const update = (fn: (d: OutlineDoc) => OutlineDoc) => { if (!doc || final) return; setDoc(fn(doc)); setDirty(true); };
+  const update = (fn: (d: OutlineDoc) => OutlineDoc) => { if (!doc || final || pending) return; setDoc(fn(doc)); setDirty(true); };
   const setSection = (i: number, patch: Partial<OutlineSection>) => update((d) => ({ sections: d.sections.map((s, k) => k === i ? { ...s, ...patch } : s) }));
   const setPoint = (i: number, j: number, patch: Partial<TalkingPoint>) => update((d) => ({ sections: d.sections.map((s, k) => k === i ? { ...s, talking_points: s.talking_points.map((p, m) => m === j ? { ...p, ...patch } : p) } : s) }));
   const move = (i: number, dir: -1 | 1) => update((d) => { const a = [...d.sections]; const j = i + dir; if (j < 0 || j >= a.length) return d; [a[i], a[j]] = [a[j], a[i]]; return { sections: a }; });
@@ -75,8 +80,8 @@ export function OutlineEditor({ talkId, versionId, doc: initial, status, version
         <div className="flex flex-col gap-1">
           <div className="flex flex-wrap gap-2">
             {!final && <Button variant={doc ? "secondary" : "milestone"} disabled={!hasBrief || dirty} loading={pending} loadingLabel="Drafting the outline" onClick={() => run(() => generateOutline(talkId), false, doc ? versionId : null)}>{doc ? "Draft again from my brief" : "Draft my outline with AI"}</Button>}
-            {doc && !final && <Button disabled={!dirty} loading={pending} onClick={() => run(() => saveOutline(versionId!, doc), true)}>Save edits</Button>}
-            {doc && !final && versionId && <Button variant="milestone" disabled={dirty || consentIssues.length > 0} loading={pending} onClick={() => run(() => finalizeOutline(versionId))}>Finalize outline</Button>}
+            {doc && !final && <Button disabled={!dirty || !usable} loading={pending} onClick={() => run(() => saveOutline(versionId!, doc), true)}>Save edits</Button>}
+            {doc && !final && versionId && <Button variant="milestone" disabled={dirty || consentIssues.length > 0 || !usable} loading={pending} onClick={() => run(() => finalizeOutline(versionId))}>Finalize outline</Button>}
             {final && versionId && <Button variant="ghost" loading={pending} onClick={() => run(() => reopenOutline(versionId))}>Reopen to edit</Button>}
           </div>
           {!final && <AiActionNote>{aiNote({ uses: outlinesLeft !== null ? { left: outlinesLeft, one: "outline", many: "outlines" } : null, keeps: doc ? "Your current version is kept." : null })}</AiActionNote>}
@@ -85,6 +90,8 @@ export function OutlineEditor({ talkId, versionId, doc: initial, status, version
       {msg && (gateFor(msg.code, msg.message, "Outlines") ? <Gate {...gateFor(msg.code, msg.message, "Outlines")!} onNotNow={() => setMsg(null)} /> : <ErrorNote>{msg.message}</ErrorNote>)}
       {notice && <p role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] p-3 t-compact">{notice}</p>}
       {savedNote && !dirty && !final && <p role="status" className="t-compact text-[var(--success-text)]">Edits saved.</p>}
+      {pending && doc && !final && <p role="status" className="t-compact text-[var(--text-secondary)]">Working on it. Your outline is read-only until this finishes, so nothing you type can be lost.</p>}
+      {doc && !final && !usable && <p role="alert" className="t-compact text-[var(--warning-text)]">{OUTLINE_EMPTY_MESSAGE} Until then, Save edits and Finalize outline stay off.</p>}
       {dirty && <p role="status" className="t-compact text-[var(--warning-text)]">Unsaved edits. Press Save edits before you finalize, draft again or leave this page.</p>}
       <WhatToDo steps={["Press Draft my outline with AI. It takes about a minute.", "Read each line and change anything that does not sound like you.", "Press Save edits, then Finalize outline."]} />
       {previousId && !dirty && !final && <AiResultNote title="A new outline is on screen" onKeep={() => setShown((x) => ({ ...x, prev: null }))} onGoBack={() => router.replace(`/write/outline?v=${previousId}`)}><p>Your earlier version is kept under Versions.</p></AiResultNote>}
@@ -103,28 +110,28 @@ export function OutlineEditor({ talkId, versionId, doc: initial, status, version
               <li key={s.id}><Card className="flex flex-col gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="t-label text-[var(--text-muted)]">{i + 1}</span>
-                  <select disabled={final} value={s.kind} onChange={(e) => setSection(i, { kind: e.target.value as any })} className="h-9 min-w-0 max-w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 t-body" aria-label="Section kind">{KINDS.map((k) => <option key={k} value={k}>{k === "cta" ? "call to action" : k}</option>)}</select>
-                  <input disabled={final} value={s.purpose} onChange={(e) => setSection(i, { purpose: e.target.value })} placeholder="Purpose of this section, one line" className={cx(input, "min-w-[200px] flex-1")} aria-label="Purpose" />
-                  <label className="flex items-center gap-1 t-compact tabular">seconds<input disabled={final} type="number" min={10} value={s.target_seconds} onChange={(e) => setSection(i, { target_seconds: Number(e.target.value), target_words: Math.round((Number(e.target.value) / 60) * wpm) })} className="h-9 w-20 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 t-body" aria-label="Target seconds" /></label>
-                  <label className="flex items-center gap-1 t-compact"><input disabled={final} type="checkbox" className="h-6 w-6" checked={s.ending_point} onChange={(e) => setSection(i, { ending_point: e.target.checked })} />ending point</label>
-                  {!final && <span className="flex gap-1"><Button size="sm" variant="ghost" onClick={() => move(i, -1)} aria-label="Move up">Move up</Button><Button size="sm" variant="ghost" onClick={() => move(i, 1)} aria-label="Move down">Move down</Button><Button size="sm" variant="ghost" onClick={() => delSection(i)}>Delete section</Button></span>}
+                  <select disabled={locked} value={s.kind} onChange={(e) => setSection(i, { kind: e.target.value as any })} className="h-9 min-w-0 max-w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 t-body" aria-label="Section kind">{KINDS.map((k) => <option key={k} value={k}>{k === "cta" ? "call to action" : k}</option>)}</select>
+                  <input disabled={locked} value={s.purpose} onChange={(e) => setSection(i, { purpose: e.target.value })} placeholder="Purpose of this section, one line" className={cx(input, "min-w-[200px] flex-1")} aria-label="Purpose" />
+                  <label className="flex items-center gap-1 t-compact tabular">seconds<input disabled={locked} type="number" min={10} value={s.target_seconds} onChange={(e) => setSection(i, { target_seconds: Number(e.target.value), target_words: Math.round((Number(e.target.value) / 60) * wpm) })} className="h-9 w-20 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 t-body" aria-label="Target seconds" /></label>
+                  <label className="flex items-center gap-1 t-compact"><input disabled={locked} type="checkbox" className="h-6 w-6" checked={s.ending_point} onChange={(e) => setSection(i, { ending_point: e.target.checked })} />ending point</label>
+                  {!final && <span className="flex gap-1"><Button size="sm" variant="ghost" disabled={pending} onClick={() => move(i, -1)} aria-label="Move up">Move up</Button><Button size="sm" variant="ghost" disabled={pending} onClick={() => move(i, 1)} aria-label="Move down">Move down</Button><Button size="sm" variant="ghost" disabled={pending} onClick={() => delSection(i)}>Delete section</Button></span>}
                 </div>
                 <ul className="flex flex-col gap-1 pl-4">
                   {s.talking_points.map((p, j) => (
                     <li key={p.id} className="flex flex-wrap items-start gap-2">
-                      <select disabled={final} value={p.kind} onChange={(e) => setPoint(i, j, { kind: e.target.value as any })} className="h-9 min-w-0 max-w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 t-body" aria-label="Point kind">{POINT_KINDS.map((k) => <option key={k} value={k}>{k.replace(/_/g, " ")}</option>)}</select>
-                      <textarea disabled={final} value={p.text} onChange={(e) => setPoint(i, j, { text: e.target.value })} rows={2} className={cx(input, "min-w-[220px] flex-1")} aria-label="Talking point" />
-                      {p.kind === "story" && <select disabled={final} value={p.consent} onChange={(e) => setPoint(i, j, { consent: e.target.value as any })} className={cx("h-9 min-w-0 max-w-full rounded-[var(--radius)] border px-2 t-body", p.consent === "not_a_story" ? "border-[var(--warning-text)]" : "border-[var(--input)] bg-[var(--surface)]")} aria-label="Story consent">{CONSENT.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>}
+                      <select disabled={locked} value={p.kind} onChange={(e) => setPoint(i, j, { kind: e.target.value as any })} className="h-9 min-w-0 max-w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 t-body" aria-label="Point kind">{POINT_KINDS.map((k) => <option key={k} value={k}>{k.replace(/_/g, " ")}</option>)}</select>
+                      <textarea disabled={locked} value={p.text} onChange={(e) => setPoint(i, j, { text: e.target.value })} rows={2} className={cx(input, "min-w-[220px] flex-1")} aria-label="Talking point" />
+                      {p.kind === "story" && <select disabled={locked} value={p.consent} onChange={(e) => setPoint(i, j, { consent: e.target.value as any })} className={cx("h-9 min-w-0 max-w-full rounded-[var(--radius)] border px-2 t-body", p.consent === "not_a_story" ? "border-[var(--warning-text)]" : "border-[var(--input)] bg-[var(--surface)]")} aria-label="Story consent">{CONSENT.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>}
                       <span className="t-metadata text-[var(--text-muted)]">{p.source === "to_find" ? "you supply this" : `from ${p.source.replace(/_/g, " ")}`}</span>
-                      {!final && <Button size="sm" variant="ghost" onClick={() => delPoint(i, j)} aria-label="Delete point">Delete point</Button>}
+                      {!final && <Button size="sm" variant="ghost" disabled={pending} onClick={() => delPoint(i, j)} aria-label="Delete point">Delete point</Button>}
                     </li>
                   ))}
-                  {!final && <li><Button size="sm" variant="ghost" onClick={() => addPoint(i)}>Add a talking point</Button></li>}
+                  {!final && <li><Button size="sm" variant="ghost" disabled={pending} onClick={() => addPoint(i)}>Add a talking point</Button></li>}
                 </ul>
               </Card></li>
             ))}
           </ol>
-          {!final && <div><Button size="sm" variant="secondary" onClick={addSection}>Add a section</Button></div>}
+          {!final && <div><Button size="sm" variant="secondary" disabled={pending} onClick={addSection}>Add a section</Button></div>}
         </>
       )}
       {versions.length > 1 && (

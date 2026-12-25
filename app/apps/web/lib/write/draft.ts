@@ -1,4 +1,4 @@
-import type { OutlineDoc, ScriptDoc, ScriptSection } from "./rules";
+import { outlineUsable, type OutlineDoc, type ScriptDoc, type ScriptSection } from "./rules";
 
 // A script draft in progress (build step 15). The draft lives on the script row (scripts.draft_doc) and is
 // saved after every section, so closing the tab loses nothing and "Continue writing" picks up at the next
@@ -11,6 +11,20 @@ export function titleFor(kind: string, purpose: string) {
 // An empty draft with one section per outline section, in outline order.
 export function skeletonFromOutline(outline: OutlineDoc): ScriptDoc {
   return { sections: outline.sections.map((s) => ({ id: s.id, kind: s.kind, title: titleFor(s.kind, s.purpose), text: "", target_seconds: s.target_seconds, ending_point: s.ending_point, covered_point_ids: [], uncovered: [] })) };
+}
+
+// A draft is never started from an outline with no usable section: nothing could be written from it (A2-M4).
+export function startableOutline(outline: OutlineDoc | null | undefined): boolean {
+  return !!outline && outline.sections.length > 0 && outlineUsable(outline);
+}
+
+// The outline version a draft in progress was started from is kept with it (scripts.draft_outline_version_id). The
+// draft may only be continued while the script stands on that same version. A draft whose origin is not known counts
+// as from an earlier outline (A2-H3). Section ids and order matching (draftMatchesOutline) is not enough: an ordinary
+// outline edit keeps both and still changes what each section is meant to say.
+export function draftFromEarlierOutline(script: { draft_id?: string | null; draft_doc?: unknown; outline_version_id?: string | null; draft_outline_version_id?: string | null } | null | undefined): boolean {
+  if (!script || !script.draft_doc || !script.draft_id) return false;
+  return !script.draft_outline_version_id || script.draft_outline_version_id !== script.outline_version_id;
 }
 
 // A saved draft is only continued when it was started from this outline: same sections, same order.

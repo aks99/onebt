@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { usDate } from "@onebigtalk/ui";
 import type { ChecklistStep } from "@/lib/journey/checklist";
+import { PRINT_CSS } from "@/lib/journey/printLayout";
 
 // The printable checklist, drawn from plain props so it can be tested and printed with no server call.
 // Boxes are bordered spans, not backgrounds, so they still print when the browser drops background graphics.
-const PRINT_CSS = `@media print { nav, header, aside, footer, .no-print { display: none !important; } body { background: #fff; color: #000; } [data-app-shell] { min-height: 0 !important; background: #fff !important; } #main { max-width: none !important; padding: 0 !important; } .print-sheet { font-size: 12pt; line-height: 1.4; color: #000; } .print-card { break-inside: avoid; border: 1px solid #000; padding: 10pt; margin-bottom: 8pt; } .print-box { border: 1.5pt solid #000; width: 14pt; height: 14pt; } @page { margin: 16mm; } }`;
+// The compact print layout (one Letter or A4 page) is in lib/journey/printLayout.ts.
 
 function Box({ done }: { done: boolean }) {
   return (

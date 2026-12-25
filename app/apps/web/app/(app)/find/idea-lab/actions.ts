@@ -6,7 +6,7 @@ import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { attemptToken, complianceNotice, generationId, replacingAttempt, runActionForUser, profileText } from "@/lib/ai/server";
 import { friendlyDatabaseError } from "@/lib/errors/friendly";
 import { INTERVIEW_PROMPTS, renderDossier, validateAnswer, type Answers } from "@/lib/find/interview";
-import { lockCheck, type Scorecard } from "@/lib/find/ideaRules";
+import { lockCheck, rubricScores, type Scorecard } from "@/lib/find/ideaRules";
 
 // Idea Lab server actions (6.1). Every AI call goes through runActionForUser, so plan, allowance, fair use,
 // credits and the linter apply. Rows are written with RLS on as the member.
@@ -117,27 +117,24 @@ function ideaJson(i: Record<string, unknown>) {
   return JSON.stringify(Object.fromEntries(pick.map((k) => [k, i[k] ?? ""])));
 }
 
+// The score is for the row as it was read here, at its revision. The database stores it only while the idea is still
+// at that revision, so a score for old wording is never attached to newer wording (A2-M1). The revision is also part
+// of the retry identity: a score for edited text is a new generation, never the saved score of the old text.
 async function scoreIdeaInternal(ideaId: string): Promise<ActionResult<Scorecard>> {
   const { user, sb } = await me();
   const { data: idea } = await sb.from("ideas").select("*").eq("id", ideaId).eq("user_id", user.id).maybeSingle();
   if (!idea) return { ok: false, code: "NOT_FOUND", message: "That idea is not here." };
-  const r = await runActionForUser<Scorecard>("idea_scorecard", { talkId: idea.talk_id, idempotencyKey: `scorecard:${idea.id}`, vars: { idea_json: ideaJson(idea) } });
+  const revision = Number(idea.revision ?? 1);
+  const r = await runActionForUser<Scorecard>("idea_scorecard", { talkId: idea.talk_id, idempotencyKey: `scorecard:${idea.id}:${revision}`, vars: { idea_json: ideaJson(idea) } });
   if (!r.ok) return r;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const { data: latest } = await sb.from("ideas").select("score, updated_at").eq("id", ideaId).eq("user_id", user.id).maybeSingle();
-    if (!latest) return { ok: false, code: "NOT_FOUND", message: "That idea is not here." };
-    const existingFieldSources = (latest.score as Record<string, unknown> | null)?.field_sources;
-    const score: Record<string, unknown> = { ...r.result.output, flags: r.result.flags, scored_at: new Date().toISOString() };
-    if (existingFieldSources && typeof existingFieldSources === "object") score.field_sources = existingFieldSources;
-    const { data: updated, error } = await sb.from("ideas").update({ score }).eq("id", ideaId).eq("user_id", user.id).eq("updated_at", latest.updated_at).select("id").maybeSingle();
-    if (error) return { ok: false, code: "SAVE_FAILED", message: "The score was calculated but could not be saved." };
-    if (updated) {
-      const { error: activityError } = await sb.rpc("log_activity", { p_kind: "idea_scored", p_talk: idea.talk_id });
-      if (activityError) return { ok: false, code: "SAVE_FAILED", message: "The score was saved, but activity could not be recorded." };
-      return { ok: true, data: r.result.output };
-    }
-  }
-  return { ok: false, code: "CONFLICT", message: CONFLICT_MSG };
+  const score: Record<string, unknown> = { ...r.result.output, flags: r.result.flags, scored_at: new Date().toISOString() };
+  const { data: saved, error } = await sb.rpc("save_idea_score", { p_idea: ideaId, p_revision: revision, p_score: score });
+  if (error) return { ok: false, code: "SAVE_FAILED", message: "The score was calculated but could not be saved." };
+  if (saved === "changed") return { ok: false, code: "IDEA_CHANGED", message: "You edited this idea while it was being scored, so that score was not saved. Score it again to get one for the new wording." };
+  if (saved !== "saved") return { ok: false, code: "SAVE_FAILED", message: "The score was calculated but could not be saved." };
+  const { error: activityError } = await sb.rpc("log_activity", { p_kind: "idea_scored", p_talk: idea.talk_id });
+  if (activityError) return { ok: false, code: "SAVE_FAILED", message: "The score was saved, but activity could not be recorded." };
+  return { ok: true, data: r.result.output };
 }
 
 export async function rescoreIdea(ideaId: string) {
@@ -191,22 +188,24 @@ export async function refineThroughline(ideaId: string, steer: string, replaces?
 // own words (Codex audit, finding 47). Any other value counts as the member's words.
 // An idea that has not been scored keeps a score object without a `scores` list after an edit; every reader of
 // the scorecard goes through rubricScores (lib/find/ideaRules), which treats that as "not scored" (finding 5).
-export async function updateIdeaField(ideaId: string, field: EditableField, value: string, source: "user" | "llm" = "user"): Promise<ActionResult> {
+export async function updateIdeaField(ideaId: string, field: EditableField, value: string, source: "user" | "llm" = "user"): Promise<ActionResult<{ unscored: boolean }>> {
   const { user, sb } = await me();
   if (!EDITABLE.includes(field)) return { ok: false, code: "BAD_FIELD", message: "That field cannot be edited." };
   const v = field === "throughline" ? clampWords(value, 15) : String(value ?? "").slice(0, 2000);
   const fieldSource = source === "llm" ? "llm" : "user";
   for (let attempt = 0; attempt < 3; attempt++) {
-    const { data: current } = await sb.from("ideas").select("score, updated_at").eq("id", ideaId).eq("user_id", user.id).maybeSingle();
+    const { data: current } = await sb.from("ideas").select("*").eq("id", ideaId).eq("user_id", user.id).maybeSingle();
     if (!current) return { ok: false, code: "NOT_FOUND", message: "That idea is not here." };
-    const prevScore = current.score && typeof current.score === "object" && !Array.isArray(current.score) ? (current.score as Record<string, unknown>) : {};
+    const row = current as Record<string, unknown>;
+    const prevScore = row.score && typeof row.score === "object" && !Array.isArray(row.score) ? (row.score as Record<string, unknown>) : {};
     const prevFieldSources = prevScore.field_sources && typeof prevScore.field_sources === "object" && !Array.isArray(prevScore.field_sources) ? (prevScore.field_sources as Record<string, string>) : {};
     const nextScore = { ...prevScore, field_sources: { ...prevFieldSources, [field]: fieldSource } };
     const { data: updated, error } = await sb.from("ideas").update({ [field]: v, score: nextScore }).eq("id", ideaId).eq("user_id", user.id).eq("updated_at", current.updated_at).select("id").maybeSingle();
     if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save that edit." };
     if (updated) {
       revalidatePath(`/find/idea-lab/${ideaId}`); revalidatePath("/find/idea-lab");
-      return { ok: true };
+      // The database drops the assessment when scored text changes and keeps only who wrote each field (A2-M1).
+      return rubricScores(prevScore).length > 0 && String(row[field] ?? "") !== v ? { ok: true, data: { unscored: true } } : { ok: true };
     }
   }
   return { ok: false, code: "CONFLICT", message: CONFLICT_MSG };

@@ -8,6 +8,7 @@ import { TourTrigger } from "@/components/tour";
 import { safeSelect } from "@/lib/phase2-server";
 import { computeActiveCelebrations } from "@/lib/phase2b-client";
 import { currentRole } from "@/lib/roles";
+import { selectDeadlines } from "@/lib/journey/deadlines";
 import { readPlanState } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
@@ -53,10 +54,9 @@ export default async function TodayPage() {
   const inWrite = ["write", "rehearse", "perform", "amplify"].includes(input.stage) || input.path !== "apply";
   // A member who arrived with the talk already published has no brief, script or beats here; an all-empty checklist would read as work still owed.
   const showReadiness = inWrite && !(input.path === "published" && input.briefChars === 0 && !input.scriptLocked && input.beatsTotal === 0);
-  const upcoming: DeadlineRow[] = (suppressDeadlines || deadlines.error ? [] : (deadlines.data ?? []) as any[])
-    .filter((a) => a.events?.application_deadline)
-    .sort((a, b) => String(a.events.application_deadline).localeCompare(String(b.events.application_deadline)))
-    .slice(0, 3)
+  // Dates before today (UTC) are not upcoming; unsent applications past their deadline are counted apart (A1-M9).
+  const picked = selectDeadlines(suppressDeadlines || deadlines.error ? [] : (deadlines.data ?? []) as any[], new Date().toISOString().slice(0, 10));
+  const upcoming: DeadlineRow[] = picked.upcoming
     .map((a) => ({
       id: a.id,
       name: a.events?.name ?? a.event_name_manual,
@@ -77,6 +77,7 @@ export default async function TodayPage() {
         celebrations={celebrations}
         week={{ completed: input.weekCompleted, target: input.weekTarget, paused: input.weekPaused, message: weekMessage(input, missedLastWeek) }}
         deadlines={upcoming}
+        overdueCount={hideDeadlines ? 0 : picked.overdueCount}
         deadlinesHidden={hideDeadlines}
         deadlinesError={deadlinesError}
         deadlinesLocked={deadlinesLocked}

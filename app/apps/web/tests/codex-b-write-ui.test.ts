@@ -69,12 +69,13 @@ describe("finding 29: Save brief waits for every draft save and sends the newest
     expect(sent()).toEqual([["Snapshot A.", false]]);
 
     // While Save brief waits for that draft save, the member types again and leaves the field: a second draft save.
+    // Saves of one tab go out one at a time (A2-H1), so it is queued behind the first and not sent yet.
     fireEvent.change(field(), { target: { value: "Snapshot B, newer." } });
     fireEvent.blur(field());
-    expect(sent()).toEqual([["Snapshot A.", false], ["Snapshot B, newer.", false]]);
+    expect(sent()).toEqual([["Snapshot A.", false]]);
 
-    // The first draft save returns. The final save must not go out yet: the second draft save is still on its way,
-    // and a final save sent now would be a full write of older text queued behind it.
+    // The first draft save returns and the second goes out. The final save must not go out yet: the second draft save
+    // is still on its way, and a final save sent now would be a full write of older text queued behind it.
     await settle(draftA, { ok: true });
     expect(sent()).toHaveLength(2);
 

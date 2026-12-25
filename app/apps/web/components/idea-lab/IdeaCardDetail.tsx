@@ -58,7 +58,7 @@ export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft }: { i
 
   function run(what: string, fn: () => Promise<{ ok: boolean; code?: string; message?: string; data?: unknown }>) {
     setMsg(null);
-    start(async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? GENERIC_ERROR, what }); else { setNotice((r.data as { notice?: string | null } | undefined)?.notice ?? null); router.refresh(); } });
+    start(async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? GENERIC_ERROR, what }); else { const d = r.data as { notice?: string | null; unscored?: boolean } | undefined; setNotice(d?.unscored ? "You changed words the score was based on, so the score was cleared. Press Score again to score the new wording." : d?.notice ?? null); router.refresh(); } });
   }
 
   return (
@@ -134,6 +134,7 @@ export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft }: { i
         <Card className="flex flex-col gap-3">
           <div className="flex items-center justify-between"><h2 className="t-section">Scorecard</h2>{total && <span className="t-title tabular">{total.total}/{total.max}</span>}</div>
           <RubricRow score={idea.score} />
+          {!total && <p className="t-compact text-[var(--warning-text)]">Not scored. A score that was made for earlier wording is cleared when you change the idea. Press Score again.</p>}
           {Array.isArray(idea.score?.fixes) && idea.score.fixes.length ? <div><h3 className="t-label text-[var(--text-muted)]">Most useful fixes</h3><ul className="list-disc pl-5 t-compact">{idea.score.fixes.map((f, i) => <li key={i}>{f}</li>)}</ul></div> : null}
           <details><summary className="t-compact cursor-pointer py-3">Why these scores</summary>
             <ul className="mt-2 flex flex-col gap-2 t-compact">{rubricScores(idea.score).map((s) => <li key={s.criterion}><strong>{RUBRIC[s.criterion - 1]?.name}</strong> Level {s.level} of 4: {s.reason}</li>)}</ul></details>

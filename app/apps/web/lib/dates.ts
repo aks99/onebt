@@ -38,3 +38,10 @@ export function runLabel(label: string | null | undefined): string {
   const l = (label ?? "").trim();
   return /^(upload|sheet) \d{4}-\d{2}-\d{2}$/.test(l) ? "" : l;
 }
+
+/** "Mon, Jan 4": a due date is a day, shown without a time. It is due to the end of that day (UTC). */
+export function dueDayLabel(v: string | Date | null | undefined): string {
+  const d = parse(typeof v === "string" ? v.slice(0, 10) : v);
+  if (!d) return typeof v === "string" ? v : "";
+  return d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+}

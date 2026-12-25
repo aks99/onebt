@@ -2,6 +2,7 @@ import { supabaseServer } from "@/lib/supabase/server";
 import type { JourneyInput, Stage, TalkPath } from "@/lib/journey/recommender";
 import { dossierChars } from "@/lib/find/interview";
 import { MIN_RUN_THROUGH_SECONDS } from "@/lib/deliver/rules";
+import { isCurrentApplication } from "@/lib/pipeline/cycle";
 
 // The Talk Record is the spine (5.1). One active talk at a time by default; the member can have more.
 
@@ -11,17 +12,27 @@ export interface Talk {
   archived_at: string | null; created_at: string;
 }
 
+// A read that failed is not "no talk". Pages let this reach app/error.tsx (a retry screen); a server action catches it
+// and answers { ok: false, code: "TRY_AGAIN" }. Without it a failed read sent an onboarded member round and round
+// between Today and onboarding (A1-M8).
+export class TalkLoadError extends Error {
+  readonly code = "TRY_AGAIN";
+  constructor(message = "The talk could not be loaded.") { super(message); this.name = "TalkLoadError"; }
+}
+
 export async function currentTalk(userId: string, talkId?: string): Promise<Talk | null> {
   const sb = await supabaseServer();
   let q = sb.from("talks").select("*").eq("user_id", userId).is("archived_at", null).order("created_at", { ascending: false }).limit(1);
   if (talkId) q = sb.from("talks").select("*").eq("user_id", userId).eq("id", talkId).limit(1);
-  const { data } = await q.maybeSingle();
+  const { data, error } = await q.maybeSingle();
+  if (error) throw new TalkLoadError();
   return (data as Talk) ?? null;
 }
 
 export async function listTalks(userId: string): Promise<Talk[]> {
   const sb = await supabaseServer();
-  const { data } = await sb.from("talks").select("*").eq("user_id", userId).is("archived_at", null).order("created_at", { ascending: false });
+  const { data, error } = await sb.from("talks").select("*").eq("user_id", userId).is("archived_at", null).order("created_at", { ascending: false });
+  if (error) throw new TalkLoadError();
   return (data as Talk[]) ?? [];
 }
 
@@ -43,8 +54,8 @@ export async function loadJourneyState(userId: string, talk: Talk): Promise<{ in
   const [ideas, dossier, targets, apps, prior, brief, outline, script, beats, runs, launch, week, lastAct] = await Promise.all([
     sb.from("ideas").select("id, status").eq("talk_id", talk.id).neq("status", "archived"),
     sb.from("idea_dossiers").select("answers, pasted_material").eq("talk_id", talk.id).order("updated_at", { ascending: false }).limit(1).maybeSingle(),
-    sb.from("target_list").select("event_id").eq("talk_id", talk.id),
-    sb.from("applications").select("id, status, applied_at, follow_up_at, follow_up_sent_at, decision_date, no_enquiries, event_id, event_name_manual, events:tracked_catalogue_events(name, application_deadline, form_url)").eq("talk_id", talk.id),
+    sb.from("target_list").select("event_id, events:tracked_catalogue_events(expired, event_date)").eq("talk_id", talk.id),
+    sb.from("applications").select("id, status, applied_at, follow_up_at, follow_up_sent_at, decision_date, no_enquiries, event_id, event_name_manual, cycle_year, created_at, events:tracked_catalogue_events(name, application_deadline, form_url)").eq("talk_id", talk.id),
     sb.from("prior_stages").select("id", { count: "exact", head: true }).eq("user_id", userId),
     // The latest brief row, as the Outline Builder reads it: editing a saved brief turns it back into a draft until it is saved again.
     sb.from("idea_briefs").select("char_count, is_draft").eq("talk_id", talk.id).order("version", { ascending: false }).limit(1).maybeSingle(),
@@ -66,6 +77,10 @@ export async function loadJourneyState(userId: string, talk: Talk): Promise<{ in
     eventName: (a.events?.name as string | undefined) ?? (a.event_name_manual as string) ?? "an event", deadline: (a.events?.application_deadline as string | null) ?? null,
   }));
   const trackedIds = new Set<string>([...((targets.data ?? []) as any[]).map((t) => t.event_id), ...((apps.data ?? []) as any[]).map((a) => a.event_id).filter(Boolean)]);
+  // Saved events the member can still act on: no application for this cycle (an earlier year's does not count, as in the
+  // Finder), and not past (A2-M17, A2-M13).
+  const appEventIds = new Set(((apps.data ?? []) as any[]).filter((a) => a.event_id && isCurrentApplication({ id: a.id, status: a.status, cycle_year: a.cycle_year ?? new Date().getUTCFullYear(), created_at: a.created_at ?? null, applied_at: a.applied_at ?? null })).map((a) => a.event_id as string));
+  const savedEventsActionable = actionableSavedEvents((targets.data ?? []) as SavedRef[], appEventIds, new Date().toISOString().slice(0, 10));
   const beatSum = (beats.data as { mastered: number; total: number; due: number } | null) ?? { mastered: 0, total: 0, due: 0 };
   const lockedVersionId = (script.data?.locked_version_id as string | null | undefined) ?? null;
   const slotSeconds = talk.slot_minutes * 60;
@@ -79,6 +94,7 @@ export async function loadJourneyState(userId: string, talk: Talk): Promise<{ in
       ideaLocked: ideaRows.some((i) => i.status === "locked"),
       dossierChars: dossier.data ? dossierChars((dossier.data.answers as Record<string, string>) ?? {}, dossier.data.pasted_material) : 0,
       trackedEvents: trackedIds.size,
+      savedEventsActionable,
       applications: appRows,
       priorStages: prior.count ?? 0,
       briefChars: brief.data?.char_count ?? 0,
@@ -99,6 +115,11 @@ export async function loadJourneyState(userId: string, talk: Talk): Promise<{ in
       lastActivityAt: lastAct.data?.created_at ?? null,
     },
   };
+}
+
+export interface SavedRef { event_id: string; events?: { expired?: boolean | null; event_date?: string | null } | null }
+export function actionableSavedEvents(saved: SavedRef[], appEventIds: Set<string>, todayIso: string): number {
+  return saved.filter((t) => !appEventIds.has(t.event_id) && t.events?.expired !== true && !(t.events?.event_date && t.events.event_date.slice(0, 10) < todayIso)).length;
 }
 
 export async function loadJourneyInput(userId: string, talk: Talk): Promise<JourneyInput> {

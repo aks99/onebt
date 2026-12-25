@@ -4,6 +4,9 @@ import { revalidatePath } from "next/cache";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
+import { STORAGE_LIMIT_MESSAGE } from "@/lib/pipeline/limits";
+import { splitApplications } from "@/lib/pipeline/cycle";
+import { TALK_TRY_AGAIN, isTalkLoadError } from "@/lib/pipeline/talkLoad";
 
 // Event Finder member actions (6.2): save to targets, track (creates a planned application), watch, report.
 // The database enforces the 50-target cap, the trial's three events and own-row access.
@@ -28,9 +31,16 @@ async function trialAllows(sb: Awaited<ReturnType<typeof supabaseServer>>, userI
   return (t?.length ?? 0) > 0 || (a?.length ?? 0) > 0;
 }
 
+// currentTalk throws when the read fails: say so, and save nothing that would lose its link to the talk.
+async function talkFor(userId: string): Promise<{ talk: Awaited<ReturnType<typeof currentTalk>> } | { retry: typeof TALK_TRY_AGAIN }> {
+  try { return { talk: await currentTalk(userId) }; } catch (e) { if (isTalkLoadError(e)) return { retry: TALK_TRY_AGAIN }; throw e; }
+}
+
 export async function saveTarget(eventId: string, priority = 2, note = ""): Promise<ActionResult> {
   const { user, sb } = await me();
-  const talk = await currentTalk(user.id);
+  const loaded = await talkFor(user.id);
+  if ("retry" in loaded) return loaded.retry;
+  const talk = loaded.talk;
   if (!(await trialAllows(sb, user.id, eventId))) return { ok: false, code: "TRIAL_LIMIT", message: "Your trial covers three events. Become a member to save more." };
   const { error } = await sb.from("target_list").upsert({ user_id: user.id, event_id: eventId, talk_id: talk?.id ?? null, priority, note: note || null }, { onConflict: "user_id,event_id" });
   if (error) return { ok: false, code: "SAVE_FAILED", message: /TARGET_LIMIT/.test(error.message) ? "Your Saved events list holds 50 events. Remove one first." : /TRIAL_EVENT_LIMIT/.test(error.message) ? "The free trial covers up to three different events. Remove one before adding another." : "Could not save. Try again." };
@@ -57,7 +67,9 @@ export async function updateTarget(eventId: string, patch: { priority?: number; 
 // Track = a planned application record (F1.2.5). One per event per cycle.
 export async function trackEvent(eventId: string): Promise<ActionResult<{ applicationId: string }>> {
   const { user, sb } = await me();
-  const talk = await currentTalk(user.id);
+  const loaded = await talkFor(user.id);
+  if ("retry" in loaded) return loaded.retry;
+  const talk = loaded.talk;
   if (!talk) return { ok: false, code: "NO_TALK", message: "Finish onboarding first." };
   const { data: appAllowed } = await sb.rpc("trial_limit_check", { p_user: user.id, p_kind: "application" });
   if (appAllowed === false) return { ok: false, code: "TRIAL_LIMIT", message: "Your Spark plan includes one application record. Become a member to start more." };
@@ -65,8 +77,23 @@ export async function trackEvent(eventId: string): Promise<ActionResult<{ applic
   const { data: ev } = await sb.rpc("finder_event_by_id", { p_event: eventId }).maybeSingle<{ application_status: string; event_date: string | null; expired?: boolean }>();
   if (!ev) return { ok: false, code: "NOT_FOUND", message: "That event is not available." };
   if (ev.expired || ev.application_status === "closed" || ev.application_status === "invitation_only" || ev.application_status === "nomination") return { ok: false, code: "NOT_OPEN_CALL", message: "This event does not take applications. You can watch it instead." };
+  // A2-M13: an application from an earlier year does not stop a new one (the database allows one per event per year). The
+  // current one, if there is one, is opened instead of started twice.
+  const readExisting = async () => {
+    const { data: rows, error: readError } = await sb.from("applications").select("id, status, cycle_year, created_at, applied_at").eq("user_id", user.id).eq("event_id", eventId);
+    return { current: readError ? null : splitApplications(((rows ?? []) as any[]).map((a) => ({ id: a.id as string, status: String(a.status ?? ""), cycle_year: (a.cycle_year as number | null) ?? null, created_at: (a.created_at as string | null) ?? null, applied_at: (a.applied_at as string | null) ?? null }))).current, failed: !!readError };
+  };
+  const before = await readExisting();
+  if (before.current) { bump(); return { ok: true, data: { applicationId: before.current.id } }; }
   const { data, error } = await sb.from("applications").insert({ user_id: user.id, talk_id: talk.id, event_id: eventId, status: "planned", event_date: ev.event_date }).select("id").single();
-  if (error || !data) return { ok: false, code: "SAVE_FAILED", message: /one_per_cycle/.test(error?.message ?? "") ? "You already have an application for this event this year." : "Could not start it. Try again." };
+  if (error && (error.code === "23505" || /one_per_cycle|duplicate key/.test(error.message ?? ""))) {
+    // Started a moment ago in another tab: open that one.
+    const again = await readExisting();
+    if (again.current) { bump(); return { ok: true, data: { applicationId: again.current.id } }; }
+    return { ok: false, code: "SAVE_FAILED", message: "You already have an application for this event this year. Open it from your Applications page." };
+  }
+  if (error && /MEMBER_ROW_LIMIT/.test(error.message ?? "")) return { ok: false, code: "MEMBER_ROW_LIMIT", message: STORAGE_LIMIT_MESSAGE };
+  if (error || !data) return { ok: false, code: "SAVE_FAILED", message: "Could not start it. Try again." };
   await sb.from("target_list").upsert({ user_id: user.id, event_id: eventId, talk_id: talk.id }, { onConflict: "user_id,event_id" });
   trackLater("event_tracked", user.id, { call_status: ev.application_status });
   bump();

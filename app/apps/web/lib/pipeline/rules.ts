@@ -54,8 +54,24 @@ export const AI_PROHIBITED_MESSAGE = "This organizer asks for applications writt
 // P2-M1: an application that was parked before it was ever sent. The database keeps it as "withdrawn"; what tells it
 // apart from a real withdrawal is that nothing was ever sent (no applied date, no logged send).
 export const PARKABLE_STATUSES: PipelineStatus[] = ["planned", "researching", "drafting", "ready"];
-export function isParked(a: { status: string; applied_at?: string | null; send_logged_at?: string | null }): boolean {
+// A2-M14: the database now records parking (applications.parked_at). A row that carries that key is parked exactly
+// when it is withdrawn and has the stamp, so a typed "Applied on" date can no longer turn a parked one into a sent one.
+// A row without the key (an older read) still follows the old rule.
+export function isParked(a: { status: string; applied_at?: string | null; send_logged_at?: string | null; parked_at?: string | null }): boolean {
+  if ("parked_at" in a) return a.status === "withdrawn" && !!a.parked_at;
   return a.status === "withdrawn" && !a.applied_at && !a.send_logged_at;
+}
+/** "Applied on" can be changed only for an application that was sent (a withdrawn one counts when it was sent first). */
+export function appliedDateEditable(a: { status: string; applied_at?: string | null; send_logged_at?: string | null; parked_at?: string | null }): boolean {
+  return SENT_STATUSES.includes(a.status as PipelineStatus) || (a.status === "withdrawn" && !isParked(a));
+}
+export const APPLIED_DATE_UNSENT_MESSAGE = "This application has not been sent, so it has no sent date. The date is set when you mark it applied.";
+export const APPLIED_DATE_REQUIRED_MESSAGE = "A sent application needs the date you sent it. Pick a day to change it. The old date was kept.";
+/** A sent date must be a real day that is not in the future. `today` is the member's own day (YYYY-MM-DD). */
+export function sentDateProblem(date: string, today: string): string | null {
+  if (!isRealIsoDate(date)) return "That is not a real date. Pick the day from the calendar.";
+  if (date > today) return "The date you sent it cannot be in the future. Pick today or an earlier day.";
+  return null;
 }
 export const DRAFT_LIMIT_MESSAGE = "Your 5 draft places are full. Press Park this application on one of your other drafts (in Drafting or Ready on the Applications page), then save this answer again. What you typed is still on this page.";
 export const REOPEN_LIMIT_MESSAGE = "Your 5 draft places are full, so this cannot be reopened yet. Press Park this application on one of your drafts in Drafting or Ready, then reopen it.";
@@ -87,7 +103,7 @@ export function canMove(from: PipelineStatus, to: PipelineStatus, ctx: Transitio
 }
 
 export interface FollowUpInput { status: string; appliedAt: string | null; followUpSentAt: string | null; decisionDate: string | null; noEnquiries: boolean; hasPublicForm: boolean; today?: string }
-export type FollowUpVerdict = "OK" | "NOT_APPLIED" | "ALREADY_SENT" | "ORGANIZER_SAYS_NO" | "BEFORE_DECISION_DATE" | "NO_PUBLIC_FORM" | "TOO_EARLY";
+export type FollowUpVerdict = "OK" | "NOT_APPLIED" | "ALREADY_SENT" | "ORGANIZER_SAYS_NO" | "BEFORE_DECISION_DATE" | "NO_PUBLIC_FORM" | "NO_SENT_DATE" | "TOO_EARLY";
 // Mirrors public.follow_up_allowed (F1.3.7 v1.4).
 export function followUpAllowed(a: FollowUpInput): FollowUpVerdict {
   const today = a.today ?? new Date().toISOString().slice(0, 10);
@@ -96,13 +112,15 @@ export function followUpAllowed(a: FollowUpInput): FollowUpVerdict {
   if (a.noEnquiries) return "ORGANIZER_SAYS_NO";
   if (a.decisionDate && a.decisionDate >= today) return "BEFORE_DECISION_DATE";
   if (!a.hasPublicForm) return "NO_PUBLIC_FORM";
-  if (a.appliedAt && daysBetween(a.appliedAt, today) < 14) return "TOO_EARLY";
+  // A2-M15: without the date it was sent, the two weeks cannot be counted, so a follow-up is not allowed.
+  if (!a.appliedAt) return "NO_SENT_DATE";
+  if (daysBetween(a.appliedAt, today) < 14) return "TOO_EARLY";
   return "OK";
 }
 export const FOLLOW_UP_REASONS: Record<FollowUpVerdict, string> = {
   OK: "A short status enquiry is fine now.", NOT_APPLIED: "Follow-ups start once the application is sent.", ALREADY_SENT: "One follow-up per application. You have sent it.",
   ORGANIZER_SAYS_NO: "This organizer asked applicants not to enquire. We respect that.", BEFORE_DECISION_DATE: "The organizer gave a decision date. Wait for it.",
-  NO_PUBLIC_FORM: "Follow-ups are only for applications made through a public form.", TOO_EARLY: "Give them two weeks. The follow-up date is set for you.",
+  NO_PUBLIC_FORM: "Follow-ups are only for applications made through a public form.", NO_SENT_DATE: "Add the date you sent it. Follow-ups open two weeks after that.", TOO_EARLY: "Give them two weeks. The follow-up date is set for you.",
 };
 function daysBetween(a: string, b: string) { return Math.round((new Date(b + "T00:00:00Z").getTime() - new Date(a + "T00:00:00Z").getTime()) / 86400000); }
 
@@ -174,7 +192,7 @@ export function researchComplete(a: Record<string, string> | null | undefined) {
 // reminder email). The event date reaches the talk through the database trigger, not from here.
 export type Outcome = "accepted" | "declined" | "withdrawn";
 export function outcomePatch(app: { applied_at?: string | null; events?: { application_deadline?: string | null } | null }, i: { outcome: Outcome; date: string; reason: string; eventDate?: string | null; reapply?: boolean }): Record<string, unknown> {
-  const reason = i.reason?.trim().slice(0, 1000) || null;
+  const reason = i.reason?.trim() || null;
   const patch: Record<string, unknown> = { status: i.outcome, outcome: i.outcome, outcome_at: i.date, outcome_reason: reason, rejection_reason: null, reapply_at: null };
   if (i.outcome === "accepted" && i.eventDate !== undefined) patch.event_date = i.eventDate || null;
   if (i.outcome === "declined") {

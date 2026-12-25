@@ -4,7 +4,7 @@ import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
 import { loadUiMode } from "@/lib/phase2b/server";
 import { ScriptStudio, type VersionRow } from "@/components/write/ScriptStudio";
-import { draftProgress } from "@/lib/write/draft";
+import { draftFromEarlierOutline, draftProgress } from "@/lib/write/draft";
 import { outlineForBudget, type OutlineDoc, type ScriptDoc, type ScriptRubric } from "@/lib/write/rules";
 
 export const dynamic = "force-dynamic";
@@ -45,5 +45,5 @@ export default async function ScriptPage({ searchParams }: { searchParams: Promi
   // so Save, Score, Lock and the downloads act on what is shown (ASTRA-7). It is deliberately not given a React key:
   // while a draft is written section by section this page refreshes after every section and the version shown
   // changes, and remounting the editor there would drop its progress.
-  return <ScriptStudio draftId={(script?.draft_id as string | null) ?? null} canDiscard={!!script?.draft_id && !!stored && (versions.length > 0 || storedText)} redoAfterFailure={emptySlotWithVersions} talkId={talk.id} scriptId={script?.id ?? null} outline={finalV ? outlineForBudget(finalV.doc as OutlineDoc, talk.slot_minutes, wpm) : null} outlineFinal={!!finalV} outlineChangedAfterScript={outlineChanged} doc={(current?.doc as ScriptDoc) ?? null} draft={draft} versionId={current?.id ?? null} versions={versions} lockedVersionId={script?.locked_version_id ?? null} slotMinutes={talk.slot_minutes} targetWpm={talk.target_wpm} measuredWpm={talk.measured_wpm} rubric={(current?.rubric as ScriptRubric) ?? null} rubricStale={rubricStale} deadline={script?.organizer_script_deadline ?? null} hasMemberAccess={!!access} draftsLeft={allowance ? Math.max(0, allowance.script_drafts_allowed - allowance.script_drafts_used) : null} uiMode={uiMode} passesLeft={allowance ? Math.max(0, allowance.editing_passes_allowed - allowance.editing_passes_used) : null} />;
+  return <ScriptStudio draftFromEarlierOutline={!!draft && draftFromEarlierOutline(script)} draftId={(script?.draft_id as string | null) ?? null} canDiscard={!!script?.draft_id && !!stored && (versions.length > 0 || storedText)} redoAfterFailure={emptySlotWithVersions} talkId={talk.id} scriptId={script?.id ?? null} outline={finalV ? outlineForBudget(finalV.doc as OutlineDoc, talk.slot_minutes, wpm) : null} outlineFinal={!!finalV} outlineChangedAfterScript={outlineChanged} doc={(current?.doc as ScriptDoc) ?? null} draft={draft} versionId={current?.id ?? null} versions={versions} lockedVersionId={script?.locked_version_id ?? null} slotMinutes={talk.slot_minutes} targetWpm={talk.target_wpm} measuredWpm={talk.measured_wpm} rubric={(current?.rubric as ScriptRubric) ?? null} rubricStale={rubricStale} deadline={script?.organizer_script_deadline ?? null} hasMemberAccess={!!access} draftsLeft={allowance ? Math.max(0, allowance.script_drafts_allowed - allowance.script_drafts_used) : null} uiMode={uiMode} passesLeft={allowance ? Math.max(0, allowance.editing_passes_allowed - allowance.editing_passes_used) : null} />;
 }

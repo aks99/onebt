@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Card, usMonthYear } from "@onebigtalk/ui";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
-import { currentTalk } from "@/lib/talks";
+import { currentTalk, TalkLoadError } from "@/lib/talks";
 import { currentRole } from "@/lib/roles";
 import { PRODUCT_NAME, THE_PROMISE } from "@/lib/product";
 import { Wordmark } from "@/components/brand/Wordmark";
@@ -25,10 +25,13 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
   if (!user) redirect("/login?next=/onboarding");
   const sb = await supabaseServer();
   const sp = await searchParams;
-  const [{ data: profile }, talk] = await Promise.all([
+  const [{ data: profile, error: profileError }, talk] = await Promise.all([
     sb.from("profiles").select("expertise_line, city, country_code, expectation_acknowledged_at").eq("user_id", user.id).maybeSingle(),
     currentTalk(user.id),
   ]);
+  // A failed read is not "no profile" and not "no talk": either would send an onboarded member round in a circle
+  // between here and Today. The retry screen (app/error.tsx) takes it (A1-M8).
+  if (profileError) throw new TalkLoadError();
   // A no-login preview (lib/preview) may open onboarding although the sample member has finished it.
   const preview = await activePreviewRole();
   if (profile?.expectation_acknowledged_at && sp.step !== "expect" && !preview) redirect("/today");
@@ -38,13 +41,17 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
   const staffHome = role?.role === "admin" ? { href: "/admin", label: "Admin", who: "an admin" } : role?.role === "curator" ? { href: "/curate", label: "Curator Console", who: "a curator" } : null;
 
   let step: OnboardingStep;
+  // The published path has no earlier screen than "What to expect", so its Back link opens the saved answers to edit (A1-L1).
+  let editAnswers = false;
   let ideas: OnboardingIdea[] = [];
   if (!talk || !profile?.expertise_line) step = "path";
   else {
-    const { data } = await sb.from("ideas").select("id, title_working, throughline, score").eq("talk_id", talk.id).neq("status", "archived").order("created_at", { ascending: false }).limit(5);
+    const { data, error: ideasError } = await sb.from("ideas").select("id, title_working, throughline, score").eq("talk_id", talk.id).neq("status", "archived").order("created_at", { ascending: false }).limit(5);
+    if (ideasError) throw new TalkLoadError();
     ideas = (data ?? []) as OnboardingIdea[];
     step = sp.step === "expect" ? "expect" : talk.path !== "apply" && talk.path !== "invited" ? "expect" : ideas.length === 0 ? "spark" : "pick";
     if (talk.path === "invited" && sp.step !== "expect") step = ideas.length === 0 ? "spark" : "pick";
+    if (talk.path === "published" && sp.step === "answers" && !profile?.expectation_acknowledged_at) { step = "path"; editAnswers = true; }
     // The optional events step is on the apply path only, and only once there is an idea. Anything else falls back.
     if (step === "pick" && sp.step === "events" && talk.path === "apply") step = "events";
   }
@@ -59,13 +66,15 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
 
   let matches: MatchRow[] = [];
   let showDeadlines = false;
+  let eventsLoadError = false;
   const today = new Date().toISOString().slice(0, 10);
   if (step === "events" && talk) {
-    const { data: member } = await sb.rpc("has_full_catalogue_access", { p_user: user.id });
+    const { data: member, error: memberError } = await sb.rpc("has_full_catalogue_access", { p_user: user.id });
     const baseSelect = () => sb.from("catalogue_events").select("id, name, city, country_code, theme, application_deadline, event_date, application_status")
       .eq("curator_verified", true).eq("expired", false).eq("application_status", "open")
       .or(`application_deadline.is.null,application_deadline.gte.${today}`)
       .order("application_deadline", { ascending: true, nullsFirst: false }).order("name");
+    let readFailed = !!memberError;
     const [eventsResult, { data: tracked }] = await Promise.all([
       member
         ? (profile?.country_code
@@ -73,17 +82,21 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
               .then(([homeRes, allRes]) => {
                 const seen = new Set<string>();
                 const merged: any[] = [];
+                if (homeRes.error || allRes.error) readFailed = true;
                 for (const row of [...(homeRes.data ?? []), ...(allRes.data ?? [])]) {
                   if (!seen.has(row.id)) { seen.add(row.id); merged.push(row); }
                 }
-                return { data: merged };
+                return { data: merged, error: null };
               })
           : baseSelect().limit(6))
         : sb.rpc("spark_event_preview"),
       sb.from("target_list").select("event_id").eq("user_id", user.id),
     ]);
     const events = eventsResult.data;
+    if (eventsResult.error) readFailed = true;
     showDeadlines = (events ?? []).some((event: MatchRow) => event.application_deadline !== null);
+    // A failed read says so. Only a read that worked and found nothing may say there are no open calls (A1-L5).
+    eventsLoadError = readFailed && (events ?? []).length === 0;
     const trackedIds = new Set(((tracked ?? []) as { event_id: string }[]).map((t) => t.event_id));
     // Step 5 ranking: open call, soonest deadline, home country first. The matching engine with theme fit
     // and past-speaker topics replaces this in step 6 (Appendix C).
@@ -129,7 +142,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
             <Link href={staffHome.href} className="inline-flex min-h-11 items-center rounded-[var(--radius)] border border-[var(--border-strong)] bg-[var(--surface)] px-3 t-compact font-medium">Back to {staffHome.label}</Link>
           </div>
         )}
-        {step === "path" && <PathAndQuestions initialPath={talk?.path} thisYear={thisYear} />}
+        {step === "path" && <PathAndQuestions initialPath={talk?.path} thisYear={thisYear} {...(editAnswers ? { editing: true, initial: { expertise: profile?.expertise_line ?? "", city: profile?.city ?? "", countryCode: profile?.country_code ?? "", targetMonth: null, publishedUrl: talk?.published_url ?? "" } } : {})} />}
         {step === "spark" && talk && (
           <Card className="flex flex-col gap-4">
             <StepLine path={talk.path} current="spark" />
@@ -138,7 +151,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
           </Card>
         )}
         {step === "pick" && talk && <PickAndMatch ideas={ideas} path={talk.path} initialPicked={ideas.find((i) => !!talk.title && i.title_working === talk.title)?.id ?? null} />}
-        {step === "events" && talk && <SaveEvents talkId={talk.id} matches={matches} showDeadlines={showDeadlines} path={talk.path} today={today} />}
+        {step === "events" && talk && <SaveEvents talkId={talk.id} matches={matches} showDeadlines={showDeadlines} loadError={eventsLoadError} path={talk.path} today={today} />}
         {step === "expect" && (
           <div className="flex flex-col gap-4">
             <StepLine path={talk?.path ?? null} current="expect" />
@@ -152,7 +165,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
             </Card>
             <div className="flex flex-wrap items-center gap-3">
               <ExpectationsAck action={acknowledgeExpectations} landing={postOnboardingLanding(user.created_at)} />
-              {!profile?.expectation_acknowledged_at && <Link href={talk?.path === "apply" ? "/onboarding?step=events" : "/onboarding"} className="inline-flex min-h-11 items-center px-2 t-compact underline">Back</Link>}
+              {!profile?.expectation_acknowledged_at && <Link href={talk?.path === "apply" ? "/onboarding?step=events" : talk?.path === "published" ? "/onboarding?step=answers" : "/onboarding"} className="inline-flex min-h-11 items-center px-2 t-compact underline">Back</Link>}
             </div>
           </div>
         )}

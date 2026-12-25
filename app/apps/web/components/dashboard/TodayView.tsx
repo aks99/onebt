@@ -14,6 +14,8 @@ import { PillarCards } from "./PillarCards";
 import { ReadinessList } from "./ReadinessList";
 import { EmptyAction } from "./EmptyAction";
 import { RowLink } from "./links";
+import Link from "next/link";
+import { overdueLine } from "@/lib/journey/deadlines";
 
 export interface DeadlineRow {
   id: string;
@@ -35,6 +37,7 @@ export interface TodayViewProps {
   week: { completed: number; target: number; paused: boolean; message: string };
   deadlines: DeadlineRow[];
   deadlinesHidden: boolean;
+  overdueCount?: number; // unsent applications whose deadline has passed (A1-M9)
   deadlinesError?: boolean;
   // P1-L2: the member cannot see deadline dates (free plan, or a paused plan). The panel says so instead of promising
   // deadlines that will never appear. "paused" points to /me/plan to resume, "plans" to /pricing.
@@ -167,6 +170,11 @@ export function TodayView(p: TodayViewProps) {
                   </li>
                 ))}
               </ul>
+            )}
+            {!p.deadlinesError && !p.deadlinesLocked && (p.overdueCount ?? 0) > 0 && (
+              <p className="mt-3 t-compact" data-overdue>
+                <Link href="/find/applications" className="inline-flex min-h-11 items-center text-[var(--text-secondary)] underline">{overdueLine(p.overdueCount ?? 0)}</Link>
+              </p>
             )}
           </Card>
 

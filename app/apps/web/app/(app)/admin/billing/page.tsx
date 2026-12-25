@@ -24,8 +24,29 @@ export default async function BillingPage() {
   const b = (data ?? {}) as any;
   const subs = (b.subscriptions ?? []) as any[]; const inv = (b.invoices ?? []) as any[]; const addons = (b.addons ?? []) as any[];
   const overlapping = (Array.isArray(b.overlapping_subscriptions) ? b.overlapping_subscriptions : []) as any[];
+  // A1-H3 and A1-M1. Two lists for a person to act on. Shown only when there is something in them.
+  const unmatched = (Array.isArray(b.unmatched_checkouts) ? b.unmatched_checkouts : []) as any[];
+  const unpaidRenewals = (Array.isArray(b.unpaid_renewals) ? b.unpaid_renewals : []) as any[];
   return (
     <div className="flex flex-col gap-4">
+      {unmatched.length > 0 && (
+        <section className="flex flex-col gap-2">
+          <h2 className="t-section text-[var(--danger-text)]">Paid, but no product matched</h2>
+          <p className="t-compact text-[var(--text-secondary)]">These were paid at Stripe, but their price is not one the app knows. Nothing was given to the member. Stripe keeps sending them. Fix the price setting and each one is applied by itself, then leaves this list.</p>
+          <Table head={["Member", "Kind", "Price", "Amount", "Tries", "First seen", "Last seen", "Stripe id"]} label="Paid checkouts with no matching product">
+            {unmatched.map((u) => <tr key={u.id}><td className={td}>{u.email}</td><td className={td}>{u.kind}</td><td className={td}>{u.price_id}</td><td className={`${td} tabular`}>{money(u.amount_cents)}</td><td className={`${td} tabular`}>{u.attempts}</td><td className={td}>{when(u.first_seen_at)}</td><td className={td}>{when(u.last_seen_at)}</td><td className={td}>{u.id}</td></tr>)}
+          </Table>
+        </section>
+      )}
+      {unpaidRenewals.length > 0 && (
+        <section className="flex flex-col gap-2">
+          <h2 className="t-section">Renewals nobody paid</h2>
+          <p className="t-compact text-[var(--text-secondary)]">The subscription still runs at Stripe, but its last renewal was voided or never collected. Access ends on the day shown. The member sees a notice and can write to support.</p>
+          <Table head={["Member", "Status", "Period", "Access until", "Unpaid period ends", "Subscription"]} label="Renewals nobody paid">
+            {unpaidRenewals.map((r) => <tr key={r.id}><td className={td}>{r.email}</td><td className={td}>{String(r.status ?? "").replace(/_/g, " ")}</td><td className={td}>{String(r.period ?? "").replace(/_/g, " ")}</td><td className={td}>{when(r.covered_until)}</td><td className={td}>{when(r.unpaid_period_end)}</td><td className={td}>{r.id}</td></tr>)}
+          </Table>
+        </section>
+      )}
       {overlapping.length > 0 && (
         <div role="alert" className="flex flex-col gap-2 rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--surface-2)] p-3 t-compact text-[var(--danger-text)]">
           <p className="font-medium">{overlapping.length === 1 ? "One member is" : `${overlapping.length} members are`} being charged for more than one subscription.</p>

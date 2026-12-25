@@ -32,7 +32,7 @@ const mocks = vi.hoisted(() => {
         const b: any = {
           select: () => b, update: (v: any) => { q.op = "update"; q.values = v; return b; }, upsert: (v: any) => { q.op = "upsert"; q.values = v; return b; }, delete: () => { q.op = "delete"; return b; },
           eq: (k: string, v: unknown) => { q.filters.push((r) => r[k] === v); return b; }, in: (k: string, vs: unknown[]) => { q.filters.push((r) => vs.includes(r[k])); return b; },
-          is: (k: string, v: null) => { q.filters.push((r) => (r[k] ?? null) === v); return b; }, neq: (k: string, v: unknown) => { q.filters.push((r) => r[k] !== v); return b; },
+          not: (k: string, _op: string, v: null) => { q.filters.push((r) => (r[k] ?? null) !== v); return b; }, is: (k: string, v: null) => { q.filters.push((r) => (r[k] ?? null) === v); return b; }, neq: (k: string, v: unknown) => { q.filters.push((r) => r[k] !== v); return b; },
           maybeSingle: one, single: one, then: (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) => Promise.resolve(run()).then(resolve, reject),
         };
         return b;
@@ -77,10 +77,10 @@ describe("P2-M1: park and reopen", () => {
     expect(a1().status).toBe("applied");
   });
   it("reopens to Drafting when it holds answers, otherwise Planned, and clears the outcome (the database clears the readiness pass)", async () => {
-    S.store.applications = [app({ status: "withdrawn", outcome: "withdrawn", outcome_at: "2026-01-03", outcome_reason: "x", answers: { bio: "Ash" } })];
+    S.store.applications = [app({ status: "withdrawn", parked_at: "2026-01-02T00:00:00Z", outcome: "withdrawn", outcome_at: "2026-01-03", outcome_reason: "x", answers: { bio: "Ash" } })];
     expect(await reopenApplication("a1")).toEqual({ ok: true, data: { status: "drafting" } });
     expect(a1()).toMatchObject({ status: "drafting", outcome: null, outcome_at: null, outcome_reason: null });
-    S.store.applications = [app({ status: "withdrawn", answers: { bio: "  " } })];
+    S.store.applications = [app({ status: "withdrawn", parked_at: "2026-01-02T00:00:00Z", answers: { bio: "  " } })];
     expect(await reopenApplication("a1")).toEqual({ ok: true, data: { status: "planned" } });
     expect(reopenTarget({})).toBe("planned"); expect(reopenTarget({ a: "x" })).toBe("drafting");
   });
@@ -91,14 +91,14 @@ describe("P2-M1: park and reopen", () => {
     expect(await reopenApplication("a1")).toMatchObject({ ok: false, code: "REOPEN_REFUSED" });
   });
   it("explains a full set of drafts, and a stale tab gets a conflict", async () => {
-    S.store.applications = [app({ status: "withdrawn" })];
+    S.store.applications = [app({ status: "withdrawn", parked_at: "2026-01-02T00:00:00Z" })];
     S.fail["applications:update"] = "DRAFT_LIMIT_REACHED: finish or park one of your 5 drafts first.";
     const r = await reopenApplication("a1");
     expect(r).toMatchObject({ ok: false, code: "DRAFT_LIMIT_REACHED" });
     expect((r as any).message).toMatch(/Park this application/);
     S.fail = {};
     // Another tab reopened it between the read and the write: the guarded update finds nothing.
-    S.store.applications = [app({ status: "withdrawn" })];
+    S.store.applications = [app({ status: "withdrawn", parked_at: "2026-01-02T00:00:00Z" })];
     const orig = S.store.applications[0]; Object.defineProperty(orig, "status", { get: (() => { let n = 0; return () => (++n === 1 ? "withdrawn" : "drafting"); })(), set() {}, configurable: true, enumerable: true });
     expect(await reopenApplication("a1")).toMatchObject({ ok: false, code: "MOVE_CONFLICT" });
   });

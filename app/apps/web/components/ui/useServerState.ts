@@ -8,12 +8,19 @@ import { fingerprint, mergeServerFields, noteSentValue } from "@/lib/ui/serverSt
  * Whole-document editors with an explicit Save (outline, script, launch kit): when the server's document changes, show it.
  * `version` is for editors that show one saved version at a time: the text belongs to that version, so when the page
  * shows another version the text starts again from that version's saved text, even if the two versions hold the same text.
+ * `dirty`: the member has typed text that is not saved. A new value from the server for the same version does not replace it.
  */
-export function useServerState<T>(server: T, version?: string | null): [T, Dispatch<SetStateAction<T>>] {
+export function useServerState<T>(server: T, version?: string | null, opts: { dirty?: boolean } = {}): [T, Dispatch<SetStateAction<T>>] {
   const [value, setValue] = useState<T>(server);
   const print = fingerprint([version ?? null, server]);
   const [seen, setSeen] = useState(print);
-  if (print !== seen) { setSeen(print); setValue(server); }
+  const [seenVersion, setSeenVersion] = useState(version ?? null);
+  if (print !== seen) {
+    setSeen(print); setSeenVersion(version ?? null);
+    // Text the member typed that is not saved yet is newer than anything the server sent for the same version: it stays
+    // (A2-H2). Another version, or a screen with nothing unsaved, takes the server's text as before.
+    if (!(opts.dirty && (version ?? null) === seenVersion)) setValue(server);
+  }
   return [value, setValue];
 }
 

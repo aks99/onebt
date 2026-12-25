@@ -5,6 +5,7 @@ import { currentRole } from "@/lib/roles";
 import { reportError } from "@/lib/errors/report";
 import { validateFulfillmentPayload } from "@/lib/reviews/sla";
 import { notifyReviewReady } from "@/lib/email/notify";
+import { firstTooLong } from "@/lib/reviews/limits";
 
 // Returns a paid review to the member. The review and its audit entry are written in one database
 // transaction (fulfill_review, migration 0033), so neither exists without the other (ASTRA-30). Sending the
@@ -23,8 +24,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ reviewI
   if ((await currentRole())?.role !== "admin") return NextResponse.json({ error: "FORBIDDEN" }, { status: 403 });
   const reviewId = (await params).reviewId;
   if (!/^[0-9a-f-]{36}$/i.test(reviewId)) return NextResponse.json({ error: "INVALID_ID" }, { status: 400 });
-  let payload;
-  try { payload = validateFulfillmentPayload(await req.json()); } catch { payload = null; }
+  let raw: unknown;
+  try { raw = await req.json(); } catch { raw = null; }
+  // A39 A2-L7: a text that is too long is answered with the field and its limit.
+  const long = raw && typeof raw === "object" && !Array.isArray(raw) ? firstTooLong({ organizer_eyes: (raw as Record<string, unknown>).organizer_eyes, next_step: (raw as Record<string, unknown>).next_step }) : null;
+  if (long) return NextResponse.json(long, { status: 400 });
+  const payload = validateFulfillmentPayload(raw);
   if (!payload) return NextResponse.json({ error: "INVALID" }, { status: 400 });
   const db = supabaseAdmin();
   const { data, error } = await db.rpc("fulfill_review", {

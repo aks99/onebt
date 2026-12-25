@@ -11,7 +11,9 @@
 // `settled` is the last value the server confirmed (or the value the page started from). The caller's save function
 // reads its own "expected" from that confirmed value at the moment it is called.
 
-export type SaveOutcome = { ok: boolean };
+// `stored` is what the server says it kept, when it says. A field counts as saved only for that text (A2-M9): if the
+// server kept something else (or refused), the typed text stays on screen as not saved, and is not retried by itself.
+export type SaveOutcome = { ok: boolean; stored?: string };
 export interface AutosaveOptions {
   delayMs?: number;
   save: (key: string, value: string) => Promise<SaveOutcome>;
@@ -69,9 +71,10 @@ export class FieldAutosave {
       for (;;) {
         const sent = f.latest;
         if (sent === f.settled || f.failed === sent) break;
-        let ok = false;
-        try { ok = (await this.o.save(key, sent)).ok; } catch { ok = false; }
-        if (ok) f.settled = sent; else f.failed = sent;
+        let ok = false, stored: string | undefined;
+        try { const r = await this.o.save(key, sent); ok = r.ok; stored = r.stored; } catch { ok = false; }
+        if (ok && stored !== undefined && stored !== sent) { f.settled = stored; f.failed = sent; }
+        else if (ok) f.settled = sent; else f.failed = sent;
         // Typed again while that save ran: the newest text goes next, from the value last confirmed. That is a new
         // edit, so it is tried after a refusal too.
         if (f.latest === sent) break;

@@ -1,11 +1,14 @@
 "use client";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Card, cx } from "@onebigtalk/ui";
 import { PRICING } from "@/lib/product";
 import { REVIEW_KINDS, SUBMISSION_HINT, canSubmitReview, kindLabel, reviewResult, rowsFrom, slaBadge, type ReviewKind, type ReviewRow } from "@/lib/reviews-ui";
 import { taClass } from "@/components/amplify/shared";
 import { ErrorNote } from "@/components/ui/ErrorNote";
+import { LimitNote } from "@/components/reviews/LimitNote";
+import { firstTooLong, tooLong, type ReviewField } from "@/lib/reviews/limits";
+import { dueDayLabel } from "@/lib/dates";
 
 // Decision 5A: the two paid $497 human reviews. Buy, submit the text, read the coach's written return.
 export interface ReviewChoice { id: string; label: string }
@@ -69,13 +72,13 @@ export function MemberReviews({ applications, scripts, canBuy }: { applications:
         {loadErr && <ErrorNote>{loadErr}</ErrorNote>}
         {rows === null && !loadErr && <p className="t-compact text-[var(--text-secondary)]">Loading your reviews…</p>}
         {rows?.length === 0 && <p className="t-compact text-[var(--text-secondary)]">You have not bought a review. Reviews you buy show here.</p>}
-        {rows?.map((r) => <ReviewCard key={r.id} row={r} applications={applications} scripts={scripts} onChanged={load} />)}
+        {rows?.map((r) => <ReviewCard key={r.id} row={r} applications={applications} scripts={scripts} onChanged={load} startOpen={startsOpen(r, rows)} />)}
       </section>
     </div>
   );
 }
 
-function ReviewCard({ row, applications, scripts, onChanged }: { row: ReviewRow; applications: ReviewChoice[]; scripts: ReviewChoice[]; onChanged: () => void }) {
+function ReviewCard({ row, applications, scripts, onChanged, startOpen }: { row: ReviewRow; applications: ReviewChoice[]; scripts: ReviewChoice[]; onChanged: () => void; startOpen: boolean }) {
   const sla = slaBadge(row);
   const isApp = row.kind === "application_review";
   const choices = isApp ? applications : scripts;
@@ -87,7 +90,7 @@ function ReviewCard({ row, applications, scripts, onChanged }: { row: ReviewRow;
       </div>
       {row.status === "purchased" && <SubmitForm row={row} choices={choices} isApp={isApp} onDone={onChanged} />}
       {row.status === "in_progress" && <p className="t-compact text-[var(--text-secondary)]">Submitted. A coach is reading it. You'll see the written notes here, within {PRICING.addons.slaBusinessDays} business days of your submission.</p>}
-      {row.status === "returned" && <Returned row={row} />}
+      {row.status === "returned" && <Returned row={row} startOpen={startOpen} />}
     </Card>
   );
 }
@@ -95,14 +98,22 @@ function ReviewCard({ row, applications, scripts, onChanged }: { row: ReviewRow;
 function SubmitForm({ row, choices, isApp, onDone }: { row: ReviewRow; choices: ReviewChoice[]; isApp: boolean; onDone: () => void }) {
   const [text, setText] = useState(""); const [notes, setNotes] = useState(""); const [pick, setPick] = useState("");
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
+  // A39 A2-L7: a message about one field is shown beside that field, and the text stays where it is.
+  const [fieldErr, setFieldErr] = useState<{ field: ReviewField; message: string } | null>(null);
   const submit = async (e: React.FormEvent) => {
-    e.preventDefault(); setErr(null);
+    e.preventDefault(); setErr(null); setFieldErr(null);
+    const long = firstTooLong({ submission_text: text, submission_notes: notes });
+    if (long) { setFieldErr({ field: long.field, message: long.message }); return; }
     // P1-L9: notes alone are not enough; the server refuses a submission with no text and nothing chosen.
     if (!canSubmitReview(text, pick)) { setErr(SUBMISSION_HINT); return; }
     setBusy(true);
     try {
       const r = await fetch(`/api/reviews/${row.id}/submit`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ submission_text: text.trim() || undefined, submission_notes: notes.trim() || undefined, ...(isApp ? { application_id: pick || undefined } : { script_version_id: pick || undefined }) }) });
-      if (!r.ok) { const j = await r.json().catch(() => ({})); setErr(j?.message ?? "We couldn't submit that. Please try again."); } else onDone();
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        if (j?.error === "TOO_LONG" && (j.field === "submission_text" || j.field === "submission_notes")) setFieldErr({ field: j.field, message: j.message ?? tooLong(j.field, j.field === "submission_text" ? text : notes)?.message ?? "That is too long." });
+        else setErr(j?.message ?? "We couldn't submit that. Please try again.");
+      } else onDone();
     } catch { setErr("We couldn't reach the server. Please try again."); } finally { setBusy(false); }
   };
   return (
@@ -116,22 +127,58 @@ function SubmitForm({ row, choices, isApp, onDone }: { row: ReviewRow; choices: 
           </select>
         </label>
       )}
-      <label className="flex flex-col t-metadata">{isApp ? "Application text" : "Script text"}<textarea value={text} onChange={(e) => setText(e.target.value)} rows={8} className={taClass} placeholder="Paste it here" /></label>
-      <label className="flex flex-col t-metadata">Notes for the coach (optional)<textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} className={taClass} placeholder="The event, the deadline, what worries you" /></label>
+      <label className="flex flex-col t-metadata">{isApp ? "Application text" : "Script text"}<textarea value={text} onChange={(e) => { setText(e.target.value); setFieldErr(null); }} rows={8} className={taClass} placeholder="Paste it here" aria-invalid={fieldErr?.field === "submission_text" || undefined} /><LimitNote field="submission_text" length={text.length} message={fieldErr?.field === "submission_text" ? fieldErr.message : null} /></label>
+      <label className="flex flex-col t-metadata">Notes for the coach (optional)<textarea value={notes} onChange={(e) => { setNotes(e.target.value); setFieldErr(null); }} rows={3} className={taClass} placeholder="The event, the deadline, what worries you" aria-invalid={fieldErr?.field === "submission_notes" || undefined} /><LimitNote field="submission_notes" length={notes.length} message={fieldErr?.field === "submission_notes" ? fieldErr.message : null} /></label>
       {err && <ErrorNote>{err}</ErrorNote>}
       <div><Button type="submit" loading={busy}>Submit for review</Button></div>
     </form>
   );
 }
 
-function Returned({ row }: { row: ReviewRow }) {
+// A1-M10: a returned review starts folded, unless it is the only one or the member came for it from the link on
+// Today (#review-<id>). Whether it starts open or not, it counts as opened only once its text is really on screen.
+export function startsOpen(row: ReviewRow, rows: ReviewRow[]): boolean {
+  const returned = rows.filter((x) => x.status === "returned");
+  if (returned.length === 1) return true;
+  try { return typeof window !== "undefined" && window.location.hash === `#review-${row.id}`; } catch { return false; }
+}
+
+function Returned({ row, startOpen }: { row: ReviewRow; startOpen: boolean }) {
   const r = reviewResult(row);
-  // P2-M6: showing the returned review to its owner is what "opened" means. opened_at null is unopened; undefined is a
-  // database without the column, where there is nothing to mark. A failed call is ignored: the card on Today stays.
+  const [open, setOpen] = useState(startOpen);
+  // opened_at null is unopened; undefined is a database without the column, where there is nothing to mark.
+  const [opened, setOpened] = useState(row.opened_at !== null);
+  const body = useRef<HTMLDivElement>(null);
+  const posted = useRef(false);
+  // P2-M6, A1-M10: each review posts at most once and only for itself, when its content is on screen. Where the browser
+  // cannot tell what is on screen (no IntersectionObserver), opening it by hand is the moment. A failed call is
+  // ignored: the card on Today stays.
   useEffect(() => {
-    if (row.opened_at !== null) return;
-    void fetch(`/api/reviews/${row.id}/opened`, { method: "POST" }).catch(() => undefined);
-  }, [row.id, row.opened_at]);
+    if (!open || opened || posted.current) return;
+    const mark = () => {
+      if (posted.current) return;
+      posted.current = true; setOpened(true);
+      void fetch(`/api/reviews/${row.id}/opened`, { method: "POST" }).catch(() => undefined);
+    };
+    const el = body.current;
+    if (!el || typeof IntersectionObserver === "undefined") { mark(); return; }
+    const seen = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) { mark(); seen.disconnect(); } }, { threshold: 0.1 });
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [open, opened, row.id]);
+  const date = row.returned_at ? dueDayLabel(row.returned_at) : "";
+  return (
+    <div className="flex flex-col gap-3">
+      <button type="button" aria-expanded={open} aria-controls={`review-body-${row.id}`} onClick={() => setOpen((o) => !o)} className="flex min-h-11 flex-wrap items-center justify-between gap-2 rounded-[var(--radius)] border border-[var(--border-subtle)] px-3 py-2 text-left t-compact">
+        <span>{kindLabel(row.kind)} returned{date ? ` ${date}` : ""}</span>
+        <span className="flex items-center gap-2">{!opened && <span className="rounded-full bg-[var(--accent-solid)] px-2 py-0.5 t-metadata text-[var(--accent-foreground)]">New</span>}<span className="t-metadata text-[var(--text-muted)]">{open ? "Hide" : "Read"}</span></span>
+      </button>
+      {open && <div id={`review-body-${row.id}`} ref={body} className="flex flex-col gap-3">{content(r)}</div>}
+    </div>
+  );
+}
+
+function content(r: ReturnType<typeof reviewResult>) {
   return (
     <div className="flex flex-col gap-3">
       <div><h4 className="t-label text-[var(--text-muted)]">Through an organizer's eyes</h4><p className="t-body whitespace-pre-wrap">{r.organizer_eyes}</p></div>

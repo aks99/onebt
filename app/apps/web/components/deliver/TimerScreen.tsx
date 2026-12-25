@@ -28,11 +28,16 @@ export function RunDate({ iso }: { iso: string }) {
 
 export interface RunRow { id: string; started_at: string; duration_s: number; beat_reached: number | null; word_count: number | null; wpm: number | null; under_slot: boolean }
 
-export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measuredWpm, wordCount, runs, sample, hasMemberAccess = true }: { talkId: string; beats: Beat[]; doc: ScriptDoc | null; slotMinutes: number; targetWpm: number; measuredWpm: number | null; wordCount: number; runs: RunRow[]; sample: boolean; hasMemberAccess?: boolean }) {
+export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measuredWpm, wordCount, scriptVersionId = null, runs, sample, hasMemberAccess = true }: { talkId: string; beats: Beat[]; doc: ScriptDoc | null; slotMinutes: number; targetWpm: number; measuredWpm: number | null; wordCount: number; scriptVersionId?: string | null; runs: RunRow[]; sample: boolean; hasMemberAccess?: boolean }) {
   const [mode, setMode] = useState<"count_up" | "count_down">(runs.length === 0 ? "count_up" : "count_down");
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState<{ text: string; under: boolean; wpm: number | null } | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  // A39 A2-M18: the script version, its word count and its number are fixed when the run STARTS. A page refresh that
+  // brings another version during the run must not change what the run is saved for.
+  const practiced = useRef<{ id: string | null; words: number }>({ id: scriptVersionId, words: wordCount });
+  // A finished run whose save failed. It stays on screen so the member can press save again; it is never dropped.
+  const [unsaved, setUnsaved] = useState<{ durationSeconds: number; beatReached: number | null; id: string | null; words: number } | null>(null);
   // A save the database refused because the plan has ended: shown as the upgrade notice, not as a fault.
   const [gate, setGate] = useState<ReturnType<typeof gateFor>>(null);
   const [reduced, setReduced] = useState(false);
@@ -53,20 +58,27 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
   const pace = paceLine(wordCount, slotMinutes, measuredWpm ?? targetWpm, measuredWpm !== null);
   const real = runs.filter((r) => isRunThrough(r.duration_s));
 
+  const persist = (r: { durationSeconds: number; beatReached: number | null; id: string | null; words: number }) => {
+    const v = runVerdict(r.durationSeconds, slotMinutes);
+    start(async () => {
+      const res = await saveRun(talkId, r.durationSeconds, r.beatReached, r.id);
+      if (!res.ok) { setUnsaved(r); const g = gateFor(res.code, res.message, "Saved runs"); if (g) setGate(g); else setErr(res.message); return; }
+      setUnsaved(null);
+      // Four cases: a run of a few seconds (saved, but not a run-through), a real run whose pace cannot be
+      // measured against the locked script, a normal run, and any of them for a version that was replaced meanwhile.
+      const since = res.data!.note ? ` ${res.data!.note}` : "";
+      if (!isRunThrough(r.durationSeconds)) setSaved({ text: `${formatClock(r.durationSeconds)} saved. A run under ${MIN_RUN_THROUGH_SECONDS} seconds is ${TOO_SHORT_RUN_NOTE}, so it does not count toward your pace or your readiness.${since}`, under: true, wpm: null });
+      else if (r.words > 0 && runPace(r.words, r.durationSeconds) === null) setSaved({ text: `${v.text}. The pace of that run is outside 60 to 260 words a minute for the script you practiced, so it does not count toward your measured pace.${since}`, under: v.under, wpm: null });
+      else setSaved({ text: res.data!.note ? `${v.text}.${since}` : v.text, under: v.under, wpm: res.data!.note ? null : res.data!.measured_wpm });
+      router.refresh();
+    });
+  };
+
   const finish = (r: { durationSeconds: number; beatReached: number | null }) => {
     setOpen(false); setErr(null); setGate(null);
     const v = runVerdict(r.durationSeconds, slotMinutes);
     if (sample) { setSaved({ text: `${v.text}. Sample runs are not saved${hasMemberAccess ? "; your own runs will be" : ""}.`, under: v.under, wpm: null }); return; }
-    start(async () => {
-      const res = await saveRun(talkId, r.durationSeconds, r.beatReached);
-      if (!res.ok) { const g = gateFor(res.code, res.message, "Saved runs"); if (g) setGate(g); else setErr(res.message); return; }
-      // Three cases: a run of a few seconds (saved, but not a run-through), a real run whose pace cannot be
-      // measured against the locked script, and a normal run.
-      if (!isRunThrough(r.durationSeconds)) setSaved({ text: `${formatClock(r.durationSeconds)} saved. A run under ${MIN_RUN_THROUGH_SECONDS} seconds is ${TOO_SHORT_RUN_NOTE}, so it does not count toward your pace or your readiness`, under: true, wpm: null });
-      else if (wordCount > 0 && runPace(wordCount, r.durationSeconds) === null) setSaved({ text: `${v.text}. The pace of that run is outside 60 to 260 words a minute for your locked script, so it does not count toward your measured pace`, under: v.under, wpm: null });
-      else setSaved({ text: v.text, under: v.under, wpm: res.data!.measured_wpm });
-      router.refresh();
-    });
+    persist({ ...r, id: practiced.current.id, words: practiced.current.words });
   };
 
   if (open) {
@@ -101,7 +113,7 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
               ><SelectedMark selected={mode === m} />{m === "count_up" ? "Count-up" : `Count-down to ${slotMinutes}:00`}</button>
             ));
           })()}
-          <Button ref={openerRef} variant="milestone" onClick={() => { setSaved(null); setOpen(true); }}>Open the timer</Button>
+          <Button ref={openerRef} variant="milestone" onClick={() => { setSaved(null); setUnsaved(null); setErr(null); practiced.current = { id: scriptVersionId, words: wordCount }; setOpen(true); }}>Open the timer</Button>
         </div>
         <ul className="flex flex-wrap gap-x-4 gap-y-1 t-compact text-[var(--text-secondary)]">
           {cps.map((c) => <li key={`${c.kind}-${c.at}`} className="tabular">{c.kind === "slot" ? `${c.label} slot ends` : c.kind === "ending" ? `${formatClock(c.at)} ending point${c.beat ? ` after ${c.beat.order}` : ""}` : `${c.label} you should be on ${c.beat ? `${c.beat.order} "${c.beat.first_words} ..."` : "the last beat"}`}</li>)}
@@ -119,6 +131,7 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
       {saved && <div role="status" className={cx("rounded-[var(--radius)] border p-3 t-compact", saved.under ? "border-[var(--success-text)] bg-[var(--surface-2)]" : "border-[var(--warning-text)]")}>{saved.text}{/[.!?]$/.test(saved.text) ? "" : "."}{saved.wpm !== null ? ` Measured pace now ${saved.wpm} words a minute.` : ""}</div>}
       {gate && <Gate {...gate} onNotNow={() => setGate(null)} />}
       {err && <ErrorNote>{err}</ErrorNote>}
+      {unsaved && !gate && <div className="flex flex-wrap items-center gap-2 t-compact"><span>Your {formatClock(unsaved.durationSeconds)} run is not saved yet.</span><Button size="sm" variant="secondary" loading={pending} onClick={() => { setErr(null); persist(unsaved); }}>Save this run again</Button></div>}
 
       {runs.length > 0 && (
         <Card className="flex flex-col gap-2">

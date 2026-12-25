@@ -598,7 +598,7 @@ set role authenticated;
 select tests.login('aaaaaaaa-0000-0000-0000-000000000001');
 -- a second outline version; finalizing it moves the earlier final back to draft and awards the milestone
 insert into public.outline_versions (id, user_id, outline_id, version, doc, status)
-values ('4a000000-0000-0000-0000-000000000002', 'aaaaaaaa-0000-0000-0000-000000000001', '5a000000-0000-0000-0000-000000000001', 2, '{"sections":[{"id":"s1","talking_points":[]}]}', 'draft');
+values ('4a000000-0000-0000-0000-000000000002', 'aaaaaaaa-0000-0000-0000-000000000001', '5a000000-0000-0000-0000-000000000001', 2, '{"sections":[{"id":"s1","purpose":"Open on the ward","talking_points":[]}]}', 'draft');
 select public.finalize_outline('4a000000-0000-0000-0000-000000000002');
 select tests.check('step8: finalize makes exactly one final version', (select count(*) from public.outline_versions where outline_id = '5a000000-0000-0000-0000-000000000001' and status = 'final') = 1
   and (select status from public.outline_versions where id = '4a000000-0000-0000-0000-000000000002') = 'final');
@@ -1255,7 +1255,7 @@ declare
   before_count integer;
   revision bigint;
   saved jsonb;
-  body jsonb := '{"sections":[{"id":"hook","text":"Revised opening"}]}';
+  body jsonb := '{"sections":[{"id":"hook","purpose":"Open","text":"Revised opening"}]}';
   metrics jsonb := '{"word_count":2,"est_seconds":1,"coverage":{},"readability":{},"quirks":[]}';
 begin
   select count(*) into before_count from public.script_versions where script_id = script;

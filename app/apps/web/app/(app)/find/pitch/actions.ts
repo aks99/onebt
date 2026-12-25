@@ -6,6 +6,8 @@ import { attemptToken, complianceNotice, runActionForUser, profileText } from "@
 import { SPARK_PACK_LIMIT_MESSAGE } from "@/lib/ai/runAiAction";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
 import { normalizePackFields } from "@/lib/pipeline/formMapper";
+import { LIMITS, LIMIT_LABELS, checkLength } from "@/lib/pipeline/limits";
+import { TALK_TRY_AGAIN, isTalkLoadError } from "@/lib/pipeline/talkLoad";
 
 // Pitch Studio actions (6.4, 13.5). The pack is generated only from the locked idea, its expansion, the
 // profile, the Prior Stages log and a writing sample. Edits are the member's words; regenerating makes a
@@ -27,7 +29,8 @@ export interface PackFields { titles?: string[]; one_sentence?: string; idea_sta
 // and again in the database when the usage is reserved.
 export async function generatePack(steer?: string): Promise<ActionResult<{ version: number; flags: number; notice: string | null }>> {
   const { user, sb } = await me();
-  const talk = await currentTalk(user.id);
+  let talk: Awaited<ReturnType<typeof currentTalk>>;
+  try { talk = await currentTalk(user.id); } catch (e) { if (isTalkLoadError(e)) return TALK_TRY_AGAIN; throw e; }
   if (!talk) return { ok: false, code: "NO_TALK", message: "Finish onboarding first." };
   const [{ data: idea }, { data: profile }, { data: stages }, { data: sample }, { data: prev }, { data: access, error: accessError }, { count: packs, error: packsError }] = await Promise.all([
     sb.from("ideas").select("*").eq("talk_id", talk.id).eq("status", "locked").maybeSingle(),
@@ -58,6 +61,8 @@ export async function generatePack(steer?: string): Promise<ActionResult<{ versi
   const { data: v } = await sb.rpc("next_pitch_pack_version", { p_talk: talk.id });
   const version = Number(v ?? 1);
   const sources = Object.fromEntries(Object.keys(fields).map((k) => [k, k === "links" ? "user" : "llm"]));
+  // A2-M11: no pitch_kit here. The database carries the newest saved kit into the new version when the insert has none,
+  // and an empty one sent from here would replace it.
   const { error } = await sb.from("pitch_packs").insert({ user_id: user.id, talk_id: talk.id, version, fields, ai_fields: aiFields, field_sources: sources, stale: false });
   if (error) return { ok: false, code: "SAVE_FAILED", message: "Generated but not saved. Try again; you were charged once." };
   bump();
@@ -70,7 +75,11 @@ const CONFLICT_MSG = "Another tab just updated this pack. Please try saving agai
 export async function updatePackField(packId: string, key: keyof PackFields, value: string | string[]): Promise<ActionResult> {
   const { user, sb } = await me();
   if (!EDITABLE_PACK_KEYS.has(key)) return { ok: false, code: "BAD_FIELD", message: "That field cannot be edited." };
-  const cleanValue = key === "titles" ? (Array.isArray(value) ? value.slice(0, 5) : String(value).split("\n").map((s) => s.trim()).filter(Boolean).slice(0, 5)) : String(value).slice(0, 20000);
+  // A2-M9: a part over its limit is refused, never cut.
+  const asText = Array.isArray(value) ? value.join("\n") : String(value ?? "");
+  const long = checkLength(asText, LIMITS.packField, LIMIT_LABELS.packField);
+  if (!long.ok) return long;
+  const cleanValue = key === "titles" ? (Array.isArray(value) ? value.slice(0, 5) : String(value).split("\n").map((s) => s.trim()).filter(Boolean).slice(0, 5)) : String(value);
   for (let attempt = 0; attempt < 3; attempt++) {
     const { data: pack } = await sb.from("pitch_packs").select("fields, field_sources, updated_at").eq("id", packId).eq("user_id", user.id).maybeSingle();
     if (!pack) return { ok: false, code: "NOT_FOUND", message: "That pack is not here." };
@@ -105,15 +114,36 @@ export async function resetPackField(packId: string, key: keyof PackFields): Pro
 }
 
 // F1.4.2 text-only kit: the chosen length, the shot checklist ticks and the typed self-review after filming.
+// A2-M10: `linkPasted` is what is in the link box. An empty box means the member cleared it on purpose, so the link is
+// removed. Text that is not a whole link yet (a half-pasted address) never replaces the stored link: it is kept, the other
+// kit parts still save, and the member is told the link is not saved yet. Left out (undefined) also keeps the stored link.
+const LINK_PATTERN = /^https?:\/\/\S+$/i;
+const LINK_NOT_SAVED_MESSAGE = "Not saved yet: paste the whole link, starting with http:// or https://. Your link from before is kept, and your other changes were saved.";
 export async function savePitchKit(packId: string, kit: { lengthSeconds: 60 | 90 | 120 | 180; checklist: Record<string, boolean>; selfReview: Record<string, string>; linkPasted?: string }): Promise<ActionResult> {
   const { user, sb } = await me();
-  if (kit.linkPasted && !/^https?:\/\/\S+$/i.test(kit.linkPasted)) return { ok: false, code: "INVALID", message: "Paste a link (an unlisted YouTube or Vimeo URL), not a file." };
-  const { data, error } = await sb.from("pitch_packs").update({ pitch_kit: { length_seconds: kit.lengthSeconds, checklist: kit.checklist, self_review: Object.fromEntries(Object.entries(kit.selfReview).map(([k, v]) => [k, String(v).slice(0, 1000)])), link: kit.linkPasted ?? null, saved_at: new Date().toISOString() } }).eq("id", packId).eq("user_id", user.id).select("id").maybeSingle();
+  const typed = typeof kit.linkPasted === "string" ? kit.linkPasted.trim() : undefined;
+  for (const [k, v] of Object.entries(kit.selfReview ?? {})) {
+    const long = checkLength(String(v ?? ""), LIMITS.selfReview, `Your self-review answer "${SELF_REVIEW_NAMES[k] ?? k}"`);
+    if (!long.ok) return long;
+  }
+  const linkValid = typed !== undefined && typed !== "" && LINK_PATTERN.test(typed);
+  let link: string | null;
+  if (typed === "") link = null;
+  else if (linkValid) link = typed!;
+  else {
+    const { data: stored, error: readError } = await sb.from("pitch_packs").select("pitch_kit").eq("id", packId).eq("user_id", user.id).maybeSingle();
+    if (readError) return { ok: false, code: "SAVE_FAILED", message: "Could not save." };
+    if (!stored) return { ok: false, code: "NOT_FOUND", message: "That pack is not here." };
+    link = ((stored.pitch_kit as { link?: string | null } | null)?.link) ?? null;
+  }
+  const { data, error } = await sb.from("pitch_packs").update({ pitch_kit: { length_seconds: kit.lengthSeconds, checklist: kit.checklist, self_review: Object.fromEntries(Object.entries(kit.selfReview ?? {}).map(([k, v]) => [k, String(v)])), link, saved_at: new Date().toISOString() } }).eq("id", packId).eq("user_id", user.id).select("id").maybeSingle();
   if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save." };
   if (!data) return { ok: false, code: "NOT_FOUND", message: "That pack is not here." };
   bump();
+  if (typed && !linkValid) return { ok: false, code: "LINK_NOT_VALID", message: LINK_NOT_SAVED_MESSAGE };
   return { ok: true };
 }
+const SELF_REVIEW_NAMES: Record<string, string> = { first_sentence: "Did I state the idea in the first sentence?", under_time: "Did I finish under time?", three_beats: "Idea, why it matters, why me", redo: "One thing I would redo" };
 
 export async function saveWritingSample(text: string): Promise<ActionResult> {
   const { user, sb } = await me();

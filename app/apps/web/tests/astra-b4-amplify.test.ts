@@ -126,10 +126,11 @@ describe("ASTRA-34 a corrected link replaces the old one", () => {
 
   it("saving the corrected publication writes copy with only the new link", async () => {
     publication({ plan: [], copy_kit: insertLink(kit, A) }, A);
+    mocks.rpc.mockImplementation(async (name: string) => ({ data: name === "save_launch_kit" ? "saved" : null, error: null }));
     expect(await setPublication("talk", { state: "published", url: ` ${B} ` })).toEqual({ ok: true, data: { published: true } });
     expect(calls("set_publication")[0]).toMatchObject({ p_talk: "talk", p_state: "published", p_url: B });
-    const saved = calls("save_launch_text")[0];
-    expect(saved).toMatchObject({ p_talk: "talk", p_kind: "copy_kit" });
+    const saved = calls("save_launch_kit")[0];
+    expect(saved).toMatchObject({ p_talk: "talk", p_part: "kit", p_link: B });
     expect(JSON.stringify(saved.p_value)).not.toContain(A);
     expect(saved.p_value.applied_url).toBe(B);
   });
@@ -137,7 +138,7 @@ describe("ASTRA-34 a corrected link replaces the old one", () => {
   it("when the copy cannot be saved the member is told, and saving again finishes the job", async () => {
     const relative: PlanItem[] = [{ id: "i1", when: "launch day", text: "Launch", phase: "launch", done: true }, { id: "i2", when: "launch day + 1", text: "Reply", phase: "first_48h" }];
     publication({ plan: relative, copy_kit: insertLink(kit, A) }, A);
-    mocks.rpc.mockImplementation(async (name: string) => ({ data: null, error: name === "save_launch_text" ? { message: "timeout" } : null }));
+    mocks.rpc.mockImplementation(async (name: string) => ({ data: null, error: name === "save_launch_kit" ? { message: "timeout" } : null }));
     expect(await setPublication("talk", { state: "published", url: B })).toEqual({ ok: false, code: "PARTIAL_SAVE", message: "Publication saved, but the launch plan or the launch copy was not updated. Save publication again." });
     // The plan was dated in the first attempt: only each item's day is sent, by id, with the day it had. The plan
     // itself is never written back, so wording and ticks cannot be undone by the dating (migration 34).
@@ -148,11 +149,11 @@ describe("ASTRA-34 a corrected link replaces the old one", () => {
     const dated = relative.map((item, n) => ({ ...item, when: dates[n].when }));
 
     // The retry: the talk already carries B, the stored kit still carries A and says so.
-    mocks.rpc.mockReset(); mocks.rpc.mockResolvedValue({ data: null, error: null });
+    mocks.rpc.mockReset(); mocks.rpc.mockImplementation(async (name: string) => ({ data: name === "save_launch_kit" ? "saved" : null, error: null }));
     publication({ plan: dated, copy_kit: insertLink(kit, A) }, B);
     expect(await setPublication("talk", { state: "published", url: B })).toEqual({ ok: true, data: { published: true } });
     expect(calls("save_launch_plan_dates")).toHaveLength(0);   // already dated: not dated twice
-    expect(JSON.stringify(calls("save_launch_text")[0].p_value)).not.toContain(A);
+    expect(JSON.stringify(calls("save_launch_kit")[0].p_value)).not.toContain(A);
   });
 
   it("a failed plan save or a failed read of the plan is reported the same way", async () => {

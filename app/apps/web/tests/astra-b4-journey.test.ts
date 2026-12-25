@@ -195,8 +195,8 @@ describe("ASTRA-37 signing out ends this device's session only, and says so only
 describe("ASTRA-2 a run the database refuses for an ended plan is explained", () => {
   it("MEMBERSHIP_REQUIRED keeps its code and gets the membership message", async () => {
     mocks.rpc.mockResolvedValue({ data: null, error: { message: "MEMBERSHIP_REQUIRED" } });
-    expect(await saveRun("talk", 412, 6)).toEqual({ ok: false, code: "MEMBERSHIP_REQUIRED", message: "Saving runs is part of membership." });
-    expect(mocks.rpc).toHaveBeenCalledWith("save_timed_run", { p_talk: "talk", p_duration_s: 412, p_beat_reached: 6, p_mode: "timer" });
+    expect(await saveRun("talk", 412, 6, null)).toEqual({ ok: false, code: "MEMBERSHIP_REQUIRED", message: "Saving runs is part of membership." });
+    expect(mocks.rpc).toHaveBeenCalledWith("save_timed_run", { p_talk: "talk", p_duration_s: 412, p_beat_reached: 6, p_mode: "timer", p_script_version: null });
     const screen = read("components/deliver/TimerScreen.tsx");
     expect(screen).toContain('gateFor(res.code, res.message, "Saved runs")');
     expect(screen).toContain("{gate && <Gate {...gate}");

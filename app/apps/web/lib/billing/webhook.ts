@@ -58,6 +58,24 @@ export interface SubscriptionMirror {
   paused_until?: string | null;          // when the pause Stripe reports ends; null when it is not paused
 }
 
+// A refreshed reading of a subscription. For a six- or twelve-month plan it also carries the subscription's latest
+// invoice, so a void that was never reported can still be recorded. The webhook strips it before the mirror is stored.
+export type RefreshedSubscription = SubscriptionMirror & { latest_invoice?: Record<string, any> | null };
+
+// A1-H1, A1-H2. The period an invoice pays for is the one on its subscription line. The invoice's own period_start
+// and period_end look back (they are the window the usage was billed for), so they are never used.
+export function invoiceCoverage(invoice: { lines?: { data?: unknown } | null }): { period_start: string | null; period_end: string | null } {
+  const lines = Array.isArray(invoice?.lines?.data) ? invoice.lines!.data as Record<string, any>[] : [];
+  const subscriptionLines = lines.filter((l) => l && (l.parent?.type === "subscription_item_details" || l.type === "subscription") && Number(l.period?.end) > 0);
+  const isProration = (l: Record<string, any>) => !!(l.parent?.subscription_item_details?.proration ?? l.proration);
+  const regular = subscriptionLines.filter((l) => !isProration(l));
+  const pool = regular.length ? regular : subscriptionLines;
+  if (!pool.length) return { period_start: null, period_end: null };
+  const last = pool.reduce((a, b) => (Number(b.period.end) > Number(a.period.end) ? b : a));
+  const iso = (s: unknown) => Number(s) > 0 ? new Date(Number(s) * 1000).toISOString() : null;
+  return { period_start: iso(last.period.start), period_end: iso(last.period.end) };
+}
+
 // M5. The end of a subscription's pause as Stripe reports it. A pause set without an end (only a person in the Stripe
 // dashboard can do that) lasts until it is taken off, which the database holds as a date far away.
 export const PAUSED_WITHOUT_END = "9999-12-31T00:00:00.000Z";
@@ -124,10 +142,16 @@ export interface BillingDeps {
   releaseFoundingHold(userId: string, checkoutSessionId: string): Promise<void>;
   getSubscription(id: string): Promise<SubscriptionMirror | null>;
   getCheckoutSubscription(id: string, userId: string, founding: boolean): Promise<SubscriptionMirror | null>;
-  refreshSubscription(event: SubscriptionMirror): Promise<SubscriptionMirror>;
+  refreshSubscription(event: SubscriptionMirror): Promise<RefreshedSubscription>;
   projectSubscription(subscription: SubscriptionMirror): Promise<{ accepted: boolean; lapsed?: boolean; keepFounding?: boolean; anotherActive?: boolean }>;
   applyCheckoutPlan(userId: string, sessionId: string, subscription: SubscriptionMirror): Promise<string | null>;
-  upsertInvoice(inv: { id: string; user_id: string; subscription_id: string | null; payment_intent_id: string | null; amount_paid_cents: number; tax_cents: number; status: string; hosted_invoice_url: string | null; paid_at: Date | null; event_created: Date }): Promise<boolean>;
+  // stripe_subscription_id is always the id Stripe names (subscription_id only when the subscription is stored and is not a
+  // duplicate). period_start and period_end are the subscription line's period (invoiceCoverage).
+  upsertInvoice(inv: { id: string; user_id: string; subscription_id: string | null; stripe_subscription_id: string | null; period_start: string | null; period_end: string | null; payment_intent_id: string | null; amount_paid_cents: number; tax_cents: number; status: string; hosted_invoice_url: string | null; paid_at: Date | null; event_created: Date }): Promise<boolean>;
+  // A1-H3. A paid checkout or subscription of ours whose price is not known is written down for the team (true when it is
+  // news), and the event is then failed so Stripe sends it again. resolveUnmatchedCheckout is called once it is matched.
+  noteUnmatchedCheckout?(c: { id: string; kind: "checkout" | "subscription"; userId: string | null; eventId: string; priceId: string | null; amountCents: number | null; subscriptionId: string | null; paymentIntentId: string | null }): Promise<boolean>;
+  resolveUnmatchedCheckout?(id: string): Promise<void>;
   recordRefund(charge: { chargeId?: string; invoiceId: string | null; paymentIntentId: string | null; amountRefunded: number; refundedAt: Date }): Promise<void>;
   recordDispute(dispute: { id: string; chargeId: string | null; invoiceId: string | null; paymentIntentId: string | null;
     amount: number; state: "opened" | "withdrawn" | "lost" | "restored"; created: Date }): Promise<void>;
@@ -244,19 +268,30 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
           if (!paymentIntentId) throw new Error(`Add-on checkout ${o.id} has no payment intent`);
           const booked = await d.recordAddon(userId, info.addon, paymentIntentId, Number(o.amount_total ?? info.amountCents), dueOn);
           if (booked) await d.notify(userId, { kind: "addon_purchased", addon: info.addon });
+          await resolvedUnmatched(d, o.id);
           note = `addon ${info.addon} recorded`;
-        } else note = "payment without a known add-on price";
+        } else {
+          // A1-H3. A payment our checkout made, for a price we do not know as an add-on, is failed and not marked done.
+          if (priceId || await d.findReservation(o.id)) await failUnmatched(d, { id: o.id, kind: "checkout", userId, eventId: ev.id, priceId: priceId ?? null,
+            amountCents: o.amount_total == null ? null : Number(o.amount_total), subscriptionId: idOf(o.subscription), paymentIntentId: idOf(o.payment_intent) });
+          note = "payment without a known add-on price";
+        }
         break;
       }
       // Subscription checkout: the tier was decided when the seat was claimed at checkout creation.
       const res = await d.findReservation(o.id);
       const priceId: string | undefined = o.metadata?.price_id;
       const info = priceId ? d.priceToPlan(priceId) : null;
-      if (!info || "addon" in info) { note = "subscription checkout without a known price"; break; }
+      if (!info || "addon" in info) {
+        if (priceId || res) await failUnmatched(d, { id: o.id, kind: "checkout", userId, eventId: ev.id, priceId: priceId ?? null,
+          amountCents: o.amount_total == null ? null : Number(o.amount_total), subscriptionId: idOf(o.subscription), paymentIntentId: idOf(o.payment_intent) });
+        note = "subscription checkout without a known price"; break;
+      }
       const tier: Tier = res?.claimed_tier ?? info.tier;
       const founding = tier === "founding";
       const subscriptionId = idOf(o.subscription);
       const verdict = await d.settlePlanCheckout({ userId, sessionId: o.id, sessionCreated: new Date(Number(o.created ?? ev.created) * 1000), tier, subscriptionId });
+      await resolvedUnmatched(d, o.id);
       if (verdict === "duplicate" || verdict === "over_capacity") {
         // duplicate: a second checkout was paid for the same member. over_capacity: a founding payment
         // arrived after its seat hold was gone and the last seat was sold to someone else. Either way
@@ -329,9 +364,20 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
       if (existing?.last_event_created && new Date(existing.last_event_created) > created) { note = "older event ignored"; break; }
       const incomingStatus = ev.type === "customer.subscription.deleted" ? "canceled" : String(o.status);
       const item = o.items?.data?.[0];
-      const priceId: string = item?.price?.id ?? existing?.price_id ?? "";
-      const info = d.priceToPlan(priceId);
-      if (!info || "addon" in info) { note = "subscription with unknown price"; break; }
+      let priceId: string = item?.price?.id ?? existing?.price_id ?? "";
+      let info = d.priceToPlan(priceId);
+      if (!info || "addon" in info) {
+        if (ev.type === "customer.subscription.deleted" && existing) {
+          // A1-H3. The end of a stored subscription never waits on the price map: the stored plan, period and amount decide.
+          priceId = existing.price_id;
+          info = { tier: existing.plan, period: existing.billing_period, amountCents: existing.amount_cents };
+        } else {
+          // Ours when our checkout wrote the member on it or it is stored. Not ours stays an ignored note.
+          if (o.metadata?.user_id || existing) await failUnmatched(d, { id: o.id, kind: "subscription", userId: o.metadata?.user_id ?? existing?.user_id ?? null, eventId: ev.id,
+            priceId: priceId || null, amountCents: null, subscriptionId: o.id, paymentIntentId: null });
+          note = "subscription with unknown price"; break;
+        }
+      }
       const userId: string = o.metadata?.user_id ?? existing?.user_id;
       if (!userId) { note = "subscription without user"; break; }
       const founding = existing?.founding_price ?? info.tier === "founding";
@@ -344,8 +390,13 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
         paused_until: pausedUntilOf(o.pause_collection),
         last_event_created: created.toISOString(),
       };
-      const current = await d.refreshSubscription(mirror);
+      const { latest_invoice: latestInvoice, ...current } = await d.refreshSubscription(mirror);
+      // A1-H1. The pause that began and ended unseen leaves its mark on the latest invoice. Without a void event, this
+      // reading brings it, and it is recorded before the subscription is projected so the renewal is not handed out.
+      if (latestInvoice && current.billing_period !== "monthly" && (latestInvoice.status === "void" || latestInvoice.status === "uncollectible"))
+        await recordInvoice(d, latestInvoice, { userId: current.user_id, subscriptionId: current.id, status: latestInvoice.status, paidAt: null, created: new Date(current.observed_at ?? created) });
       const projection = await d.projectSubscription(current);
+      await resolvedUnmatched(d, o.id);   // its price is known again
       if (projection.lapsed) await d.notify(userId, {
         kind: "plan_ended", wasFounding: current.founding_price,
         keepsFoundingPrice: current.founding_price && !!projection.keepFounding,
@@ -367,21 +418,15 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
       break;
     }
     case "invoice.paid":
-    case "invoice.payment_failed": {
-      const userId: string | undefined = o.metadata?.user_id ?? o.subscription_details?.metadata?.user_id ?? o.parent?.subscription_details?.metadata?.user_id;
-      const subId = idOf(o.subscription) ?? idOf(o.parent?.subscription_details?.subscription);
-      const resolvedUser = userId ?? (subId ? (await d.getSubscription(subId))?.user_id : undefined);
-      if (!resolvedUser) { note = "invoice without user"; break; }
-      // Invoice delivery can precede subscription.created, and refunded duplicate checkouts are
-      // intentionally never mirrored. Keep the invoice while leaving its optional FK unset.
-      const storedSubscriptionId = subId && !(await d.isDuplicateSubscription(subId)) && await d.getSubscription(subId) ? subId : null;
-      const failed = await d.upsertInvoice({
-        id: o.id, user_id: resolvedUser, subscription_id: storedSubscriptionId, payment_intent_id: idOf(o.payment_intent), amount_paid_cents: Number(o.amount_paid ?? 0), tax_cents: invoiceTaxCents(o),
-        status: String(o.status ?? (ev.type === "invoice.paid" ? "paid" : "open")), hosted_invoice_url: o.hosted_invoice_url ?? null,
-        paid_at: ev.type === "invoice.paid" ? created : null, event_created: created,
-      });
-      if (failed) await d.notify(resolvedUser, { kind: "payment_failed" });
-      note = ev.type === "invoice.paid" ? "invoice recorded" : "payment failed recorded";
+    case "invoice.payment_failed":
+    // A1-H1. A voided or uncollectible renewal is recorded as it is: nothing paid, no email.
+    case "invoice.voided":
+    case "invoice.marked_uncollectible": {
+      const terminal = ev.type === "invoice.voided" ? "void" : ev.type === "invoice.marked_uncollectible" ? "uncollectible" : null;
+      const result = await recordInvoice(d, o, { status: terminal ?? String(o.status ?? (ev.type === "invoice.paid" ? "paid" : "open")), paidAt: ev.type === "invoice.paid" ? created : null, created, terminal: !!terminal });
+      if (!result) { note = "invoice without user"; break; }
+      if (result.failed && !terminal) await d.notify(result.userId, { kind: "payment_failed" });
+      note = terminal ? `invoice ${terminal} recorded` : ev.type === "invoice.paid" ? "invoice recorded" : "payment failed recorded";
       break;
     }
     case "charge.refunded": {
@@ -468,6 +513,38 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
       note = `unhandled type ${ev.type}`;
   }
   return { handled: note !== "ignored", note };
+}
+
+// Records an invoice of a subscription. `fallback` names the user and subscription when the invoice does not.
+// Returns null when no member can be found for it.
+async function recordInvoice(d: BillingDeps, o: Record<string, any>, how: { status: string; paidAt: Date | null; created: Date; terminal?: boolean; userId?: string; subscriptionId?: string }):
+  Promise<{ failed: boolean; userId: string } | null> {
+  const metaUser: string | undefined = o.metadata?.user_id ?? o.subscription_details?.metadata?.user_id ?? o.parent?.subscription_details?.metadata?.user_id;
+  const subId = idOf(o.subscription) ?? idOf(o.parent?.subscription_details?.subscription) ?? how.subscriptionId ?? null;
+  const userId = how.userId ?? metaUser ?? (subId ? (await d.getSubscription(subId))?.user_id : undefined);
+  if (!userId) return null;
+  // Invoice delivery can precede subscription.created, and refunded duplicate checkouts are
+  // intentionally never mirrored. Keep the invoice while leaving its optional FK unset.
+  const storedSubscriptionId = subId && !(await d.isDuplicateSubscription(subId)) && await d.getSubscription(subId) ? subId : null;
+  const coverage = invoiceCoverage(o);
+  const failed = await d.upsertInvoice({
+    id: o.id, user_id: userId, subscription_id: storedSubscriptionId, stripe_subscription_id: subId, ...coverage,
+    payment_intent_id: idOf(o.payment_intent), amount_paid_cents: how.terminal ? 0 : Number(o.amount_paid ?? 0), tax_cents: invoiceTaxCents(o),
+    status: how.status, hosted_invoice_url: o.hosted_invoice_url ?? null, paid_at: how.paidAt, event_created: how.created,
+  });
+  return { failed, userId };
+}
+
+// A1-H3. A paid checkout or subscription of ours that no product matches is never marked done. It is written down for
+// the team, who are told once, and the event fails so Stripe sends it again once the price is known.
+async function failUnmatched(d: BillingDeps, c: Parameters<NonNullable<BillingDeps["noteUnmatchedCheckout"]>>[0]): Promise<never> {
+  await d.noteUnmatchedCheckout?.(c);
+  throw new Error(`${c.kind === "subscription" ? "Subscription" : "Paid checkout"} ${c.id} has a price that is not known (${c.priceId ?? "none"}); it is not marked done`);
+}
+
+// Once matched, the row on the team's list is closed. Never fails the event.
+async function resolvedUnmatched(d: BillingDeps, id: string): Promise<void> {
+  try { await d.resolveUnmatchedCheckout?.(id); } catch { /* the list is a courtesy; the purchase is already applied */ }
 }
 
 // Subscription statuses under which the member still holds their plan. Past due counts: the plan stays

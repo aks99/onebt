@@ -16,7 +16,10 @@ export const BRIEF_PROMPTS = [
 export type BriefKey = typeof BRIEF_PROMPTS[number]["key"];
 export const BRIEF_MIN = 500;
 export const BRIEF_RECOMMENDED = [1500, 3000];
-export function briefChars(answers: Record<string, string>) { return Object.values(answers ?? {}).reduce((n, v) => n + (v ?? "").length, 0); }
+// The one count of a brief, the same as meaningful_chars in the database: a run of white space counts as one, none
+// at the ends, and each character is a code point. The editor, the actions, the page and the AI gate all use it.
+export function meaningfulChars(v: unknown) { return typeof v === "string" ? Array.from(v.replace(/\s+/g, " ").trim()).length : 0; }
+export function briefChars(answers: Record<string, string>) { return Object.values(answers ?? {}).reduce((n, v) => n + meaningfulChars(v), 0); }
 export function briefSavable(answers: Record<string, string>) { return briefChars(answers) >= BRIEF_MIN; }
 export function renderBrief(answers: Record<string, string>) {
   return BRIEF_PROMPTS.filter((p) => (answers[p.key] ?? "").trim()).map((p) => `${p.label}\n${answers[p.key].trim()}`).join("\n\n");
@@ -77,19 +80,33 @@ export function outlineForBudget(outline: OutlineDoc, slotMinutes: number, wpm: 
 export interface TalkingPoint { id: string; kind: "claim" | "example" | "number" | "story" | "to_find"; text: string; source: "brief" | "idea_card" | "expansion" | "to_find"; consent: "named_with_permission" | "pseudonymized" | "composite" | "not_a_story" }
 export interface OutlineSection { id: string; kind: SectionKind; purpose: string; talking_points: TalkingPoint[]; story_slot: boolean; target_seconds: number; target_words: number; ending_point: boolean; claims_needing_sources?: string[] }
 export interface OutlineDoc { sections: OutlineSection[] }
-export interface ScriptSection { id: string; kind: SectionKind; title: string; text: string; target_seconds: number; ending_point: boolean; covered_point_ids: string[]; uncovered: { id: string; why: string }[] }
+// An outline needs at least one section with a purpose or a talking point with words, or finalizing it is refused and
+// no script can be written from it (A2-M4). The same rule as outline_has_content in the database.
+export const OUTLINE_EMPTY_MESSAGE = "An outline needs at least one section with a purpose or a talking point. Add one before you save or finalize.";
+export function outlineUsable(doc: unknown): boolean {
+  const sections = (doc as { sections?: unknown } | null)?.sections;
+  if (!Array.isArray(sections)) return false;
+  return sections.some((s: { purpose?: unknown; talking_points?: unknown } | null) =>
+    (typeof s?.purpose === "string" && !!s.purpose.trim())
+    || (Array.isArray(s?.talking_points) && s!.talking_points.some((p: { text?: unknown } | null) => typeof p?.text === "string" && !!p.text.trim())));
+}
+// coverage_checked: false marks a section whose text changed after its coverage was worked out. Its covered and
+// uncovered lists then describe older text, so nothing counts them until the member (or a new pass) settles it.
+export interface ScriptSection { id: string; kind: SectionKind; title: string; text: string; target_seconds: number; ending_point: boolean; covered_point_ids: string[]; uncovered: { id: string; why: string }[]; coverage_checked?: false }
 export interface ScriptDoc { sections: ScriptSection[] }
 
 export function scriptWords(doc: ScriptDoc) { return doc.sections.reduce((n, s) => n + wordsIn(s.text), 0); }
 export function scriptText(doc: ScriptDoc) { return doc.sections.map((s) => s.text.trim()).filter(Boolean).join("\n\n"); }
 
 // Every outline talking point is either covered in the script or listed as uncovered (7.7).
+// A section marked coverage_checked: false is left out: its lists describe text that is no longer there (A2-M6).
 export function coverage(outline: OutlineDoc, script: ScriptDoc) {
   const all = outline.sections.flatMap((s) => s.talking_points.map((p) => p.id));
-  const covered = new Set(script.sections.flatMap((s) => s.covered_point_ids ?? []));
-  const uncoveredListed = new Set(script.sections.flatMap((s) => (s.uncovered ?? []).map((u) => u.id)));
+  const current = script.sections.filter((s) => s.coverage_checked !== false);
+  const covered = new Set(current.flatMap((s) => s.covered_point_ids ?? []));
+  const uncoveredListed = new Set(current.flatMap((s) => (s.uncovered ?? []).map((u) => u.id)));
   const missing = all.filter((id) => !covered.has(id) && !uncoveredListed.has(id));
-  return { total: all.length, covered: all.filter((id) => covered.has(id)).length, uncovered: all.filter((id) => uncoveredListed.has(id)), missing, complete: missing.length === 0 };
+  return { total: all.length, covered: all.filter((id) => covered.has(id)).length, uncovered: all.filter((id) => uncoveredListed.has(id)), missing, complete: missing.length === 0, waiting: script.sections.length - current.length };
 }
 
 // Story consent (F2.15): a story talking point needs a consent chip; a composite told as one person is flagged by the linter.
@@ -222,4 +239,30 @@ export function factcheckText(doc: ScriptDoc, claims: ClaimRow[], title: string)
   return lines.join("\n");
 }
 // Numbers in a script that a fact-check sheet must list (7.7 acceptance: "lists every number in a seeded script").
-export function numbersIn(text: string) { return Array.from(new Set((text.match(/\b\d[\d,.]*%?\b/g) ?? []).map((n) => n.replace(/[.,]$/, "")))); }
+// A number is compared as a whole value: 5 is not 50, 1,000 is 1000, 3.50 is 3.5, and 40% is 40 percent. A number
+// with a percent sign is a different number from the same digits without one.
+const NUMBER_RE = /(?<![\w.,])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(\s*(?:%|per ?cent\b))?(?!\w)/gi;
+function numberKey(digits: string, percent: boolean) {
+  let n = digits.replace(/,/g, "");
+  if (n.includes(".")) n = n.replace(/0+$/, "").replace(/\.$/, "");
+  n = n.replace(/^0+(?=\d)/, "");
+  return percent ? `${n}%` : n;
+}
+// Each distinct number once, as written the first time, with its comparison key.
+export function numbersWithKeys(text: string): { shown: string; key: string }[] {
+  const seen = new Map<string, string>();
+  for (const m of (text ?? "").matchAll(NUMBER_RE)) {
+    const key = numberKey(m[1], !!m[2]);
+    if (!seen.has(key)) seen.set(key, m[2] ? `${m[1]}${/%/.test(m[2]) ? "%" : " percent"}` : m[1]);
+  }
+  return Array.from(seen, ([key, shown]) => ({ shown, key }));
+}
+export function numbersIn(text: string) { return numbersWithKeys(text).map((n) => n.shown); }
+export function numberKeysIn(text: string): Set<string> { return new Set(numbersWithKeys(text).map((n) => n.key)); }
+// Which of the script's numbers (as numbersIn listed them) are also in the claim texts, compared as whole numbers.
+export function numbersCovered(scriptNumbers: string[], claimTexts: string[]): { covered: string[]; missing: string[] } {
+  const inClaims = numberKeysIn(claimTexts.join("\n"));
+  const covered: string[] = [], missing: string[] = [];
+  for (const n of scriptNumbers) (numberKeysIn(n).size && [...numberKeysIn(n)].every((k) => inClaims.has(k)) ? covered : missing).push(n);
+  return { covered, missing };
+}

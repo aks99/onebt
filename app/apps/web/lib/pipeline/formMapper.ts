@@ -38,13 +38,27 @@ export const DEFAULT_FORM_FIELDS: FormField[] = [
   { key: "video_link", label: "Pitch video link (if the form asks for one)", limit_type: null, limit: null, required: false },
 ];
 
-// Decides which Pitch Pack field feeds a form field, from its key and label.
+// Exact field keys the app and the curators use. These are decided first: the key says what the field is, whatever
+// words its label happens to contain (A2-M12: "experience_summary" is the speaking background, not the idea summary).
+const KNOWN_KEYS: Record<string, Source> = {
+  one_sentence: "one_sentence", one_line: "one_sentence", tagline: "one_sentence",
+  idea_statement: "idea_statement", why_now: "why_now", why_this_event: "why_now", why_you: "why_you", accomplishment: "accomplishment",
+  experience_summary: "experience_summary", speaking_experience: "experience_summary", past_speaking: "experience_summary", previous_speaking: "experience_summary",
+  titles: "titles", title: "titles", bio_150: "bio_150", bio_250: "bio_250", youtube_bio: "youtube_bio",
+};
+const bioSource = (f: FormField): Source => f.limit_type === "words" && (f.limit ?? 999) <= 160 ? "bio_150" : f.limit_type === "chars" && (f.limit ?? 9999) <= 1000 ? "bio_150" : "bio_250";
+
+// Decides which Pitch Pack field feeds a form field, from its key and label. Order: the exact key, then specific
+// subjects (video, links, titles, speaking experience, bio), then the questions about the event and the speaker, and
+// only last general words such as "summary" or "idea".
 export function sourceFor(f: FormField): Source {
   // P2-L2: the field's own key comes first. The label of the standard Links field ("Links (website, LinkedIn, videos)")
   // contains the word "video", which used to make it the video link, a field that is always left empty.
   const key = f.key.toLowerCase();
   if (/video/.test(key)) return "video_link";
   if (/^(links?|urls?|websites?|social(_links)?|profile_links?)$/.test(key)) return "links";
+  const known = KNOWN_KEYS[key];
+  if (known) return known;
   const label = f.label.toLowerCase();
   // A label that lists places to look (website, LinkedIn, social) is the Links field even when it mentions videos.
   if (/website|linkedin|social|^links?\b\s*(\(|$|:)/.test(label) && !/^(pitch )?video/.test(label)) return "links";
@@ -52,12 +66,14 @@ export function sourceFor(f: FormField): Source {
   if (/video/.test(k)) return "video_link";
   if (/link|url|website|linkedin|social/.test(k)) return "links";
   if (/title/.test(k)) return "titles";
-  if (/one.?sentence|one.?line|in a sentence|summar|tagline|idea statement in one/.test(k) && !/describe|statement$/.test(k)) return "one_sentence";
+  // Specific subjects: they win over the general words below.
+  if (/speaking (experience|background|history)|previous (speaking|talks?)|prior (speaking|talks?)|past (speaking|talks?)|spoken|experience.?summary/.test(k)) return "experience_summary";
+  if (/(^|[^a-z])(bio|biography)([^a-z]|$)/.test(k)) return bioSource(f);
   if (/why (this|our|the) (event|audience|city|stage)|why now|theme|audience|relevan/.test(k)) return "why_now";
   if (/why (you|are you|should we|do you)|about you|qualif|expertise|credib|authority/.test(k)) return "why_you";
   if (/accomplish|achievement|proud/.test(k)) return "accomplishment";
-  if (/experience|spoken|speaking|previous talk|prior/.test(k)) return "experience_summary";
-  if (/bio/.test(k)) return f.limit_type === "words" && (f.limit ?? 999) <= 160 ? "bio_150" : f.limit_type === "chars" && (f.limit ?? 9999) <= 1000 ? "bio_150" : "bio_250";
+  if (/experience|speaking|previous talk|prior/.test(k)) return "experience_summary";
+  if (/one.?sentence|one.?line|in a sentence|summar|tagline|idea statement in one/.test(k) && !/describe|statement$/.test(k)) return "one_sentence";
   if (/idea|talk|describe|abstract|proposal|pitch|statement|what/.test(k)) return "idea_statement";
   return "member";
 }

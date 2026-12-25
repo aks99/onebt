@@ -110,10 +110,13 @@ describe("founding seats at checkout", () => {
     expect(err).toBeInstanceOf(CheckoutError); expect(err.code).toBe("FOUNDING_SEATS_HELD"); expect(state.sessions).toBe(0);
     expect(state.rows.filter((r) => r.resolution === null)).toHaveLength(0);
   });
-  it("sells the regular monthly price once every founding seat is sold, whatever period was asked for", async () => {
-    const { deps } = checkoutFake({ seats: 30, sold: 30 });
-    const r = await createPlanCheckoutWith(deps, "u31", "b@example.com", "twelve_month", "https://onebigtalk.com");
+  it("sells the regular monthly price once every founding seat is sold, and refuses a longer period asked for (A1-M3)", async () => {
+    const { deps, state } = checkoutFake({ seats: 30, sold: 30 });
+    const r = await createPlanCheckoutWith(deps, "u31", "b@example.com", "monthly", "https://onebigtalk.com");
     expect(r).toMatchObject({ tier: "regular", period: "monthly" }); expect(r.url).toContain("price_regular_monthly");
+    const longer = checkoutFake({ seats: 30, sold: 30 });
+    await expect(createPlanCheckoutWith(longer.deps, "u32", "c@example.com", "twelve_month", "https://onebigtalk.com")).rejects.toMatchObject({ code: "TERMS_CHANGED" });
+    expect(longer.state.sessions).toBe(0); expect(state.sessions).toBe(1);
   });
   it("honours the founding price during the grace period without claiming another seat", async () => {
     const { deps, state } = checkoutFake({ foundingGrace: true, seats: 30, sold: 30 });

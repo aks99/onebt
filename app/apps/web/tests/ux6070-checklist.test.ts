@@ -84,8 +84,8 @@ describe("the sheet", () => {
     expect(boxes.every((b) => b.className.includes("border-2") && !/\bbg-/.test(b.className))).toBe(true);
   });
   it("reuses the print pattern and never competes with a filled button", () => {
-    const page = read("app/(app)/journey/checklist/page.tsx") + read("components/journey/ChecklistSheet.tsx");
-    for (const token of ["print-sheet", "no-print", "print-card", "@page { margin: 16mm; }"]) expect(page).toContain(token);
+    const page = read("app/(app)/journey/checklist/page.tsx") + read("components/journey/ChecklistSheet.tsx") + read("lib/journey/printLayout.ts");
+    for (const token of ["print-sheet", "no-print", "print-card", "@page { margin: ${PRINT.marginMm}mm; }"]) expect(page).toContain(token);
     expect(page).not.toContain("bg-[var(--primary)]");
   });
 });

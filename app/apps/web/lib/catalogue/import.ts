@@ -15,6 +15,13 @@ export interface ImportInput {
 export interface ImportResult {
   runId: string; summary: RunSummary; problems: RowProblem[]; columnProblems: string[];
   pending: number; auto: number; expired: number;
+  // Columns the sheet has that the import does not use: a note for the curator, never a reason to skip work (A2-M30).
+  ignoredColumns: string[];
+  // Plain notes about rows left alone, such as a row for an event that was merged into another one (A2-M27).
+  notes: string[];
+  // Work that did not finish after the rows were imported (expiring past events, marking stale calls, writing the
+  // run). Empty when the run finished (A2-M31).
+  incomplete: string[];
 }
 
 // Files whose header row lacks a required column, as plain sentences ("events.csv is missing the column(s) name").
@@ -51,6 +58,8 @@ export async function runImport(db: SupabaseClient, input: ImportInput, opts: { 
   const provenance = { source: opts.kind, import_source_id: opts.kind === "google_sheet" ? opts.sourceId : null };
   const problems: RowProblem[] = [];
   const columnProblems: string[] = [];
+  const ignoredColumns: string[] = [];
+  const notes: string[] = [];
   const { data: run, error: runErr } = await db.from("crawler_runs").insert({ source_id: opts.sourceId, kind: opts.kind, run_label: opts.label, triggered_by: opts.actorId, started_at: (opts.startedAt ?? now).toISOString() }).select("id").single();
   if (runErr || !run) throw new Error(`could not start the run: ${runErr?.message}`);
   const runId = run.id as string;
@@ -64,7 +73,8 @@ export async function runImport(db: SupabaseClient, input: ImportInput, opts: { 
     // Call columns folded into the events file (call_status, deadline, form link) are read further down, so they are not "ignored".
     const callHeaders = new Set(input.calls ? [] : Object.keys(checkColumns(input.events.headers, "calls").mapped));
     const ignored = c.unknown.filter((h) => !callHeaders.has(h));
-    if (ignored.length) columnProblems.push(`events tab: ignored columns ${ignored.join(", ")}`);
+    // A2-M30: an extra column is a note. Only a missing required column makes the event list unreliable.
+    if (ignored.length) ignoredColumns.push(`events tab: ignored columns ${ignored.join(", ")}`);
   }
   if (input.organizers) {
     const c = checkColumns(input.organizers.headers, "organizers");
@@ -163,6 +173,9 @@ export async function runImport(db: SupabaseClient, input: ImportInput, opts: { 
   const ownFlag = (e: EventRecord) => (it: DiffItem) => !(it.field === "needs_review" && e.curator_verified !== true && it.after === false);
   for (const e of events) {
     const cur = (curEventBy.get(e.tedx_event_id) as any) ?? null;
+    // A2-M27: a merged duplicate stays retired. Nothing from its sheet row is compared or applied; its presence in the
+    // sheet still counted above, so the sheet snapshot is complete.
+    if (cur?.merged_into) { notes.push(`${e.tedx_event_id}: ignored. This event was merged into another event, so its sheet row changes nothing.`); continue; }
     const verified = e.curator_verified === true;
     items.push(...diffRecords("event", e.tedx_event_id, e as any, cur, EVENT_FIELDS as any, verified).filter(ownFlag(e)));
     if (!e.organizer_external_id) continue;
@@ -181,6 +194,7 @@ export async function runImport(db: SupabaseClient, input: ImportInput, opts: { 
 
   for (const e of events) {
     const cur = curEventBy.get(e.tedx_event_id) as any;
+    if (cur?.merged_into) continue;
     const allowed = autoByKey.get(`event:${e.tedx_event_id}`);
     const verified = e.curator_verified === true;
     const isNew = !cur;
@@ -208,49 +222,71 @@ export async function runImport(db: SupabaseClient, input: ImportInput, opts: { 
   // Calls: a call carries the member-facing status and deadline onto the event (events.application_status and
   // events.application_deadline are what members see); a status never comes from a model, only from the sheet.
   for (const k of calls) {
-    const { data: ev, error: eventError } = await db.from("events").select("*").eq("tedx_event_id", k.tedx_event_id).maybeSingle();
-    if (eventError) throw new Error(`Could not read the event for call ${k.call_id}: ${eventError.message}`);
-    if (!ev) { problems.push({ row: 0, key: k.call_id, problem: "call refers to an event that is not in the catalogue" }); continue; }
-    const cur = curCallBy.get(k.call_id);
-    // The call is already in the catalogue under another event (it was moved when two events were merged, or the
-    // sheet now files it elsewhere). Nothing is compared or written: its facts would land on the wrong event
-    // (ASTRA-9). The move itself is queued for a curator to decide.
-    if (cur && cur.event_id !== ev.id) {
-      problems.push({ row: 0, key: k.call_id, problem: `call belongs to another event in the catalogue, not ${k.tedx_event_id}; nothing was changed. Decide the move in the Diff tab` });
-      items.push({ entity: "call", key: k.call_id, field: "event_id", before: cur.event_id ?? null, after: ev.id, confidence: k.confidence, auto: false, eventId: cur.event_id ?? null });
-      pending++;
-      continue;
-    }
-    const live = Object.fromEntries(Object.entries(CALL_EVENT_FIELDS).map(([field, column]) => [field, ev[column]]));
-    const setByPerson = (ev.curated_overrides ?? {}) as Overrides;
-    const overrides: Overrides = Object.fromEntries(Object.entries(CALL_EVENT_FIELDS).flatMap(([field, column]) => setByPerson[column] ? [[field, setByPerson[column]]] : []));
-    const changes = diffCall(k.call_id, { ...k }, live, cur ?? null, Object.keys(CALL_EVENT_FIELDS), EVENT_ONLY_CALL_FIELDS, overrides, kept);
-    const approved = Object.fromEntries(changes.filter((d) => d.auto && d.field !== "*").map((d) => [d.field, d.after]));
-    const eventPatch = callEventPatch(approved, now.toISOString());
-    if (k.curator_verified) Object.assign(eventPatch, { curator_verified: true, needs_review: false, last_verified_at: now.toISOString() });
-    const callPatch: Record<string, unknown> = { ...approved };
-    for (const field of EVENT_ONLY_CALL_FIELDS) delete callPatch[field]; // Stored on the event.
-    if (!cur) {
-      // Seed the call from published facts, then apply any incoming fields approved for import.
-      const published: Record<string, unknown> = { ...live };
-      for (const field of EVENT_ONLY_CALL_FIELDS) delete published[field];
-      for (const [field, value] of Object.entries(published)) if (!(field in callPatch)) callPatch[field] = value;
-    }
-    if (!cur || Object.keys(callPatch).length || Object.keys(eventPatch).length) {
+    const routed = await eventForCall(db, k, calls);
+    if (routed.note) notes.push(routed.note);
+    if (routed.problem) { problems.push({ row: 0, key: k.call_id, problem: routed.problem }); continue; }
+    if (!routed.ev) continue;
+    const ev0 = routed.ev;
+    let ev: any = ev0;
+    let cur: any = curCallBy.get(k.call_id) ?? null;
+    let changes: DiffItem[] = [];
+    let keptHere: KeptField[] = [];
+    let queuedMove = false;
+    // A1-M14: the database checks, under its lock, that the values this import compared are still the stored ones. When
+    // a curator saved a correction in between, it answers "conflict": read both again, work the changes out again and
+    // try once more, so the correction is seen as an override. Only after that do the changes wait for a curator.
+    for (let attempt = 0; attempt < CALL_ATTEMPTS; attempt++) {
+      if (attempt > 0) {
+        const fresh = await readEventAndCall(db, ev0.id, k.call_id);
+        ev = fresh.ev; cur = fresh.call;
+        if (!ev || ev.merged_into) break;
+      }
+      changes = []; keptHere = []; queuedMove = false;
+      // The call is already in the catalogue under another event (it was moved when two events were merged, or the
+      // sheet now files it elsewhere). Nothing is compared or written: its facts would land on the wrong event
+      // (ASTRA-9). The move itself is queued for a curator to decide.
+      if (cur && cur.event_id !== ev.id) {
+        problems.push({ row: 0, key: k.call_id, problem: `call belongs to another event in the catalogue, not ${k.tedx_event_id}; nothing was changed. Decide the move in the Diff tab` });
+        items.push({ entity: "call", key: k.call_id, field: "event_id", before: cur.event_id ?? null, after: ev.id, confidence: k.confidence, auto: false, eventId: cur.event_id ?? null });
+        pending++; queuedMove = true;
+        break;
+      }
+      const live = Object.fromEntries(Object.entries(CALL_EVENT_FIELDS).map(([field, column]) => [field, ev[column]]));
+      const setByPerson = (ev.curated_overrides ?? {}) as Overrides;
+      const overrides: Overrides = Object.fromEntries(Object.entries(CALL_EVENT_FIELDS).flatMap(([field, column]) => setByPerson[column] ? [[field, setByPerson[column]]] : []));
+      changes = diffCall(k.call_id, { ...k }, live, cur ?? null, Object.keys(CALL_EVENT_FIELDS), EVENT_ONLY_CALL_FIELDS, overrides, keptHere);
+      const approved = Object.fromEntries(changes.filter((d) => d.auto && d.field !== "*").map((d) => [d.field, d.after]));
+      const eventPatch = callEventPatch(approved, now.toISOString());
+      if (k.curator_verified) Object.assign(eventPatch, { curator_verified: true, needs_review: false, last_verified_at: now.toISOString() });
+      const callPatch: Record<string, unknown> = { ...approved };
+      for (const field of EVENT_ONLY_CALL_FIELDS) delete callPatch[field]; // Stored on the event.
+      if (!cur) {
+        // Seed the call from published facts, then apply any incoming fields approved for import.
+        const published: Record<string, unknown> = { ...live };
+        for (const field of EVENT_ONLY_CALL_FIELDS) delete published[field];
+        for (const [field, value] of Object.entries(published)) if (!(field in callPatch)) callPatch[field] = value;
+      }
+      if (cur && !Object.keys(callPatch).length && !Object.keys(eventPatch).length) break;
       // The published event and its call are written in one database transaction (ASTRA-26): both change or neither
       // does, so a failure cannot leave the event showing a deadline its call does not have.
-      const { data: outcome, error } = await db.rpc("apply_call_import", { p_call_id: k.call_id, p_event: ev.id, p_run: runId, p_event_patch: eventPatch, p_call_patch: callPatch, p_insert: !cur });
+      const { data: outcome, error } = await db.rpc("apply_call_import", { p_call_id: k.call_id, p_event: ev.id, p_run: runId, p_event_patch: eventPatch, p_call_patch: callPatch, p_insert: !cur, p_expected: expectedFor(ev, cur) });
       if (error) throw new Error(`Could not save call ${k.call_id}: ${error.message}`);
-      if (outcome !== "ok") {
-        // The catalogue changed while this import ran (the call or its event moved). Nothing was written; what would
-        // have been applied waits for a curator instead.
-        for (const d of changes) d.auto = false;
-        problems.push({ row: 0, key: k.call_id, problem: "the catalogue changed while this call was being imported; its changes wait in the Diff tab" });
-      }
+      if (outcome === "ok") break;
+      if (attempt < CALL_ATTEMPTS - 1) continue;
+      // Still changing after the tries: nothing was written; what would have been applied waits for a curator instead.
+      for (const d of changes) d.auto = false;
+      problems.push({ row: 0, key: k.call_id, problem: "the catalogue changed while this call was being imported; its changes wait in the Diff tab" });
     }
+    if (queuedMove) continue;
+    // A call or event that changed or was merged during the tries: whatever was worked out waits for a curator.
+    if (!ev || ev.merged_into) {
+      for (const d of changes) d.auto = false;
+      problems.push({ row: 0, key: k.call_id, problem: "the catalogue changed while this call was being imported; its changes wait in the Diff tab" });
+    }
+    kept.push(...keptHere);
     // Every queued change remembers the event it was compared against (Codex audit, finding 15). If the call has
     // moved to another event by the time a curator approves it, the database publishes nothing.
-    for (const d of changes) d.eventId = ev.id;
+    for (const d of changes) d.eventId = ev0.id;
     items.push(...changes);
     for (const d of changes) { if (d.auto) auto++; else pending++; }
   }
@@ -262,8 +298,12 @@ export async function runImport(db: SupabaseClient, input: ImportInput, opts: { 
     if (error) throw new Error(`Could not expire missing catalogue events: ${error.message}`);
     expired = Number(n ?? 0);
   }
-  await db.rpc("expire_past_events");
-  await db.rpc("mark_stale_calls");
+  // A2-M31: the cleanup and the closing writes are checked. A run whose cleanup failed is partly finished, and says so.
+  const incomplete: string[] = [];
+  const pastResult = await db.rpc("expire_past_events");
+  if (pastResult?.error) incomplete.push(`past events were not expired: ${pastResult.error.message}`);
+  const staleResult = await db.rpc("mark_stale_calls");
+  if (staleResult?.error) incomplete.push(`stale calls were not marked: ${staleResult.error.message}`);
 
   // --- diff items and the run row --------------------------------------------------
   if (items.length) {
@@ -276,10 +316,62 @@ export async function runImport(db: SupabaseClient, input: ImportInput, opts: { 
   }
   const summary = summarize(items, [...eventKeys, ...organizers.map((o) => o.external_id), ...calls.map((k) => k.call_id)], [], problems.length);
   summary.expired = expired;
-  await db.from("crawler_runs").update({ finished_at: now.toISOString(), rows_total: summary.total, rows_new: summary.new, rows_changed: summary.changed, rows_unchanged: summary.unchanged, rows_expired: expired, rows_error: problems.length,
-    report: { problems: problems.slice(0, 200), columnProblems, pending, auto, kept: kept.slice(0, 200) } }).eq("id", runId);
-  if (opts.sourceId) await db.from("import_sources").update({ last_synced_at: now.toISOString(), last_status: columnProblems.length ? "synced with column problems" : "synced" }).eq("id", opts.sourceId);
-  return { runId, summary, problems, columnProblems, pending, auto, expired };
+  const runUpdate = await db.from("crawler_runs").update({ finished_at: now.toISOString(), rows_total: summary.total, rows_new: summary.new, rows_changed: summary.changed, rows_unchanged: summary.unchanged, rows_expired: expired, rows_error: problems.length,
+    report: { problems: problems.slice(0, 200), columnProblems, ignoredColumns, notes: notes.slice(0, 200), incomplete, pending, auto, kept: kept.slice(0, 200) } }).eq("id", runId);
+  if (runUpdate?.error) incomplete.push(`the run report was not saved: ${runUpdate.error.message}`);
+  if (opts.sourceId) {
+    const status = incomplete.length ? `partly finished: ${incomplete.join("; ")}`.slice(0, 300) : columnProblems.length ? "synced with column problems" : "synced";
+    const sourceUpdate = await db.from("import_sources").update({ last_synced_at: now.toISOString(), last_status: status }).eq("id", opts.sourceId);
+    if (sourceUpdate?.error) incomplete.push(`the source status was not saved: ${sourceUpdate.error.message}`);
+  }
+  return { runId, summary, problems, columnProblems, ignoredColumns, notes, incomplete, pending, auto, expired };
+}
+
+const CALL_ATTEMPTS = 3;
+const MERGE_HOPS = 10;
+
+// The values this import compared before it worked out its changes, for the database to check under its lock
+// (apply_call_import, p_expected): the event columns a call can change, the event's overrides, and the call's own columns.
+function expectedFor(ev: any, call: any | null) {
+  const event = Object.fromEntries(Object.values(CALL_EVENT_FIELDS).map((column) => [column, ev[column] ?? null]));
+  const callColumns = Object.keys(CALL_EVENT_FIELDS).filter((field) => !EVENT_ONLY_CALL_FIELDS.includes(field));
+  return {
+    event,
+    overrides: ev.curated_overrides ?? {},
+    ...(call ? { call: Object.fromEntries(callColumns.map((column) => [column, call[column] ?? null])) } : {}),
+  };
+}
+
+async function readEventAndCall(db: SupabaseClient, eventId: string, callId: string) {
+  const [{ data: ev, error: eventError }, { data: call, error: callError }] = await Promise.all([
+    db.from("events").select("*").eq("id", eventId).maybeSingle(),
+    db.from("application_calls").select("*").eq("call_id", callId).maybeSingle(),
+  ]);
+  if (eventError) throw new Error(`Could not read the event for call ${callId}: ${eventError.message}`);
+  if (callError) throw new Error(`Could not read call ${callId}: ${callError.message}`);
+  return { ev: (ev ?? null) as any, call: (call ?? null) as any };
+}
+
+// The event a call row is about. A call that names a merged duplicate goes to the event that was kept (A2-M27), unless
+// this same import has a call for that event itself: then the duplicate's call is ignored, with a note.
+async function eventForCall(db: SupabaseClient, k: CallRecord, all: CallRecord[]): Promise<{ ev: any | null; note?: string; problem?: string }> {
+  const { data, error } = await db.from("events").select("*").eq("tedx_event_id", k.tedx_event_id).maybeSingle();
+  if (error) throw new Error(`Could not read the event for call ${k.call_id}: ${error.message}`);
+  let ev = data as any;
+  if (!ev) return { ev: null, problem: "call refers to an event that is not in the catalogue" };
+  if (!ev.merged_into) return { ev };
+  const first = ev;
+  const seen = new Set<string>([ev.id]);
+  for (let hop = 0; ev?.merged_into && hop < MERGE_HOPS; hop++) {
+    if (seen.has(ev.merged_into)) return { ev: null, note: `${k.call_id}: ignored. The event ${k.tedx_event_id} was merged in a circle, so the call was left alone.` };
+    seen.add(ev.merged_into);
+    const next = await db.from("events").select("*").eq("id", ev.merged_into).maybeSingle();
+    if (next.error) throw new Error(`Could not read the event for call ${k.call_id}: ${next.error.message}`);
+    ev = next.data as any;
+  }
+  if (!ev || ev.merged_into) return { ev: null, note: `${k.call_id}: ignored. The event ${k.tedx_event_id} was merged into an event that could not be found, so the call was left alone.` };
+  if (all.some((o) => o !== k && o.tedx_event_id === ev.tedx_event_id)) return { ev: null, note: `${k.call_id}: ignored. The event ${k.tedx_event_id} was merged into ${ev.tedx_event_id}, and this sheet has its own call for ${ev.tedx_event_id}.` };
+  return { ev, note: `${k.call_id}: the event ${first.tedx_event_id} was merged into ${ev.tedx_event_id}, so the call was filed under ${ev.tedx_event_id}.` };
 }
 
 // The row for a NEW event. Defaults for cells the sheet left blank are given here and only here: an event that is

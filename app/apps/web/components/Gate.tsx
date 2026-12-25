@@ -73,11 +73,14 @@ export function Gate({ what, reason, onNotNow, exhausted, paused, limit }: { wha
     setError(null);
     let leaving = false;
     try {
-      const r = await fetch("/api/billing/checkout", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ period: period === "regular_monthly" ? "monthly" : period }), signal: ctl.signal });
+      const r = await fetch("/api/billing/checkout", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ period: period === "regular_monthly" ? "monthly" : period, tier: period === "regular_monthly" ? "regular" : "founding" }), signal: ctl.signal });
       const j = await r.json().catch(() => ({}));
       // Dismissed while the request ran: stay on the page. Nothing was charged; a checkout page was never opened.
       if (!shown.current || ctl.signal.aborted) return;
       if (j.url) { leaving = true; window.location.href = j.url; return; }
+      // The founding price is gone. Nothing was held or opened: say so, and show the price that is on offer now. The public
+      // count is cached for a minute and could still say there is a seat, so the server's word is taken here.
+      if (j.error === "TERMS_CHANGED") { setError(j.message ?? "The plans changed while you were looking. Nothing was charged. Please choose again."); setSeats(0); return; }
       setError(j.message ?? "Checkout did not start. Nothing was charged. Please try again.");
     } catch {
       if (shown.current && !ctl.signal.aborted) setError("We couldn't reach checkout. Nothing was charged. Please try again.");
@@ -112,7 +115,7 @@ export function gateFor(code: string, message: string, what: string) {
   // The same limit on every plan, so a plan would not lift it: a neutral notice with the reset date (P2-M8).
   if (code === "FAIR_USE_REACHED" || code === "COST_CAP_REACHED") return { what, reason: message, limit: { resetsOn: nextResetText() } };
   // The free plan's one Pitch Pack, and a paid feature the database refused to a member whose plan has ended.
-  if (code === "SPARK_PACK_LIMIT" || code === "MEMBERSHIP_REQUIRED") return { what, reason: message || "This is part of membership." };
+  if (code === "SPARK_PACK_LIMIT" || code === "SPARK_BIO_LIMIT" || code === "MEMBERSHIP_REQUIRED") return { what, reason: message || "This is part of membership." };
   // Not plan limits: a draft the content guidelines check refused, or something we could not read. Nothing was
   // charged, a plan would not change it, so the screen shows the message and never the upgrade sheet.
   if (code === "COMPLIANCE_BLOCKED" || code === "TRY_AGAIN") return null;

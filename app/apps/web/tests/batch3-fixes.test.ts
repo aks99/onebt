@@ -12,7 +12,7 @@ describe("Batch 3 fixes", () => {
     expect(src).toContain("saveSeq");
     expect(src).toContain("inflightDraft");
     expect(src).toContain("saveFinalBrief");
-    expect(src).toMatch(/function flushDraft\(\) \{[^}]*void saveBrief\(/);
+    expect(src).toMatch(/function flushDraft\(\) \{[^}]*void sendDraft\(/);
   });
 
   it("#41 and #80 StoryBank skips unsaved cards and locks Save story while pending", () => {
@@ -20,7 +20,7 @@ describe("Batch 3 fixes", () => {
     expect(src).toContain("if (w.ok && w.data?.id) saved.push");
     expect(src).toContain("disabled={pending || !editing.title.trim()}");
     expect(src).toContain("loading={pending}");
-    expect(src).toMatch(/const save = \(\) => \{[^}]*setMsg\(null\); setOk\(null\);/);
+    expect(src).toMatch(/const save = \(then\?: StoryCard \| "new"\) => \{[^}]*setMsg\(null\); setOk\(null\);/);
   });
 
   it("#42 Launch protects dirty edits and preserves kitDirty on regeneration failure", () => {

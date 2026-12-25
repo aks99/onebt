@@ -23,7 +23,9 @@ export async function POST(req: Request) {
       return NextResponse.json(await createAddonCheckout(user.id, user.email, body.kind, origin));
     }
     const period = (["monthly", "six_month", "twelve_month"] as const).find((p) => p === body.period) ?? "monthly";
-    return NextResponse.json(await createPlanCheckout(user.id, user.email, period, origin));
+    // The price the member chose. Without it (an old tab) only the period is checked.
+    const tier = (["founding", "regular"] as const).find((t) => t === body.tier);
+    return NextResponse.json(await createPlanCheckout(user.id, user.email, period, origin, tier));
   } catch (e) {
     if (e instanceof CheckoutError) return NextResponse.json({ error: e.code, message: e.message }, { status: STATUS[e.code] ?? 409 });
     reportError(e, "checkout", { kind: typeof body.kind === "string" ? body.kind : "plan" });

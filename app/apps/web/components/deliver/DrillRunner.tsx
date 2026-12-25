@@ -32,7 +32,7 @@ export function DrillRunner({ kind, rows, onlyDue, sample, talkId }: { kind: Dri
   const [level, setLevel] = useState(0);
   const [typedMode, setTypedMode] = useState(true);
   const [typed, setTyped] = useState("");
-  const [score, setScore] = useState<{ correct: number; total: number; hit: boolean } | null>(null);
+  const [score, setScore] = useState<{ correct: number; total: number; hit: boolean; for: string } | null>(null);
   const [outcomes, setOutcomes] = useState<Outcome[]>([]);
   const [done, setDone] = useState(false);
   const [reduced, setReduced] = useState(false);
@@ -80,7 +80,9 @@ export function DrillRunner({ kind, rows, onlyDue, sample, talkId }: { kind: Dri
   // and scoring an empty list of answers would always come out as a miss (Codex audit, finding 48): the beat is
   // shown in full, the typed check is not offered, and the member marks it themselves.
   const nothingBlanked = !!blanks && blanks.answers.length === 0;
-  const checkTyped = () => { if (!blanks || nothingBlanked) return; const s = scoreTyped(blanks.answers, typed); setScore(s); };
+  const checkTyped = () => { if (!blanks || nothingBlanked) return; setScore({ ...scoreTyped(blanks.answers, typed), for: typed }); };
+  // A39 A2-L2: a result belongs to the text that was checked. Changing the text drops it, so Record always follows a fresh check.
+  const liveScore = score && score.for === typed ? score : null;
 
   if (!queue.length) return (
     <div className="flex flex-col gap-4">
@@ -125,11 +127,11 @@ export function DrillRunner({ kind, rows, onlyDue, sample, talkId }: { kind: Dri
         maskedText={masked}
         extra={nothingBlanked ? <p className="t-compact text-[var(--text-secondary)]" data-drill-note="nothing-blanked">This beat is too short to remove a word from. Say it from memory, then mark it yourself.</p> : kind === "blank_fill" && typedMode ? (
           <form className="flex w-full max-w-xl flex-col gap-2" onSubmit={(e) => { e.preventDefault(); checkTyped(); }}>
-            <textarea value={typed} onChange={(e) => setTyped(e.target.value)} rows={2} placeholder="Type the missing words, in any order" className="w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-2 t-body" aria-label="Missing words" />
-            <div className="flex justify-center gap-2"><Button type="submit" variant="secondary" size="sm">Check</Button>{score && <Button type="button" size="sm" disabled={saving} variant={score.hit ? "milestone" : "secondary"} onClick={() => mark(score.hit ? "hit" : "miss")}>Record {score.hit ? "got it" : "missed"}</Button>}</div>
+            <textarea value={typed} onChange={(e) => { setTyped(e.target.value); setScore(null); }} rows={2} placeholder="Type the missing words, in any order" className="w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-2 t-body" aria-label="Missing words" />
+            <div className="flex justify-center gap-2"><Button type="submit" variant="secondary" size="sm">Check</Button>{liveScore && <Button type="button" size="sm" disabled={saving} variant={liveScore.hit ? "milestone" : "secondary"} onClick={() => mark(liveScore.hit ? "hit" : "miss")}>Record {liveScore.hit ? "got it" : "missed"}</Button>}</div>
           </form>
         ) : kind === "chaining" && i > 0 ? <p className="t-metadata text-[var(--text-muted)]">Carry straight on from the beat before.</p> : undefined}
-        resultLabel={score && !nothingBlanked ? `${score.correct} of ${score.total} missing words${score.hit ? ", that is a got it" : ", under 80 percent, so a miss"}` : undefined}
+        resultLabel={liveScore && !nothingBlanked ? `${liveScore.correct} of ${liveScore.total} missing words${liveScore.hit ? ", that is a got it" : ", under 80 percent, so a miss"}` : undefined}
         savingResult={saving}
         onResult={(r) => void mark(r)}
         onSkip={() => { if (!submitting.current) advance(); }}

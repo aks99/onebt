@@ -5,12 +5,14 @@ import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
 import { loadFinder, type Filters } from "@/lib/catalogue/load";
 import { EventCard } from "@/components/events/EventCard";
+import { callIsOpenNow } from "@/lib/catalogue/openNow";
 import { ReminderSwitch } from "@/components/events/ReminderSwitch";
 import { Gate } from "@/components/Gate";
 import { WhatToDo } from "@/components/ui/WhatToDo";
 import { StepFooter } from "@/components/ui/StepFooter";
 import { COUNTRIES_US_FIRST } from "@/lib/onboarding/countries";
 import { CALL_STATUS_LABEL, EVENT_TYPE_LABEL } from "@/lib/catalogue/labels";
+import { nearYouHref } from "@/lib/catalogue/links";
 
 export const dynamic = "force-dynamic";
 
@@ -36,7 +38,9 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
   const byId = new Map(data.events.map((e) => [e.id, e]));
   const applyList = data.apply.map((r) => byId.get(r.eventId)!).filter(Boolean);
   const watchList = member ? data.watch.map((r) => byId.get(r.eventId)!).filter(Boolean) : [];
-  const openCount = data.events.filter((e) => e.application_status === "open").length;
+  // A2-M24: the headline counts what is shown below, after every filter.
+  const shownEvents = [...applyList, ...watchList];
+  const openCount = shownEvents.filter((e) => callIsOpenNow(e)).length;
   const emails = { remindersOn, memberAccess: data.hasMemberAccess };
   // P2-L9: the Not open yet list shows 40 events unless the member asks for all of them. The link keeps every filter.
   const NOT_OPEN_LIMIT = 40;
@@ -52,8 +56,8 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-end justify-between gap-2">
-        <div><h1 className="t-page-title">Event Finder</h1><p className="t-compact text-[var(--text-secondary)]">{data.idea ? `Ranked for "${data.idea.throughline ?? data.idea.title}".` : "Lock an idea in the Idea Lab and the ranking will use it."} {data.events.length} events · {openCount} open calls.</p></div>
-        <div className="flex flex-wrap gap-2">{member && <Link href={sp.local === "1" ? "/find/events" : "/find/events?local=1"} aria-current={sp.local === "1" ? "true" : undefined} className={`inline-flex h-10 items-center rounded-full border px-3 t-compact ${sp.local === "1" ? "border-[var(--accent-outline)] bg-[var(--surface-2)]" : "border-[var(--border-subtle)]"}`}>Near you: hometown, places lived, alma mater</Link>}<Link href="/find/targets" className="inline-flex min-h-10 items-center t-compact underline">Saved events</Link><Link href="/open-calls" className="inline-flex min-h-10 items-center t-compact underline">Public open calls</Link></div>
+        <div><h1 className="t-page-title">Event Finder</h1><p className="t-compact text-[var(--text-secondary)]">{data.idea ? `Ranked for "${data.idea.throughline ?? data.idea.title}".` : "Lock an idea in the Idea Lab and the ranking will use it."} {shownEvents.length} events · {openCount} open calls.</p></div>
+        <div className="flex flex-wrap gap-2">{member && <Link href={nearYouHref(sp, sp.local !== "1")} aria-current={sp.local === "1" ? "true" : undefined} className={`inline-flex h-10 items-center rounded-full border px-3 t-compact ${sp.local === "1" ? "border-[var(--accent-outline)] bg-[var(--surface-2)]" : "border-[var(--border-subtle)]"}`}>Near you: hometown, places lived, alma mater</Link>}<Link href="/find/targets" className="inline-flex min-h-10 items-center t-compact underline">Saved events</Link><Link href="/open-calls" className="inline-flex min-h-10 items-center t-compact underline">Public open calls</Link></div>
       </div>
 
       <WhatToDo steps={["Look through the events under Apply.", "Press Save for later on any that interest you.", "When you are ready, press Start application on one of them."]} />
@@ -81,7 +85,7 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
       <section className="flex flex-col gap-3">
         <h2 className="t-section">Apply {member ? `(${applyList.length})` : "(top 3)"}</h2>
         {applyList.length > 0 && <p className="t-compact text-[var(--text-secondary)]">Start application begins an application for the event. Save for later keeps it on your Saved events list. Tell me when it opens sends you one email when its call opens, if your reminder emails are on.</p>}
-        {applyList.length === 0 ? <Card><p className="t-compact text-[var(--text-secondary)]">No events match these filters. Loosen one: widen the country, drop the deadline window, or allow any type.</p></Card>
+        {applyList.length === 0 ? <Card><p className="t-compact text-[var(--text-secondary)]">{watchList.length > 0 ? "No event matching these filters is open for applications right now. The events under Not open yet do match them." : "No events match these filters. Loosen one: widen the country, drop the deadline window, or allow any type."}</p></Card>
           : applyList.map((ev) => <EventCard key={ev.id} ev={ev} match={data.matches.get(ev.id) ?? null} state={data.state.get(ev.id)!} showDeadline={member} emails={emails} />)}
       </section>
       {member && watchList.length > 0 && (

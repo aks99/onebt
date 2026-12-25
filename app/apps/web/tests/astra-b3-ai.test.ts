@@ -311,7 +311,7 @@ describe("ASTRA-23 a script rubric must score every criterion exactly once", () 
     expect(() => checkOutput("script_rubric", rubric(allCriteria.slice(0, 10)))).toThrow(/1 criteria missing/);
     expect(() => checkOutput("script_rubric", rubric([...allCriteria.slice(0, 10), 10]))).toThrow(/scored twice/);
     expect(() => checkOutput("script_rubric", { scores: "none" })).toThrow(/scores missing/);
-    expect(() => checkOutput("outline", { anything: true })).not.toThrow();
+    expect(() => checkOutput("outline", { sections: [{ purpose: "Open with the night shift", talking_points: [] }] })).not.toThrow();
   });
   it.each([["missing criterion 11", rubric(allCriteria.slice(0, 10))], ["criterion 3 scored twice", rubric([...allCriteria, 3])]])("a rubric with %s is BAD_OUTPUT: released, not saved, not charged", async (_name, output) => {
     const { deps, state } = fake({ output });

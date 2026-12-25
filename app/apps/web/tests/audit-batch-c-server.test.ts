@@ -79,7 +79,7 @@ it("BUG-12 rebinds an existing script and resets its draft even when the revised
 });
 
 it("BUG-12 resumes the draft bound to the final outline and commits the result as a new version", async () => {
-  const script = { id: "script", talk_id: "talk", outline_version_id: "final", draft_doc: draft, draft_id: "new-draft", slot_minutes: 5, target_wpm: 170, outline_versions: { doc: outline, status: "final" } };
+  const script = { id: "script", talk_id: "talk", outline_version_id: "final", draft_doc: draft, draft_id: "new-draft", draft_outline_version_id: "final", slot_minutes: 5, target_wpm: 170, outline_versions: { doc: outline, status: "final" } };
   mocks.from.mockReturnValueOnce(query({ id: "final", doc: outline })).mockReturnValueOnce(query(script)).mockReturnValueOnce(query(script));
   mocks.runAction.mockResolvedValue({ ok: true, result: { output: { text: "New opening" } } });
   const written = { sections: [{ ...draft.sections[0], text: "New opening" }] };
@@ -96,7 +96,7 @@ it("BUG-13 and NEW-2 write one section to the current slot and send only that se
   const saved: OutlineDoc = { sections: [
     { ...outline.sections[0], id: "a", target_seconds: 180, target_words: 450 }, { ...outline.sections[0], id: "b", target_seconds: 360, target_words: 900 },
   ] };
-  const script = { id: "script", talk_id: "talk", outline_version_id: "final", draft_doc: skeletonFromOutline(saved), draft_id: "draft", draft_revision: 3,
+  const script = { id: "script", talk_id: "talk", outline_version_id: "final", draft_doc: skeletonFromOutline(saved), draft_id: "draft", draft_outline_version_id: "final", draft_revision: 3,
     slot_minutes: 5, target_wpm: 170, talks: { measured_wpm: 150 }, outline_versions: { doc: saved, status: "final" } };
   const table = query(script);
   mocks.from.mockImplementation((name: string) => name === "scripts" ? table : query());

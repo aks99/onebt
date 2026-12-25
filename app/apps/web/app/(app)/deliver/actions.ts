@@ -74,20 +74,34 @@ export async function logDrillBlock(talkId: string): Promise<ActionResult> {
   return { ok: true };
 }
 
-// F3.7: the timer's duration, the beat reached and the locked version go to timed_runs; measured pace follows.
-export async function saveRun(talkId: string, durationS: number, beatReached: number | null): Promise<ActionResult<{ id: string; measured_wpm: number | null; under_slot: boolean }>> {
+// F3.7: the timer's duration, the beat reached and the version practiced go to timed_runs; measured pace follows.
+// A39 A2-M18: the version is the one on the timer when the run began (null without a locked script). When the script
+// has been replaced since, the run stays with the old version and the answer says so in plain words.
+export async function saveRun(talkId: string, durationS: number, beatReached: number | null, scriptVersionId: string | null): Promise<ActionResult<{ id: string; measured_wpm: number | null; under_slot: boolean; note: string | null }>> {
   const { user, sb } = await me();
   const d = Math.round(Number(durationS));
   if (!Number.isFinite(d) || d <= 0) return { ok: false, code: "RUN_NEEDS_DURATION", message: "A run is saved with its duration. Start the timer first." };
-  const { data, error } = await sb.rpc("save_timed_run", { p_talk: talkId, p_duration_s: d, p_beat_reached: beatReached, p_mode: "timer" });
+  const { data, error } = await sb.rpc("save_timed_run", { p_talk: talkId, p_duration_s: d, p_beat_reached: beatReached, p_mode: "timer", p_script_version: scriptVersionId ?? null });
   // The database refuses the save to a member whose trial or plan has ended (ASTRA-2); the screen says why.
-  if (error) { const code = codeOf(error.message); return { ok: false, code, message: code === "RUN_NEEDS_DURATION" ? "A run is saved with its duration." : code === "MEMBERSHIP_REQUIRED" || code === "PLAN_REQUIRED" ? "Saving runs is part of membership." : "Could not save the run." }; }
+  if (error) {
+    const code = codeOf(error.message);
+    return { ok: false, code, message: code === "RUN_NEEDS_DURATION" ? "A run is saved with its duration." : code === "MEMBERSHIP_REQUIRED" || code === "PLAN_REQUIRED" ? "Saving runs is part of membership." : code === "VERSION_NOT_FOUND" ? "That version of your script could not be found, so the run was not saved. Reload the page and time it again." : "Could not save the run. Your time is still on screen. Press save to try again." };
+  }
   const run = (Array.isArray(data) ? data[0] : data) as { id: string };
   const { data: talk } = await sb.from("talks").select("measured_wpm, slot_minutes").eq("id", talkId).maybeSingle();
+  let note: string | null = null;
+  if (scriptVersionId) {
+    const { data: script } = await sb.from("scripts").select("locked_version_id").eq("talk_id", talkId).eq("user_id", user.id).limit(1).maybeSingle();
+    if (script && script.locked_version_id !== scriptVersionId) {
+      const { data: practiced } = await sb.from("script_versions").select("version").eq("id", scriptVersionId).maybeSingle();
+      const since = "Your script has since changed, so practice the new one too.";
+      note = practiced?.version ? `Saved for version ${practiced.version}, the one you practiced. ${since}` : `Saved for the version you practiced. ${since}`;
+    }
+  }
   trackLater("run_logged", user.id, { seconds: d, under_slot: d <= (talk?.slot_minutes ?? 10) * 60 });
   bump();
   revalidatePath("/write/script");
-  return { ok: true, data: { id: run?.id, measured_wpm: talk?.measured_wpm ?? null, under_slot: d <= (talk?.slot_minutes ?? 10) * 60 } };
+  return { ok: true, data: { id: run?.id, measured_wpm: talk?.measured_wpm ?? null, under_slot: d <= (talk?.slot_minutes ?? 10) * 60, note } };
 }
 
 export async function setTargetWpm(talkId: string, wpm: number): Promise<ActionResult> {

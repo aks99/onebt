@@ -3,7 +3,7 @@ import Stripe from "stripe";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { notifyMember } from "@/lib/email/notify";
 import { reportError } from "@/lib/errors/report";
-import { idOf, businessDaysFrom, pausedUntilOf, isHeldSubscriptionStatus, HELD_SUBSCRIPTION_STATUSES, OVERLAP_REFUND_PENDING, OVERLAP_REFUNDED, type BillingDeps, type DuplicateRefundLookup, type DuplicateRefundRecord, type OverlappingSubscription, type RefundOutcome, type RefundPart, type SubscriptionMirror, type Period, type Tier } from "./webhook";
+import { idOf, businessDaysFrom, pausedUntilOf, isHeldSubscriptionStatus, HELD_SUBSCRIPTION_STATUSES, OVERLAP_REFUND_PENDING, OVERLAP_REFUNDED, type BillingDeps, type DuplicateRefundLookup, type DuplicateRefundRecord, type OverlappingSubscription, type RefundOutcome, type RefundPart, type SubscriptionMirror, type RefreshedSubscription, type Period, type Tier } from "./webhook";
 
 // Real implementations of BillingDeps against Supabase (service role) and the Stripe price map in env.
 
@@ -53,6 +53,13 @@ export function mirrorOf(sub: Stripe.Subscription, userId: string, founding: boo
     cancel_at: iso(sub.cancel_at), canceled_at: iso(sub.canceled_at), last_event_created: null, observed_at: observedAt,
     paused_until: pausedUntilOf(sub.pause_collection),
   };
+}
+// The stored identity of a subscription with Stripe's present state on it, for a price that is not in the price map.
+function stripeStateOnto(event: SubscriptionMirror, sub: Stripe.Subscription, observedAt: string): SubscriptionMirror {
+  const end = sub.items?.data?.[0]?.current_period_end ?? (sub as { current_period_end?: number }).current_period_end;
+  const iso = (seconds: number | null | undefined) => seconds ? new Date(seconds * 1000).toISOString() : null;
+  return { ...event, status: sub.status, current_period_end: iso(end) ?? event.current_period_end, cancel_at: iso(sub.cancel_at), canceled_at: iso(sub.canceled_at),
+    paused_until: pausedUntilOf(sub.pause_collection), observed_at: observedAt };
 }
 export async function readStripeSubscription(id: string, userId: string, founding: boolean | null): Promise<SubscriptionMirror | null> {
   const observedAt = new Date().toISOString();
@@ -389,9 +396,18 @@ export function realDeps(): BillingDeps {
     async getSubscription(id) { return await checked(db.from("subscriptions").select("*").eq("id", id).maybeSingle()) as any; },
     getCheckoutSubscription: readStripeSubscription,
     async refreshSubscription(event) {
-      const current = await readStripeSubscription(event.id, event.user_id, event.founding_price);
-      if (!current) throw new Error(`Could not read subscription ${event.id}`);
-      return { ...current, last_event_created: event.last_event_created };
+      // A1-H1. A six- or twelve-month plan also brings its latest invoice, so a void nobody reported is seen.
+      const observedAt = new Date().toISOString();
+      const withInvoice = event.billing_period !== "monthly";
+      const sub = withInvoice ? await stripe().subscriptions.retrieve(event.id, { expand: ["latest_invoice"] }) : await stripe().subscriptions.retrieve(event.id);
+      // A1-H3. A subscription whose price is not known keeps the plan it was stored with and takes Stripe's state.
+      const read = mirrorOf(sub, event.user_id, event.founding_price, observedAt)
+        ?? (event.price_id && !priceToPlan(event.price_id) ? stripeStateOnto(event, sub, observedAt) : null);
+      if (!read) throw new Error(`Could not read subscription ${event.id}`);
+      const invoice = withInvoice && sub.latest_invoice && typeof sub.latest_invoice === "object" ? sub.latest_invoice as unknown as Record<string, any> : null;
+      const current: RefreshedSubscription = { ...read, id: event.id, last_event_created: event.last_event_created };
+      if (invoice) current.latest_invoice = invoice;
+      return current;
     },
     async projectSubscription(subscription) {
       return await checked(db.rpc("project_subscription_snapshot", { p_subscription: subscription }));
@@ -411,6 +427,14 @@ export function realDeps(): BillingDeps {
           payment_links: await loadInvoicePayments({ invoice: inv.id }) },
       }));
     },
+    async noteUnmatchedCheckout(c) {
+      const news = !!await checked(db.rpc("note_unmatched_checkout", { p_checkout: {
+        id: c.id, kind: c.kind, user_id: c.userId, event_id: c.eventId, price_id: c.priceId, amount_cents: c.amountCents,
+        subscription_id: c.subscriptionId, payment_intent_id: c.paymentIntentId } }));
+      if (news) reportError(new Error("A paid checkout has a price the app does not know"), "billing", { action: "unmatched_checkout", kind: c.kind, id: c.id });
+      return news;
+    },
+    async resolveUnmatchedCheckout(id) { await checked(db.rpc("resolve_unmatched_checkout", { p_id: id })); },
     async recordRefund(charge) {
       if (charge.chargeId) {
         // Each refund with its own date (finding 13): the charge's whole list replaces what was booked for it,

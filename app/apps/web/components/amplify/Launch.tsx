@@ -7,7 +7,7 @@ import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
 import { onRadioGroupKeyDown, radioTabIndex } from "@/lib/ui/radiogroup";
 import { fingerprint } from "@/lib/ui/serverState";
 import { datePlanFromLaunch, generateCopyKit, generatePlan, generateUploadPack, saveCopyKit, savePlanText, saveUploadPack, setItemDoneById, setPublication, updateBio, useStandardPlan } from "@/app/(app)/amplify/actions";
-import { KIT_BLOCKS, PHASE_LABEL, PUBLICATION, SECOND_TALK_GUARD, bioLine, complianceFlags, dueNow, hasKitCopy, isDatedWhen, isOfficialUrl, isRelative, kitText, nextMondayOrTuesday, planProgress, uploadPackChecks, uploadPackText, whenLabel, type CopyKit, type PlanItem, type PublicationState, type UploadPack } from "@/lib/amplify/rules";
+import { KIT_BLOCKS, PHASE_LABEL, PUBLICATION, SECOND_TALK_GUARD, bioLine, complianceFlags, dueNow, hasKitCopy, insertLink, isDatedWhen, isOfficialUrl, isRelative, kitText, nextMondayOrTuesday, packBlock, packBlockMessage, parseTags, planProgress, uploadPackChecks, uploadPackText, whenLabel, type CopyKit, type PlanItem, type PublicationState, type UploadPack } from "@/lib/amplify/rules";
 import { Gate, gateFor } from "@/components/Gate";
 import { AiActionNote } from "@/components/ui/AiActionNote";
 import { ErrorNote } from "@/components/ui/ErrorNote";
@@ -107,7 +107,16 @@ export function Launch(p: LaunchProps) {
   const [kitSeen, setKitSeen] = useState(() => fingerprint(p.kit));
   const kitNow = useRef(kit); kitNow.current = kit;
   const kitDiscard = useRef(false);
-  if (fingerprint(p.kit) !== kitSeen) { setKitSeen(fingerprint(p.kit)); setKit(kitDirty && !kitDiscard.current ? { ...kit, bio_updates: p.kit.bio_updates } : p.kit); }
+  // A39 A2-M19: when the official link changed, the edits get the new link in place of the old one as well, so the
+  // screen never shows the outdated link and saving does not bring it back.
+  const officialLink = p.publication === "published" ? p.publishedUrl : null;
+  if (fingerprint(p.kit) !== kitSeen) {
+    setKitSeen(fingerprint(p.kit));
+    if (kitDirty && !kitDiscard.current) {
+      const edited = { ...kit, bio_updates: p.kit.bio_updates };
+      setKit(officialLink && hasKitCopy(edited) && edited.applied_url !== officialLink ? insertLink(edited, officialLink, edited.applied_url ?? null) : edited);
+    } else setKit(p.kit);
+  }
   const kitFlags = useMemo(() => complianceFlags(kitText(kit), { requirePhrase: true }), [kit]);
   const saveKit = () => { const sent = kit; run(() => saveCopyKit(p.talkId, sent), () => setKitDirty(fingerprint(kitNow.current) !== fingerprint(sent))); };
   const draftKit = () => {
@@ -123,9 +132,13 @@ export function Launch(p: LaunchProps) {
   const [packSeen, setPackSeen] = useState(() => fingerprint(p.pack));
   const packNow = useRef(pack); packNow.current = pack;
   const packDiscard = useRef(false);
-  if (fingerprint(p.pack) !== packSeen) { setPackSeen(fingerprint(p.pack)); if (!packDirty || packDiscard.current) setPack(p.pack); }
+  // A39 A2-L3: the tags field keeps the text as it is typed (a comma at the end stays); the list is read from it on every
+  // change for the checks and the save, and the field is rewritten from the list only on blur or when the server's pack arrives.
+  const [tagsRaw, setTagsRaw] = useState((p.pack.tags ?? []).join(", "));
+  if (fingerprint(p.pack) !== packSeen) { setPackSeen(fingerprint(p.pack)); if (!packDirty || packDiscard.current) { setPack(p.pack); setTagsRaw((p.pack.tags ?? []).join(", ")); } }
   const packChecks = useMemo(() => uploadPackChecks(pack, p.displayName, eventName || p.eventName), [pack, p.displayName, eventName, p.eventName]);
-  const savePack = () => { const sent = pack; run(() => saveUploadPack(p.talkId, sent), () => setPackDirty(fingerprint(packNow.current) !== fingerprint(sent))); };
+  const packBlocked = useMemo(() => packBlock(pack), [pack]);
+  const savePack = () => { const sent = { ...pack, tags: parseTags(tagsRaw) }; setTagsRaw(sent.tags.join(", ")); run(() => saveUploadPack(p.talkId, sent), () => setPackDirty(fingerprint(packNow.current) !== fingerprint(sent))); };
   const draftPack = () => {
     packDiscard.current = true;
     run(async () => { const r = await generateUploadPack(p.talkId, refused.pack); if (!r.ok) packDiscard.current = false; return r; }, () => { setPackDirty(false); packDiscard.current = false; }, "pack");
@@ -138,6 +151,10 @@ export function Launch(p: LaunchProps) {
   // --- Bio updater ---
   const [bioIn, setBioIn] = useState({ linkedin_about: "", website_bio: "", signature_line: "" });
   const [bioOut, setBioOut] = useState(p.kit.bio_updates ?? null);
+  // A39 A2-M22: the free plan has one bio rewrite. It is used when a rewrite is stored (page) or was given in this
+  // session, or when the server has said so. The bio already written stays on screen to read and copy.
+  const [bioLimit, setBioLimit] = useState(false);
+  const bioUsed = !p.hasMemberAccess && (bioLimit || !!(bioOut && (bioOut.linkedin_about || bioOut.website_bio || bioOut.signature_line)));
 
   const ta = "w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-2 t-body";
   const input = "h-11 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-2 t-body";
@@ -294,7 +311,7 @@ export function Launch(p: LaunchProps) {
                 <Button size="sm" variant={pack.titles?.length ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={regeneratePack}>{pack.titles?.length ? "Draft again" : "Draft my pack with AI"}</Button>
                 <AiActionNote>Takes about a minute.</AiActionNote>
               </div>
-              {packDirty && <Button size="sm" loading={pending} onClick={savePack}>Save edits</Button>}
+              {packDirty && <Button size="sm" loading={pending} disabled={!!packBlocked} onClick={savePack}>Save edits</Button>}
               {pack.titles?.length ? <CopyButton text={uploadPackText(pack)} label="Copy all" /> : null}
             </div>
           </div>
@@ -302,11 +319,13 @@ export function Launch(p: LaunchProps) {
           <p className="t-compact text-[var(--text-secondary)]">Organizers set the title, description and tags at upload. Send them yours before the event so the talk is named for its idea, not by someone in a hurry.</p>
           {pack.titles?.length ? (
             <>
+              {packBlocked && !packBlocked.tag && <p role="alert" className="rounded-[var(--radius)] border border-[var(--warning-text)] p-2 t-compact">{packBlockMessage(packBlocked)} Fix it before saving.</p>}
               {packChecks.length > 0 && <ul className="t-metadata text-[var(--warning-text)]">{packChecks.map((c, i) => <li key={i}>{c}</li>)}</ul>}
               <label className="flex flex-col gap-1 t-compact">Three title options (one per line, 100 characters each at most)<textarea value={(pack.titles ?? []).join("\n")} rows={3} onChange={(e) => { setPack((x) => ({ ...x, titles: e.target.value.split("\n") })); setPackDirty(true); }} className={ta} /></label>
               <label className="flex flex-col gap-1 t-compact">Description (2 to 3 sentences with a hook)<textarea value={pack.description ?? ""} rows={3} onChange={(e) => { setPack((x) => ({ ...x, description: e.target.value })); setPackDirty(true); }} className={ta} /></label>
               <label className="flex flex-col gap-1 t-compact">Bio (4 to 7 sentences)<textarea value={pack.bio ?? ""} rows={5} onChange={(e) => { setPack((x) => ({ ...x, bio: e.target.value })); setPackDirty(true); }} className={ta} /></label>
-              <label className="flex flex-col gap-1 t-compact">Five tags (comma separated)<input value={(pack.tags ?? []).join(", ")} onChange={(e) => { setPack((x) => ({ ...x, tags: e.target.value.split(",").map((t) => t.trim()).filter(Boolean) })); setPackDirty(true); }} className={input} /></label>
+              <label className="flex flex-col gap-1 t-compact">Five tags (comma separated)<input value={tagsRaw} onChange={(e) => { setTagsRaw(e.target.value); setPack((x) => ({ ...x, tags: parseTags(e.target.value) })); setPackDirty(true); }} onBlur={() => setTagsRaw((pack.tags ?? []).join(", "))} aria-invalid={packBlocked?.tag ? true : undefined} className={input} /></label>
+              {packBlocked?.tag && <p role="alert" className="t-metadata text-[var(--warning-text)]">{packBlockMessage(packBlocked)} Change this tag before saving.</p>}
             </>
           ) : null}
         </Card>
@@ -318,7 +337,7 @@ export function Launch(p: LaunchProps) {
           <label className="flex flex-col gap-1 t-compact">LinkedIn About (current)<textarea value={bioIn.linkedin_about} rows={4} onChange={(e) => setBioIn((b) => ({ ...b, linkedin_about: e.target.value }))} className={ta} /></label>
           <label className="flex flex-col gap-1 t-compact">Website bio (current)<textarea value={bioIn.website_bio} rows={3} onChange={(e) => setBioIn((b) => ({ ...b, website_bio: e.target.value }))} className={ta} /></label>
           <label className="flex flex-col gap-1 t-compact">Email signature line (current)<input value={bioIn.signature_line} onChange={(e) => setBioIn((b) => ({ ...b, signature_line: e.target.value }))} className={input} /></label>
-          <div className="flex flex-col items-start gap-1"><Button size="sm" variant="secondary" loading={pending} disabled={!bioIn.linkedin_about && !bioIn.website_bio && !bioIn.signature_line} onClick={() => run(async () => { const r = await updateBio(p.talkId, bioIn, refused.bio); if (r.ok && r.data) setBioOut({ linkedin_about: r.data.linkedin_about, website_bio: r.data.website_bio, signature_line: r.data.signature_line }); return r; }, undefined, "bio")}>Rewrite my bio with AI{p.hasMemberAccess ? "" : " (free plan: one use)"}</Button><AiActionNote>Takes about a minute.</AiActionNote></div>
+          <div className="flex flex-col items-start gap-1"><Button size="sm" variant="secondary" loading={pending} disabled={bioUsed || (!bioIn.linkedin_about && !bioIn.website_bio && !bioIn.signature_line)} onClick={() => run(async () => { const r = await updateBio(p.talkId, bioIn, refused.bio); if (r.ok && r.data) setBioOut({ linkedin_about: r.data.linkedin_about, website_bio: r.data.website_bio, signature_line: r.data.signature_line }); if (!r.ok && r.code === "SPARK_BIO_LIMIT") setBioLimit(true); return r; }, undefined, "bio")}>Rewrite my bio with AI{p.hasMemberAccess ? "" : " (free plan: one use)"}</Button>{bioUsed ? <p role="status" className="t-compact text-[var(--text-secondary)]">You have used the one free bio rewrite. Your bio is below and you can still copy it. Members can rewrite as often as they need.</p> : <AiActionNote>Takes about a minute.</AiActionNote>}</div>
           {bioOut && (["linkedin_about", "website_bio", "signature_line"] as const).map((k) => (
             <div key={k} className="flex flex-col gap-1">
               <div className="flex items-center justify-between"><span className="t-compact font-medium">{k === "linkedin_about" ? "LinkedIn About" : k === "website_bio" ? "Website bio" : "Signature line"}</span><CopyButton text={bioOut[k] ?? ""} /></div>

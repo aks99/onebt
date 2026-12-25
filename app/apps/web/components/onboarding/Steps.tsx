@@ -20,9 +20,11 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
 const input = "h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-body";
 
 // S1.1 + S1.2: pick a path, then three questions (plus the invited or published extras).
-export function PathAndQuestions({ initialPath, thisYear = new Date().getUTCFullYear() }: { initialPath?: OnboardingPath; thisYear?: number }) {
+// `editing` is the published path coming back from "What to expect" to its saved answers: they are filled in, the path
+// cannot change, and saving updates the talk it already has (A1-L1).
+export function PathAndQuestions({ initialPath, thisYear = new Date().getUTCFullYear(), editing = false, initial }: { initialPath?: OnboardingPath; thisYear?: number; editing?: boolean; initial?: ThreeQuestions }) {
   const [path, setPath] = useState<OnboardingPath | null>(initialPath ?? null);
-  const [q, setQ] = useState<ThreeQuestions>({ expertise: "", city: "", countryCode: "", targetMonth: null });
+  const [q, setQ] = useState<ThreeQuestions>(initial ?? { expertise: "", city: "", countryCode: "", targetMonth: null });
   const [notSure, setNotSure] = useState(true);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState<string | null>(null);
@@ -50,7 +52,7 @@ export function PathAndQuestions({ initialPath, thisYear = new Date().getUTCFull
         <h1 className="t-page-title">What brings you here?</h1>
         <div className="grid gap-3 sm:grid-cols-3">
           {options.map((o) => (
-            <button key={o.key} onClick={() => setPath(o.key)} className="flex min-h-[120px] flex-col items-start gap-1 rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--surface)] p-4 text-left hover:border-[var(--border-strong)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--focus)]">
+            <button key={o.key} onClick={() => setPath(o.key)} className="flex min-h-[120px] flex-col items-start gap-1 rounded-[var(--radius-card)] border border-[var(--border-strong)] bg-[var(--surface)] p-4 text-left hover:border-[var(--text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--focus)]">
               <span className="t-section">{o.title}</span><span className="t-compact text-[var(--text-secondary)]">{o.sub}</span>
             </button>
           ))}
@@ -63,10 +65,12 @@ export function PathAndQuestions({ initialPath, thisYear = new Date().getUTCFull
     <form className="flex flex-col gap-4" onSubmit={(e) => {
       e.preventDefault(); const errs = validateThreeQuestions(path, q); setErrors(errs); setMsg(null); if (Object.keys(errs).length) return;
       // An answer the server refused is explained at its own field; anything else is said above the button.
-      start(async () => { const r = await startTalk(path, q); if (!r.ok) { if (r.detail) setErrors(r.detail as Record<string, string>); else setMsg(r.message); } else router.refresh(); });
+      start(async () => { const r = await startTalk(path, q); if (!r.ok) { if (r.detail) setErrors(r.detail as Record<string, string>); else setMsg(r.message); } else if (editing) router.push("/onboarding?step=expect"); else router.refresh(); });
     }}>
       <StepLine path={path} current="path" />
-      <div><button type="button" className="inline-flex min-h-11 items-center t-compact text-[var(--text-secondary)] underline" onClick={() => setPath(null)}>← Change path</button></div>
+      <div>{editing
+        ? <Link href="/onboarding?step=expect" className="inline-flex min-h-11 items-center t-compact text-[var(--text-secondary)] underline">← Back to What to expect</Link>
+        : <button type="button" className="inline-flex min-h-11 items-center t-compact text-[var(--text-secondary)] underline" onClick={() => setPath(null)}>← Change path</button>}</div>
       <h1 className="t-page-title">{path === "apply" ? "Three questions" : "A few questions"}</h1>
       <p className="t-compact text-[var(--text-secondary)]">Everything else is asked when it is needed.</p>
       <Field label="Your expertise in one line" error={errors.expertise}><input className={input} value={q.expertise} maxLength={120} onChange={(e) => set("expertise", e.target.value)} placeholder="for example: patient safety in surgical teams" autoFocus /></Field>
@@ -147,7 +151,7 @@ export function PickAndMatch({ ideas, path, initialPicked = null }: { ideas: Onb
 }
 
 // Step 4 (apply path only, optional): three events that match, and a way to log applications already sent.
-export function SaveEvents({ talkId, matches, showDeadlines, path, today }: { talkId: string; matches: MatchRow[]; showDeadlines: boolean; path: OnboardingPath; today?: string }) {
+export function SaveEvents({ talkId, matches, showDeadlines, path, today, loadError = false }: { talkId: string; matches: MatchRow[]; showDeadlines: boolean; path: OnboardingPath; today?: string; loadError?: boolean }) {
   const [logged, setLogged] = useState<string[]>([]);
   const [msg, setMsg] = useState<{ code: string; message: string } | null>(null);
   const [logOpen, setLogOpen] = useState(false);
@@ -166,7 +170,15 @@ export function SaveEvents({ talkId, matches, showDeadlines, path, today }: { ta
         <StepLine path={path} current="events" />
         <h1 className="t-page-title">Three events that match</h1>
         {matches.length > 0 && <p className="t-compact text-[var(--text-secondary)]">Save for later keeps an event on your Saved events list with its deadline. You start the application from there when you are ready.</p>}
-        {matches.length === 0 ? <Card><p className="t-compact text-[var(--text-secondary)]">No open calls in the catalogue right now. New events arrive every week; the Event Finder will show them.</p></Card> : (
+        {matches.length === 0 && loadError ? (
+          <Card className="flex flex-col gap-3">
+            <p role="alert" className="t-compact">We could not load the events just now. This is not a sign that there are none. Nothing was lost. You can try again, or continue and find events later in the Event Finder.</p>
+            <div className="flex flex-wrap gap-3">
+              <Button size="sm" variant="secondary" loading={pending} onClick={() => start(() => { router.refresh(); })}>Try again</Button>
+              <Link href="/onboarding?step=expect" className="inline-flex min-h-11 items-center px-2 t-compact underline">{continueLabel(path, "events")}</Link>
+            </div>
+          </Card>
+        ) : matches.length === 0 ? <Card><p className="t-compact text-[var(--text-secondary)]">No open calls in the catalogue right now. New events arrive every week; the Event Finder will show them.</p></Card> : (
           <ul className="flex flex-col gap-2">
             {matches.map((m) => (
               <li key={m.id}><Card className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">

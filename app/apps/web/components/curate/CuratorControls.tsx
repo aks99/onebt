@@ -94,6 +94,8 @@ export function DiffPanel({ runId, rows }: { runId: string | null; rows: DiffRow
 
 export interface VerifyRow { id: string; name: string; city: string | null; country_code: string | null; event_date: string | null; application_status: string; application_deadline: string | null; curator_verified: boolean; needs_review: boolean; confidence: number | null; last_verified_at: string | null; interest: number; stale_days: number; event_url: string | null; form_url: string | null; status_source_url: string | null }
 const STATUSES = ["open", "announced", "rolling", "closed", "nomination", "invitation_only", "stale", "unknown"];
+// A2-M26: an event with a deadline and an emptied date field is an explicit removal, never "leave it alone".
+const clears = (r: { application_deadline: string | null }, e: { deadline: string }) => !!r.application_deadline && e.deadline === "";
 export function VerifyPanel({ rows }: { rows: VerifyRow[] }) {
   const { pending, msg, run } = useRun();
   const [edit, setEdit] = useState<Record<string, { status: string; deadline: string; note: string }>>({});
@@ -118,8 +120,9 @@ export function VerifyPanel({ rows }: { rows: VerifyRow[] }) {
               <select className={input} value={e.status} onChange={(ev) => setEdit({ ...edit, [r.id]: { ...e, status: ev.target.value } })} aria-label="Call status">{STATUSES.map((s) => <option key={s} value={s}>{s.replace(/_/g, " ")}</option>)}</select>
               <label className="flex flex-col gap-1 t-metadata text-[var(--text-muted)]"><span>Deadline: {e.deadline ? readableDate(e.deadline) : "none"}</span><input type="date" className={input} value={e.deadline} onChange={(ev) => setEdit({ ...edit, [r.id]: { ...e, deadline: ev.target.value } })} /></label>
               <input className={input} value={e.note} onChange={(ev) => setEdit({ ...edit, [r.id]: { ...e, note: ev.target.value } })} placeholder="what you checked (kept in the audit log)" aria-label="Note" />
-              <Button size="sm" loading={pending} onClick={() => run(() => verifyEvent(r.id, e.status, e.deadline || null, e.note), () => `${r.name} verified.`)}>Verified</Button>
+              <Button size="sm" loading={pending} onClick={() => run(() => verifyEvent(r.id, e.status, e.deadline || null, e.note, clears(r, e)), () => clears(r, e) ? `${r.name} verified. The deadline was removed.` : `${r.name} verified.`)}>Verified</Button>
             </div>
+            {clears(r, e) && <p role="status" className="t-compact text-[var(--warning-text)]">This removes the deadline ({readableDate(r.application_deadline!)}). Press Verified to save that. To keep the deadline, pick the date again.</p>}
           </li>
         ); })}
       </ul>
@@ -152,11 +155,21 @@ export function DedupPanel({ rows }: { rows: DedupRow[] }) {
 }
 
 export interface OrganizerRow { id: string; name: string; website_domain: string | null; city: string | null; country_code: string | null; removal_requested_at: string | null; removal_due_at: string | null; contact: { public_contact_email: string | null; public_contact_role: string | null; contact_source_url: string; contact_seen_at: string; lawful_basis_note: string } | null; events: number }
-export function OrganizersPanel({ rows }: { rows: OrganizerRow[] }) {
+export function OrganizersPanel({ rows, total, page, pageSize, q }: { rows: OrganizerRow[]; total: number; page: number; pageSize: number; q: string }) {
   const { pending, msg, run } = useRun();
+  const last = Math.max(1, Math.ceil(total / pageSize));
+  const link = (p: number) => `/curate?tab=organizers${q ? `&q=${encodeURIComponent(q)}` : ""}${p > 1 ? `&page=${p}` : ""}`;
+  const first = total === 0 ? 0 : (page - 1) * pageSize + 1;
   return (
     <Card className="flex flex-col gap-3">
-      <h2 className="t-section">Organizers ({rows.length})</h2>
+      <h2 className="t-section">Organizers ({total}{q ? " found" : ""})</h2>
+      <form method="get" action="/curate" role="search" className="flex flex-wrap items-end gap-2">
+        <input type="hidden" name="tab" value="organizers" />
+        <label className="flex min-w-0 flex-1 flex-col gap-1 t-metadata text-[var(--text-muted)]">Search by name, website domain, external id or id<input name="q" defaultValue={q} className={input} /></label>
+        <button type="submit" className="h-11 rounded-[var(--radius)] border border-[var(--border-strong)] px-4 t-body font-medium">Search</button>
+        {q && <a href="/curate?tab=organizers" className="inline-flex h-11 items-center rounded-[var(--radius)] border border-[var(--border-subtle)] px-4 t-body">Clear</a>}
+      </form>
+      <p role="status" className="t-compact text-[var(--text-secondary)]">{total === 0 ? (q ? "No organizer matches that search." : "There are no organizers yet.") : `Showing ${first} to ${first + rows.length - 1} of ${total}.`}</p>
       <p className="t-compact text-[var(--text-secondary)]">Contact details are stored only when the organizer posted them publicly, with the source and the date. Members never see this table. A removal request is honoured within 7 days; the contact row is deleted at once.</p>
       <Note msg={msg} />
       <ul className="flex flex-col divide-y divide-[var(--border-subtle)]">
@@ -171,6 +184,13 @@ export function OrganizersPanel({ rows }: { rows: OrganizerRow[] }) {
           </li>
         ))}
       </ul>
+      {last > 1 && (
+        <nav aria-label="Organizer pages" className="flex flex-wrap items-center gap-3 t-compact">
+          {page > 1 ? <a className="inline-flex min-h-11 items-center underline" href={link(page - 1)}>Previous page</a> : null}
+          <span className="tabular">Page {page} of {last}</span>
+          {page < last ? <a className="inline-flex min-h-11 items-center underline" href={link(page + 1)}>Next page</a> : null}
+        </nav>
+      )}
     </Card>
   );
 }

@@ -1,4 +1,5 @@
 "use client";
+import { callIsOpenNow } from "@/lib/catalogue/openNow";
 import Link from "next/link";
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -15,7 +16,7 @@ export interface EventCardData {
   application_status: string; application_deadline: string | null; deadline_time: string | null; deadline_timezone: string | null; deadline_timezone_status: "stated" | "inferred" | "unknown";
   last_verified_at: string | null; source: string; curator_verified: boolean; expired: boolean;
 }
-export interface MemberState { targeted: boolean; tracked: boolean; watched: boolean; applicationId?: string | null }
+export interface MemberState { targeted: boolean; tracked: boolean; watched: boolean; applicationId?: string | null; earlier?: { id: string; label: string }[] }
 
 const STATUS_LABEL: Record<string, string> = { open: "OPEN", announced: "OPENS SOON", rolling: "ROLLING", closed: "CLOSED", nomination: "BY NOMINATION", invitation_only: "INVITATION ONLY", stale: "NOT CHECKED RECENTLY", unknown: "STATUS UNKNOWN" };
 
@@ -24,9 +25,6 @@ const STATUS_LABEL: Record<string, string> = { open: "OPEN", announced: "OPENS S
 // What a watch will do for this member: the daily job emails once when the event opens, only to a member whose
 // reminder emails are on. `emails` says whether that is so; when it is not, the card says why instead of promising.
 export interface WatchEmails { remindersOn: boolean; memberAccess: boolean }
-export function callIsOpenNow(ev: { expired?: boolean | null; application_status: string; application_deadline?: string | null }, today = new Date().toISOString().slice(0, 10)): boolean {
-  return !ev.expired && ["open", "rolling"].includes(ev.application_status) && (!ev.application_deadline || ev.application_deadline >= today);
-}
 export function watchNote(emails: WatchEmails | undefined): "email" | "reminders_off" | "no_access" {
   if (!emails) return "email";
   if (!emails.memberAccess) return "no_access";
@@ -68,6 +66,7 @@ export function EventCard({ ev, match, state, showDeadline, emails }: { ev: Even
       {msg && (gateFor(msg.code, msg.message, "Saving events") ? <Gate {...gateFor(msg.code, msg.message, "Saving events")!} onNotNow={() => setMsg(null)} /> : <ErrorNote>{msg.message}</ErrorNote>)}
       <div className="flex flex-wrap gap-2">
         {!noApply && (state.tracked ? <Link href={state.applicationId ? `/find/applications/${state.applicationId}` : "/find/applications"} className="inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact">{state.applicationId ? "Application started: open it" : "Application started: open your applications"}</Link> : <Button size="sm" loading={pending} onClick={() => run(() => trackEvent(ev.id))}>Start application</Button>)}
+        {(state.earlier ?? []).map((a) => <Link key={a.id} href={`/find/applications/${a.id}`} className="inline-flex min-h-10 items-center t-metadata underline">{a.label}</Link>)}
         {state.targeted ? <Button size="sm" variant="ghost" loading={pending} onClick={() => run(() => removeTarget(ev.id))}>Saved. Remove?</Button> : <Button size="sm" variant="secondary" loading={pending} onClick={() => run(() => saveTarget(ev.id))}>Save for later</Button>}
         {(!openNow || state.watched) && <Button size="sm" variant="ghost" aria-pressed={state.watched} loading={pending} onClick={() => run(() => watchEvent(ev.id, !state.watched))}>{openNow ? "Stop watching this event" : state.watched ? "✓ Tell me when it opens" : "Tell me when it opens"}</Button>}
         <Button size="sm" variant="ghost" aria-expanded={report} onClick={() => { setReported(false); setReport((v) => !v); }}>Report outdated</Button>

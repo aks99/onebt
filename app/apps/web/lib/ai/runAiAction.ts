@@ -23,7 +23,7 @@ export type ErrorCode =
   | "RESEARCH_STEP_INCOMPLETE" | "AI_PROHIBITED_BY_ORGANIZER" | "IDEA_NOT_LOCKED" | "SCRIPT_NOT_LOCKED"
   | "DOSSIER_TOO_SHORT" | "ALLOWANCE_EXHAUSTED" | "FAIR_USE_REACHED" | "TRIAL_LIMIT" | "COST_CAP_REACHED"
   | "MODEL_FAILED" | "BAD_OUTPUT" | "AI_DISABLED" | "INPUT_TOO_LARGE" | "RATE_LIMITED" | "IN_PROGRESS"
-  | "COMPLIANCE_BLOCKED" | "TRY_AGAIN" | "SPARK_PACK_LIMIT" | "PLAN_PAUSED";
+  | "COMPLIANCE_BLOCKED" | "TRY_AGAIN" | "SPARK_PACK_LIMIT" | "SPARK_BIO_LIMIT" | "PLAN_PAUSED";
 
 export class AiActionError extends Error {
   constructor(public code: ErrorCode, message: string, public detail?: Record<string, unknown>) { super(message); }
@@ -117,6 +117,8 @@ export interface AiResult<T = unknown> {
 }
 
 export const SPARK_PACK_LIMIT_MESSAGE = "The free plan includes one Pitch Pack. Your pack stays here; members regenerate as they like.";
+
+export const SPARK_BIO_LIMIT_MESSAGE = "The free plan includes one bio rewrite, and you have used it. Members can rewrite as often as they need.";
 
 export const DEFAULT_MAX_INPUT_CHARS = 40_000;   // used when an action sets no maxInputChars in the registry
 
@@ -221,11 +223,11 @@ async function runAiActionCore<T = unknown>(
   if (caching) {
     try {
       const cached = await deps.getCachedResult!(userId, cacheKey);
-      if (cached && !cached.blocking) return cached as AiResult<T>;
+      if (cached && !cached.blocking && stillUsable(actionKey, cached)) return cached as AiResult<T>;
       // Keep retries of pre-deployment results working for the same bundled prompts.
       if (version === `${actionKey}.${spec.version}` && (!linterVersion || linterVersion === `linter.${actionSpec("linter").version}`)) {
         const legacy = await deps.getCachedResult!(userId, idempotencyKey);
-        if (legacy?.promptVersion === version && !legacy.blocking) return legacy as AiResult<T>;
+        if (legacy?.promptVersion === version && !legacy.blocking && stillUsable(actionKey, legacy)) return legacy as AiResult<T>;
       }
     } catch {
       throw new AiActionError("TRY_AGAIN", "We could not check for your earlier result. Nothing was sent or charged. Try again.");
@@ -329,7 +331,7 @@ async function runAiActionCore<T = unknown>(
   if (finished.ok) {
     const outcome = finished.value;
     if (!outcome) return result;
-    if (outcome.result && !outcome.result.blocking) return outcome.result as AiResult<T>;
+    if (outcome.result && !outcome.result.blocking && stillUsable(actionKey, outcome.result)) return outcome.result as AiResult<T>;
     return { ...result, creditsCharged: outcome.creditsCharged };
   }
   // The finish step failed every time it was tried. That does not say it was not written: the database may have
@@ -344,6 +346,12 @@ async function runAiActionCore<T = unknown>(
   // which lease recovery gives back. Both failures are reported.
   try { await deps.logCall({ ...delivered, id: llmCallId, creditsCharged: 0 }); } catch { /* the ledger failure is already reported */ }
   return { ...result, creditsCharged: 0 };
+}
+
+// A result saved before an output check existed (an empty script section) is not handed out again: it counts as no
+// saved result, so the member gets a fresh one instead of the same empty answer every time.
+function stillUsable(actionKey: string, saved: AiResult): boolean {
+  try { checkOutput(actionKey, saved.output); return true; } catch { return false; }
 }
 
 async function resolveActiveVersion(deps: AiDeps, actionKey: string): Promise<string | null> {
@@ -372,6 +380,7 @@ async function translateDbError<R>(fn: () => Promise<R>): Promise<R> {
     if (msg.startsWith("ALLOWANCE_EXHAUSTED")) throw new AiActionError("ALLOWANCE_EXHAUSTED", msg.replace(/^ALLOWANCE_EXHAUSTED:\s*/, "").replace(/^\w/, (c) => c.toUpperCase()));
     if (msg.startsWith("FAIR_USE_REACHED")) throw new AiActionError("FAIR_USE_REACHED", msg.replace(/^FAIR_USE_REACHED:\s*/, "").replace(/^\w/, (c) => c.toUpperCase()));
     if (msg.startsWith("SPARK_PACK_LIMIT")) throw new AiActionError("SPARK_PACK_LIMIT", SPARK_PACK_LIMIT_MESSAGE);
+    if (msg.startsWith("SPARK_BIO_LIMIT")) throw new AiActionError("SPARK_BIO_LIMIT", SPARK_BIO_LIMIT_MESSAGE);
     throw e;
   }
 }
@@ -412,6 +421,7 @@ export function validate<T>(value: unknown, schema: any, path = "$"): T {
   if (t === "string") {
     if (typeof value !== "string") throw new Error(`${path}: expected string`);
     if (schema.enum && !schema.enum.includes(value)) throw new Error(`${path}: ${value} not in enum`);
+    if (schema.minLength !== undefined && value.length < schema.minLength) throw new Error(`${path}: shorter than ${schema.minLength}`);
     return value as T;
   }
   if (t === "integer" || t === "number") {

@@ -196,6 +196,22 @@ export function uploadPackChecks(p: UploadPack, speakerName: string, eventName: 
   if ((p.tags ?? []).length !== 5) out.push(`${(p.tags ?? []).length} tags; five.`);
   return out;
 }
+// A39 A2-M23: every text of a pack that the member may copy and send, in one list. The compliance check, the save and
+// the generated-pack check all read this one list, so a text cannot be left out of one of them.
+export function packTexts(p: UploadPack): string[] {
+  return [...(p.titles ?? []), p.description ?? "", p.bio ?? "", ...(p.tags ?? [])].map((t) => String(t ?? ""));
+}
+/** The tags field is kept as typed; this is how it is read: split at commas, trimmed, empty entries dropped. */
+export const parseTags = (raw: string): string[] => raw.split(",").map((t) => t.trim()).filter(Boolean);
+/** The first blocking flag of a pack, with the tag it stands in when it is in one (a tag is checked on its own first). */
+export function packBlock(p: UploadPack): { flag: ComplianceFlag; tag: string | null } | null {
+  for (const tag of p.tags ?? []) { const f = complianceFlags(String(tag ?? "")).find((x) => x.blocking); if (f) return { flag: f, tag: String(tag) }; }
+  const f = complianceFlags(packTexts(p).join("\n")).find((x) => x.blocking);
+  return f ? { flag: f, tag: null } : null;
+}
+export function packBlockMessage(b: { flag: ComplianceFlag; tag: string | null }): string {
+  return `${b.flag.rule}: "${b.flag.quote}"${b.tag ? ` in the tag "${b.tag}"` : ""}. ${b.flag.fix}`;
+}
 export function uploadPackText(p: UploadPack) {
   return [`TITLE OPTIONS\n${(p.titles ?? []).map((t, i) => `${i + 1}. ${t}`).join("\n")}`, `DESCRIPTION\n${p.description ?? ""}`, `BIO\n${p.bio ?? ""}`, `TAGS\n${(p.tags ?? []).join(", ")}`].join("\n\n");
 }

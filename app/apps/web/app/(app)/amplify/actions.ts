@@ -2,7 +2,7 @@
 import { revalidatePath } from "next/cache";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { attemptToken, complianceNotice, generationId, runActionForUser, profileText } from "@/lib/ai/server";
-import { STANDARD_PLAN, complianceFlags, datePlan, hasKitCopy, insertLink, isOfficialUrl, nextMondayOrTuesday, normalizeOfficialUrl, normalizeWhen, officialVideoUrl, planDateEdits, type ComplianceFlag, type CopyKit, type PlanItem, type PublicationState, type UploadPack } from "@/lib/amplify/rules";
+import { STANDARD_PLAN, complianceFlags, datePlan, hasKitCopy, insertLink, isOfficialUrl, nextMondayOrTuesday, normalizeOfficialUrl, normalizeWhen, officialVideoUrl, packBlock, packBlockMessage, planDateEdits, type ComplianceFlag, type CopyKit, type PlanItem, type PublicationState, type UploadPack } from "@/lib/amplify/rules";
 import { parseDateRange } from "@/lib/amplify/dateRange";
 import type { ScriptDoc } from "@/lib/write/rules";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
@@ -28,6 +28,30 @@ const TRY_AGAIN = { ok: false as const, code: "TRY_AGAIN", message: "We could no
 const refusedId = (refused?: string) => (typeof refused === "string" && refused ? refused.slice(0, 64) : null);
 function refusal(result: Parameters<typeof generationId>[0], flag: ComplianceFlag | undefined, refused: string | undefined, fallback: string) {
   return { ok: false as const, code: "COMPLIANCE", message: flag ? `${flag.rule}: ${flag.fix}` : fallback, detail: { refused: generationId(result, refusedId(refused)) } };
+}
+
+// A39 A2-M19, A2-M20: the copy blocks are written by the database onto the kit as it is stored at that moment (part
+// 'copy' keeps the stored bio lines). The official link is read again here every time, put into the copy, and sent
+// along. If the link changed while the copy was worked on, the database writes nothing and answers 'link_changed':
+// the link is read again and the copy is prepared again, at most three times.
+const LINK_CONFLICT = { ok: false as const, code: "CONFLICT", message: "The official link changed while we were saving. Nothing was overwritten. Reload the page, check the link, then save again." };
+async function saveKitCopy(sb: Awaited<ReturnType<typeof supabaseServer>>, userId: string, talkId: string, kit: CopyKit): Promise<{ ok: true } | { ok: false; code: string; message: string }> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const [{ data: talk, error: talkError }, { data: lp, error: lpError }] = await Promise.all([
+      sb.from("talks").select("publication, published_url").eq("id", talkId).eq("user_id", userId).maybeSingle(),
+      sb.from("launch_plans").select("copy_kit").eq("talk_id", talkId).eq("user_id", userId).maybeSingle(),
+    ]);
+    if (talkError || lpError) return { ok: false, code: "TRY_AGAIN", message: "We could not check your saved launch copy. Nothing was saved. Try again." };
+    const link = officialVideoUrl(talk);
+    const stored = ((lp?.copy_kit as CopyKit | null) ?? {}).applied_url ?? null;
+    // Only when the copy was made with another link. Copy that already carries this one is saved as the member left it,
+    // also when they took the link out of a block on purpose.
+    const value = link && kit.applied_url !== link ? insertLink(kit, link, stored) : kit;
+    const { data, error } = await sb.rpc("save_launch_kit", { p_talk: talkId, p_part: "copy", p_value: value, p_link: link, p_seen: null });
+    if (error) return { ok: false, code: codeOf(error.message), message: "Could not save." };
+    if (data !== "link_changed") return { ok: true };
+  }
+  return LINK_CONFLICT;
 }
 
 // Shared context for the four prompts: the locked idea, a short summary of the locked script, the profile, the event.
@@ -77,11 +101,19 @@ export async function setPublication(talkId: string, input: { state: Publication
       const { error: planError } = await sb.rpc("save_launch_plan_dates", { p_talk: talkId, p_dates: dates });
       if (planError) partial = true;
     }
-    const kit = (lp?.copy_kit as CopyKit | null) ?? {};
-    if (hasKitCopy(kit) || kit.bio_updates) {
-      const { error: kitError } = await sb.rpc("save_launch_text", { p_talk: talkId, p_kind: "copy_kit", p_value: insertLink(kit, url, (before?.published_url as string | null | undefined) ?? null) });
-      if (kitError) partial = true;
+    // The kit is written whole, but only if it is still the one that was read ('changed': read it again, at most three times).
+    let kitSaved = false;
+    let seen = (lp?.copy_kit as CopyKit | null) ?? {};
+    for (let attempt = 0; attempt < 3 && !readError; attempt++) {
+      if (!hasKitCopy(seen) && !seen.bio_updates) { kitSaved = true; break; }
+      const { data: result, error: kitError } = await sb.rpc("save_launch_kit", { p_talk: talkId, p_part: "kit", p_value: insertLink(seen, url, (before?.published_url as string | null | undefined) ?? null), p_link: url, p_seen: seen });
+      if (kitError || result === "link_changed") break;
+      if (result === "saved") { kitSaved = true; break; }
+      const { data: again, error: againError } = await sb.from("launch_plans").select("copy_kit").eq("talk_id", talkId).eq("user_id", user.id).maybeSingle();
+      if (againError) break;
+      seen = (again?.copy_kit as CopyKit | null) ?? {};
     }
+    if (!kitSaved && !readError) partial = true;
   }
   bump();
   if (partial) return { ok: false, code: "PARTIAL_SAVE", message: "Publication saved, but the launch plan or the launch copy was not updated. Save publication again." };
@@ -97,9 +129,8 @@ export async function generateUploadPack(talkId: string, refused?: string): Prom
   if (readError) return TRY_AGAIN;
   const r = await runActionForUser<UploadPack>("upload_pack", { talkId, attempt: attemptToken(["upload_pack", lp?.upload_pack ?? null, refusedId(refused)]), idempotencyKey: `upload-pack:${talkId}`, vars: { event_name: c.eventName, idea_json: c.ideaJson, summary: c.summary, profile: c.profile } });
   if (!r.ok) return r;
-  const generatedText = [...(r.result.output.titles ?? []), r.result.output.description ?? "", r.result.output.bio ?? ""].join("\n");
-  const generatedFlags = complianceFlags(generatedText).filter((f) => f.blocking);
-  if (generatedFlags.length) return refusal(r.result, generatedFlags[0], refused, "The generated copy did not pass the compliance review. Try again.");
+  const generatedBlock = packBlock(r.result.output);
+  if (generatedBlock) return refusal(r.result, { ...generatedBlock.flag, fix: generatedBlock.tag ? `${generatedBlock.flag.fix} It is in the tag "${generatedBlock.tag}".` : generatedBlock.flag.fix }, refused, "The generated copy did not pass the compliance review. Try again.");
   const { error } = await sb.rpc("save_launch_text", { p_talk: talkId, p_kind: "upload_pack", p_value: r.result.output });
   if (error) return { ok: false, code: codeOf(error.message), message: "The pack was generated but could not be saved. Try again; you were charged once." };
   bump();
@@ -107,8 +138,8 @@ export async function generateUploadPack(talkId: string, refused?: string): Prom
 }
 export async function saveUploadPack(talkId: string, pack: UploadPack): Promise<ActionResult> {
   const { sb } = await me();
-  const flags = complianceFlags([...(pack.titles ?? []), pack.description ?? "", pack.bio ?? ""].join("\n")).filter((f) => f.blocking);
-  if (flags.length) return { ok: false, code: "COMPLIANCE", message: `${flags[0].rule}: "${flags[0].quote}". ${flags[0].fix}` };
+  const block = packBlock(pack);
+  if (block) return { ok: false, code: "COMPLIANCE", message: packBlockMessage(block) };
   const { error } = await sb.rpc("save_launch_text", { p_talk: talkId, p_kind: "upload_pack", p_value: pack });
   if (error) return { ok: false, code: codeOf(error.message), message: "Could not save." };
   bump();
@@ -191,25 +222,25 @@ export async function generateCopyKit(talkId: string, refused?: string): Promise
   if (readError) return TRY_AGAIN;
   const prev = (lp?.copy_kit as CopyKit | null) ?? {};
   // The bio updater's lines live in the same stored object but are not part of what this generation replaces.
-  const { bio_updates: keptBio, ...replaced } = prev;
+  const { bio_updates: _keptBio, ...replaced } = prev;
   const r = await runActionForUser<CopyKit>("launch_copy", { talkId, attempt: attemptToken(["copy_kit", replaced, refusedId(refused)]), idempotencyKey: `launch-copy:${talkId}`, vars: { event_name: c.eventName, idea_json: c.ideaJson, summary: c.summary, youtube_url: c.url ?? "[link]", profile: c.profile } });
   if (!r.ok) return r;
   const generatedFlags = complianceFlags(Object.values(r.result.output).flatMap((v) => Array.isArray(v) ? v : typeof v === "string" ? [v] : []).join("\n"), { requirePhrase: true }).filter((f) => f.blocking);
   if (generatedFlags.length) return refusal(r.result, generatedFlags[0], refused, "The generated copy did not pass the compliance review. Try generating it again.");
-  let kit: CopyKit = { ...r.result.output, bio_updates: keptBio };
-  if (c.url) kit = insertLink(kit, c.url);
-  const { error } = await sb.rpc("save_launch_text", { p_talk: talkId, p_kind: "copy_kit", p_value: kit });
-  if (error) return { ok: false, code: codeOf(error.message), message: "The copy was generated but could not be saved. Try again; you were charged once." };
+  // Saved as the copy part only: the bio lines stored at this moment stay, and the link is read again when it is saved.
+  const { bio_updates: _generatedBio, ...kit } = r.result.output;
+  const saved = await saveKitCopy(sb, user.id, talkId, c.url ? insertLink(kit, c.url) : kit);
+  if (!saved.ok) return { ok: false, code: saved.code, message: saved.code === "CONFLICT" || saved.code === "TRY_AGAIN" ? `${saved.message} You were charged once.` : "The copy was generated but could not be saved. Try again; you were charged once." };
   bump();
   return { ok: true, data: { ...kit, notice: complianceNotice(r.result) } };
 }
 export async function saveCopyKit(talkId: string, kit: CopyKit): Promise<ActionResult> {
-  const { sb } = await me();
+  const { user, sb } = await me();
   const all = Object.values(kit).flatMap((v) => (Array.isArray(v) ? v : typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v) : [])).join("\n");
   const flags = complianceFlags(all).filter((f) => f.blocking);
   if (flags.length) return { ok: false, code: "COMPLIANCE", message: `${flags[0].rule}: "${flags[0].quote}". ${flags[0].fix}` };
-  const { error } = await sb.rpc("save_launch_text", { p_talk: talkId, p_kind: "copy_kit", p_value: kit });
-  if (error) return { ok: false, code: codeOf(error.message), message: "Could not save." };
+  const saved = await saveKitCopy(sb, user.id, talkId, kit);
+  if (!saved.ok) return saved;
   bump();
   return { ok: true };
 }
@@ -226,9 +257,9 @@ export async function updateBio(talkId: string, current: { linkedin_about: strin
   if (!r.ok) return r;
   const generatedFlags = complianceFlags(Object.values(r.result.output).join("\n")).filter((f) => f.blocking);
   if (generatedFlags.length) return refusal(r.result, generatedFlags[0], refused, "The generated copy did not pass the compliance review. Try again.");
-  // Only the bio lines are written, onto the kit as it is stored now.
-  const { data: now, error: nowError } = await sb.from("launch_plans").select("copy_kit").eq("talk_id", talkId).eq("user_id", user.id).maybeSingle();
-  const { error } = nowError ? { error: nowError } : await sb.rpc("save_launch_text", { p_talk: talkId, p_kind: "copy_kit", p_value: { ...((now?.copy_kit as CopyKit | null) ?? {}), bio_updates: r.result.output } });
+  // Only the bio lines are written, by the database, onto the kit as it is stored at that moment.
+  const lines = { linkedin_about: r.result.output.linkedin_about, website_bio: r.result.output.website_bio, signature_line: r.result.output.signature_line };
+  const { error } = await sb.rpc("save_launch_kit", { p_talk: talkId, p_part: "bio", p_value: lines, p_link: null, p_seen: null });
   if (error) return { ok: false, code: codeOf(error.message ?? ""), message: "The copy was generated but could not be saved. Try again; you were charged once." };
   bump();
   return { ok: true, data: { ...r.result.output, notice: complianceNotice(r.result) } };

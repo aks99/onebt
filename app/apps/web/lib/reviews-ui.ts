@@ -1,3 +1,5 @@
+import { dueDay, isOverdue } from "@/lib/reviews/sla";
+
 // Shared UI helpers for the paid $497 human reviews (decision 5A). Pure functions, no I/O.
 // The API returns snake_case rows. Everything here tolerates missing fields so a slightly different row never crashes the screen.
 
@@ -66,8 +68,9 @@ export function slaBadge(r: Pick<ReviewRow, "status" | "due_at"> & Partial<Pick<
     return { label: s.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()), tone: "idle" };
   }
   if (!r.due_at) return { label: r.status === "purchased" ? "Awaiting your submission" : "In progress", tone: "idle" };
-  const left = businessDaysBetween(now, new Date(r.due_at));
-  if (left < 0 || (left === 0 && new Date(r.due_at) < now)) return { label: "Overdue", tone: "late" };
+  // A39 A2-L8: due_at is a date. It is overdue after the end of that UTC day, the same rule as the server's (lib/reviews/sla.ts).
+  if (isOverdue(r.due_at, now)) return { label: "Overdue", tone: "late" };
+  const left = businessDaysBetween(now, new Date(`${dueDay(r.due_at)}T00:00:00Z`));
   return { label: `Due in ${left} business day${left === 1 ? "" : "s"}`, tone: left <= 1 ? "warn" : "ok" };
 }
 

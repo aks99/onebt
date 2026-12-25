@@ -225,6 +225,7 @@ describe("ASTRA-9 and ASTRA-26 a call and its event stay one fact", () => {
       p_call_id: "x-1-2027", p_event: "event-uuid", p_run: "run", p_insert: false,
       p_event_patch: { application_deadline: "2027-02-15", form_url: "https://new.example/form", curator_verified: true, needs_review: false, last_verified_at: opts.now.toISOString() },
       p_call_patch: { deadline: "2027-02-15", application_form_url: "https://new.example/form" },
+      p_expected: expect.any(Object),
     }]);
     // Nothing is written to either table outside that call.
     for (const t of [tables.events, tables.application_calls]) { expect(t.update).not.toHaveBeenCalled(); expect(t.insert).not.toHaveBeenCalled(); }
@@ -240,7 +241,8 @@ describe("ASTRA-9 and ASTRA-26 a call and its event stay one fact", () => {
   });
 
   it("a conflict found by the database leaves the changes waiting for a curator", async () => {
-    const tables = catalogue({ application_calls: table({ data: [call] }), events: table({ data: event }), import_diffs: table({ data: null }) });
+    // The first read is the list read at the start; the later ones (the tries again) read the one call.
+    const tables = catalogue({ application_calls: table({ data: [call] }, { data: call }), events: table({ data: event }), import_diffs: table({ data: null }) });
     mocks.rpc.mockImplementation(async (name: string) => ({ data: name === "apply_call_import" ? "conflict" : null, error: null }));
     const result = await runImport(db, input({ calls: file(callRow) }), opts);
     expect(result).toMatchObject({ auto: 0, pending: 2 });

@@ -42,7 +42,7 @@ export function rubricScores(score: unknown): CriterionScore[] {
 
 export function lockCheck(score: StoredIdeaScore | null | undefined, overrideReason?: string): LockVerdict {
   const scores = rubricScores(score);
-  if (scores.length === 0) return { ok: false, code: "IDEA_NOT_SCORED", message: "Score this idea before locking it." };
+  if (scores.length === 0) return { ok: false, code: "IDEA_NOT_SCORED", message: "This idea has no score. If you changed its wording, the old score was cleared. Press Score again, then lock it." };
   const level = (n: number) => scores.find((s) => s.criterion === n)?.level ?? 1;
   const hard = [1, 4].filter((n) => level(n) < 2);
   if (hard.length) return { ok: false, code: "IDEA_GATE_FAILED", criteria: hard, message: `This reads as a ${hard.includes(1) ? "topic" : "statement nobody would argue with"} rather than an idea. Fix ${hard.map((n) => RUBRIC[n - 1].name).join(" and ")} first; this one cannot be locked yet.` };

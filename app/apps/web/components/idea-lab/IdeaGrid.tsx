@@ -65,6 +65,7 @@ export function IdeaGrid({ ideas, compare }: { ideas: IdeaRow[]; compare?: boole
                 </div>
                 <Link href={`/find/idea-lab/${i.id}`} className="t-section">{i.title_working ?? "Untitled idea"}</Link>
                 <p className="t-compact text-[var(--text-secondary)]">{i.throughline}</p>
+                {!verdict.ok && verdict.code === "IDEA_NOT_SCORED" && <p className="t-metadata text-[var(--warning-text)]">Not scored. Open it and press Score again before you lock it.</p>}
                 <div className="mt-auto flex flex-wrap gap-2 pt-2">
                   <Link href={`/find/idea-lab/${i.id}`} className="inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact">Open</Link>
                   {!locked && verdict.ok && <Button size="sm" variant="milestone" onClick={() => start(async () => { const r = await lockIdea(i.id); if (!r.ok) setMsg(r); else router.refresh(); })}>Lock</Button>}

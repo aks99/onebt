@@ -7,18 +7,26 @@ import { PAUSE_MONTHS, pauseChoices, pauseDate } from "@/lib/billing/pause-rules
 
 // Starts a Stripe Checkout for a plan or an add-on. Shows the fixed error text if anything fails.
 export function PlanButtons({ seatsRemaining, foundingGrace = false, signedIn }: { seatsRemaining: number; foundingGrace?: boolean; signedIn: boolean }) {
+  const router = useRouter();
   const [busy, setBusy] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
+  // A1-M3. Set when the server says the founding price is gone, so the buttons show what is on offer now.
+  const [seatTaken, setSeatTaken] = React.useState(false);
+  const founding = foundingPriceAvailable(seatsRemaining, foundingGrace) && !seatTaken;
   async function go(body: Record<string, string>, key: string) {
     if (!signedIn) { window.location.href = `/login?next=${encodeURIComponent("/pricing")}`; return; }
     setBusy(key); setError(null);
     try {
-      const r = await fetch("/api/billing/checkout", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      // The tier sent is the price the member was shown, so a change in between is told and not applied.
+      const r = await fetch("/api/billing/checkout", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, tier: founding ? "founding" : "regular" }) });
       const j = await r.json().catch(() => ({}));
-      if (j.url) window.location.href = j.url; else { setError(j.message ?? "That did not work. Nothing was charged. Try again."); setBusy(null); }
+      if (j.url) window.location.href = j.url;
+      else {
+        setError(j.message ?? "That did not work. Nothing was charged. Try again."); setBusy(null);
+        if (j.error === "TERMS_CHANGED") { setSeatTaken(true); router.refresh(); }
+      }
     } catch { setError("We couldn't reach checkout. Nothing was charged. Please try again."); setBusy(null); }
   }
-  const founding = foundingPriceAvailable(seatsRemaining, foundingGrace);
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap gap-2">
@@ -55,10 +63,10 @@ export function AddonButtons() {
   );
 }
 
-export function PortalButton({ label, variant = "secondary" }: { label: string; variant?: "secondary" | "ghost" }) {
+export function PortalButton({ label, variant = "secondary", task }: { label: string; variant?: "secondary" | "ghost"; task?: "card" }) {
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  return <span className="inline-flex flex-col gap-1"><Button variant={variant} size="sm" loading={busy} onClick={async () => { setBusy(true); setError(null); try { const r = await fetch("/api/billing/portal", { method: "POST" }); const j = await r.json().catch(() => ({})); if (j.url) window.location.href = j.url; else { setError(j.message ?? (j.error === "NO_SUBSCRIPTION" ? "There is no Stripe subscription to manage for this plan." : "Could not open billing settings. Try again.")); setBusy(false); } } catch { setError("Couldn't reach billing settings. Please try again."); setBusy(false); } }}>{label}</Button>{error && <span role="alert" className="t-metadata text-[var(--danger-text)]">{error}</span>}</span>;
+  return <span className="inline-flex flex-col gap-1"><Button variant={variant} size="sm" loading={busy} onClick={async () => { setBusy(true); setError(null); try { const r = await fetch("/api/billing/portal", { method: "POST", ...(task ? { headers: { "content-type": "application/json" }, body: JSON.stringify({ task }) } : {}) }); const j = await r.json().catch(() => ({})); if (j.url) window.location.href = j.url; else { setError(j.message ?? (j.error === "NO_SUBSCRIPTION" ? "There is no Stripe subscription to manage for this plan." : "Could not open billing settings. Try again.")); setBusy(false); } } catch { setError("Couldn't reach billing settings. Please try again."); setBusy(false); } }}>{label}</Button>{error && <span role="alert" className="t-metadata text-[var(--danger-text)]">{error}</span>}</span>;
 }
 
 async function sendPause(body: Record<string, unknown>, fallback: string): Promise<string | null> {

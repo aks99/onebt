@@ -105,7 +105,8 @@ describe("Batch A server entry points", () => {
     const result = await loadFinder("member-1", null, { deadlineWithin: 14 }, new Date("2026-12-23T00:00:00Z"));
     expect(mocked.rpc).not.toHaveBeenCalledWith("spark_event_preview");
     expect(result.apply.map((match) => match.eventId)).toEqual(["soon"]);
-    expect(result.watch.map((match) => match.eventId)).toEqual(["passed"]);
+    // A2-M24: the deadline filter applies to the Not open yet list too, and a deadline that has passed is not within 14 days.
+    expect(result.watch.map((match) => match.eventId)).toEqual([]);
   });
 
   it("BUG-2 retains a member's saved custom answers without the catalogue form definition", () => {

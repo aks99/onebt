@@ -74,7 +74,8 @@ const studio: StudioProps = {
 };
 
 const textOf = (root: unknown) => elements(root).find(({ props }) => props["aria-label"] === "Section 1 text")!.props;
-const edited = { sections: [{ ...doc.sections[0], text: "Version one opening, edited." }] };
+// A section whose text changed is marked: its coverage was worked out for the old text (A2-M6).
+const edited = { sections: [{ ...doc.sections[0], text: "Version one opening, edited.", coverage_checked: false as const }] };
 // The same editor shown again by the page: once with what it had, or with the props of another version.
 const show = (props: StudioProps) => { render(() => ScriptStudio(props)); return render(() => ScriptStudio(props)); };
 
@@ -83,7 +84,7 @@ it("ASTRA-7 an edit is saved from the version on screen, and the page moves to t
   textOf(render(() => ScriptStudio(studio))).onChange({ target: { value: "Version one opening, edited." } });
   button(render(() => ScriptStudio(studio)), "Save edits").onClick();
   await hooks.work;
-  expect(hooks.saveScriptEdit).toHaveBeenCalledExactlyOnceWith("script", edited, "v1");
+  expect(hooks.saveScriptEdit).toHaveBeenCalledExactlyOnceWith("script", edited, "v1", []);
   expect(hooks.replace).toHaveBeenCalledExactlyOnceWith("/write/script?v=v3");
   expect(hooks.refresh).not.toHaveBeenCalled();
 

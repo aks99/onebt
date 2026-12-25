@@ -77,6 +77,8 @@ export async function GET(req: Request) {
   const scriptDeadlines = await sendMemberReminders<{ user_id: string; script_id: string; talk_title: string | null; deadline: string }>(db, "script_deadline_reminders_due", "script_deadline",
     (d) => ({ subjectId: d.script_id, dueOn: d.deadline, copy: scriptDeadlineReminderText(d.talk_title, d.deadline, site) }));
   // The subject is the watch, so each member hears about each opening once (event_open_alerts_due, migration 0038).
+  // The database applies the same event-date rule as the Event Finder and the public preview: a call counts as open only
+  // while the event date has not passed (A2-M25), so nobody is told about a call for an event that already happened.
   const eventOpen = await sendMemberReminders<{ user_id: string; watch_id: string; event_id: string; event_name: string; deadline: string | null; opened_on: string }>(db, "event_open_alerts_due", "event_open",
     (d) => ({ subjectId: d.watch_id, dueOn: d.opened_on, copy: eventOpenText(d.event_name, d.event_id, d.deadline, site) }));
   const { data: reviewsDue, error: reviewsError } = await db.rpc("review_ready_notices_due");
