@@ -2,6 +2,8 @@ import Link from "next/link";
 import { Card, cx } from "@onebigtalk/ui";
 import { requireCurator } from "@/lib/roles";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { activePreviewRole, orPreview } from "@/lib/preview/server";
+import { PreviewStaffOnly } from "@/components/preview/PreviewBanner";
 import { loadServiceAccount } from "@/lib/catalogue/sheets";
 import { undecidedPairs, type PairDecision } from "@/lib/catalogue/dedup";
 import { DedupPanel, DiffPanel, OrganizersPanel, SourcesPanel, TagsPanel, TicketsPanel, VerifyPanel, type DedupRow, type DiffRow, type OrganizerRow, type TagRow, type TicketRow, type VerifyRow } from "@/components/curate/CuratorControls";
@@ -19,10 +21,12 @@ type Tab = typeof TABS[number][0];
 // (curator or admin); the service role reads here because curators see across members' interest counts only
 // as numbers, never as names. Tabs are URL state so each one is linkable and the page stays light on phones.
 export default async function CuratePage({ searchParams }: { searchParams: Promise<{ tab?: string; run?: string }> }) {
+  const preview = await activePreviewRole();
+  if (preview && preview !== "admin") return <PreviewStaffOnly role={preview} area="The Curator Console" needs="curators and admins" />;
   await requireCurator();
   const sp = await searchParams;
   const tab = (TABS.some(([k]) => k === sp.tab) ? sp.tab : "sources") as Tab;
-  const db = supabaseAdmin();
+  const db = await orPreview(supabaseAdmin);
   const [
     { data: source, error: sourceErr },
     { data: runs, error: runsErr },

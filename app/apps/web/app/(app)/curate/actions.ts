@@ -10,6 +10,7 @@ import { loadServiceAccount, sheetIdFrom } from "@/lib/catalogue/sheets";
 import { runActionForUser } from "@/lib/ai/server";
 import { tagFailureText } from "@/lib/catalogue/tagMessages";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
+import { activePreviewRole, orPreview } from "@/lib/preview/server";
 
 // Curator Console actions (S8.3). Every action checks the role; the database checks it again.
 
@@ -18,7 +19,7 @@ export async function saveSheetSource(input: { sheetUrlOrId: string; eventsTab: 
   const sheetId = sheetIdFrom(input.sheetUrlOrId);
   if (!sheetId || sheetId.length < 10) return { ok: false, code: "INVALID", message: "Paste the Google Sheet link or its id." };
   const sa = loadServiceAccount();
-  const db = supabaseAdmin();
+  const db = await orPreview(supabaseAdmin);
   const { data: existing } = await db.from("import_sources").select("id").eq("kind", "google_sheet").limit(1).maybeSingle();
   const row = { kind: "google_sheet", label: input.label.trim() || "Owner sheet", google_sheet_id: sheetId, events_tab: input.eventsTab.trim() || "events", organizers_tab: input.organizersTab.trim() || "organizers", calls_tab: input.callsTab.trim() || "application_calls", service_account_email: sa?.client_email ?? null, enabled: true, created_by: userId };
   const q = existing ? db.from("import_sources").update(row).eq("id", existing.id).select("id").single() : db.from("import_sources").insert(row).select("id").single();
@@ -30,7 +31,9 @@ export async function saveSheetSource(input: { sheetUrlOrId: string; eventsTab: 
 
 export async function syncNow(sourceId: string): Promise<ActionResult<{ runId: string; summary: Record<string, number>; pending: number }>> {
   const { userId } = await assertCurator();
-  const r = await syncSource(supabaseAdmin(), sourceId, userId);
+  // A no-login preview (lib/preview) never reads the owner's sheet.
+  if (await activePreviewRole()) return { ok: false, code: "PREVIEW_READ_ONLY", message: "This is a preview with sample data. Nothing is synced here." };
+  const r = await syncSource(await orPreview(supabaseAdmin), sourceId, userId);
   revalidatePath("/curate");
   if (!r.ok) return { ok: false, code: "SYNC_FAILED", message: r.message };
   return { ok: true, data: { runId: r.result.runId, summary: r.result.summary as unknown as Record<string, number>, pending: r.result.pending } };
@@ -49,7 +52,7 @@ export async function uploadCsv(form: FormData): Promise<ActionResult<{ runId: s
   if (rejected.length) return { ok: false, code: "MISSING_COLUMNS", message: `${rejected.join("; ")}. Fix the header row and upload again. Nothing was imported, and no import run was recorded.` };
   let result: Awaited<ReturnType<typeof runImport>>;
   try {
-    result = await runImport(supabaseAdmin(), { events, organizers, calls }, { kind: "csv_upload", sourceId: null, label, actorId: userId });
+    result = await runImport(await orPreview(supabaseAdmin), { events, organizers, calls }, { kind: "csv_upload", sourceId: null, label, actorId: userId });
   } catch (e) {
     revalidatePath("/curate");
     return { ok: false, code: "IMPORT_FAILED", message: `The import stopped part-way. ${e instanceof Error ? e.message : "Try again."} Check Import runs before uploading again.` };
@@ -60,14 +63,14 @@ export async function uploadCsv(form: FormData): Promise<ActionResult<{ runId: s
 
 export async function decide(diffId: number, accept: boolean): Promise<ActionResult> {
   const { userId } = await assertCurator();
-  const r = await decideDiff(supabaseAdmin(), diffId, accept, userId);
+  const r = await decideDiff(await orPreview(supabaseAdmin), diffId, accept, userId);
   revalidatePath("/curate");
   return r.ok ? { ok: true } : { ok: false, code: "DECIDED", message: r.message ?? "Already decided." };
 }
 
 export async function acceptHighConfidence(runId: string): Promise<ActionResult<{ accepted: number }>> {
   const { userId } = await assertCurator();
-  const db = supabaseAdmin();
+  const db = await orPreview(supabaseAdmin);
   const { data } = await db.from("import_diffs").select("id").eq("run_id", runId).eq("status", "pending").gte("confidence", 0.8).not("field", "in", '("call_status","deadline")');
   let n = 0;
   for (const d of data ?? []) { const r = await decideDiff(db, d.id, true, userId); if (r.ok) n++; }
@@ -101,7 +104,7 @@ export async function mergeEvents(keepId: string, dupId: string): Promise<Action
 // those events off the list, including ones no curator had looked at (Codex audit, finding 22).
 export async function keepBoth(eventId: string, pairedEventId?: string): Promise<ActionResult> {
   const { userId } = await assertCurator();
-  const db = supabaseAdmin();
+  const db = await orPreview(supabaseAdmin);
   const conflict: ActionResult = { ok: false, code: "CONFLICT", message: "Already decided or not found. The list has been refreshed." };
   if (typeof eventId !== "string" || !eventId || typeof pairedEventId !== "string" || !pairedEventId || eventId === pairedEventId) { revalidatePath("/curate"); return conflict; }
   const { data, error } = await db.rpc("keep_both_events", { p_event: eventId, p_other: pairedEventId, p_actor: userId });
@@ -114,7 +117,7 @@ export async function keepBoth(eventId: string, pairedEventId?: string): Promise
 export async function resolveReport(reportId: string, action: "resolved" | "dismissed"): Promise<ActionResult> {
   const { userId } = await assertCurator();
   if (action !== "resolved" && action !== "dismissed") return { ok: false, code: "INVALID", message: "Choose resolve or dismiss." };
-  const db = supabaseAdmin();
+  const db = await orPreview(supabaseAdmin);
   const { data, error } = await db.from("event_reports").update({ status: action, resolved_by: userId, resolved_at: new Date().toISOString() }).eq("id", reportId).eq("status", "open").select("id").maybeSingle();
   if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save the decision. Try again." };
   if (!data) { revalidatePath("/curate"); return { ok: false, code: "CONFLICT", message: "Already decided or not found. The list has been refreshed." }; }
@@ -124,7 +127,7 @@ export async function resolveReport(reportId: string, action: "resolved" | "dism
 
 export async function requestRemoval(organizerId: string, requested: boolean): Promise<ActionResult> {
   await assertCurator();
-  const db = supabaseAdmin();
+  const db = await orPreview(supabaseAdmin);
   const { data, error } = await db.rpc("set_organizer_removal", { p_organizer: organizerId, p_requested: requested });
   if (error || !data) return { ok: false, code: "SAVE_FAILED", message: "Could not update the removal request." };
   revalidatePath("/curate");
@@ -137,7 +140,7 @@ const TAXONOMY = ["health", "medicine", "mental health", "education", "science",
 // Theme tagging (13.14): Haiku suggests tags for events without tags; a curator accepts the suggestions.
 export async function suggestTags(limit = 20): Promise<ActionResult<{ tagged: number; tried: number; failed: number }>> {
   await assertCurator();
-  const db = supabaseAdmin();
+  const db = await orPreview(supabaseAdmin);
   if (!Number.isInteger(limit) || limit <= 0) return { ok: true, data: { tagged: 0, tried: 0, failed: 0 } };
   const { data: events, error } = await db.from("events").select("id, name, theme, theme_history, event_topics()")
     .eq("expired", false).not("theme", "is", null).is("event_topics", null).is("tag_no_match_input", null).order("id").limit(limit);
@@ -170,7 +173,7 @@ export async function suggestTags(limit = 20): Promise<ActionResult<{ tagged: nu
 
 export async function acceptTags(eventId: string, tags: string[]): Promise<ActionResult> {
   await assertCurator();
-  const db = supabaseAdmin();
+  const db = await orPreview(supabaseAdmin);
   const { error: acceptError } = await db.from("event_topics").update({ accepted: true }).eq("event_id", eventId).in("tag", tags);
   if (acceptError) return { ok: false, code: "SAVE_FAILED", message: "Could not save the tags. Try again." };
   const { error: clearError } = await db.from("event_topics").delete().eq("event_id", eventId).eq("accepted", false);

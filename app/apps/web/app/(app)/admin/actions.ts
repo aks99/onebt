@@ -2,6 +2,7 @@
 import { revalidatePath } from "next/cache";
 import { promptVersionProblem } from "@onebigtalk/prompts";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { orPreview } from "@/lib/preview/server";
 import { supabaseServer } from "@/lib/supabase/server";
 import { assertAdmin } from "@/lib/roles";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
@@ -30,7 +31,7 @@ export async function activatePrompt(action: string, version: string): Promise<A
   // Checked with the production renderer: a version that would fall back on every request is never made active.
   const problem = promptVersionProblem(action, version);
   if (problem) return { ok: false, code: problem.code, message: `This prompt version cannot run: ${problem.message}.` };
-  const { error } = await supabaseAdmin().rpc("admin_activate_prompt", { p_action: action, p_version: version, p_actor: userId });
+  const { error } = await (await orPreview(supabaseAdmin)).rpc("admin_activate_prompt", { p_action: action, p_version: version, p_actor: userId });
   if (error) {
     const code = codeOf(error.message);
     return { ok: false, code, message: code === "PROMPT_EVAL_REQUIRED" ? "This prompt version must pass its evaluation before activation." : "Could not activate this prompt version." };

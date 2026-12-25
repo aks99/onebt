@@ -3,6 +3,7 @@ import { PageViews } from "@/components/analytics/PageViews";
 import type { Metadata } from "next";
 import { DISCLAIMER, PRODUCT_NAME } from "@/lib/product";
 import { LEGAL_LINKS } from "@/lib/legal/content";
+import { PreviewBanner } from "@/components/preview/PreviewBanner";
 import "./styles/globals.css";
 
 export const metadata: Metadata = {
@@ -14,6 +15,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" className="light">
       <body>
+        <PreviewBanner />
         <PageViews />
         {children}
         <footer className="t-metadata" style={{ padding: "24px 16px", color: "var(--text-muted)", background: "var(--bg)" }}>

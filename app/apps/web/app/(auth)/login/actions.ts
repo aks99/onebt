@@ -2,6 +2,8 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { supabaseServer } from "@/lib/supabase/server";
+import { PREVIEW_COOKIE } from "@/lib/preview/gate";
+import { activePreviewRole } from "@/lib/preview/server";
 import { safeNextPath } from "@/lib/security/safePath";
 import { PENDING_LOGIN_MAX_AGE_SECONDS, PENDING_LOGIN_PARAM, isLinkRateLimited, newPendingLoginId, pendingLoginCookieName, pendingLoginId, pendingLoginOverflow } from "@/lib/security/pendingLogin";
 
@@ -62,6 +64,11 @@ export async function sendMagicLink(form: FormData) {
 // it Supabase signs the member out everywhere, which would end their sessions on other devices (ASTRA-37). If the
 // sign-out is refused the page says that instead of claiming it worked.
 export async function signOut() {
+  // "Log out" in a no-login preview (lib/preview) ends the preview: there is no session to end.
+  if (await activePreviewRole()) {
+    (await cookies()).set(PREVIEW_COOKIE, "", { httpOnly: true, sameSite: "lax", path: "/", maxAge: 0 });
+    redirect("/login?out=1");
+  }
   const sb = await supabaseServer();
   let failed = false;
   try {

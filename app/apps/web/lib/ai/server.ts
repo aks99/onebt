@@ -6,6 +6,7 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 import { realAiDeps } from "./deps";
 import { loadGateContext, loadMember, type ActionRequest } from "./context";
 import { AiActionError, runAiAction, type AiResult } from "./runAiAction";
+import { activePreviewRole } from "@/lib/preview/server";
 
 // Server actions call the AI through here. Same door as /api/ai/<action>: member and gate facts are read from
 // the database, never trusted from the client. Returns either the result or a plain-language error.
@@ -39,7 +40,12 @@ export function complianceNotice(result: Pick<AiResult, "linterRan"> | null | un
   return result && !result.linterRan ? COMPLIANCE_NOTICE : null;
 }
 
+// What a no-login preview visitor (lib/preview) gets instead of a generation: nothing is sent to the model, nothing
+// is charged and the service role is never used.
+export const PREVIEW_AI_MESSAGE = "This is a preview with sample data, so nothing is generated here. Log in to use this.";
+
 export async function runActionForUser<T = unknown>(action: string, req: ActionRequest): Promise<AiOutcome<T>> {
+  if (await activePreviewRole()) return { ok: false, code: "PREVIEW_READ_ONLY", message: PREVIEW_AI_MESSAGE };
   const user = await currentUser();
   if (!user) return { ok: false, code: "NOT_AUTHENTICATED", message: "Log in to use this." };
   try {

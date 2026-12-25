@@ -3,14 +3,18 @@ import { notFound, redirect } from "next/navigation";
 import { currentUser } from "@/lib/supabase/server";
 import { loadDeliver } from "@/lib/deliver/load";
 import { formatClock } from "@/lib/write/rules";
+import { activePreviewRole } from "@/lib/preview/server";
 
 export const dynamic = "force-dynamic";
 
 // Printables (11.7): the beat map and the cue cards, black on white, 12pt minimum, through the browser's print dialog.
 // The cue cards are the organizer-approved backup card: the first three words of each beat, nothing more.
 export default async function PrintPage({ params, searchParams }: { params: Promise<{ what: string }>; searchParams: Promise<{ sample?: string }> }) {
-  const { what } = await params; const sp = await searchParams;
-  if (what !== "beat-map" && what !== "cue-cards") notFound();
+  const { what: asked } = await params; const sp = await searchParams;
+  // A no-login preview (lib/preview) prints the beat map for a name that is not a printable; everyone else gets a 404.
+  const known = asked === "beat-map" || asked === "cue-cards";
+  if (!known && !(await activePreviewRole())) notFound();
+  const what = known ? asked : "beat-map";
   const sampleQuery = sp.sample === "1" ? "?sample=1" : "";
   const user = await currentUser();
   if (!user) redirect(`/login?next=${encodeURIComponent(`/deliver/print/${what}${sampleQuery}`)}`);

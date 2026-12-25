@@ -11,6 +11,7 @@ import { acknowledgeExpectations } from "./actions";
 import { signOut } from "@/app/(auth)/login/actions";
 import { ExpectationsAck } from "@/components/onboarding/ExpectationsAck";
 import { postOnboardingLanding } from "@/lib/onboarding/landing";
+import { activePreviewRole } from "@/lib/preview/server";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +29,9 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
     sb.from("profiles").select("expertise_line, city, country_code, expectation_acknowledged_at").eq("user_id", user.id).maybeSingle(),
     currentTalk(user.id),
   ]);
-  if (profile?.expectation_acknowledged_at && sp.step !== "expect") redirect("/today");
+  // A no-login preview (lib/preview) may open onboarding although the sample member has finished it.
+  const preview = await activePreviewRole();
+  if (profile?.expectation_acknowledged_at && sp.step !== "expect" && !preview) redirect("/today");
   // A curator or admin has no talk by default, so Journey, Write and the other member screens send them here.
   // Say why, and give them the way back to their own console.
   const role = talk ? null : await currentRole();

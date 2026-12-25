@@ -1,6 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { orPreview } from "@/lib/preview/server";
 import { currentPeriodStart } from "@/lib/allowances";
 import { ApplicationDetail, type AppDetail, type AppEvent } from "@/components/pipeline/ApplicationDetail";
 import { fieldsForEvent } from "@/lib/pipeline/formMapper";
@@ -34,7 +35,7 @@ export default async function ApplicationPage({ params }: { params: Promise<{ ap
   let aiPolicy = e.ai_policy ?? null;
   let aiPolicySnippet = e.ai_policy_snippet ?? null;
   if (aiPolicy == null && app.event_id) {
-    const { data: evPolicy } = await supabaseAdmin().from("events").select("ai_policy, ai_policy_snippet").eq("id", app.event_id).eq("curator_verified", true).maybeSingle();
+    const { data: evPolicy } = await (await orPreview(supabaseAdmin)).from("events").select("ai_policy, ai_policy_snippet").eq("id", app.event_id).eq("curator_verified", true).maybeSingle();
     aiPolicy = evPolicy?.ai_policy ?? "unknown";
     aiPolicySnippet = evPolicy?.ai_policy_snippet ?? null;
   }

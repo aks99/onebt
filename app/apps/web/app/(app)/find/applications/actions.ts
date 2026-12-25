@@ -3,6 +3,7 @@ import { trackLater } from "@/lib/analytics/server";
 import { revalidatePath } from "next/cache";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { orPreview } from "@/lib/preview/server";
 import { attemptToken, complianceNotice, runActionForUser, profileText } from "@/lib/ai/server";
 import { PRODUCT_NAME } from "@/lib/product";
 import { AI_PROHIBITED_MESSAGE, RESEARCH_QUESTIONS, aiDraftingProhibited, authorship, authorshipNote, canMove, feedbackRequestDraft, followUpDraft, readinessPassed, researchComplete, type PipelineStatus, type Readiness } from "@/lib/pipeline/rules";
@@ -31,7 +32,7 @@ async function resolveEventAiPolicy(app: any): Promise<string> {
   if (app?.events?.ai_policy != null) return String(app.events.ai_policy);
   if (!app?.event_id) return "unknown";
   // tracked_catalogue_events masks ai_policy for expired-trial members; read only the policy after RLS ownership check.
-  const { data } = await supabaseAdmin().from("events").select("ai_policy").eq("id", app.event_id).eq("curator_verified", true).maybeSingle();
+  const { data } = await (await orPreview(supabaseAdmin)).from("events").select("ai_policy").eq("id", app.event_id).eq("curator_verified", true).maybeSingle();
   return data?.ai_policy ? String(data.ai_policy) : "unknown";
 }
 
@@ -225,7 +226,7 @@ export async function dismissVariantField(appId: string, key: string): Promise<A
 export async function checkReadiness(appId: string): Promise<ActionResult<Readiness & { passed: boolean; reason: string }>> {
   const { user, sb } = await me();
   // Read before the event itself, so a change between the two reads makes the save refuse the result.
-  const { data: context, error: contextError } = await supabaseAdmin().rpc("application_readiness_context", { p_application: appId, p_user: user.id });
+  const { data: context, error: contextError } = await (await orPreview(supabaseAdmin)).rpc("application_readiness_context", { p_application: appId, p_user: user.id });
   if (contextError) return { ok: false, code: "CHECK_FAILED", message: "Could not read this event's requirements. Try again." };
   const app = await loadApp(sb, user.id, appId);
   if (!app) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
@@ -245,7 +246,7 @@ export async function checkReadiness(appId: string): Promise<ActionResult<Readin
   if (!r.ok) return r;
   const out = r.result.output;
   const verdict = readinessPassed(out);
-  const { data: saved, error } = await supabaseAdmin().rpc("save_application_readiness", {
+  const { data: saved, error } = await (await orPreview(supabaseAdmin)).rpc("save_application_readiness", {
     p_application: appId, p_user: user.id, p_answers: answers, p_context: context, p_readiness: out, p_passed: verdict.ok, p_checked_at: new Date().toISOString(),
   });
   if (error) return { ok: false, code: "SAVE_FAILED", message: "Readiness was checked but could not be saved." };
