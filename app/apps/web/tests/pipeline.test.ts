@@ -71,7 +71,7 @@ describe("authorship meter (F1.3.15)", () => {
   });
   it("empty answers give 100% and the note reads plainly", () => {
     const a = authorship({}, {}, {});
-    expect(a.your_words_pct).toBe(100); expect(authorshipNote(a, "One Big Talk")).toMatch(/100% of the characters/);
+    expect(a.your_words_pct).toBe(100); expect(authorshipNote(a)).toMatch(/100% of the characters/);
   });
 });
 

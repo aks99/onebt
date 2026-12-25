@@ -5,7 +5,6 @@ import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { orPreview } from "@/lib/preview/server";
 import { attemptToken, complianceNotice, runActionForUser, profileText } from "@/lib/ai/server";
-import { PRODUCT_NAME } from "@/lib/product";
 import { APPLIED_DATE_REQUIRED_MESSAGE, APPLIED_DATE_UNSENT_MESSAGE, AI_PROHIBITED_MESSAGE, FOLLOW_UP_REASONS, RESEARCH_QUESTIONS, aiDraftingProhibited, appliedDateEditable, authorship, authorshipNote, DRAFT_LIMIT_MESSAGE, PARKABLE_STATUSES, REOPEN_LIMIT_MESSAGE, canMove, feedbackRequestDraft, followUpDraft, isParked, isRealIsoDate, outcomePatch, readinessPassed, reopenTarget, researchComplete, sentDateProblem, type Outcome, type PipelineStatus, type Readiness } from "@/lib/pipeline/rules";
 import { fieldsForEvent, normalizePackFields, prefill, type PitchFields } from "@/lib/pipeline/formMapper";
 import { LIMITS, LIMIT_LABELS, STORAGE_LIMIT_MESSAGE, checkLength } from "@/lib/pipeline/limits";
@@ -399,7 +398,7 @@ export async function authorshipNoteFor(appId: string): Promise<ActionResult<{ n
   if (!app) return { ok: false, code: "NOT_FOUND", message: "That application is not here." };
   // Worked out from the answers as they are now (ASTRA-18); the stored copy is no longer written or read.
   const a = authorship(app.answers ?? {}, app.answer_sources ?? {}, app.ai_originals ?? {});
-  return { ok: true, data: { note: authorshipNote(a, PRODUCT_NAME) } };
+  return { ok: true, data: { note: authorshipNote(a) } };
 }
 
 // P2-M1: "Park this application". Only an unsent one can be parked, and only from the status the screen showed.

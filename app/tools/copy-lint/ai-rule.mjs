@@ -4,8 +4,14 @@
 const CASED = /\bAIs?\b|\bA\.I\.?(?![A-Za-z])|\bLLMs?\b|(?:\b|Chat)GPT|\bClaude\b|\bOpenAI\b/;
 const ANY_CASE = /artificial intelligence|machine learning|machine[- ]written|language model|chatbot|\bai[- ](?:powered|written|generated|assisted|draft)/i;
 
+// Nor does it name the company behind the model (owner decision, 25 December 2026). In any case, but code identifiers are
+// left alone: the package "@anthropic-ai/sdk" and the setting ANTHROPIC_API_KEY do not match.
+const VENDOR = /(?<![@\w])anthropic(?![\w-])/i;
+
 /** Files where a match is not product copy: verbatim third-party legal text, and ISO country codes ("AI" is Anguilla). */
 export const AI_RULE_SKIP = ["lib/legal/gbp-source.ts", "lib/onboarding/countries.ts"];
+/** Server files that hold the vendor's client. The vendor rule is off there; every other rule stays on. */
+export const VENDOR_RULE_SKIP = ["lib/ai/deps.ts"];
 /** Test files describe internals ("an AI pass marks only the sections it changed") and are not shown to anyone. */
 export const isTestFile = (p) => /(^|\/)(tests|__tests__)\//.test(p) || /\.test\.tsx?$/.test(p);
 
@@ -26,7 +32,7 @@ export function visibleCode(line, state = { inBlock: false }) {
 }
 
 /** The offending term, or null. Pass a line that has been through visibleCode. */
-export function aiProblem(code) {
-  const m = code.match(CASED) ?? code.match(ANY_CASE);
+export function aiProblem(code, { allowVendor = false } = {}) {
+  const m = code.match(CASED) ?? code.match(ANY_CASE) ?? (allowVendor ? null : code.match(VENDOR));
   return m ? m[0] : null;
 }

@@ -1,9 +1,9 @@
 // Copy lint (blueprint 11.9): fails if UI copy, emails or docs under apps/ or the shared UI package contain an em
-// dash, an exclamation mark, or a banned phrase, or if user-facing copy says "AI" instead of "our system" (see
-// ai-rule.mjs). Run: node tools/copy-lint/check.mjs
+// dash, an exclamation mark, or a banned phrase, or if user-facing copy says "AI" or names the model vendor instead
+// of saying "our system" (see ai-rule.mjs). Run: node tools/copy-lint/check.mjs
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, extname } from "node:path";
-import { AI_RULE_SKIP, aiProblem, isTestFile, visibleCode } from "./ai-rule.mjs";
+import { AI_RULE_SKIP, VENDOR_RULE_SKIP, aiProblem, isTestFile, visibleCode } from "./ai-rule.mjs";
 const banned = ["get selected", "guaranteed", "TED-approved", "TED talk", "unleash", "elevate", "seamless", "game changer", "next level", "dive in", "secret weapon"];
 const exts = new Set([".tsx", ".ts", ".md", ".mdx", ".json", ".html"]);
 let problems = 0;
@@ -16,12 +16,13 @@ function walk(dir) {
     // The legal files are exempt from the style rules. Our own legal pages still have to pass the "our system" rule.
     const legacySkip = ["lib/legal/content.ts", "lib/legal/gbp-source.ts", "tests/legal.test.ts"].some((suffix) => p.endsWith(suffix));
     const aiCheck = !isTestFile(p) && !AI_RULE_SKIP.some((suffix) => p.endsWith(suffix));
+    const allowVendor = VENDOR_RULE_SKIP.some((suffix) => p.endsWith(suffix));
     if (legacySkip && !aiCheck) continue;
     const text = readFileSync(p, "utf8");
     const state = { inBlock: false };
     text.split("\n").forEach((line, i) => {
       if (aiCheck) {
-        const term = aiProblem(visibleCode(line, state));
+        const term = aiProblem(visibleCode(line, state), { allowVendor });
         if (term) { console.log(`${p}:${i + 1}: user-facing "${term}" (say "our system")`); problems++; }
       }
       if (legacySkip) return;

@@ -23,8 +23,8 @@ import nextConfig from "@/next.config";
 const h = React.createElement;
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const lint = join(root, "../../tools/copy-lint");
-interface Rule { aiProblem(code: string): string | null; visibleCode(line: string, state?: { inBlock: boolean }): string }
-const { aiProblem, visibleCode } = (await import(/* @vite-ignore */ pathToFileURL(join(lint, "ai-rule.mjs")).href)) as Rule;
+interface Rule { aiProblem(code: string, opts?: { allowVendor?: boolean }): string | null; VENDOR_RULE_SKIP: string[]; visibleCode(line: string, state?: { inBlock: boolean }): string }
+const { aiProblem, visibleCode, VENDOR_RULE_SKIP } = (await import(/* @vite-ignore */ pathToFileURL(join(lint, "ai-rule.mjs")).href)) as Rule;
 
 beforeEach(() => { vi.stubGlobal("React", React); mocks.resetPackField.mockReset().mockResolvedValue({ ok: true }); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -33,6 +33,13 @@ describe("the copy lint rule", () => {
   it.each(["Draft my outline with AI", "A.I. tools", "artificial intelligence", "Artificial Intelligence", "an AI-written draft", "our LLM", "a chatbot",
     "ChatGPT", "GPT", "Claude", "OpenAI", "AIs", "machine-written", "machine written", "ai-powered", "ai-written", "ai-generated", "ai-assisted", "ai-draft", "ai generated"])("flags %s", (s) => { expect(aiProblem(s)).toBeTruthy(); });
   it.each(["AI_PROHIBITED_BY_ORGANIZER", "ai_originals", "aiNote()", "<AIDraftBlock>", "AiActionNote", "AIDraft", "said", "maintain", "available", "ai_draft", "ai_assisted", "Thai-written"])("does not flag %s", (s) => { expect(aiProblem(s)).toBeNull(); });
+  it.each(["powered by Anthropic", "Anthropic's model", "sent to ANTHROPIC, our provider", "anthropic", "Vercel and Anthropic to provide"])("flags the vendor name in %s", (s) => { expect(aiProblem(s)).toMatch(/^anthropic$/i); });
+  it.each(['import x from "@anthropic-ai/sdk";', "process.env.ANTHROPIC_API_KEY", '{ name: "ANTHROPIC_API_KEY", effect: "No drafting or scoring tool works." }', '"@anthropic-ai/sdk": "0.57.0"'])("leaves the package and the setting alone: %s", (s) => { expect(aiProblem(s)).toBeNull(); });
+  it("allows the vendor's client in one server file, where every other rule stays on", () => {
+    expect(VENDOR_RULE_SKIP).toEqual(["lib/ai/deps.ts"]);
+    expect(aiProblem("return new Anthropic({", { allowVendor: true })).toBeNull();
+    expect(aiProblem("Draft with AI", { allowVendor: true })).toBe("AI");
+  });
   it("looks past comments, on one line or several, but not past an address", () => {
     expect(visibleCode("// The AI drafts; the speaker owns.")).toBe("");
     expect(visibleCode("{/* AI */}")).toBe("");
@@ -90,9 +97,12 @@ describe("what people see", () => {
   });
   it("no legal page or link says AI", () => {
     const all = [...LEGAL_LINKS.map((l) => l.label), ...LEGAL_DOCS.flatMap((d) => [d.title, d.summary, ...d.sections.flatMap((s) => [s.heading, ...s.paragraphs])])];
-    for (const s of all) expect(s).not.toMatch(/\bAI\b/);
+    for (const s of all) { expect(s).not.toMatch(/\bAI\b/); expect(aiProblem(s)).toBeNull(); }
   });
   it("the authorship note handed to organizers follows the same wording", () => {
-    expect(authorshipNote(authorship({ bio: "x" }, { bio: "user" }, {}), "One Big Talk")).not.toMatch(/\bAI\b/);
+    const note = authorshipNote(authorship({ bio: "one two" }, { bio: "ai" }, { bio: "one two" }));
+    expect(note).toBe('Authorship note. 0% of the characters in this application were typed by the applicant; 100% are marked "From OneBigTalk", drafted from the applicant\'s own notes and then kept after review. Every factual claim comes from the applicant.');
+    expect(note).not.toMatch(/writing software/);
+    expect(aiProblem(note)).toBeNull();
   });
 });

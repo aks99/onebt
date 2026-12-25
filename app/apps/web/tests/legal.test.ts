@@ -7,6 +7,8 @@ import { welcomeEmail } from "@/lib/email/templates";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p: string) => readFileSync(join(root, p), "utf8");
+// Owner wording, December 2026. tests/system-wording.test.ts checks that no legal page names the vendor.
+const SYSTEM_PHRASE = "our proprietary system built on the analysis of top 10,000+ TEDx talks";
 const text = (d: { sections: { heading: string; paragraphs: string[] }[] }) => d.sections.flatMap((s) => [s.heading, ...s.paragraphs]).join("\n");
 
 describe("legal pages (One Big Talk terms, privacy and disclosures; copied GBP refund text)", () => {
@@ -31,7 +33,8 @@ describe("legal pages (One Big Talk terms, privacy and disclosures; copied GBP r
     expect(t).toContain("Nothing is recorded: no voice, face or video.");
     expect(t).toContain("Our system is a drafting and feedback aid");
     expect(t).toContain("billing portal");
-    expect(t).toContain("Supabase, Stripe, Resend, PostHog, Sentry, Vercel and Anthropic");
+    expect(t).toContain("Supabase, Stripe, Resend, PostHog, Sentry and Vercel");
+    expect(t).toContain(`Drafting and scoring run on ${SYSTEM_PHRASE}.`);
     expect(t).toContain("binding arbitration in Austin, Texas");
     expect(t).toContain("laws of the State of Texas");
     expect(t).toContain(SUPPORT_EMAIL);
@@ -44,7 +47,10 @@ describe("legal pages (One Big Talk terms, privacy and disclosures; copied GBP r
     expect(t).toContain("text you enter into the service");
     expect(t).toContain("Nothing is recorded: no voice, face or video.");
     expect(t).toContain("Member text is not used to train our system or our providers' systems.");
-    expect(t).toContain("Supabase, Stripe, Resend, PostHog, Sentry, Vercel and Anthropic");
+    expect(t).toContain("Supabase, Stripe, Resend, PostHog, Sentry and Vercel");
+    expect(t).toContain(`relevant text and context are processed by ${SYSTEM_PHRASE}`);
+    // Unnamed, but still said: member text reaches an outside provider.
+    expect(t).toContain("an outside drafting provider");
     expect(t).toContain("strictly necessary authentication cookies");
     expect(t).toContain("Supabase SSR");
     expect(t).toContain(SUPPORT_EMAIL);
@@ -88,6 +94,7 @@ describe("legal pages (One Big Talk terms, privacy and disclosures; copied GBP r
     const t = text(AI_DISCLOSURE);
     expect(AI_DISCLOSURE.isDraft).toBe(false);
     expect(AI_DISCLOSURE.title).toBe("How our system works");
+    expect(t).toContain(`One Big Talk runs on ${SYSTEM_PHRASE}.`);
     expect(t).toMatch(/drafting and feedback aid/);
     expect(t).toMatch(/Text only/);
     expect(t).toMatch(/ideas, scripts and applications are yours/);

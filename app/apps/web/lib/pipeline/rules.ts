@@ -184,8 +184,9 @@ export function authorship(answers: Record<string, string>, sources: Record<stri
   return { typed_chars: typed, ai_kept_chars: kept, by_field, your_words_pct: total === 0 ? 100 : Math.round((typed / total) * 100) };
 }
 
-export function authorshipNote(a: Authorship, productName: string) {
-  return `Authorship note. ${a.your_words_pct}% of the characters in this application were typed by the applicant; ${100 - a.your_words_pct}% were drafted with writing software (${productName}) from the applicant's own notes and then kept after review. Every factual claim comes from the applicant.`;
+// "From OneBigTalk" is the same label the drafts carry on screen, so the note and the app read alike (owner wording).
+export function authorshipNote(a: Authorship) {
+  return `Authorship note. ${a.your_words_pct}% of the characters in this application were typed by the applicant; ${100 - a.your_words_pct}% are marked "From OneBigTalk", drafted from the applicant's own notes and then kept after review. Every factual claim comes from the applicant.`;
 }
 
 // Pipeline CSV (F1.3.12).

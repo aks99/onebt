@@ -481,7 +481,7 @@ describe("ASTRA-18 authorship follows who wrote each Pitch Pack field", () => {
   it("the note and the export use the live value, never the stored copy", async () => {
     Object.assign(app(), { answers: { bio: ownBio }, answer_sources: { bio: "user" }, ai_originals: {}, authorship: { your_words_pct: 0, typed_chars: 0, ai_kept_chars: 70, by_field: {} } });
     const note = await authorshipNoteFor("a1");
-    expect(note.ok && note.data?.note).toBe(authorshipNote(authorship({ bio: ownBio }, { bio: "user" }, {}), "One Big Talk"));
+    expect(note.ok && note.data?.note).toBe(authorshipNote(authorship({ bio: ownBio }, { bio: "user" }, {})));
     expect(note.ok && note.data?.note).toContain("100% of the characters");
     const res = await exportApplication(new Request("https://example.org/api/export/application/a1.txt"), { params: Promise.resolve({ appId: "a1.txt" }) });
     expect(await res.text()).toContain("100% of the characters in this application were typed by the applicant");
