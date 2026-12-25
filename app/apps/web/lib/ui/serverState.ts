@@ -9,6 +9,23 @@ export function fingerprint(value: unknown): string {
 }
 
 /**
+ * Stands in for a generation id when the draft on screen came from the server with the page, so "Regenerate" after a
+ * reload asks for a new draft and not for the one saved two days ago. A short mark of the saved content: the same
+ * content gives the same mark, so a repeated request is still answered from the saved result. Null when there is
+ * nothing saved to replace: a draft that was generated and lost is then handed back at no charge.
+ */
+export function savedMark(value: readonly unknown[] | Record<string, unknown> | string | null | undefined): string | null {
+  if (!value || (Array.isArray(value) || typeof value === "string" ? value.length === 0 : Object.keys(value).length === 0)) return null;
+  // cyrb53: 53 bits, no dependency. Not a secret; it only has to differ when the content does.
+  const text = fingerprint(value);
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return `saved:${(4294967296 * (2097151 & b) + (a >>> 0)).toString(36)}`;
+}
+
+/**
  * Field-by-field editors that save on blur (application answers, Pitch Pack blocks, dates and notes): take the
  * server's value only for the fields the server changed since the last render. A field the member is still typing
  * in, and the server has not touched, keeps what they typed.

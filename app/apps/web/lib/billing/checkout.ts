@@ -32,7 +32,7 @@ import type { Period, Tier } from "./webhook";
 // The work is a pure function over injected dependencies so every rule is unit-tested without Stripe or a database.
 
 export class CheckoutError extends Error {
-  constructor(public code: "ALREADY_MEMBER" | "FOUNDING_SEATS_HELD" | "RATE_LIMITED" | "CHECKOUT_IN_PROGRESS" | "CHECKOUT_UNCONFIRMED", message: string) { super(message); }
+  constructor(public code: "ALREADY_MEMBER" | "FOUNDING_SEATS_HELD" | "RATE_LIMITED" | "CHECKOUT_IN_PROGRESS" | "CHECKOUT_UNCONFIRMED" | "MEMBERSHIP_REQUIRED", message: string) { super(message); }
 }
 
 // A claim with no Stripe session after this long belongs to a request that died. The same limit is in claim_plan_checkout.
@@ -233,6 +233,8 @@ export function realCheckoutDeps(): CheckoutDeps {
       // Bounded well under PENDING_CLAIM_STALE_MS, so a claim is not taken over while this call is still running.
       const session = await stripe().checkout.sessions.create({
         mode: "subscription",
+        // M6: cards only. A delayed method (a bank debit) leaves a checkout complete and unpaid for days.
+        payment_method_types: ["card"],
         customer_email: email,
         client_reference_id: userId,
         line_items: [{ price: priceId, quantity: 1 }],
@@ -286,11 +288,17 @@ export async function createPlanCheckout(userId: string, email: string, period: 
 }
 
 export async function createAddonCheckout(userId: string, email: string, kind: "application_review" | "script_review", origin: string) {
+  // L8: human reviews are sold to paying members, as the Pricing and Plan pages say. Checked here, so every route that
+  // sells one applies the same rule, and before the hourly limit, so a refusal does not use up a try.
+  const { data: paid, error } = await supabaseAdmin().rpc("has_paid_plan", { p_user: userId });
+  if (error) throw new Error(`Could not check the member's plan: ${error.message}`);
+  if (paid !== true) throw new CheckoutError("MEMBERSHIP_REQUIRED", "Human reviews are for members. Choose a plan first, then come back to buy a review. Nothing was charged.");
   await enforceCheckoutLimit(userId);
   const priceId = process.env[kind === "application_review" ? "STRIPE_PRICE_ADDON_APPLICATION_REVIEW" : "STRIPE_PRICE_ADDON_SCRIPT_REVIEW"];
   if (!priceId) throw new Error("add-on price not configured");
   const session = await stripe().checkout.sessions.create({
     mode: "payment",
+    payment_method_types: ["card"],
     customer_email: email,
     client_reference_id: userId,
     line_items: [{ price: priceId, quantity: 1 }],

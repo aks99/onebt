@@ -5,7 +5,8 @@ import { reportError } from "@/lib/errors/report";
 import { siteOrigin } from "@/lib/security/safePath";
 
 // Starts the Stripe Checkout for one of the two paid reviews. The reviews screen calls this route. It counts
-// against the same hourly checkout limit as /api/billing/checkout, inside createAddonCheckout (ASTRA-31).
+// against the same hourly checkout limit as /api/billing/checkout, inside createAddonCheckout (ASTRA-31), which also
+// refuses anyone who is not a paying member (403).
 export async function POST(req: Request) {
   const user = await currentUser();
   if (!user?.email) return NextResponse.json({ error: "NOT_AUTHENTICATED" }, { status: 401 });
@@ -19,7 +20,7 @@ export async function POST(req: Request) {
   try {
     return NextResponse.json(await createAddonCheckout(user.id, user.email, kind, siteOrigin(req)));
   } catch (e) {
-    if (e instanceof CheckoutError) return NextResponse.json({ error: e.code, message: e.message }, { status: e.code === "RATE_LIMITED" ? 429 : 409 });
+    if (e instanceof CheckoutError) return NextResponse.json({ error: e.code, message: e.message }, { status: e.code === "RATE_LIMITED" ? 429 : e.code === "MEMBERSHIP_REQUIRED" ? 403 : 409 });
     reportError(e, "checkout", { kind });
     return NextResponse.json({ error: "CHECKOUT_FAILED", message: "That did not work. Nothing was charged. Try again." }, { status: 500 });
   }

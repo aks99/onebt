@@ -5,6 +5,8 @@ import { PRODUCT_NAME } from "@/lib/product";
 
 export const revalidate = 3600;
 
+interface OpenCall { id: string; name: string; city: string | null; country_code: string | null; theme: string | null; event_date: string | null; last_verified_at: string | null }
+
 // S0.3 / F1.2.9 Open calls this week: three verified open calls, no deadline dates, call to action for the full list in the app.
 // Decision 15B: no email delivery of open calls is built, so the page promises none.
 // Facts only, in the curator's words; the independence disclaimer is in the site footer on every page.
@@ -12,7 +14,9 @@ export default async function OpenCallsPage() {
   const sb = supabasePublic();
   const [callsRes, countsRes] = sb
     ? await Promise.all([
-        sb.from("public_open_calls").select("*").order("event_date", { ascending: true, nullsFirst: false }).limit(3),
+        // Three rows at most, soonest first. The limit is in the database function (migration 0037): the list itself is
+        // not readable without logging in. A GET, like the read beside it: the function only reads.
+        sb.rpc("public_open_calls_preview", {}, { get: true }),
         sb.from("public_counts").select("*").maybeSingle(),
       ])
     : [
@@ -36,7 +40,7 @@ export default async function OpenCallsPage() {
       <ul className="flex flex-col gap-3">
         {callsError && <Card><p role="alert" className="t-compact text-[var(--danger-text)]">Open calls could not be loaded right now. Please try again shortly.</p></Card>}
         {!callsError && (calls ?? []).length === 0 && <Card><p className="t-compact text-[var(--text-secondary)]">No verified open calls this week. New events arrive every week.</p></Card>}
-        {!callsError && (calls ?? []).map((c) => (
+        {!callsError && ((calls ?? []) as OpenCall[]).map((c) => (
           <li key={c.id}><Card className="flex flex-col gap-1">
             <h2 className="t-section">{c.name}</h2>
             <p className="t-compact text-[var(--text-secondary)]">{[c.city, c.country_code].filter(Boolean).join(", ")}{c.event_date ? ` · event ${new Date(c.event_date + "T00:00:00Z").toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" })}` : ""}{c.theme ? ` · theme "${c.theme}"` : ""}</p>

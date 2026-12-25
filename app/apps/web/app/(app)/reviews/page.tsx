@@ -12,6 +12,8 @@ export default async function ReviewsPage() {
   if (!user) redirect("/login?next=/reviews");
   const talk = await currentTalk(user.id);
   const sb = await supabaseServer();
+  // Checkout decides for good. If the plan cannot be read here the buttons stay, so a paying member is not turned away.
+  const { data: paid, error: planError } = await sb.rpc("has_paid_plan", { p_user: user.id });
   const [apps, scripts] = talk
     ? await Promise.all([
         sb.from("applications").select("id, event_name_manual, events:tracked_catalogue_events(name)").eq("talk_id", talk.id).order("updated_at", { ascending: false }).limit(30),
@@ -23,7 +25,7 @@ export default async function ReviewsPage() {
   return (
     <div className="flex flex-col gap-4">
       <div><h1 className="t-page-title">Human reviews</h1><p className="t-compact text-[var(--text-secondary)]">${PRICING.addons.applicationReview} each. Written by a person on our team, returned in writing within {PRICING.addons.slaBusinessDays} business days.</p></div>
-      <MemberReviews applications={applications} scripts={scriptChoices} />
+      <MemberReviews applications={applications} scripts={scriptChoices} canBuy={!!planError || paid === true} />
     </div>
   );
 }

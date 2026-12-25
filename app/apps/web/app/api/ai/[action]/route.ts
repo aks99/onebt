@@ -7,7 +7,7 @@ import { AiActionError, runAiAction } from "@/lib/ai/runAiAction";
 import { LIMITS, visitorUnderLimit } from "@/lib/security/rateLimit";
 import { actionSpec } from "@onebigtalk/prompts";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
-import { runActionForUser } from "@/lib/ai/server";
+import { generationId, replacingAttempt, runActionForUser } from "@/lib/ai/server";
 import { validateClipPlan } from "@/lib/amplify/phase2";
 import { phase2Gate, phase2MasterFlag } from "@/lib/phase2-gate";
 import { lockedScript } from "@/lib/phase2-server";
@@ -78,16 +78,22 @@ export async function POST(req: Request, { params }: { params: Promise<{ action:
       if (!built.ok) return NextResponse.json({ error: built.code, message: built.message }, { status: 400 });
       vars = built.vars;
     }
-    const outcome = await runActionForUser(action, { talkId: body.talkId, vars });
+    // The result is shown and not saved here, so its retry identity is the draft it would replace: the screen sends
+    // back the id it was given with that draft (or a mark of the saved work it opened with). The same request sent
+    // again gets the saved result at no charge; "Regenerate" on a new draft is a new generation.
+    const replaces = typeof body.replaces === "string" && body.replaces ? body.replaces : null;
+    const outcome = await runActionForUser(action, { talkId: body.talkId, vars, ...(replaces ? { attempt: replacingAttempt(replaces) } : {}) });
     if (!outcome.ok) {
       // A draft the content guidelines check blocked is never returned: 422 with the flags, and nothing was charged.
       const status: Record<string, number> = { NOT_AUTHENTICATED: 401, PLAN_REQUIRED: 403, FORBIDDEN: 403, ALLOWANCE_EXHAUSTED: 402, COST_CAP_REACHED: 402, IN_PROGRESS: 409, RATE_LIMITED: 429, COMPLIANCE_BLOCKED: 422, TRY_AGAIN: 503 };
       const flags = outcome.code === "COMPLIANCE_BLOCKED" ? (outcome.detail as { flags?: unknown } | undefined)?.flags ?? [] : undefined;
       return NextResponse.json({ error: outcome.code, message: outcome.message, ...(flags ? { flags } : {}) }, { status: status[outcome.code] ?? 400 });
     }
-    if (action === "clip_plan" && !validateClipPlan((outcome.result.output as any)?.clips)) return NextResponse.json({ error: "INVALID_CLIP_PLAN", message: "Clip durations must be 60 seconds or less." }, { status: 502 });
+    const generation = generationId(outcome.result, replaces);
+    // The refused plan is still the saved result of this request, so its id goes along: the next try asks for another.
+    if (action === "clip_plan" && !validateClipPlan((outcome.result.output as any)?.clips)) return NextResponse.json({ error: "INVALID_CLIP_PLAN", message: "Clip durations must be 60 seconds or less.", generation }, { status: 502 });
     // linterRan false means the check could not run: the screen says so instead of showing the draft as checked.
-    return NextResponse.json({ output: outcome.result.output, flags: outcome.result.flags, linterRan: outcome.result.linterRan });
+    return NextResponse.json({ output: outcome.result.output, flags: outcome.result.flags, linterRan: outcome.result.linterRan, generation });
   }
 
   const raw = await req.text().catch(() => "");

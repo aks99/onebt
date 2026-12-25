@@ -1,6 +1,6 @@
 "use client";
 import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
-import { fingerprint } from "@/lib/ui/serverState";
+import { fingerprint, savedMark } from "@/lib/ui/serverState";
 import { useState, useTransition } from "react";
 import { Button, Card } from "@onebigtalk/ui";
 import { postAi, postAmplify, type PodcastPitch } from "@/lib/phase2-client";
@@ -16,11 +16,14 @@ export function ArticlePitches({ talkId, initialTitle, initialBody, initialPitch
   const [saved, setSaved] = useState(() => fingerprint({ title: initialTitle, body: initialBody, pitches: initialPitches }));
   const dirty = fingerprint({ title, body, pitches }) !== saved;
   useUnsavedWarning(dirty);
+  // The draft Regenerate would replace: the id it came with, or a mark of the saved work the page opened with.
+  const [generation, setGeneration] = useState(() => savedMark(initialBody || initialPitches.length ? { title: initialTitle, body: initialBody, pitches: initialPitches } : null));
   const run = (fn: () => Promise<void>) => { setMsg(null); setOk(null); start(fn); };
   const fail = (r: { code?: string; message?: string }) => setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work." });
   const generate = () => (dirty && (body || pitches.length) && !window.confirm("Regenerate and replace the unsaved draft on this page?")) ? undefined : run(async () => {
     setLint(null);
-    const r = await postAi("article_pitches", talkId); if (!r.ok) return fail(r);
+    const r = await postAi("article_pitches", talkId, {}, generation); if (!r.ok) return fail(r);
+    if (r.generation) setGeneration(r.generation);
     setLint({ linterRan: r.linterRan, flags: r.flags });
     setTitle(r.output?.article_title ?? ""); setBody(r.output?.article_body ?? ""); setPitches((r.output?.podcast_pitches ?? []) as PodcastPitch[]); setOk("Drafted. Edit anything, then save.");
   });

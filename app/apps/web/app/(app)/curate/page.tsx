@@ -72,7 +72,8 @@ export default async function CuratePage({ searchParams }: { searchParams: Promi
         </ul>
       </nav>
 
-      {tab === "sources" && <SourcesPanel source={source as any} serviceAccountEmail={loadServiceAccount()?.client_email ?? source?.service_account_email ?? null} />}
+      {/* A no-login preview never reads the real service account: it shows the sample source's address, or none. */}
+      {tab === "sources" && <SourcesPanel source={source as any} serviceAccountEmail={(preview ? null : loadServiceAccount()?.client_email) ?? source?.service_account_email ?? null} />}
 
       {tab === "runs" && (
         <Card className="flex flex-col gap-2">

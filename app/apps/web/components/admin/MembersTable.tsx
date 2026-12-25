@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Button, Card } from "@onebigtalk/ui";
 import { grantExtension, setPlan, setRole } from "@/app/(app)/admin/actions";
 import { planLabel } from "@/lib/admin/labels";
+import { SETTABLE_ACCESS } from "@/lib/access";
 import { AdminError, Table, td, when, whenTime } from "@/components/admin/ui";
 
 export interface MemberRow { user_id: string; email: string; display_name: string | null; role: string | null; access: string | null; plan: string | null; billing_period: string | null; founding_price: boolean | null; trial_ends_at: string | null; plan_ends_at: string | null; extension_active: boolean | null; region: string | null; stage: string | null; path: string | null; ideas_locked: number; prior_stages: number; applications_sent: number; ready_applications: number; credits_this_month: number; last_activity_at: string | null; created_at: string }
@@ -78,7 +79,8 @@ export function MembersTable({ rows, query, selected, timeline, allowances, nowI
             <form key={`role-${member.user_id}`} className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); run(() => setRole(member.user_id, String(f.get("role")) as any, String(f.get("access")) as any)); }}>
               <h3 className="t-label text-[var(--text-muted)]">Role and access (A2)</h3>
               <select name="role" defaultValue={member.role ?? "member"} className={sel} aria-label="Role">{["member", "coach", "curator", "admin"].map((x) => <option key={x}>{x}</option>)}</select>
-              <select name="access" defaultValue={member.access ?? "active"} className={sel} aria-label="Access">{["invited", "active", "paused", "removed"].map((x) => <option key={x}>{x}</option>)}</select>
+              {/* An account that is still "invited" shows it, and saving asks for a new state instead of picking one unseen. */}
+              <select name="access" required defaultValue={member.access === "invited" ? "" : member.access ?? "active"} className={sel} aria-label="Access">{member.access === "invited" && <option value="" disabled>invited (choose a new state)</option>}{SETTABLE_ACCESS.map((x) => <option key={x}>{x}</option>)}</select>
               <div><Button size="sm" type="submit" loading={pending}>Save role</Button></div>
             </form>
             <form key={`plan-${member.user_id}`} className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); run(() => setPlan(member.user_id, String(f.get("plan")) as any, (String(f.get("period")) || null) as any, f.get("founding") === "on", String(f.get("ends") || "") || null, String(f.get("note") ?? ""))); }}>

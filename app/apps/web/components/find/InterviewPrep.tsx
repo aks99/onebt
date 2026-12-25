@@ -3,6 +3,7 @@ import { useRef, useState, useTransition } from "react";
 import { Button, Card } from "@onebigtalk/ui";
 import { GuidedHint } from "@/components/ui/GuidedHint";
 import { LinterNotice, MsgBanner, Notice, PageHead, inputClass, taClass, type LinterFlagItem, type Msg } from "@/components/amplify/shared";
+import { savedMark } from "@/lib/ui/serverState";
 import { INTERVIEW_PREP_TEXT_LIMIT, INTERVIEW_QUESTIONS, interviewPrepText, callPhase2bAi, postPhase2b, type InterviewFeedback, type InterviewPrepRow } from "@/lib/phase2b-client";
 
 // F1.3.8 Interview & audition prep. Strictly typed, text-only practice: nothing is recorded.
@@ -18,6 +19,9 @@ export function InterviewPrep({ talkId, lockedIdea, initial }: { talkId: string;
   const preparedAnswer = interviewPrepText(answer);
   const fail = (m: string, code = "ERROR") => setMsg({ code, message: m });
   const fb = review?.question === q && review.answer === preparedAnswer ? review.feedback : null;
+  // The feedback last shown, or a mark of the practice log the page opened with: asking again for the same answer
+  // gives fresh feedback.
+  const [generation, setGeneration] = useState(() => savedMark(initial.map((row) => row.id ?? row.question)));
   const inputChanged = () => {
     revision.current++;
     setReview(null);
@@ -34,9 +38,10 @@ export function InterviewPrep({ talkId, lockedIdea, initial }: { talkId: string;
     setMsg(null);
     setOk(null);
     start(async () => {
-      const r = await callPhase2bAi<InterviewFeedback>("interview_feedback", talkId, { locked_idea: lockedIdea, ...input });
+      const r = await callPhase2bAi<InterviewFeedback>("interview_feedback", talkId, { locked_idea: lockedIdea, ...input }, generation);
       if (request !== revision.current) return;
       if (!r.ok) return fail(r.message, r.code);
+      if (r.generation) setGeneration(r.generation);
       setLint({ linterRan: r.linterRan, flags: r.flags });
       if (r.data) setReview({ ...input, feedback: r.data });
     });

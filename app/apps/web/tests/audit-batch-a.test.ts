@@ -206,7 +206,7 @@ describe("Batch A server entry points", () => {
       p_path: "invited", p_slot: 10, p_event_date: "2027-03-01", p_event_name: " TEDx Lisbon ", p_url: null,
     });
     expect(mocked.from.mock.calls.map(([table]) => table)).toEqual(["profiles"]);
-    mocked.rpc.mockResolvedValue({ data: null, error: { message: "OFFICIAL_LINK_REQUIRED" } });
+    mocked.rpc.mockResolvedValue({ data: null, error: { message: "connection lost" } });
     expect(await startTalk("invited", answers)).toMatchObject({ ok: false, code: "SAVE_FAILED" });
   });
 

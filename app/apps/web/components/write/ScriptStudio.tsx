@@ -163,7 +163,7 @@ export function ScriptStudio(p: StudioProps) {
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
           <div className="flex flex-col gap-3">
             <div className={cx("flex flex-wrap items-center gap-3 rounded-[var(--radius)] border p-3 t-compact", pace.over ? "border-[var(--warning-text)]" : "border-[var(--border-subtle)]")}>
-              <span className="tabular"><strong>{words.toLocaleString()}</strong> words · target {budget.target.toLocaleString()}</span>
+              <span className="tabular"><strong>{words.toLocaleString("en-US")}</strong> words · target {budget.target.toLocaleString("en-US")}</span>
               <span>{pace.text}</span>
               {pace.over && p.versionId && !locked && !unfinished && <Button size="sm" variant="secondary" disabled={dirty} loading={pending} onClick={() => run("Cut to time", () => runPass(p.scriptId!, "cut_to_time", p.versionId!), (d) => ({ passNote: { pass: "cut_to_time", notes: d.notes, removed: d.removed, changed: d.changed, prevVersionId: p.versionId } }))}>Cut {cutPercent(words, p.slotMinutes, wpm)}% to time</Button>}
             </div>

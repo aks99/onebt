@@ -41,6 +41,12 @@
 //    events are not ignored (Medium 2);
 //  * the state of a refund is kept per payment. An invoice paid by several payments is refunded payment by payment,
 //    and a refund that failed for good on one of them is recorded whatever the others are doing (Medium 4).
+//
+// Fable 5.2 audit (migration 0037):
+//  * a delayed payment that fails after its checkout completed is settled like an expired checkout: the seat hold goes
+//    back and the member can start again (M6);
+//  * a pause on the subscription (pause_collection) is mirrored, so member access follows it, and no other event of
+//    the subscription ends it here (M5).
 
 export type Period = "monthly" | "six_month" | "twelve_month";
 export type Tier = "founding" | "regular";
@@ -49,6 +55,15 @@ export interface SubscriptionMirror {
   id: string; user_id: string; stripe_customer_id: string; status: string; plan: Tier; billing_period: Period;
   founding_price: boolean; price_id: string; amount_cents: number; current_period_end: string | null;
   cancel_at: string | null; canceled_at: string | null; last_event_created: string | null; observed_at?: string;
+  paused_until?: string | null;          // when the pause Stripe reports ends; null when it is not paused
+}
+
+// M5. The end of a subscription's pause as Stripe reports it. A pause set without an end (only a person in the Stripe
+// dashboard can do that) lasts until it is taken off, which the database holds as a date far away.
+export const PAUSED_WITHOUT_END = "9999-12-31T00:00:00.000Z";
+export function pausedUntilOf(pause: { resumes_at?: number | null } | null | undefined): string | null {
+  if (!pause || typeof pause !== "object") return null;
+  return pause.resumes_at ? new Date(pause.resumes_at * 1000).toISOString() : PAUSED_WITHOUT_END;
 }
 
 export interface BillingDeps {
@@ -285,12 +300,16 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
       note = periodEnd ? `plan applied: ${tier} ${subscription.billing_period}` : "checkout settled without changing the current plan";
       break;
     }
+    // M6. The checkout completed with a delayed payment (a bank debit) that has now failed. Stripe reports the session as
+    // complete for good, so without this the member's next checkout was refused as "being confirmed" and the founding
+    // seat stayed held. Nothing was paid: it ends like a checkout that was never paid.
+    case "checkout.session.async_payment_failed":
     case "checkout.session.expired": {
       const res = await d.findReservation(o.id);
       if (res && (!res.resolution || res.resolution === "superseded")) {
         if (res.claimed_tier === "founding") await d.releaseFoundingHold(res.user_id, o.id);
         await d.resolveReservation(o.id, "expired");
-        note = "reservation expired; hold released";
+        note = ev.type === "checkout.session.expired" ? "reservation expired; hold released" : "delayed payment failed; reservation closed and hold released";
       } else note = "no open reservation";
       break;
     }
@@ -322,6 +341,7 @@ async function processClaimedEvent(ev: StripeEventLike, d: BillingDeps): Promise
         current_period_end: item?.current_period_end ? new Date(item.current_period_end * 1000).toISOString() : o.current_period_end ? new Date(o.current_period_end * 1000).toISOString() : existing?.current_period_end ?? null,
         cancel_at: o.cancel_at ? new Date(o.cancel_at * 1000).toISOString() : null,
         canceled_at: o.canceled_at ? new Date(o.canceled_at * 1000).toISOString() : null,
+        paused_until: pausedUntilOf(o.pause_collection),
         last_event_created: created.toISOString(),
       };
       const current = await d.refreshSubscription(mirror);

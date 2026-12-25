@@ -2,12 +2,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button, Card, cx } from "@onebigtalk/ui";
 import { readableValue } from "@/lib/dates";
+import { shortDate } from "@/lib/phase2-client";
+import { extractEmailDomain } from "@/lib/claims/validate";
 import { inputClass } from "@/components/amplify/shared";
 
 // Decision 6A: curator queue for organizer claims. The API computes whether the claimant's email domain matches the
 // event's official domain; the curator decides. Approving applies the proposed updates (server side).
 export interface Claim {
-  id: string; event_id?: string | null; event_name?: string | null; status?: string | null; created_at?: string | null;
+  id: string; event_id?: string | null; events?: { id?: string; name?: string | null; city?: string | null; country_code?: string | null; event_date?: string | null } | null; status?: string | null; created_at?: string | null;
   claimant_name?: string | null; claimant_email?: string | null; claimant_role?: string | null; review_note?: string | null; email_domain?: string | null; official_domain?: string | null;
   domain_matches_event?: boolean | null; proposed_updates?: Record<string, unknown> | null;
 }
@@ -47,16 +49,23 @@ function ClaimItem({ claim: c, onDone }: { claim: Claim; onDone: () => void }) {
     } catch { setErr("We couldn't reach the server. Please try again."); } finally { setBusy(null); }
   };
   const match = c.domain_matches_event;
+  const place = [c.events?.city, c.events?.country_code].filter(Boolean).join(", ");
+  const about = [place, c.events?.event_date ? shortDate(c.events.event_date) : "date not known"].filter(Boolean).join(" · ");
+  const claimantDomain = c.claimant_email ? extractEmailDomain(c.claimant_email) : "";
   return (
     <Card className="flex flex-col gap-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
         {/* min-w-0 lets this column shrink inside the row, and the text may break anywhere: an email address can be 254
             characters with no space, which otherwise pushed the card wider than a phone screen (Codex audit, finding 50). */}
-        <div className="min-w-0 max-w-full"><h3 className="t-title [overflow-wrap:anywhere]">{c.event_name ?? "Event"}</h3><p className="t-compact text-[var(--text-secondary)] [overflow-wrap:anywhere]">{c.claimant_name} · {c.claimant_role} · {c.claimant_email}</p></div>
+        <div className="min-w-0 max-w-full"><h3 className="t-title [overflow-wrap:anywhere]">{c.events?.name ?? "Event"}</h3>{c.events && <p className="t-compact [overflow-wrap:anywhere]">{about}</p>}<p className="t-compact text-[var(--text-secondary)] [overflow-wrap:anywhere]">{c.claimant_name} · {c.claimant_role} · {c.claimant_email}</p></div>
         <span className={cx("t-metadata min-w-0 max-w-full rounded-[var(--radius)] bg-[var(--surface-2)] px-2 py-1 [overflow-wrap:anywhere]", "text-[var(--warning-text)]")}>
-          {match == null ? "Domain not checked" : match ? `Claimant email domain appears to match (unverified${c.official_domain ? `: ${c.official_domain}` : ""})` : `Claimant email domain does not match${c.official_domain ? ` (official: ${c.official_domain})` : ""}`}
+          {match == null ? "Domain not checked" : match ? "Claimant email domain appears to match (unverified)" : c.official_domain ? "Claimant email domain does not match" : "No official domain to compare with"}
         </span>
       </div>
+      <dl className="grid grid-cols-1 gap-y-1 t-compact sm:grid-cols-[160px_minmax(0,1fr)]">
+        <dt className="min-w-0 text-[var(--text-muted)]">Claimant domain</dt><dd className="min-w-0 [overflow-wrap:anywhere]">{claimantDomain || "not given"}</dd>
+        <dt className="min-w-0 text-[var(--text-muted)]">Official event domain</dt><dd className="min-w-0 [overflow-wrap:anywhere]">{c.official_domain ?? "none on file for this event"}</dd>
+      </dl>
       <p className="t-metadata text-[var(--text-muted)]">The domain match is advisory only. Verify the claimant yourself before approving.</p>
       {c.review_note && <p className="t-compact [overflow-wrap:anywhere]"><strong>Review note:</strong> {c.review_note}</p>}
       <dl className="grid grid-cols-1 gap-y-1 t-compact sm:grid-cols-[160px_minmax(0,1fr)]">

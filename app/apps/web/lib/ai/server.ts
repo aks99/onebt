@@ -25,7 +25,8 @@ export function attemptToken(parts: unknown[]): string {
 // destination row to read the attempt from. Their attempt is the result the member is looking at: the action returns
 // the id of each generation, and "Regenerate" sends back the id of the one on screen. A retry of the same request
 // carries the same id and gets the saved result back; asking again from the new result is a new generation. The
-// browser never invents an id.
+// browser never invents an id for a generation. A screen that opened with saved work and no id sends a mark of that work
+// instead (savedMark in lib/ui/serverState.ts), which stays the same for as long as the work does.
 export function generationId(result: Pick<AiResult, "llmCallId" | "output">, replaces?: string | null): string {
   return attemptToken(["generation", typeof replaces === "string" && replaces ? replaces.slice(0, 64) : null, result.llmCallId, result.output]);
 }

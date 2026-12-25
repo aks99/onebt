@@ -12,9 +12,9 @@ const hooks = vi.hoisted(() => ({
 }));
 vi.mock("react", async (load) => ({
   ...await load<typeof import("react")>(),
-  useState<T>(initial: T) {
+  useState<T>(initial: T | (() => T)) {
     const slot = hooks.index++;
-    if (!Object.hasOwn(hooks.state, slot)) hooks.state[slot] = initial;
+    if (!Object.hasOwn(hooks.state, slot)) hooks.state[slot] = typeof initial === "function" ? (initial as () => T)() : initial;
     const set = (next: T | ((prev: T) => T)) => {
       hooks.state[slot] = typeof next === "function" ? (next as (prev: T) => T)(hooks.state[slot] as T) : next;
     };
@@ -108,6 +108,6 @@ it("BUG-29 saves feedback together with the exact evaluated question and answer"
   controls().click("Save to log");
   await hooks.work;
   const input = { question: "How will the audience use your idea?", answer };
-  expect(hooks.feedback).toHaveBeenCalledWith("interview_feedback", "talk", { locked_idea: "Idea", ...input });
+  expect(hooks.feedback).toHaveBeenCalledWith("interview_feedback", "talk", { locked_idea: "Idea", ...input }, null);
   expect(hooks.save).toHaveBeenCalledWith({ kind: "interview_save", talkId: "talk", ...input, feedback });
 });

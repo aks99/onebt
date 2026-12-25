@@ -112,7 +112,7 @@ export function BriefForm(p: BriefProps) {
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
       <div className="flex flex-col gap-4" onBlur={flushDraft}>
-        <div><h1 className="t-page-title">Idea Brief</h1><p className="t-compact text-[var(--text-secondary)]">Your words first. The outline is written only from this brief, and the script only from the outline you finalize. {BRIEF_MIN} characters is the minimum; {BRIEF_RECOMMENDED[0].toLocaleString()} to {BRIEF_RECOMMENDED[1].toLocaleString()} is where good talks start.</p></div>
+        <div><h1 className="t-page-title">Idea Brief</h1><p className="t-compact text-[var(--text-secondary)]">Your words first. The outline is written only from this brief, and the script only from the outline you finalize. {BRIEF_MIN} characters is the minimum; {BRIEF_RECOMMENDED[0].toLocaleString("en-US")} to {BRIEF_RECOMMENDED[1].toLocaleString("en-US")} is where good talks start.</p></div>
         {BRIEF_PROMPTS.map((q) => (
           <CharCountField key={q.key} id={`brief-${q.key}`} label={q.label} hint={q.help} value={answers[q.key] ?? ""} onChange={(v) => onChange(q.key, v)} rows={q.key === "not_claiming" ? 3 : 5} maxChars={12000} strength={strength(q.key)} />
         ))}
@@ -138,7 +138,7 @@ export function BriefForm(p: BriefProps) {
           })}>Check completeness</Button>}
           {p.briefId && !p.isDraft && <Link href="/write/outline" className="inline-flex min-h-11 items-center t-compact underline">Next: build the outline</Link>}
           {/* The counter and save note come last: their text changes as a save lands, and must never push a button out from under a click. */}
-          <span className={`t-compact tabular ${can ? "text-[var(--text-secondary)]" : "text-[var(--warning-text)]"}`} aria-live="polite">{chars.toLocaleString()} / {BRIEF_MIN} characters{can ? "" : `; ${BRIEF_MIN - chars} more before Save opens`}{savedAt ? ` · ${savedAt}` : ""}</span>
+          <span className={`t-compact tabular ${can ? "text-[var(--text-secondary)]" : "text-[var(--warning-text)]"}`} aria-live="polite">{chars.toLocaleString("en-US")} / {BRIEF_MIN} characters{can ? "" : `; ${BRIEF_MIN - chars} more before Save opens`}{savedAt ? ` · ${savedAt}` : ""}</span>
         </div>
       </div>
       <aside className="flex flex-col gap-4">
@@ -147,7 +147,7 @@ export function BriefForm(p: BriefProps) {
           <label>Slot (minutes)<input type="number" min={3} max={18} defaultValue={p.slotMinutes} className="mt-1 h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3" onBlur={(e) => { const n = Number(e.target.value); if (n !== slotRef.current) { const prev = slotRef.current; slotRef.current = n; side(() => setTalkLength(p.talkId, n, wpmRef.current), () => { slotRef.current = prev; }); } }} /></label>
           <label>Target pace (words a minute, 130 to 160)<input type="number" min={110} max={190} defaultValue={p.targetWpm} className="mt-1 h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3" onBlur={(e) => { const n = Number(e.target.value); if (n !== wpmRef.current) { const prev = wpmRef.current; wpmRef.current = n; side(() => setTalkLength(p.talkId, slotRef.current, n), () => { wpmRef.current = prev; }); } }} /></label>
           {sideMsg && <p role="alert" className="text-[var(--danger-text)]">{sideMsg}</p>}
-          <p>Word budget: <strong className="tabular">{budget.low.toLocaleString()} to {budget.high.toLocaleString()}</strong>, aim for about <strong className="tabular">{budget.target.toLocaleString()}</strong> with a {Math.round(budget.bufferSeconds / 6) / 10}-minute buffer.</p>
+          <p>Word budget: <strong className="tabular">{budget.low.toLocaleString("en-US")} to {budget.high.toLocaleString("en-US")}</strong>, aim for about <strong className="tabular">{budget.target.toLocaleString("en-US")}</strong> with a {Math.round(budget.bufferSeconds / 6) / 10}-minute buffer.</p>
           <p className="text-[var(--text-muted)]">{p.measuredWpm ? `Using your measured pace of ${p.measuredWpm} words a minute.` : `Assumed ${p.targetWpm} words a minute until three timed runs measure your pace.`}</p>
         </Card>
         <Card className="flex flex-col gap-2 t-compact">

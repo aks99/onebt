@@ -1,4 +1,5 @@
 // Onboarding (5.4, S1.1 to S1.5). Three profile questions only; everything else is asked when needed.
+import { OFFICIAL_LINK_ERROR, isOfficialUrl } from "@/lib/amplify/rules";
 
 export type OnboardingPath = "apply" | "invited" | "published";
 
@@ -29,7 +30,8 @@ export function validateThreeQuestions(path: OnboardingPath, q: ThreeQuestions):
     if (!q.slotMinutes || q.slotMinutes < 3 || q.slotMinutes > 18) errors.slotMinutes = "Slot length between 3 and 18 minutes.";
   }
   if (path === "published") {
-    if (!q.publishedUrl || !/^https?:\/\/\S+$/i.test(q.publishedUrl)) errors.publishedUrl = "Paste the public link to your published talk.";
+    if (!(q.publishedUrl ?? "").trim()) errors.publishedUrl = "Paste the public link to your published talk.";
+    else if (!isOfficialUrl(q.publishedUrl)) errors.publishedUrl = OFFICIAL_LINK_ERROR;
   }
   return errors;
 }

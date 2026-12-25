@@ -409,7 +409,7 @@ describe("finding 46: dismissing the Gate during checkout", () => {
 describe("finding 50: a long claimant address wraps inside the claim card", () => {
   it("the header column may shrink and its text may break anywhere", async () => {
     const email = `${"a".repeat(60)}@organizers.example.org`;
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ claims: [{ id: "c1", event_name: "TEDxLongName", status: "pending", claimant_name: "Ada", claimant_role: "Organizer", claimant_email: email, official_domain: "organizers.example.org", domain_matches_event: true, proposed_updates: { notes: "x".repeat(120) } }] }))));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ claims: [{ id: "c1", events: { name: "TEDxLongName", city: "Leeds", country_code: "GB", event_date: "2027-03-01" }, status: "pending", claimant_name: "Ada", claimant_role: "Organizer", claimant_email: email, official_domain: "organizers.example.org", domain_matches_event: true, proposed_updates: { notes: "x".repeat(120) } }] }))));
     render(h(ClaimsQueue));
     const line = await screen.findByText((text) => text.includes(email));
     expect(line.className).toContain("[overflow-wrap:anywhere]");

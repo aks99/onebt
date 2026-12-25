@@ -1,7 +1,9 @@
 "use client";
 import * as React from "react";
 import { Button } from "@onebigtalk/ui";
+import { useRouter } from "next/navigation";
 import { foundingPriceAvailable } from "@/lib/billing/subscription-selection";
+import { PAUSE_MONTHS, pauseDate } from "@/lib/billing/pause-rules";
 
 // Starts a Stripe Checkout for a plan or an add-on. Shows the fixed error text if anything fails.
 export function PlanButtons({ seatsRemaining, foundingGrace = false, signedIn }: { seatsRemaining: number; foundingGrace?: boolean; signedIn: boolean }) {
@@ -57,4 +59,65 @@ export function PortalButton({ label, variant = "secondary" }: { label: string; 
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   return <span className="inline-flex flex-col gap-1"><Button variant={variant} size="sm" loading={busy} onClick={async () => { setBusy(true); setError(null); try { const r = await fetch("/api/billing/portal", { method: "POST" }); const j = await r.json().catch(() => ({})); if (j.url) window.location.href = j.url; else { setError(j.message ?? (j.error === "NO_SUBSCRIPTION" ? "There is no Stripe subscription to manage for this plan." : "Could not open billing settings. Try again.")); setBusy(false); } } catch { setError("Couldn't reach billing settings. Please try again."); setBusy(false); } }}>{label}</Button>{error && <span role="alert" className="t-metadata text-[var(--danger-text)]">{error}</span>}</span>;
+}
+
+async function sendPause(body: Record<string, unknown>, fallback: string): Promise<string | null> {
+  try {
+    const r = await fetch("/api/billing/pause", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    if (r.ok) return null;
+    const j = await r.json().catch(() => ({}));
+    return j.message ?? fallback;
+  } catch { return "We couldn't reach billing. Please refresh the page, then try again."; }
+}
+
+const MONTH_LABEL: Record<(typeof PAUSE_MONTHS)[number], string> = { 1: "One month", 2: "Two months", 3: "Three months" };
+
+// Pause (S7.3): one to three months, once a year. The button opens the choice, and nothing happens until it is
+// confirmed. `nextPauseAt` is set when this year's pause has been used.
+export function PauseControl({ nextPauseAt }: { nextPauseAt: string | null }) {
+  const router = useRouter();
+  const [open, setOpen] = React.useState(false);
+  const [months, setMonths] = React.useState<(typeof PAUSE_MONTHS)[number]>(1);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  if (nextPauseAt) return <span className="inline-flex min-h-9 items-center t-metadata text-[var(--text-muted)]">You have used your pause for this year. You can pause again from {pauseDate(nextPauseAt)}.</span>;
+  if (!open) return <Button variant="secondary" size="sm" aria-expanded={false} onClick={() => { setError(null); setOpen(true); }}>Pause</Button>;
+  const pause = async () => {
+    setBusy(true); setError(null);
+    const problem = await sendPause({ action: "pause", months }, "That did not work. Please try again.");
+    setBusy(false);
+    if (problem) setError(problem); else { setOpen(false); router.refresh(); }
+  };
+  return (
+    <div role="group" aria-label="Pause your plan" className="flex basis-full flex-col gap-3 rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface-2)] p-3">
+      <p className="t-compact">While your plan is paused, no payment is taken and the member tools are locked. Your work stays saved. The plan starts again by itself on the day the pause ends, or earlier if you resume it. A period you have already paid for keeps running. You can pause once a year.</p>
+      <label className="flex flex-col gap-1 t-compact sm:w-56">How long
+        <select value={months} disabled={busy} onChange={(e) => setMonths(PAUSE_MONTHS.find((m) => m === Number(e.target.value)) ?? 1)} className="h-11 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-body">
+          {PAUSE_MONTHS.map((m) => <option key={m} value={m}>{MONTH_LABEL[m]}</option>)}
+        </select>
+      </label>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" loading={busy} onClick={pause}>Pause my plan</Button>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => setOpen(false)}>Not now</Button>
+      </div>
+      {error && <p role="alert" className="t-compact text-[var(--danger-text)]">{error}</p>}
+    </div>
+  );
+}
+
+export function ResumeButton() {
+  const router = useRouter();
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  return (
+    <span className="inline-flex flex-col gap-1">
+      <Button size="sm" loading={busy} onClick={async () => {
+        setBusy(true); setError(null);
+        const problem = await sendPause({ action: "resume" }, "That did not work. Please try again.");
+        setBusy(false);
+        if (problem) setError(problem); else router.refresh();
+      }}>Resume now</Button>
+      {error && <span role="alert" className="t-metadata text-[var(--danger-text)]">{error}</span>}
+    </span>
+  );
 }

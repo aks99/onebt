@@ -3,7 +3,7 @@ import Stripe from "stripe";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { notifyMember } from "@/lib/email/notify";
 import { reportError } from "@/lib/errors/report";
-import { idOf, businessDaysFrom, isHeldSubscriptionStatus, HELD_SUBSCRIPTION_STATUSES, OVERLAP_REFUND_PENDING, OVERLAP_REFUNDED, type BillingDeps, type DuplicateRefundLookup, type DuplicateRefundRecord, type OverlappingSubscription, type RefundOutcome, type RefundPart, type SubscriptionMirror, type Period, type Tier } from "./webhook";
+import { idOf, businessDaysFrom, pausedUntilOf, isHeldSubscriptionStatus, HELD_SUBSCRIPTION_STATUSES, OVERLAP_REFUND_PENDING, OVERLAP_REFUNDED, type BillingDeps, type DuplicateRefundLookup, type DuplicateRefundRecord, type OverlappingSubscription, type RefundOutcome, type RefundPart, type SubscriptionMirror, type Period, type Tier } from "./webhook";
 
 // Real implementations of BillingDeps against Supabase (service role) and the Stripe price map in env.
 
@@ -39,7 +39,7 @@ export function priceIdFor(tier: Tier, period: Period): string {
 
 // A subscription as Stripe reports it, in the shape the database stores. observedAt is when the reading began.
 // Null when its price is not one of the plans.
-function mirrorOf(sub: Stripe.Subscription, userId: string, founding: boolean | null, observedAt: string): SubscriptionMirror | null {
+export function mirrorOf(sub: Stripe.Subscription, userId: string, founding: boolean | null, observedAt: string): SubscriptionMirror | null {
   const item = sub.items?.data?.[0];
   const info = item?.price?.id ? priceToPlan(item.price.id) : null;
   if (!info || "addon" in info) return null;
@@ -51,9 +51,10 @@ function mirrorOf(sub: Stripe.Subscription, userId: string, founding: boolean | 
     plan: isFounding ? "founding" : "regular", billing_period: info.period, founding_price: isFounding,
     price_id: item.price.id, amount_cents: info.amountCents, current_period_end: iso(end),
     cancel_at: iso(sub.cancel_at), canceled_at: iso(sub.canceled_at), last_event_created: null, observed_at: observedAt,
+    paused_until: pausedUntilOf(sub.pause_collection),
   };
 }
-async function readStripeSubscription(id: string, userId: string, founding: boolean | null): Promise<SubscriptionMirror | null> {
+export async function readStripeSubscription(id: string, userId: string, founding: boolean | null): Promise<SubscriptionMirror | null> {
   const observedAt = new Date().toISOString();
   const sub = await stripe().subscriptions.retrieve(id);
   const mirror = mirrorOf(sub, userId, founding, observedAt);

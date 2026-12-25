@@ -50,6 +50,8 @@ export function AppShell({ children, talkTitle, rings, staff, admin, featureFlag
   const section = "/" + path.split("/")[1];
   const enabled = new Set(featureFlags);
   const visibleItems = ITEMS;
+  const showCurate = !!staff || path.startsWith("/curate") || path.startsWith("/admin");
+  const showAdmin = !!admin || path.startsWith("/admin");
   const sub = SUB[section]?.filter((link) => !LINK_FLAGS[link.href] || LINK_FLAGS[link.href].some((flag) => enabled.has(flag)));
   return (
     <div data-app-shell className="min-h-dvh bg-[var(--bg)] text-[var(--text)]">
@@ -64,6 +66,16 @@ export function AppShell({ children, talkTitle, rings, staff, admin, featureFlag
           <Link href="/me/plan" data-tour="me" aria-current={path.startsWith("/me") ? "page" : undefined} className={cx("flex h-11 min-w-11 items-center justify-center rounded-[var(--radius)] px-3 t-compact hover:bg-[var(--surface-2)]", path.startsWith("/me") && "bg-[var(--surface-2)] font-medium")} aria-label="Me: plan, settings and log out">Me</Link>
         </div>
       </header>
+
+      {/* Staff links on phones, where the rail is hidden. A row of their own: the header has no room for two more. */}
+      {(showCurate || showAdmin) && (
+        <nav aria-label="Staff" className="border-b border-[var(--border-subtle)] bg-[var(--surface)] md:hidden">
+          <ul className="flex gap-1 px-4 py-1">
+            {showCurate && <li><Link href="/curate" aria-current={path.startsWith("/curate") ? "page" : undefined} className={cx("flex h-11 items-center rounded-[var(--radius)] px-3 t-compact", path.startsWith("/curate") ? "bg-[var(--surface-2)] font-medium" : "hover:bg-[var(--surface-2)]")}>Curator Console</Link></li>}
+            {showAdmin && <li><Link href="/admin" aria-current={path.startsWith("/admin") ? "page" : undefined} className={cx("flex h-11 items-center rounded-[var(--radius)] px-3 t-compact", path.startsWith("/admin") ? "bg-[var(--surface-2)] font-medium" : "hover:bg-[var(--surface-2)]")}>Admin</Link></li>}
+          </ul>
+        </nav>
+      )}
 
       {/* Desktop rail */}
       <nav aria-label="Main" className="fixed inset-y-0 left-0 z-40 hidden w-[var(--rail)] flex-col border-r border-[var(--border-subtle)] bg-[var(--surface)] p-3 md:flex">
@@ -81,8 +93,8 @@ export function AppShell({ children, talkTitle, rings, staff, admin, featureFlag
           );
         })}
         <div className="mt-auto flex flex-col gap-1">
-          {(staff || path.startsWith("/curate") || path.startsWith("/admin")) && <Link href="/curate" aria-current={path.startsWith("/curate") ? "page" : undefined} className={cx("flex h-11 items-center rounded-[var(--radius)] px-3 t-body", path.startsWith("/curate") ? "bg-[var(--surface-2)] font-medium" : "hover:bg-[var(--surface-2)]")}>Curator Console</Link>}
-          {(admin || path.startsWith("/admin")) && <Link href="/admin" aria-current={path.startsWith("/admin") ? "page" : undefined} className={cx("flex h-11 items-center rounded-[var(--radius)] px-3 t-body", path.startsWith("/admin") ? "bg-[var(--surface-2)] font-medium" : "hover:bg-[var(--surface-2)]")}>Admin</Link>}
+          {showCurate && <Link href="/curate" aria-current={path.startsWith("/curate") ? "page" : undefined} className={cx("flex h-11 items-center rounded-[var(--radius)] px-3 t-body", path.startsWith("/curate") ? "bg-[var(--surface-2)] font-medium" : "hover:bg-[var(--surface-2)]")}>Curator Console</Link>}
+          {showAdmin && <Link href="/admin" aria-current={path.startsWith("/admin") ? "page" : undefined} className={cx("flex h-11 items-center rounded-[var(--radius)] px-3 t-body", path.startsWith("/admin") ? "bg-[var(--surface-2)] font-medium" : "hover:bg-[var(--surface-2)]")}>Admin</Link>}
           <Link href="/reviews" aria-current={path.startsWith("/reviews") ? "page" : undefined} className={cx("flex h-11 items-center rounded-[var(--radius)] px-3 t-body", path.startsWith("/reviews") ? "bg-[var(--surface-2)] font-medium" : "hover:bg-[var(--surface-2)]")}>Reviews</Link>
           <Link href="/me/plan" aria-current={path.startsWith("/me") ? "page" : undefined} className={cx("flex h-11 items-center rounded-[var(--radius)] px-3 t-body", path.startsWith("/me") ? "bg-[var(--surface-2)] font-medium" : "hover:bg-[var(--surface-2)]")}>Me</Link>
         </div>
@@ -104,7 +116,7 @@ export function AppShell({ children, talkTitle, rings, staff, admin, featureFlag
 
       <main id="main" className="mx-auto w-full max-w-[var(--content-max)] px-4 pb-24 pt-6 md:pb-10 md:pl-[calc(var(--rail)+24px)] md:pr-6">
         {!memberAccess && MEMBER_TOOL_PATHS.includes(path) && (
-          <p role="note" className="mb-4 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-2)] p-3 t-compact">This is a member tool. On the free plan you can look around, but saving and AI drafts here need a membership. <Link href="/me/plan" className="underline">See the plans</Link></p>
+          <p role="note" className="mb-4 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-2)] p-3 t-compact">This is a member tool. On the free plan, or while your plan is paused, you can look around, but saving and AI drafts here need an active membership. <Link href="/me/plan" className="underline">See the plans</Link></p>
         )}
         {children}
       </main>

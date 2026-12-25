@@ -250,7 +250,7 @@ describe("ASTRA-12 a draft the content check blocks is not delivered", () => {
     mocks.deps.current = fake({ lint: { flags, self_promotion_score: 0, blocking: false } }).deps;
     const ok = await post("title_workshop", { talkId: "t1", vars: titleVars });
     expect(ok.status).toBe(200);
-    expect(await ok.json()).toEqual({ output: sample(outputSchema("title_workshop")), flags, linterRan: true });
+    expect(await ok.json()).toEqual({ output: sample(outputSchema("title_workshop")), flags, linterRan: true, generation: expect.stringMatching(/^[0-9a-f]{32}$/) });
     mocks.deps.current = fake({ lint: {} }).deps;
     expect(await (await post("title_workshop", { talkId: "t1", vars: titleVars })).json()).toMatchObject({ linterRan: false, flags: [] });
   });

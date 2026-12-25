@@ -257,7 +257,9 @@ select tests.check('admin reads audit log', (select count(*) > 0 from public.aud
 select tests.logout();
 reset role;
 set role anon;
-select tests.check('anon reads public open calls view', (select count(*) from public.public_open_calls) = 1);
+-- 0037 (M1): visitors read at most three open calls, through the preview function. The full list is not theirs to read.
+select tests.expect_error('anon cannot read the public open calls view directly', $q$select count(*) from public.public_open_calls$q$, 'permission denied');
+select tests.check('anon reads open calls through the preview function', (select count(*) from public.public_open_calls_preview()) = 1);
 select tests.check('anon reads public counts', (select founding_seats_remaining from public.public_counts) = 30);
 select tests.expect_error('anon cannot read events table', $q$select count(*) from public.events$q$, 'permission denied');
 select tests.expect_error('anon cannot read profiles', $q$select count(*) from public.profiles$q$, 'permission denied');
@@ -796,29 +798,30 @@ select tests.check('step14: the rate limit allows the limit and refuses the next
   public.rate_limit_hit('test', 'subject-1', 2, 3600) and public.rate_limit_hit('test', 'subject-1', 2, 3600) and not public.rate_limit_hit('test', 'subject-1', 2, 3600) and public.rate_limit_hit('test', 'subject-2', 2, 3600));
 select tests.check('step14: the public Idea Test ships switched off', (select not enabled from public.feature_flags where key = 'public_idea_test'));
 -- The guard: a function that runs with the owner's rights and has no caller check must not be open to
--- visitors (one exception, the seat count) or to members (short allowlist). A new migration that adds one fails here.
+-- visitors (two exceptions: the seat count, and the three open calls of the public page, 0037) or to members (short
+-- allowlist). A new migration that adds one fails here.
 select tests.check('step14: no unchecked owner-rights function is open to visitors', (
   select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
   where n.nspname = 'public' and p.prosecdef and p.prokind = 'f' and p.prorettype <> 'trigger'::regtype
     and has_function_privilege('anon', p.oid, 'execute')
     and p.prosrc !~* 'auth\.uid\(\)|assert_admin|assert_curator|is_admin\(\)|is_curator\(\)|caller_may_act_for|caller_is_server'
-    and p.proname not in ('founding_seats_remaining')) = 0,
+    and p.proname not in ('founding_seats_remaining', 'public_open_calls_preview')) = 0,
   (select string_agg(p.proname, ', ') from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname = 'public' and p.prosecdef and p.prokind = 'f' and p.prorettype <> 'trigger'::regtype
      and has_function_privilege('anon', p.oid, 'execute')
      and p.prosrc !~* 'auth\.uid\(\)|assert_admin|assert_curator|is_admin\(\)|is_curator\(\)|caller_may_act_for|caller_is_server'
-     and p.proname not in ('founding_seats_remaining')));
+     and p.proname not in ('founding_seats_remaining', 'public_open_calls_preview')));
 select tests.check('step14: no unchecked owner-rights function is open to members', (
   select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
   where n.nspname = 'public' and p.prosecdef and p.prokind = 'f' and p.prorettype <> 'trigger'::regtype
     and has_function_privilege('authenticated', p.oid, 'execute')
     and p.prosrc !~* 'auth\.uid\(\)|assert_admin|assert_curator|is_admin\(\)|is_curator\(\)|caller_may_act_for|caller_is_server'
-    and p.proname not in ('founding_seats_remaining', 'ready_applications_detail', 'next_outline_version', 'next_pitch_pack_version', 'next_script_version', 'calendar_feed')) = 0,
+    and p.proname not in ('founding_seats_remaining', 'public_open_calls_preview', 'ready_applications_detail', 'next_outline_version', 'next_pitch_pack_version', 'next_script_version', 'calendar_feed')) = 0,
   (select string_agg(p.proname, ', ') from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname = 'public' and p.prosecdef and p.prokind = 'f' and p.prorettype <> 'trigger'::regtype
      and has_function_privilege('authenticated', p.oid, 'execute')
      and p.prosrc !~* 'auth\.uid\(\)|assert_admin|assert_curator|is_admin\(\)|is_curator\(\)|caller_may_act_for|caller_is_server'
-     and p.proname not in ('founding_seats_remaining', 'ready_applications_detail', 'next_outline_version', 'next_pitch_pack_version', 'next_script_version', 'calendar_feed')));
+     and p.proname not in ('founding_seats_remaining', 'public_open_calls_preview', 'ready_applications_detail', 'next_outline_version', 'next_pitch_pack_version', 'next_script_version', 'calendar_feed')));
 
 
 -- ---------------------------------------------------------------

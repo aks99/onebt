@@ -295,6 +295,12 @@ describe("ASTRA-3 and ASTRA-4: the billing data layer over the new database func
 
 describe("ASTRA-31: one checkout limit for every way of starting a checkout", () => {
   const post = (body: unknown) => new Request("https://onebigtalk.com/api", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  // Reviews are sold to paying members only (Fable audit, L8), and a plan only to someone without one. Each request
+  // below is made as the member who may make it, so what is counted here is the limit and nothing else.
+  const paid = { current: true };
+  const asPlanBuyer = (body: unknown) => { paid.current = false; return billingCheckout(post(body)); };
+  const asMember = (route: typeof reviewCheckout, body: unknown) => { paid.current = true; return route(post(body)); };
+  beforeEach(() => { paid.current = true; });
   // The database counter: one count per bucket and subject, true while it is within the limit.
   function limiter() {
     const counts = new Map<string, number>();
@@ -304,7 +310,7 @@ describe("ASTRA-31: one checkout limit for every way of starting a checkout", ()
         counts.set(key, (counts.get(key) ?? 0) + 1);
         return { data: counts.get(key)! <= args.p_limit, error: null };
       }
-      return { data: ({ has_paid_plan: false, claim_plan_checkout: "pending:one", claim_founding_seat: "founding", record_plan_checkout: true, abandon_plan_checkout: true } as Record<string, unknown>)[name] ?? null, error: null };
+      return { data: ({ has_paid_plan: paid.current, claim_plan_checkout: "pending:one", claim_founding_seat: "founding", record_plan_checkout: true, abandon_plan_checkout: true } as Record<string, unknown>)[name] ?? null, error: null };
     });
     mocks.from.mockImplementation((table: string) => table === "memberships" ? query(null) : query([]));
     mocks.stripe.checkout.sessions.create.mockImplementation(async () => ({ id: "cs_new", url: "https://checkout.stripe.test/cs_new", expires_at: Math.floor(Date.now() / 1000) + 2100 }));
@@ -327,16 +333,16 @@ describe("ASTRA-31: one checkout limit for every way of starting a checkout", ()
   it("plan and review checkouts through either route share one bucket, counted once per request", async () => {
     const counts = limiter();
     const requests = [
-      () => billingCheckout(post({ period: "monthly" })), () => reviewCheckout(post({ kind: "script_review" })),
-      () => billingCheckout(post({ kind: "application_review" })), () => billingCheckout(post({ period: "monthly" })),
-      () => reviewCheckout(post({ kind: "application_review" })), () => billingCheckout(post({ kind: "script_review" })),
+      () => asPlanBuyer({ period: "monthly" }), () => asMember(reviewCheckout, { kind: "script_review" }),
+      () => asMember(billingCheckout, { kind: "application_review" }), () => asPlanBuyer({ period: "monthly" }),
+      () => asMember(reviewCheckout, { kind: "application_review" }), () => asMember(billingCheckout, { kind: "script_review" }),
     ];
     for (const send of requests) expect((await send()).status).toBe(200);
     expect(rpcCalls("rate_limit_hit")).toHaveLength(6);   // once per request, on either route
     expect([...counts.entries()]).toEqual([["checkout|member", 6]]);
     for (const [, args] of rpcCalls("rate_limit_hit")) expect(args).toEqual({ p_bucket: "checkout", p_subject: "member", p_limit: 6, p_window_seconds: 3600 });
     // The seventh is refused whichever route and kind it uses.
-    for (const send of [() => billingCheckout(post({ period: "monthly" })), () => billingCheckout(post({ kind: "script_review" })), () => reviewCheckout(post({ kind: "script_review" }))]) {
+    for (const send of [() => asPlanBuyer({ period: "monthly" }), () => asMember(billingCheckout, { kind: "script_review" }), () => asMember(reviewCheckout, { kind: "script_review" })]) {
       const refused = await send();
       expect(refused.status).toBe(429); expect((await refused.json()).error).toBe("RATE_LIMITED");
     }
@@ -352,7 +358,7 @@ describe("ASTRA-31: one checkout limit for every way of starting a checkout", ()
   });
 
   it("refuses when the limiter cannot be reached, so an outage never opens spending", async () => {
-    mocks.rpc.mockResolvedValue({ data: null, error: { message: "limiter down" } });
+    mocks.rpc.mockImplementation(async (name: string) => (name === "has_paid_plan" ? { data: true, error: null } : { data: null, error: { message: "limiter down" } }));
     for (const res of [await reviewCheckout(post({ kind: "script_review" })), await billingCheckout(post({ period: "monthly" }))]) expect(res.status).toBe(429);
     expect(mocks.stripe.checkout.sessions.create).not.toHaveBeenCalled();
   });

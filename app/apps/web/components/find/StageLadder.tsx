@@ -3,6 +3,7 @@ import { useRef, useState, useTransition } from "react";
 import { Button, Card } from "@onebigtalk/ui";
 import { GuidedHint } from "@/components/ui/GuidedHint";
 import { LinterNotice, MsgBanner, Notice, PageHead, inputClass, taClass, type LinterFlagItem, type Msg } from "@/components/amplify/shared";
+import { savedMark } from "@/lib/ui/serverState";
 import { STAGE_TYPES, STAGE_TYPE_LABELS, STEP_STATUSES, STEP_STATUS_LABELS, callPhase2bAi, newStepId, postPhase2b, type StageLadderStep, type StageType, type StepStatus } from "@/lib/phase2b-client";
 
 // F1.5.4 Stage ladder: stepping-stone stages to build experience before applying. Suggestions, not guarantees.
@@ -43,16 +44,20 @@ export function StageLadder({ talkId, lockedIdea, priorStages, initial }: { talk
   const persist = (change: (current: StageLadderStep[]) => StageLadderStep[], done: string, onSaved?: () => void) => exclusive(async () => {
     if (await persistNow(change(stepsRef.current), done)) onSaved?.();
   });
+  // The last plan added, or a mark of the ladder the page opened with. It moves on once the steps are saved: if saving
+  // failed, the next try gets the same steps back and is not charged again.
+  const [generation, setGeneration] = useState(() => savedMark(initial.map((s) => s.id)));
   const generate = () => {
     if (busy.current) return;
     setMsg(null); setOk(null); setLint(null);
     exclusive(async () => {
-      const r = await callPhase2bAi<{ steps: Omit<StageLadderStep, "id" | "status">[] }>("stage_ladder", talkId, { locked_idea: lockedIdea, prior_stages: priorStages, goal });
+      const r = await callPhase2bAi<{ steps: Omit<StageLadderStep, "id" | "status">[] }>("stage_ladder", talkId, { locked_idea: lockedIdea, prior_stages: priorStages, goal }, generation);
       if (!r.ok) return setMsg({ code: r.code ?? "ERROR", message: r.message });
       setLint({ linterRan: r.linterRan, flags: r.flags });
       const gen = (r.data?.steps ?? []).map((s) => ({ ...s, id: newStepId(), status: "suggested" as StepStatus }));
-      if (!gen.length) return setMsg({ code: "ERROR", message: "No steps came back. Try adding a goal." });
-      await persistNow([...stepsRef.current, ...gen], "Plan generated and saved.");
+      const used = () => { if (r.generation) setGeneration(r.generation); };
+      if (!gen.length) { used(); return setMsg({ code: "ERROR", message: "No steps came back. Try adding a goal." }); }
+      if (await persistNow([...stepsRef.current, ...gen], "Plan generated and saved.")) used();
     });
   };
   const setStatus = (id: string, status: StepStatus) => persist((list) => list.map((s) => s.id === id ? { ...s, status } : s), "Saved.");

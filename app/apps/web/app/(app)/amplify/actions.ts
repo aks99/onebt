@@ -2,7 +2,7 @@
 import { revalidatePath } from "next/cache";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { attemptToken, complianceNotice, generationId, runActionForUser, profileText } from "@/lib/ai/server";
-import { STANDARD_PLAN, complianceFlags, datePlan, hasKitCopy, insertLink, isOfficialUrl, nextMondayOrTuesday, normalizeWhen, officialVideoUrl, planDateEdits, type ComplianceFlag, type CopyKit, type PlanItem, type PublicationState, type UploadPack } from "@/lib/amplify/rules";
+import { STANDARD_PLAN, complianceFlags, datePlan, hasKitCopy, insertLink, isOfficialUrl, nextMondayOrTuesday, normalizeOfficialUrl, normalizeWhen, officialVideoUrl, planDateEdits, type ComplianceFlag, type CopyKit, type PlanItem, type PublicationState, type UploadPack } from "@/lib/amplify/rules";
 import { parseDateRange } from "@/lib/amplify/dateRange";
 import type { ScriptDoc } from "@/lib/write/rules";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
@@ -60,7 +60,7 @@ async function context(userId: string, talkId: string) {
 // while this runs is not overwritten.
 export async function setPublication(talkId: string, input: { state: PublicationState; url?: string | null; organizerTimeline?: string | null; windowStart?: string | null; windowEnd?: string | null; eventName?: string | null }): Promise<ActionResult<{ published: boolean }>> {
   const { user, sb } = await me();
-  const url = input.url?.trim() || null;
+  const url = input.url?.trim() ? normalizeOfficialUrl(input.url) : null;
   if (input.state === "published" && !isOfficialUrl(url)) return { ok: false, code: "OFFICIAL_LINK_REQUIRED", message: "Paste the official YouTube or TED link. The launch plan is dated from it." };
   // The link the talk carried until now: a kit saved before the kit remembered its link is corrected from this.
   const { data: before } = input.state === "published" ? await sb.from("talks").select("published_url").eq("id", talkId).eq("user_id", user.id).maybeSingle() : { data: null };
@@ -128,11 +128,12 @@ export async function useStandardPlan(talkId: string): Promise<ActionResult<Plan
 export async function generatePlan(talkId: string): Promise<ActionResult<PlanItem[]>> {
   const { user, sb } = await me();
   const c = await context(user.id, talkId);
-  const { data: lp } = await sb.from("launch_plans").select("expected_upload_window").eq("talk_id", talkId).maybeSingle();
+  const { data: lp, error: readError } = await sb.from("launch_plans").select("expected_upload_window, plan").eq("talk_id", talkId).maybeSingle();
+  if (readError) return TRY_AGAIN;
   // The last day of the window as the member entered it (the stored range excludes its end; see dateRange.ts).
   const window = parseDateRange(lp?.expected_upload_window as string | null);
   const expected = c.url ? nextMondayOrTuesday(new Date()) : window?.end ?? window?.start ?? "unknown";
-  const r = await runActionForUser<{ items: PlanItem[] }>("launch_plan", { talkId, idempotencyKey: `launch-plan:${talkId}`, vars: { expected_date: expected, idea_json: c.ideaJson, profile: c.profile } });
+  const r = await runActionForUser<{ items: PlanItem[] }>("launch_plan", { talkId, attempt: attemptToken(["launch_plan", lp?.plan ?? null]), idempotencyKey: `launch-plan:${talkId}`, vars: { expected_date: expected, idea_json: c.ideaJson, profile: c.profile } });
   if (!r.ok) return r;
   let items: PlanItem[] = (r.result.output.items ?? []).map((i) => ({ ...i, when: normalizeWhen(i.when), done: false }));
   if (c.url) items = datePlan(items, nextMondayOrTuesday(new Date()));

@@ -1,8 +1,8 @@
 "use client";
 import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
-import { fingerprint } from "@/lib/ui/serverState";
+import { fingerprint, savedMark } from "@/lib/ui/serverState";
 import { onRadioGroupKeyDown, radioTabIndex } from "@/lib/ui/radiogroup";
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useRef, useState, useTransition } from "react";
 import { Button, Card, cx } from "@onebigtalk/ui";
 import { DEFAULT_QUOTE_THEME, MAX_CLIP_SECONDS, QUOTE_THEMES, buildQuoteCardSvg, clipProblems, clipsValid, emptyClip, postAi, postAmplify, svgDataUrl, svgToPngBlob, type CarouselSlide, type Clip, type Quote, type QuoteThemeKey } from "@/lib/phase2-client";
 import { ComplianceNote, CopyButton, LinterNotice, MsgBanner, Notice, PageHead, inputClass, taClass, type LinterFlagItem, type Msg } from "./shared";
@@ -28,29 +28,44 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
   const fail = (r: { code?: string; message?: string }) => setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work." });
   const run = (fn: () => Promise<void>) => { setMsg(null); setOk(null); start(fn); };
 
-  const genClips = () => run(async () => {
-    setLint(null);
-    const r = await postAi("clip_plan", p.talkId, { source: source === "script" ? "locked_script" : "transcript", transcript: source === "paste" ? pasted : "" });
-    if (!r.ok) return fail(r);
-    setLint({ linterRan: r.linterRan, flags: r.flags });
-    const out = (r.output?.clips ?? []) as Clip[]; setClips(out); setOk(`${out.length} clips drafted. Check each one against the ${MAX_CLIP_SECONDS}-second cap, then save.`);
-  });
   const [savedClips, setSavedClips] = useState(() => fingerprint(p.initialClips));
   const [savedKit, setSavedKit] = useState(() => fingerprint({ quotes: p.initialQuotes, carousel: p.initialCarousel }));
   const clipsDirty = fingerprint(clips) !== savedClips, kitDirty = fingerprint({ quotes, carousel }) !== savedKit;
   useUnsavedWarning(clipsDirty || kitDirty);
+  // The draft each Regenerate would replace: the id it came with, or a mark of the saved work the page opened with.
+  const [clipsGeneration, setClipsGeneration] = useState(() => savedMark(p.initialClips));
+  const [kitGeneration, setKitGeneration] = useState(() => savedMark(p.initialQuotes.length || p.initialCarousel.length ? { quotes: p.initialQuotes, carousel: p.initialCarousel } : null));
+  // What is on screen at this moment, for the check after a generation comes back: the fields stay editable meanwhile.
+  const onScreen = useRef({ clips: "", kit: "" });
+  onScreen.current = { clips: fingerprint(clips), kit: fingerprint({ quotes, carousel }) };
+  // Unsaved work is never replaced without asking: before the request, and again if it was edited while the request
+  // ran. When the member keeps their edits the new draft is not lost: the next Regenerate hands it over at no charge.
+  const mayReplace = (what: string) => window.confirm(`Your ${what} has changes that are not saved. Regenerate and replace them?`);
+  const mayStillReplace = (what: string) => window.confirm(`You changed your ${what} while the new draft was being written. Replace your changes with the new draft?`);
+  const KEPT = "Your edits were kept. Regenerate again to get the new draft; it is not charged twice.";
+  const genClips = () => { if (clipsDirty && clips.length > 0 && !mayReplace("clip plan")) return; const before = fingerprint(clips); run(async () => {
+    setLint(null);
+    const r = await postAi("clip_plan", p.talkId, { source: source === "script" ? "locked_script" : "transcript", transcript: source === "paste" ? pasted : "" }, clipsGeneration);
+    if (!r.ok) { if (r.generation) setClipsGeneration(r.generation); return fail(r); }
+    if (onScreen.current.clips !== before && !mayStillReplace("clip plan")) return setOk(KEPT);
+    if (r.generation) setClipsGeneration(r.generation);
+    setLint({ linterRan: r.linterRan, flags: r.flags });
+    const out = (r.output?.clips ?? []) as Clip[]; setClips(out); setOk(`${out.length} clips drafted. Check each one against the ${MAX_CLIP_SECONDS}-second cap, then save.`);
+  }); };
   const [plan, setPlan] = useState<ClipPlanRef>(p.initialPlan);
   const saveClips = () => run(async () => {
     const r = await postAmplify("clip_plan", p.talkId, { clips, plan_id: plan.id, revision: plan.revision }); if (!r.ok) return fail(r);
     setPlan({ id: r.data?.id ?? null, revision: r.data?.revision ?? null }); setSavedClips(fingerprint(clips)); setOk("Clip plan saved.");
   });
-  const genQuotes = () => run(async () => {
+  const genQuotes = () => { if (kitDirty && (quotes.length > 0 || carousel.length > 0) && !mayReplace("quote kit")) return; const before = fingerprint({ quotes, carousel }); run(async () => {
     setLint(null);
-    const r = await postAi("quote_carousel", p.talkId, { source: source === "script" ? "locked_script" : "transcript", transcript: source === "paste" ? pasted : "" });
+    const r = await postAi("quote_carousel", p.talkId, { source: source === "script" ? "locked_script" : "transcript", transcript: source === "paste" ? pasted : "" }, kitGeneration);
     if (!r.ok) return fail(r);
+    if (onScreen.current.kit !== before && !mayStillReplace("quote kit")) return setOk(KEPT);
+    if (r.generation) setKitGeneration(r.generation);
     setLint({ linterRan: r.linterRan, flags: r.flags });
     setQuotes((r.output?.quotes ?? []) as Quote[]); setCarousel((r.output?.carousel ?? []) as CarouselSlide[]); setSel(0); setOk("Quotes and carousel drafted. Edit, then save.");
-  });
+  }); };
   const saveKit = () => run(async () => {
     const r = await postAmplify("quote_kit", p.talkId, { quotes, carousel }); if (!r.ok) return fail(r); setSavedKit(fingerprint({ quotes, carousel })); setOk("Quote kit saved.");
   });

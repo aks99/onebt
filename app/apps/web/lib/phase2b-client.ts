@@ -68,7 +68,7 @@ export function computeActiveCelebrations(i: { ideaLocked: boolean; applications
 }
 
 export interface LinterFlag { rule: string; quote: string; why: string; fix: string }
-type Res<T> = { ok: true; data: T; linterRan?: boolean; flags?: LinterFlag[] } | { ok: false; message: string; code?: string };
+type Res<T> = { ok: true; data: T; generation?: string; linterRan?: boolean; flags?: LinterFlag[] } | { ok: false; message: string; code?: string };
 async function post(url: string, body: unknown): Promise<{ ok: boolean; status: number; json: any }> {
   const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const json = await r.json().catch(() => ({}));
@@ -97,14 +97,15 @@ export async function postPhase2b<T = any>(payload: { kind: string; talkId: stri
     return { ok: true, data: r.json?.data as T };
   } catch { return { ok: false, message: "Network problem. Try again.", code: "NETWORK" }; }
 }
-export async function callPhase2bAi<T = any>(action: string, talkId: string, vars: Record<string, unknown>): Promise<Res<T>> {
+// `replaces` and `generation`: see postAi in phase2-client.ts.
+export async function callPhase2bAi<T = any>(action: string, talkId: string, vars: Record<string, unknown>, replaces?: string | null): Promise<Res<T>> {
   try {
-    const r = await post(`/api/ai/${action}`, { talkId, vars });
+    const r = await post(`/api/ai/${action}`, { talkId, vars, ...(replaces ? { replaces } : {}) });
     if (!r.ok || r.json?.error) return { ok: false, message: errMsg(r.json), code: typeof r.json?.error === "string" ? r.json.error : r.json?.code };
     const meta: { linterRan?: boolean; flags?: LinterFlag[] } = {};
     if (typeof r.json?.linterRan === "boolean") meta.linterRan = r.json.linterRan;
     if (Array.isArray(r.json?.flags)) meta.flags = r.json.flags;
-    return { ok: true, data: (r.json?.output ?? r.json) as T, ...meta };
+    return { ok: true, data: (r.json?.output ?? r.json) as T, ...(typeof r.json?.generation === "string" ? { generation: r.json.generation as string } : {}), ...meta };
   } catch { return { ok: false, message: "Network problem. Try again.", code: "NETWORK" }; }
 }
 export function newStepId() { return `s_${Math.random().toString(36).slice(2, 10)}`; }

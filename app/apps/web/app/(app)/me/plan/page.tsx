@@ -2,7 +2,7 @@ import { AllowanceMeter, Card } from "@onebigtalk/ui";
 import { PRICING } from "@/lib/product";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { readAllowances } from "@/lib/allowances";
-import { AddonButtons, PlanButtons, PortalButton } from "@/components/PlanButtons";
+import { AddonButtons, PauseControl, PlanButtons, PortalButton, ResumeButton } from "@/components/PlanButtons";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { UiModeToggle } from "@/components/me/UiModeToggle";
@@ -10,6 +10,8 @@ import { currentTalk } from "@/lib/talks";
 import { safeSelect } from "@/lib/phase2-server";
 import { isFoundingGrace, preferredSubscription } from "@/lib/billing/subscription-selection";
 import { moneyBackUntil } from "@/lib/billing/moneyBack";
+import { isPaused, nextPauseAt, pausedUntilText } from "@/lib/billing/pause-rules";
+import { isHeldSubscriptionStatus } from "@/lib/billing/webhook";
 import { signOut } from "@/app/(auth)/login/actions";
 import { Button } from "@onebigtalk/ui";
 import { TOUR_REPLAY_ACTION, TOUR_REPLAY_BODY, TOUR_REPLAY_HEADING } from "@/lib/tour/copy";
@@ -64,6 +66,12 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
     : PRICING.regular.monthly;
   const moneyBackDeadline = moneyBackUntil(inv);
   const dunning = sub?.status === "past_due";
+  // A cancellation made in Stripe keeps the plan until the period ends: the running subscription then carries the day
+  // it ends (cancel_at), or at least the fact that it was canceled (canceled_at), and there is no renewal to announce.
+  const running = !!sub && isHeldSubscriptionStatus(sub.status);
+  const endsAt: string | null = running ? sub.cancel_at ?? (sub.canceled_at ? m?.plan_ends_at ?? null : null) : null;
+  const pausedUntil: string | null = paid && isPaused(m?.paused_until) ? m.paused_until : null;
+  const longDate = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   return (
     <div className="mx-auto max-w-3xl">
       <h1 className="t-page-title mb-4">Me: plan and settings</h1>
@@ -104,9 +112,18 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
           <>
             <h2 className="t-title">{m.plan === "founding" ? "Founding Member" : "Member"}{price != null && periodText ? <span className="t-compact text-[var(--text-secondary)]"> ${price} {periodText}</span> : null}</h2>
             {m.founding_price && <p className="t-compact text-[var(--accent-text)]">Price kept for life while active.</p>}
-            {!dunning && m.plan_ends_at && <p className="t-compact text-[var(--text-secondary)]">Renews {new Date(m.plan_ends_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}.</p>}
+            {pausedUntil && (
+              <div role="status" className="mt-2 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius)] border border-[var(--accent-outline)] bg-[var(--surface-2)] p-3 t-compact">
+                <p>Your plan is paused {pausedUntilText(pausedUntil)}. No payment is taken and the member tools are locked while it is paused. Your work is saved.</p>
+                {running && <ResumeButton />}
+              </div>
+            )}
+            {!dunning && endsAt && <p className="t-compact text-[var(--text-secondary)]">Ends {longDate(endsAt)}. You will not be charged again.</p>}
+            {!dunning && !endsAt && !pausedUntil && m.plan_ends_at && <p className="t-compact text-[var(--text-secondary)]">Renews {longDate(m.plan_ends_at)}.</p>}
             <div className="mt-4 flex flex-wrap gap-2">
-              <PortalButton label="Change period" /><PortalButton label="Pause" /><PortalButton label="Cancel" variant="ghost" />
+              <PortalButton label="Change period" />
+              {running && !dunning && !endsAt && !pausedUntil && <PauseControl nextPauseAt={nextPauseAt(m.last_paused_at)?.toISOString() ?? null} />}
+              <PortalButton label="Cancel" variant="ghost" />
             </div>
             {moneyBackDeadline && moneyBackDeadline > new Date() && <p className="t-metadata mt-2 text-[var(--text-muted)]">Money-back until {moneyBackDeadline.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}. Write to us and it is done.</p>}
           </>

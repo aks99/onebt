@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { inactiveAccess } from "@/lib/access";
 import { PREVIEW_COOKIE, PREVIEW_COOKIE_MAX_AGE, PREVIEW_HEADER, PREVIEW_PARAM, isPreviewBlockedRequest, previewAppliesTo, resolvePreview } from "@/lib/preview/gate";
 
 // Refreshes the session cookie and sends signed-out visitors away from member screens.
@@ -53,9 +54,10 @@ export async function middleware(req: NextRequest) {
   const done = (out: NextResponse) => (endPreview ? clearPreviewCookie(out) : out);
   if (data.user) {
     const { data: role } = await sb.from("user_roles").select("access").eq("user_id", data.user.id).maybeSingle();
-    if (role?.access === "paused" || role?.access === "removed") {
+    const blocked = inactiveAccess(role?.access);
+    if (blocked) {
       if (path.startsWith("/api/") && path !== "/api/billing/portal") return done(NextResponse.json({ error: "ACCOUNT_INACTIVE" }, { status: 403 }));
-      if (memberPrefixes.some((p) => path.startsWith(p)) && path !== "/login") { const url = req.nextUrl.clone(); url.pathname = "/login"; url.searchParams.set("access", role.access); return done(NextResponse.redirect(url)); }
+      if (memberPrefixes.some((p) => path.startsWith(p)) && path !== "/login") { const url = req.nextUrl.clone(); url.pathname = "/login"; url.searchParams.set("access", blocked); return done(NextResponse.redirect(url)); }
     }
   }
   if (!data.user && memberPrefixes.some((p) => path.startsWith(p))) {

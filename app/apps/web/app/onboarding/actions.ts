@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { postOnboardingLanding } from "@/lib/onboarding/landing";
 import { validateExistingApplication, validateThreeQuestions, statusForOutcome, type ExistingApplication, type OnboardingPath, type ThreeQuestions } from "@/lib/onboarding/validate";
+import { OFFICIAL_LINK_ERROR, normalizeOfficialUrl } from "@/lib/amplify/rules";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
 
 // Onboarding (5.4): pick a path, three questions, idea spark, pick one and see matches, expectation screen.
@@ -14,6 +15,10 @@ async function me() {
   if (!user) throw new Error("NOT_AUTHENTICATED");
   return { user, sb: await supabaseServer() };
 }
+
+// Plan limits, in the words of the upgrade notice (gateFor shows it for TRIAL_LIMIT).
+const APPLICATION_LIMIT = { ok: false as const, code: "TRIAL_LIMIT", message: "Your free plan includes one application record. Become a member to log more." };
+const EVENT_LIMIT = { ok: false as const, code: "TRIAL_LIMIT", message: "Your trial covers three events. Become a member to track more." };
 
 // S1.1 + S1.2 in one write: the Talk Record with its path, and the three profile answers.
 export async function startTalk(path: OnboardingPath, q: ThreeQuestions): Promise<ActionResult<{ talkId: string }>> {
@@ -27,8 +32,10 @@ export async function startTalk(path: OnboardingPath, q: ThreeQuestions): Promis
   if (pe || !savedProfile) return { ok: false, code: "SAVE_FAILED", message: "Could not save your answers. Try again." };
   const { data: talkId, error } = await sb.rpc("start_onboarding_talk", {
     p_path: path, p_slot: q.slotMinutes ?? null, p_event_date: q.eventDate ?? null,
-    p_event_name: q.eventName ?? null, p_url: q.publishedUrl ?? null,
+    p_event_name: q.eventName ?? null, p_url: q.publishedUrl ? normalizeOfficialUrl(q.publishedUrl) : null,
   });
+  // validateThreeQuestions applies the same rule, so this is the database having the last word. It names the field.
+  if (error && /OFFICIAL_LINK_REQUIRED/.test(error.message ?? "")) return { ok: false, code: "OFFICIAL_LINK_REQUIRED", message: OFFICIAL_LINK_ERROR, detail: { publishedUrl: OFFICIAL_LINK_ERROR } };
   if (error || !talkId) return { ok: false, code: "SAVE_FAILED", message: "Could not create your Talk Record. Try again." };
   revalidatePath("/onboarding");
   trackLater("profile_saved", user.id, { path });
@@ -41,9 +48,13 @@ export async function logExistingApplication(talkId: string, a: ExistingApplicat
   const errors = validateExistingApplication(a);
   if (Object.keys(errors).length) return { ok: false, code: "INVALID", message: Object.values(errors)[0], detail: errors };
   const { user, sb } = await me();
+  // The free plan includes one application record. Asked first, as Track does, so the member sees the plan limit and
+  // not a "try again" that can never work.
+  const { data: appAllowed } = await sb.rpc("trial_limit_check", { p_user: user.id, p_kind: "application" });
+  if (appAllowed === false) return APPLICATION_LIMIT;
   if (a.eventId) {
     const { data: allowed } = await sb.rpc("trial_limit_check", { p_user: user.id, p_kind: "track_event" });
-    if (allowed === false) return { ok: false, code: "TRIAL_LIMIT", message: "Your trial covers three events. Become a member to track more." };
+    if (allowed === false) return EVENT_LIMIT;
   }
   const status = statusForOutcome(a.outcome);
   const { data, error } = await sb.from("applications").insert({
@@ -52,6 +63,9 @@ export async function logExistingApplication(talkId: string, a: ExistingApplicat
     outcome: a.outcome === "accepted" || a.outcome === "declined" ? a.outcome : null, event_date: a.eventDate || null,
     cycle_year: Number(a.appliedAt.slice(0, 4)),
   }).select("id").single();
+  // The database checks the same limits again (another tab may have used the last one in the meantime).
+  if (error && /SPARK_APPLICATION_LIMIT/.test(error.message ?? "")) return APPLICATION_LIMIT;
+  if (error && /TRIAL_EVENT_LIMIT|SPARK_EVENT_LIMIT/.test(error.message ?? "")) return EVENT_LIMIT;
   if (error || !data) return { ok: false, code: "SAVE_FAILED", message: /one_per_cycle/.test(error?.message ?? "") ? "You already logged an application to this event for that year." : "Could not log it. Try again." };
   await sb.rpc("log_activity", { p_kind: "application_logged", p_talk: talkId });
   revalidatePath("/onboarding"); revalidatePath("/today"); revalidatePath("/journey");
@@ -62,7 +76,7 @@ export async function logExistingApplication(talkId: string, a: ExistingApplicat
 export async function trackEvent(talkId: string, eventId: string): Promise<ActionResult> {
   const { user, sb } = await me();
   const { data: allowed } = await sb.rpc("trial_limit_check", { p_user: user.id, p_kind: "track_event" });
-  if (allowed === false) return { ok: false, code: "TRIAL_LIMIT", message: "Your trial covers three events. Become a member to track more." };
+  if (allowed === false) return EVENT_LIMIT;
   const { error } = await sb.from("target_list").upsert({ user_id: user.id, event_id: eventId, talk_id: talkId }, { onConflict: "user_id,event_id" });
   if (error) return { ok: false, code: "SAVE_FAILED", message: /50/.test(error.message) ? "Your target list holds 50 events. Remove one first." : "Could not track it. Try again." };
   revalidatePath("/onboarding"); revalidatePath("/today");

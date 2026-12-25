@@ -17,8 +17,13 @@ export const PUBLICATION: { key: PublicationState; label: string; copy: string }
 ];
 export const publicationLabel = (k: string) => PUBLICATION.find((p) => p.key === k)?.label ?? k;
 
-export const OFFICIAL_URL = /^https:\/\/(www\.)?(youtube\.com\/watch\?v=[A-Za-z0-9_-]{6,}|youtu\.be\/[A-Za-z0-9_-]{6,}|youtube\.com\/shorts\/[A-Za-z0-9_-]{6,}|(www\.)?ted\.com\/talks\/[A-Za-z0-9_-]+)/i;
+// The same rule as is_official_talk_url in the database (migration 0037). m.youtube.com is what a phone copies.
+export const OFFICIAL_URL = /^https:\/\/((www\.|m\.)?youtube\.com\/(watch\?v=|shorts\/)[A-Za-z0-9_-]{6,}|(www\.)?youtu\.be\/[A-Za-z0-9_-]{6,}|(www\.)?ted\.com\/talks\/[A-Za-z0-9_-]+)/i;
 export const isOfficialUrl = (u: string | null | undefined) => !!u && OFFICIAL_URL.test(u.trim());
+/** The link as it is stored: no spaces around it, and a phone link turned into the one that opens well everywhere. */
+export const normalizeOfficialUrl = (u: string) => u.trim().replace(/^https:\/\/m\.youtube\.com\//i, "https://www.youtube.com/");
+export const OFFICIAL_LINK_HINT = "Accepted links start with https:// and go to youtube.com/watch, youtube.com/shorts, youtu.be or ted.com/talks.";
+export const OFFICIAL_LINK_ERROR = `That link cannot be used. ${OFFICIAL_LINK_HINT}`;
 
 // The one source for "the official video": a talk recorded as published, with a link that passes the official check.
 // Anything else in published_url (an old stats address, a link logged before release) is not shown as the video.

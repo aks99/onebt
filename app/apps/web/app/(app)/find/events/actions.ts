@@ -85,6 +85,7 @@ export async function watchEvent(eventId: string, on: boolean): Promise<ActionRe
 export async function reportEvent(eventId: string, kind: "outdated" | "tip" | "pay_to_play", url: string, note: string): Promise<ActionResult> {
   const { sb } = await me();
   const { error } = await sb.rpc("report_event", { p_event: eventId, p_kind: kind, p_url: url || null, p_note: note || null });
+  if (error && /REPORT_RATE_LIMIT/.test(error.message ?? "")) return { ok: false, code: "REPORT_RATE_LIMIT", message: "You have sent ten reports in the last 24 hours, which is the most we take in a day. Thank you. Please send the rest tomorrow." };
   if (error) return { ok: false, code: "REPORT_FAILED", message: "Could not send the report." };
   return { ok: true };
 }

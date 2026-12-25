@@ -5,6 +5,7 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 import { orPreview } from "@/lib/preview/server";
 import { supabaseServer } from "@/lib/supabase/server";
 import { assertAdmin } from "@/lib/roles";
+import { SETTABLE_ACCESS, type SettableAccess } from "@/lib/access";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
 
 // Admin writes (9.5). The database checks the admin role again and audits every call.
@@ -18,7 +19,11 @@ async function call(fn: string, args: Record<string, unknown>): Promise<ActionRe
   bump();
   return { ok: true };
 }
-export async function setRole(userId: string, role: "member" | "coach" | "curator" | "admin", access: "invited" | "active" | "paused" | "removed") { return call("admin_set_role", { p_user: userId, p_role: role, p_access: access }); }
+export async function setRole(userId: string, role: "member" | "coach" | "curator" | "admin", access: SettableAccess): Promise<ActionResult> {
+  // The type is not checked when the browser calls this, so the value is.
+  if (!SETTABLE_ACCESS.includes(access)) return { ok: false, code: "INVALID_ACCESS", message: "Choose active, paused or removed." };
+  return call("admin_set_role", { p_user: userId, p_role: role, p_access: access });
+}
 export async function setPlan(userId: string, plan: "spark" | "founding" | "regular", period: "monthly" | "six_month" | "twelve_month" | null, founding: boolean | null, endsAt: string | null, note: string) { return call("admin_set_plan", { p_user: userId, p_plan: plan, p_period: period, p_founding: founding, p_ends_at: endsAt, p_note: note }); }
 export async function grantExtension(userId: string, until: string) {
   const trimmed = until.trim();

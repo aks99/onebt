@@ -1,6 +1,6 @@
 "use client";
 import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
-import { fingerprint } from "@/lib/ui/serverState";
+import { fingerprint, savedMark } from "@/lib/ui/serverState";
 import { useState, useTransition } from "react";
 import { Button, Card } from "@onebigtalk/ui";
 import { GuidedHint } from "@/components/ui/GuidedHint";
@@ -19,6 +19,8 @@ export function TitleWorkshop({ talkId, lockedIdea, initialCandidates, initialWi
   const [saved, setSaved] = useState(() => fingerprint({ cands: initialCandidates, winner: initialWinner }));
   const dirty = fingerprint({ cands, winner }) !== saved;
   useUnsavedWarning(dirty);
+  // The shortlist a new generation replaces: the id it came with, or a mark of the saved one the page opened with.
+  const [generation, setGeneration] = useState(() => savedMark(initialCandidates));
   const upd = (i: number, patch: Partial<TitleCandidate>) => {
     const cur = cands[i];
     const next = cands.map((x, j) => j === i ? { ...x, ...patch } : x);
@@ -39,8 +41,9 @@ export function TitleWorkshop({ talkId, lockedIdea, initialCandidates, initialWi
     });
   };
   const generate = () => { setMsg(null); setOk(null); setLint(null); start(async () => {
-    const r = await callPhase2bAi<{ candidates: TitleCandidate[] }>("title_workshop", talkId, { locked_idea: lockedIdea, audience, notes });
+    const r = await callPhase2bAi<{ candidates: TitleCandidate[] }>("title_workshop", talkId, { locked_idea: lockedIdea, audience, notes }, generation);
     if (!r.ok) return fail(r.message, r.code);
+    if (r.generation) setGeneration(r.generation);
     setLint({ linterRan: r.linterRan, flags: r.flags });
     const list = r.data?.candidates ?? []; if (!list.length) return fail("No ideas came back. Add an audience or angle note and try again.");
     setCands(list); setOk("Ideas ready. Edit freely, then pick a winner.");

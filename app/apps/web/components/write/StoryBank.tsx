@@ -3,6 +3,7 @@ import { useRef, useState, useTransition } from "react";
 import { Button, Card } from "@onebigtalk/ui";
 import { GuidedHint } from "@/components/ui/GuidedHint";
 import { LinterNotice, MsgBanner, Notice, PageHead, inputClass, taClass, type LinterFlagItem, type Msg } from "@/components/amplify/shared";
+import { savedMark } from "@/lib/ui/serverState";
 import { PLACEMENTS, PLACEMENT_LABELS, STORY_PROMPTS, callPhase2bAi, postPhase2b, type Placement, type StoryCard } from "@/lib/phase2b-client";
 
 const blank = (prompt_key: string, raw_notes = ""): StoryCard => ({ prompt_key, raw_notes, title: "", moment: "", turning_point: "", takeaway: "", placement: "middle" });
@@ -19,12 +20,16 @@ export function StoryBank({ talkId, initial, lockedIdea }: { talkId: string; ini
   const prompt = STORY_PROMPTS.find((p) => p.key === promptKey)!;
   const fail = (m: string, code = "ERROR") => setMsg({ code, message: m });
 
+  // The last extraction, or a mark of the cards the page opened with. It moves on once cards of an extraction are in the
+  // bank: if none could be saved, the next try gets the same cards back and is not charged again.
+  const [generation, setGeneration] = useState(() => savedMark(initial.map((c) => c.id ?? c.title)));
   const extract = () => { setMsg(null); setOk(null); setLint(null); start(async () => {
-    const r = await callPhase2bAi<{ stories: Omit<StoryCard, "prompt_key" | "raw_notes">[] }>("story_extract", talkId, { locked_idea: lockedIdea, prompt_key: promptKey, raw_notes: notes });
+    const r = await callPhase2bAi<{ stories: Omit<StoryCard, "prompt_key" | "raw_notes">[] }>("story_extract", talkId, { locked_idea: lockedIdea, prompt_key: promptKey, raw_notes: notes }, generation);
     if (!r.ok) return fail(r.message, r.code);
+    const used = () => { if (r.generation) setGeneration(r.generation); };
     setLint({ linterRan: r.linterRan, flags: r.flags });
     const stories = r.data?.stories ?? [];
-    if (!stories.length) return fail("No story cards came back. Add a little more detail and try again.");
+    if (!stories.length) { used(); return fail("No story cards came back. Add a little more detail and try again."); }
     const saved: StoryCard[] = [];
     let failed = 0;
     let lastErr: Msg = null;
@@ -37,7 +42,7 @@ export function StoryBank({ talkId, initial, lockedIdea }: { talkId: string; ini
         lastErr = { code: (w.ok ? undefined : w.code) ?? "SAVE_FAILED", message: (w.ok ? undefined : w.message) ?? "Could not save one or more story cards." };
       }
     }
-    if (saved.length) setCards((c) => [...saved, ...c]);
+    if (saved.length) { used(); setCards((c) => [...saved, ...c]); }
     if (failed > 0) {
       setMsg(lastErr ?? { code: "SAVE_FAILED", message: "Some story cards could not be saved." });
       if (saved.length) setOk(`${saved.length} of ${stories.length} story card${stories.length === 1 ? "" : "s"} saved. ${failed} could not be saved.`);

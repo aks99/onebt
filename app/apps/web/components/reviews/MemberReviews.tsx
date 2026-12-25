@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { Button, Card, cx } from "@onebigtalk/ui";
 import { PRICING } from "@/lib/product";
@@ -9,7 +10,9 @@ import { taClass } from "@/components/amplify/shared";
 export interface ReviewChoice { id: string; label: string }
 const toneClass = { ok: "text-[var(--accent-text)]", warn: "text-[var(--warning-text)]", late: "text-[var(--danger-text)]", done: "text-[var(--success-text)]", idle: "text-[var(--text-secondary)]" } as const;
 
-export function MemberReviews({ applications, scripts }: { applications: ReviewChoice[]; scripts: ReviewChoice[] }) {
+// canBuy: the member has a paid plan. Checkout applies the same rule. Without one the reviews already bought stay
+// readable (and can still be submitted); only the purchase buttons give way to a link to the plans.
+export function MemberReviews({ applications, scripts, canBuy }: { applications: ReviewChoice[]; scripts: ReviewChoice[]; canBuy: boolean }) {
   const [rows, setRows] = useState<ReviewRow[] | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: "info" | "error"; text: string } | null>(null);
@@ -47,10 +50,17 @@ export function MemberReviews({ applications, scripts }: { applications: ReviewC
             <h2 className="t-section">{k.title}</h2>
             <p className="t-compact text-[var(--text-secondary)]">{k.blurb} Written notes come back within {PRICING.addons.slaBusinessDays} business days.</p>
             <p className="t-compact">A written paragraph from an organizer's point of view, up to three tracked-change edits, and one next step.</p>
-            <div><Button loading={buying === k.kind} onClick={() => buy(k.kind)}>Purchase review (${PRICING.addons.applicationReview})</Button></div>
+            {canBuy && <div><Button loading={buying === k.kind} onClick={() => buy(k.kind)}>Purchase review (${PRICING.addons.applicationReview})</Button></div>}
           </Card>
         ))}
       </div>
+      {!canBuy && (
+        <Card className="flex flex-col gap-2">
+          <h2 className="t-section">Human reviews are for members</h2>
+          <p className="t-compact text-[var(--text-secondary)]">Choose a plan to buy a review. Any review you already have stays below.</p>
+          <div><Link href="/pricing" className="inline-flex min-h-11 items-center rounded-[var(--radius)] bg-[var(--primary)] px-4 t-compact font-medium text-[var(--primary-foreground)]">See the plans</Link></div>
+        </Card>
+      )}
       <p className="t-metadata text-[var(--text-muted)]">Reviews are written by a person on our team, not by AI. They cannot promise that an organizer will choose you, and we never contact organizers for you.</p>
 
       <section className="flex flex-col gap-3" aria-label="Your reviews">

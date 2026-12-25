@@ -18,7 +18,8 @@ export async function saveSheetSource(input: { sheetUrlOrId: string; eventsTab: 
   const { userId } = await assertCurator();
   const sheetId = sheetIdFrom(input.sheetUrlOrId);
   if (!sheetId || sheetId.length < 10) return { ok: false, code: "INVALID", message: "Paste the Google Sheet link or its id." };
-  const sa = loadServiceAccount();
+  // A no-login preview (lib/preview) never sees the real service-account address.
+  const sa = (await activePreviewRole()) ? null : loadServiceAccount();
   const db = await orPreview(supabaseAdmin);
   const { data: existing } = await db.from("import_sources").select("id").eq("kind", "google_sheet").limit(1).maybeSingle();
   const row = { kind: "google_sheet", label: input.label.trim() || "Owner sheet", google_sheet_id: sheetId, events_tab: input.eventsTab.trim() || "events", organizers_tab: input.organizersTab.trim() || "organizers", calls_tab: input.callsTab.trim() || "application_calls", service_account_email: sa?.client_email ?? null, enabled: true, created_by: userId };
