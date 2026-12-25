@@ -158,7 +158,7 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
             return (
               <li key={i} className="flex flex-col gap-2 rounded-[var(--radius)] border border-[var(--border-subtle)] p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className={cx("t-metadata rounded-full px-2 py-1", bad ? "bg-[var(--surface-2)] text-[var(--danger-text)]" : "bg-[var(--surface-2)] text-[var(--accent-text)]")}>{bad ? `Over ${MAX_CLIP_SECONDS}s` : `${c.duration_seconds || 0}s, within cap`}</span>
+                  <span className={cx("t-metadata rounded-full px-2 py-1", bad ? "bg-[var(--surface-2)] text-[var(--danger-text)]" : "bg-[var(--surface-2)] text-[var(--success-text)]")}>{bad ? `Over ${MAX_CLIP_SECONDS}s` : `${c.duration_seconds || 0}s, within cap`}</span>
                   <div className="flex gap-1"><CopyButton text={c.post_text} label="Copy post" /><Button size="sm" variant="ghost" className="min-h-11" onClick={() => setClips((x) => x.filter((_, j) => j !== i))}>Remove</Button></div>
                 </div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">

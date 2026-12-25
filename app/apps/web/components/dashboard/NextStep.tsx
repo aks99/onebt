@@ -4,7 +4,7 @@ import type { NextAction } from "@/lib/journey/recommender";
 
 const about = (n: number) => `About ${n} ${n === 1 ? "minute" : "minutes"}`;
 
-// The one primary action on Today and Journey. The ink fill lives here and nowhere else on those pages.
+// The one primary action on Today and Journey. The stage red fill lives here and nowhere else on those pages.
 function NextStepLink({ href, tour = false }: { href: string; tour?: boolean }) {
   return (
     <Link

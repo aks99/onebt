@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Card } from "@onebigtalk/ui";
-import { PRICING, PRODUCT_NAME, THE_PROMISE } from "@/lib/product";
+import { Wordmark } from "@/components/brand/Wordmark";
+import { PRICING, THE_PROMISE } from "@/lib/product";
 import { supabaseServer, currentUser } from "@/lib/supabase/server";
 import { PlanButtons } from "@/components/PlanButtons";
 import { isFoundingGrace } from "@/lib/billing/subscription-selection";
@@ -39,7 +40,7 @@ export default async function PricingPage({ searchParams }: { searchParams: Prom
   return (
     <div className="mx-auto w-full max-w-5xl px-4">
       <header className="flex flex-wrap items-center justify-between gap-2 py-4">
-        <Link href="/" className="t-title" style={{ fontFamily: "var(--font-display)" }}>{PRODUCT_NAME}</Link>
+        <Link href="/" className="t-title" style={{ fontFamily: "var(--font-display)" }}><Wordmark /></Link>
         <nav aria-label="Main" className="flex flex-wrap items-center">
           <Link href="/open-calls" className={navLink}>Open calls</Link>
           <Link href="/pricing" aria-current="page" className={`${navLink} font-medium text-[var(--text)]`}>Pricing</Link>

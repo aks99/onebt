@@ -38,7 +38,7 @@ export function SlidesRedact({ talkId, initialItems, initialNotes, scriptText }:
       <Card className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="t-section">Slides readiness</h2><span className="t-compact tabular text-[var(--text-secondary)]">{ready.done} of {ready.total} checked</span></div>
         <div className="h-2 w-full rounded-full bg-[var(--surface-2)]" role="progressbar" aria-valuenow={ready.percent} aria-valuemin={0} aria-valuemax={100} aria-label="Slides readiness"><div className="h-2 rounded-full bg-[var(--accent-solid)]" style={{ width: `${ready.percent}%` }} /></div>
-        {ready.ready && <p className="t-compact text-[var(--accent-text)]">All checks done. Your deck is ready for the organizer.</p>}
+        {ready.ready && <p className="t-compact text-[var(--success-text)]">All checks done. Your deck is ready for the organizer.</p>}
         {sections.map((s) => (
           <section key={s} aria-label={s}><h3 className="t-label text-[var(--text-muted)]">{s}</h3>
             <ul className="flex flex-col gap-2">{items.filter((i) => i.section === s).map((i) => (

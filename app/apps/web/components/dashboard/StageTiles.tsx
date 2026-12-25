@@ -21,7 +21,7 @@ export function StageTiles({ stages, hereStage }: { stages: JourneyStage[]; here
             >
               <span className="t-label flex items-center gap-2 text-[var(--text-secondary)]">
                 Step {i + 1}
-                {s.state === "done" && <span className="font-medium text-[var(--accent-text)]"><span aria-hidden="true">✓ </span>Done</span>}
+                {s.state === "done" && <span className="font-medium text-[var(--success-text)]"><span aria-hidden="true">✓ </span>Done</span>}
               </span>
               <span className={cx("t-body font-medium", s.state === "locked" && "text-[var(--text-secondary)]")}>
                 {s.label}

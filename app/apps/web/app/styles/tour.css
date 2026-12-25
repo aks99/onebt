@@ -1,7 +1,7 @@
 /* Quick Tour: hand-written, no tour library. Colours come from tokens only. */
 .obt-tour {
-  --tour-scrim: color-mix(in srgb, var(--accent-foreground) 74%, transparent);
-  --tour-ring: var(--accent-solid);
+  --tour-scrim: color-mix(in srgb, var(--scrim) 74%, transparent);
+  --tour-ring: var(--accent-outline);
   position: fixed;
   inset: 0;
   z-index: 200;
@@ -31,7 +31,7 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-modal);
   padding: 18px 18px 16px;
-  box-shadow: 0 20px 60px color-mix(in srgb, var(--accent-foreground) 35%, transparent);
+  box-shadow: 0 20px 60px color-mix(in srgb, var(--scrim) 35%, transparent);
   transition: opacity 0.12s;
   /* The card never grows past the visible viewport. When its controls cannot fit inside it (deep pinch zoom wraps
      them onto separate rows), the card itself scrolls, so every control stays within reach of a finger. */

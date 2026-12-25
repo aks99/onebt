@@ -27,7 +27,7 @@ export function ComplianceNote({ extra }: { extra?: string }) {
 export function PageHead({ title, children }: { title: string; children: React.ReactNode }) {
   return <div><h1 className="t-page-title">{title}</h1><p className="t-compact text-[var(--text-secondary)]">{children}</p></div>;
 }
-export function Notice({ text }: { text: string | null }) { return text ? <p role="status" className="t-compact text-[var(--accent-text)]">{text}</p> : null; }
+export function Notice({ text }: { text: string | null }) { return text ? <p role="status" className="t-compact text-[var(--success-text)]">{text}</p> : null; }
 
 export interface LinterFlagItem { rule: string; quote: string; why: string; fix: string }
 export function LinterNotice({ linterRan, flags }: { linterRan?: boolean; flags?: LinterFlagItem[] }) {

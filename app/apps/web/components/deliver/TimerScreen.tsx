@@ -108,7 +108,7 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
           </form>
         )}
       </Card>
-      {saved && <div role="status" className={cx("rounded-[var(--radius)] border p-3 t-compact", saved.under ? "border-[var(--accent-outline)] bg-[var(--surface-2)]" : "border-[var(--warning-text)]")}>{saved.text}{/[.!?]$/.test(saved.text) ? "" : "."}{saved.wpm !== null ? ` Measured pace now ${saved.wpm} words a minute.` : ""}</div>}
+      {saved && <div role="status" className={cx("rounded-[var(--radius)] border p-3 t-compact", saved.under ? "border-[var(--success-text)] bg-[var(--surface-2)]" : "border-[var(--warning-text)]")}>{saved.text}{/[.!?]$/.test(saved.text) ? "" : "."}{saved.wpm !== null ? ` Measured pace now ${saved.wpm} words a minute.` : ""}</div>}
       {gate && <Gate {...gate} onNotNow={() => setGate(null)} />}
       {err && <ErrorNote>{err}</ErrorNote>}
 
@@ -120,8 +120,8 @@ export function TimerScreen({ talkId, beats, doc, slotMinutes, targetWpm, measur
             {runs.map((r) => (
               <li key={r.id} className="flex flex-wrap items-center gap-3">
                 <span className="w-28 text-[var(--text-muted)]">{new Date(r.started_at).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}</span>
-                <span className={cx("tabular font-medium", !isRunThrough(r.duration_s) ? "text-[var(--text-muted)]" : r.under_slot ? "text-[var(--accent-text)]" : "text-[var(--warning-text)]")}>{formatClock(r.duration_s)}</span>
-                <span className="h-2 flex-1 rounded-full bg-[var(--surface-2)]" aria-hidden="true"><span className={cx("block h-2 rounded-full", r.under_slot ? "bg-[var(--accent-solid)]" : "bg-[var(--warning-text)]")} style={{ width: `${Math.min(100, (r.duration_s / (slotMinutes * 60)) * 100)}%` }} /></span>
+                <span className={cx("tabular font-medium", !isRunThrough(r.duration_s) ? "text-[var(--text-muted)]" : r.under_slot ? "text-[var(--success-text)]" : "text-[var(--warning-text)]")}>{formatClock(r.duration_s)}</span>
+                <span className="h-2 flex-1 rounded-full bg-[var(--surface-2)]" aria-hidden="true"><span className={cx("block h-2 rounded-full", r.under_slot ? "bg-[var(--success-solid)]" : "bg-[var(--warning-text)]")} style={{ width: `${Math.min(100, (r.duration_s / (slotMinutes * 60)) * 100)}%` }} /></span>
                 <span className="t-metadata text-[var(--text-muted)]">{[r.beat_reached ? `reached beat ${r.beat_reached}` : "", !isRunThrough(r.duration_s) ? TOO_SHORT_RUN_NOTE : runPaceNote(r.word_count, r.duration_s)].filter(Boolean).join(" · ")}</span>
               </li>
             ))}

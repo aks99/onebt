@@ -9,7 +9,7 @@ import { ErrorNote } from "@/components/ui/ErrorNote";
 
 // Decision 5A: the two paid $497 human reviews. Buy, submit the text, read the coach's written return.
 export interface ReviewChoice { id: string; label: string }
-const toneClass = { ok: "text-[var(--accent-text)]", warn: "text-[var(--warning-text)]", late: "text-[var(--danger-text)]", done: "text-[var(--success-text)]", idle: "text-[var(--text-secondary)]" } as const;
+const toneClass = { ok: "text-[var(--text)]", warn: "text-[var(--warning-text)]", late: "text-[var(--danger-text)]", done: "text-[var(--success-text)]", idle: "text-[var(--text-secondary)]" } as const;
 
 // canBuy: the member has a paid plan. Checkout applies the same rule. Without one the reviews already bought stay
 // readable (and can still be submitted); only the purchase buttons give way to a link to the plans.

@@ -165,7 +165,7 @@ export function ScriptStudio(p: StudioProps) {
       </div>
       {msg && (gateFor(msg.code, msg.message, msg.what) ? <Gate {...gateFor(msg.code, msg.message, msg.what)!} onNotNow={() => setMsg(null)} /> : <ErrorNote>{msg.message}</ErrorNote>)}
       {notice && <p role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] p-3 t-compact">{notice}</p>}
-      {savedNote && !dirty && <p role="status" className="t-compact text-[var(--accent-text)]">Edits saved as a new version.</p>}
+      {savedNote && !dirty && <p role="status" className="t-compact text-[var(--success-text)]">Edits saved as a new version.</p>}
       {dirty && <p role="status" className="t-compact text-[var(--warning-text)]">Unsaved edits. Save before running a pass, scoring, locking, downloading or leaving this page.</p>}
       <WhatToDo steps={["Press Draft my script with AI. It arrives one section at a time.", "Edit any section.", "Optional: try an editing pass. Each one makes a new version and keeps the old one.", "Score it, then lock it for rehearsal."]} />
       {!p.outlineFinal && <Card><p className="t-body text-[var(--text-secondary)]">"Draft my script with AI" opens once an outline is final. <Link href="/write/outline" className="underline">Open the Outline</Link>.</p></Card>}

@@ -13,7 +13,7 @@ describe("favicon (bug 1)", () => {
   it("ships an icon, an Apple icon and a favicon.ico through the app-router file conventions", () => {
     for (const f of ["app/icon.svg", "app/apple-icon.png", "app/favicon.ico"]) expect(existsSync(resolve(__dirname, "..", f)), f).toBe(true);
     const svg = src("app/icon.svg");
-    for (const token of ["#121A2B", "#FBF8F3", "#D9A21B"]) expect(svg).toContain(token);
+    for (const token of ["#0B0A0B", "#D42A1C", "#F6F1EA"]) expect(svg).toContain(token);
     const ico = readFileSync(resolve(__dirname, "..", "app/favicon.ico"));
     expect([ico.readUInt16LE(0), ico.readUInt16LE(2)]).toEqual([0, 1]);   // ICO header
     expect(ico.readUInt16LE(4)).toBeGreaterThanOrEqual(2);                // several sizes

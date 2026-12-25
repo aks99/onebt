@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Card } from "@onebigtalk/ui";
+import { Wordmark } from "@/components/brand/Wordmark";
 import { CREDENTIAL, PRICING, PRODUCT_NAME, THE_PROMISE } from "@/lib/product";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 
@@ -17,7 +18,7 @@ export const dynamic = "force-dynamic";
 //  * "three to seven months": blueprint 2.2, "Timelines", sources A15, A17, A18, A127, A128;
 //  * the credential line: lib/product.ts (owner decision, confirmed 16 Nov 2026).
 
-const primaryLink = "inline-flex h-12 items-center justify-center rounded-[var(--radius)] bg-[var(--primary)] px-5 text-[16px] font-medium text-[var(--primary-foreground)] hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)]";
+const primaryLink = "inline-flex h-12 items-center justify-center rounded-[var(--radius)] bg-[var(--primary)] px-5 text-[16px] font-medium text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)]";
 const secondaryLink = "inline-flex h-12 items-center justify-center rounded-[var(--radius)] border border-[var(--border-strong)] px-5 text-[16px] font-medium text-[var(--text)] hover:bg-[var(--surface-2)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)]";
 const navLink = "inline-flex min-h-11 items-center px-2 t-compact text-[var(--text-secondary)] hover:text-[var(--text)]";
 
@@ -57,7 +58,7 @@ export default async function Home() {
   return (
     <div className="mx-auto w-full max-w-5xl px-4">
       <header className="flex flex-wrap items-center justify-between gap-2 py-4">
-        <Link href="/" className="t-title" style={{ fontFamily: "var(--font-display)" }}>{PRODUCT_NAME}</Link>
+        <Link href="/" className="t-title" style={{ fontFamily: "var(--font-display)" }}><Wordmark /></Link>
         <nav aria-label="Main" className="flex flex-wrap items-center">
           <Link href="/open-calls" className={navLink}>Open calls</Link>
           <Link href="/pricing" className={navLink}>Pricing</Link>
@@ -81,7 +82,7 @@ export default async function Home() {
           <div className="grid gap-4 sm:grid-cols-2">
             {PILLARS.map((p) => (
               <Card key={p.name} className="flex flex-col gap-2">
-                <h3 className="t-label text-[var(--text-secondary)]">{p.name.toUpperCase()}</h3>
+                <h3 className="t-label text-[var(--accent-text)]">{p.name.toUpperCase()}</h3>
                 <p className="t-title">{p.line}</p>
                 <ul className="mt-1 flex list-disc flex-col gap-1 pl-5 t-body text-[var(--text-secondary)]">{p.points.map((x) => <li key={x}>{x}</li>)}</ul>
                 {p.name === "Find" && openCalls !== null && openCalls > 0 && <p className="t-compact tabular">{openCalls} verified open calls in the catalogue today.</p>}

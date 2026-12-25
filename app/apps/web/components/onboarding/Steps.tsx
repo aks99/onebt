@@ -193,7 +193,7 @@ export function SaveEvents({ talkId, matches, showDeadlines, path, today }: { ta
           <summary className="inline-flex min-h-11 cursor-pointer items-center t-section">Already applied somewhere?</summary>
           <div className="mt-2 flex flex-col gap-2">
             <p className="t-compact text-[var(--text-secondary)]">Log each one in under a minute so your journey and applications are right from day one.</p>
-            {logged.length > 0 && <p role="status" className="t-compact text-[var(--accent-text)]">Logged: {logged.join(", ")}. {logged.length === 1 ? "It is" : "They are"} on your Applications board.</p>}
+            {logged.length > 0 && <p role="status" className="t-compact text-[var(--success-text)]">Logged: {logged.join(", ")}. {logged.length === 1 ? "It is" : "They are"} on your Applications board.</p>}
             {logOpen ? <ExistingApplicationForm talkId={talkId} onDone={(name) => { setLogOpen(false); if (name) { setLogged((l) => [...l, name]); router.refresh(); } }} /> : <div><Button size="sm" variant="secondary" onClick={() => setLogOpen(true)}>{logged.length ? "Log another" : "Log an application I sent"}</Button></div>}
           </div>
         </details>

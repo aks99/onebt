@@ -1,4 +1,5 @@
-// WCAG 2.x contrast check for every token pair listed in tokens.json, light and dark.
+// WCAG 2.x contrast check for every token pair listed in tokens.json, in charcoal (dark), paper (light) and print.
+// Also fails when the brand red is one of the two reds published for TED and TEDx.
 // Text pairs must reach 4.5:1, UI pairs 3:1 (blueprint 11.3, 11.8). Exits non-zero on any failure.
 // Run: node scripts/check-contrast.mjs
 import { readFileSync } from "node:fs";
@@ -19,9 +20,12 @@ export const contrast = (a, b) => {
   return (l1 + 0.05) / (l2 + 0.05);
 };
 
+// The brand red must stay its own colour and never the published TEDx or TED red.
+const FORBIDDEN_BRAND = ["#E62B1E", "#EB0028"];
+
 let failures = 0;
 const rows = [];
-for (const theme of ["light", "dark"]) {
+for (const theme of ["dark", "light", "print"]) {
   const t = tokens[theme];
   for (const [fg, bg] of tokens.contrast_requirements.text_pairs) {
     const r = contrast(t[fg], t[bg]);
@@ -35,6 +39,18 @@ for (const theme of ["light", "dark"]) {
     if (!ok) failures++;
     rows.push([theme, "ui", fg, bg, r.toFixed(2), ok ? "pass" : "FAIL"]);
   }
+  for (const name of ["primary", "accent-solid"]) {
+    if (!FORBIDDEN_BRAND.includes(t[name].toUpperCase())) continue;
+    failures++;
+    rows.push([theme, "brand", name, t[name], "n/a", "FAIL"]);
+  }
+}
+const at = (ref) => { const i = ref.indexOf("."); return tokens[ref.slice(0, i)][ref.slice(i + 1)]; };
+for (const [fg, bg] of tokens.contrast_requirements.cross_pairs) {
+  const r = contrast(at(fg), at(bg));
+  const ok = r >= 3;
+  if (!ok) failures++;
+  rows.push(["cross", "ui", fg, bg, r.toFixed(2), ok ? "pass" : "FAIL"]);
 }
 const prompter = contrast(tokens.prompter.text, tokens.prompter.bg);
 rows.push(["prompter", "text", "text", "bg", prompter.toFixed(2), prompter >= 4.5 ? "pass" : "FAIL"]);

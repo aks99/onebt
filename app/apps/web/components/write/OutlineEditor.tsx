@@ -84,7 +84,7 @@ export function OutlineEditor({ talkId, versionId, doc: initial, status, version
       </div>
       {msg && (gateFor(msg.code, msg.message, "Outlines") ? <Gate {...gateFor(msg.code, msg.message, "Outlines")!} onNotNow={() => setMsg(null)} /> : <ErrorNote>{msg.message}</ErrorNote>)}
       {notice && <p role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] p-3 t-compact">{notice}</p>}
-      {savedNote && !dirty && !final && <p role="status" className="t-compact text-[var(--accent-text)]">Edits saved.</p>}
+      {savedNote && !dirty && !final && <p role="status" className="t-compact text-[var(--success-text)]">Edits saved.</p>}
       {dirty && <p role="status" className="t-compact text-[var(--warning-text)]">Unsaved edits. Press Save edits before you finalize, draft again or leave this page.</p>}
       <WhatToDo steps={["Press Draft my outline with AI. It takes about a minute.", "Read each line and change anything that does not sound like you.", "Press Save edits, then Finalize outline."]} />
       {previousId && !dirty && !final && <AiResultNote title="A new outline is on screen" onKeep={() => setShown((x) => ({ ...x, prev: null }))} onGoBack={() => router.replace(`/write/outline?v=${previousId}`)}><p>Your earlier version is kept under Versions.</p></AiResultNote>}

@@ -11,7 +11,7 @@ import { useUiMode } from "@/components/ui/GuidedHint";
 
 export interface IdeaRow { id: string; talk_id: string; status: "candidate" | "locked" | "archived"; title_working: string | null; throughline: string | null; score: StoredIdeaScore | null; source: string; created_at: string; batch_id: string | null }
 
-// S3.1 idea grid: the locked idea pinned on a gold card, candidates below. Compare lets the member pick two.
+// S3.1 idea grid: the locked idea pinned on a highlighted card, candidates below. Compare lets the member pick two.
 export function IdeaGrid({ ideas, compare }: { ideas: IdeaRow[]; compare?: boolean }) {
   const locked = ideas.find((i) => i.status === "locked");
   const candidates = ideas.filter((i) => i.status === "candidate");

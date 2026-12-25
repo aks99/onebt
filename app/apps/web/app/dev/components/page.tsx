@@ -21,7 +21,7 @@ const FIXED_NOW = new Date("2026-11-01T12:00:00Z");
 
 export default function ComponentsPreview() {
   const [brief, setBrief] = React.useState("");
-  const [dark, setDark] = React.useState(false);
+  const [dark, setDark] = React.useState(true);
   const [drillResult, setDrillResult] = React.useState<string>("");
   const [timerResult, setTimerResult] = React.useState<string>("");
   React.useEffect(() => { document.documentElement.className = dark ? "dark" : "light"; }, [dark]);

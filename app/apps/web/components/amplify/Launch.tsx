@@ -193,7 +193,7 @@ export function Launch(p: LaunchProps) {
         <div className="flex flex-wrap items-center gap-2">
           <Button loading={pending} disabled={state === "published" && !isOfficialUrl(url)} onClick={savePublication}>Save publication</Button>
           {pubDirty && <span role="status" className="t-metadata text-[var(--warning-text)]">Unsaved changes.</span>}
-          {pubSaved && !pubDirty && <span role="status" className="t-compact text-[var(--accent-text)]">Publication details saved.</span>}
+          {pubSaved && !pubDirty && <span role="status" className="t-compact text-[var(--success-text)]">Publication details saved.</span>}
           {p.publishedAt && <span className="t-metadata text-[var(--text-muted)]">Link logged {new Date(p.publishedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}. The plan and the copy kit carry it.</span>}
         </div>
       </Card>

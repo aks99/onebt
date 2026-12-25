@@ -3,7 +3,7 @@ import * as React from "react";
 import { cx } from "./cx";
 
 // ---------------------------------------------------------------
-// Button: primary ink, secondary outline, gold "milestone", ghost, danger (errors only)
+// Button: primary stage red, secondary outline, "milestone" (the same stage red), ghost, danger (rose, never brand red)
 // ---------------------------------------------------------------
 type ButtonVariant = "primary" | "secondary" | "milestone" | "ghost" | "danger";
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
@@ -17,9 +17,9 @@ const buttonBase =
   "disabled:opacity-60 disabled:cursor-not-allowed min-w-[24px] pointer-coarse:min-h-11 pointer-coarse:min-w-11 " +
   "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)]";
 const buttonVariants: Record<ButtonVariant, string> = {
-  primary: "bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90",
+  primary: "bg-[var(--primary)] text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)]",
   secondary: "border border-[var(--border-strong)] bg-transparent text-[var(--text)] hover:bg-[var(--surface-2)]",
-  milestone: "bg-[var(--accent-solid)] text-[var(--accent-foreground)] hover:opacity-90",
+  milestone: "bg-[var(--accent-solid)] text-[var(--accent-foreground)] hover:bg-[var(--primary-hover)]",
   ghost: "bg-transparent text-[var(--text-secondary)] hover:bg-[var(--surface-2)]",
   danger: "bg-[var(--danger-solid)] text-[var(--danger-foreground)] hover:opacity-90",
 };

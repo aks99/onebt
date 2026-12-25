@@ -3,7 +3,7 @@ import { Fragment } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cx } from "@onebigtalk/ui";
-import { PRODUCT_NAME } from "@/lib/product";
+import { Wordmark } from "@/components/brand/Wordmark";
 import { GuideBar } from "@/components/guide/GuideBar";
 import { useUiMode } from "@/components/ui/GuidedHint";
 
@@ -41,9 +41,9 @@ const SUB: Record<string, SubItem[]> = {
   ],
 };
 // The open screen is marked by more than its background: a bar along the edge.
-const RAIL_ACTIVE = "bg-[var(--surface-2)] font-medium shadow-[inset_3px_0_0_var(--text)]";
-const SUB_ACTIVE = "bg-[var(--surface-2)] font-medium shadow-[inset_0_-3px_0_var(--text)]";
-const TAB_ACTIVE = "text-[var(--text)] font-medium shadow-[inset_0_3px_0_var(--text)]";
+const RAIL_ACTIVE = "bg-[var(--accent-soft)] font-medium shadow-[inset_3px_0_0_var(--accent-outline)]";
+const SUB_ACTIVE = "bg-[var(--accent-soft)] font-medium shadow-[inset_0_-3px_0_var(--accent-outline)]";
+const TAB_ACTIVE = "text-[var(--text)] font-medium shadow-[inset_0_3px_0_var(--accent-outline)]";
 
 function activeFor(path: string, item: Item) {
   const root = "/" + item.href.split("/")[1];
@@ -75,7 +75,7 @@ export function AppShell({ children, talkTitle, rings, staff, admin, featureFlag
       {/* On a phone with large text the links drop to a second line instead of running into the product name. */}
       <header data-tour-chrome="top" className="sticky top-0 z-30 flex min-h-14 flex-wrap items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface)] px-4 sm:flex-nowrap md:pl-[calc(var(--rail)+16px)]">
         <div className="flex min-w-0 items-center gap-3">
-          <Link href="/today" className="t-title shrink-0 whitespace-nowrap md:hidden">{PRODUCT_NAME}</Link>
+          <Link href="/today" className="t-title shrink-0 whitespace-nowrap md:hidden"><Wordmark /></Link>
           {talkTitle && <span className="hidden t-compact truncate text-[var(--text-secondary)] sm:inline">Talk: {talkTitle}</span>}
         </div>
         <div className="ml-auto flex items-center">
@@ -96,7 +96,7 @@ export function AppShell({ children, talkTitle, rings, staff, admin, featureFlag
 
       {/* Desktop rail */}
       <nav aria-label="Main" className="fixed inset-y-0 left-0 z-40 hidden w-[var(--rail)] flex-col border-r border-[var(--border-subtle)] bg-[var(--surface)] p-3 md:flex">
-        <Link href="/today" className="t-title mb-6 block px-2 pt-2">{PRODUCT_NAME}</Link>
+        <Link href="/today" className="t-title mb-6 block px-2 pt-2"><Wordmark /></Link>
         {visibleItems.map((it) => {
           const active = activeFor(path, it);
           const ringKey = it.href.split("/")[1] as keyof NonNullable<typeof rings>;

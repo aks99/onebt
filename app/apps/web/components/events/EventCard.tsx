@@ -58,7 +58,7 @@ export function EventCard({ ev, match, state, showDeadline }: { ev: EventCardDat
         <Button size="sm" variant="ghost" aria-pressed={state.watched} loading={pending} onClick={() => run(() => watchEvent(ev.id, !state.watched))}>{state.watched ? "You will be told. Stop?" : "Tell me when it opens"}</Button>
         <Button size="sm" variant="ghost" aria-expanded={report} onClick={() => { setReported(false); setReport((v) => !v); }}>Report outdated</Button>
       </div>
-      {reported && !report && <p role="status" className="t-compact text-[var(--accent-text)]">Sent to the curators. Thank you; they check every report.</p>}
+      {reported && !report && <p role="status" className="t-compact text-[var(--success-text)]">Sent to the curators. Thank you; they check every report.</p>}
       {report && (
         <form className="flex flex-col gap-2 rounded-[var(--radius)] bg-[var(--surface-2)] p-3" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); run(async () => { const r = await reportEvent(ev.id, String(f.get("kind")) as any, String(f.get("url") ?? ""), String(f.get("note") ?? "")); if (r.ok) { setReport(false); setReported(true); } return r; }); }}>
           <div className="grid gap-2 sm:grid-cols-[180px_1fr]">

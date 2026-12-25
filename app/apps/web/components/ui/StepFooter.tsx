@@ -15,7 +15,7 @@ export function StepFooter({ back, next, lead = "Finished here?" }: StepFooterPr
       {next && (
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
           <span className="t-body text-[var(--text-secondary)]">{lead}</span>
-          <Link href={next.href} className="inline-flex min-h-11 items-center justify-center rounded-[var(--radius)] bg-[var(--primary)] px-4 py-2 text-center t-body font-[500]! text-[var(--primary-foreground)] hover:opacity-90">{next.verbatim ? next.label : `Next: ${next.label}`}</Link>
+          <Link href={next.href} className="inline-flex min-h-11 items-center justify-center rounded-[var(--radius)] bg-[var(--primary)] px-4 py-2 text-center t-body font-[500]! text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)]">{next.verbatim ? next.label : `Next: ${next.label}`}</Link>
         </div>
       )}
     </nav>

@@ -15,8 +15,8 @@ export type { ButtonProps };
 export function Card({ className, milestone = false, ...rest }: React.HTMLAttributes<HTMLDivElement> & { milestone?: boolean }) {
   return (
     <div className={cx(
-      "rounded-[var(--radius-card)] border bg-[var(--surface)] p-4",
-      milestone ? "border-[var(--accent-outline)] bg-[color-mix(in_oklch,var(--accent-solid)_12%,var(--surface))]" : "border-[var(--border-subtle)]",
+      "rounded-[var(--radius-card)] border p-4",
+      milestone ? "border-[var(--accent-outline)] bg-[var(--accent-soft)]" : "border-[var(--border-subtle)] bg-[var(--surface)]",
       className)} {...rest} />
   );
 }
@@ -68,7 +68,7 @@ const statusMeta: Record<PipelineStatus, { label: string; glyph: string; tone: "
 };
 const toneClass = {
   neutral: "bg-[var(--surface-2)] text-[var(--text-secondary)] border-[var(--border-subtle)]",
-  accent: "bg-[var(--accent-solid)] text-[var(--accent-foreground)] border-transparent",
+  accent: "bg-[var(--accent-soft)] text-[var(--accent-text)] border-[var(--accent-outline)]",
   success: "text-[var(--success-text)] border-[var(--success-text)] bg-transparent",
   danger: "text-[var(--danger-text)] border-[var(--danger-text)] bg-transparent",
   ai: "bg-[var(--ai-bg)] text-[var(--ai-text)] border-transparent",

@@ -7,7 +7,7 @@ import { whenTime } from "@/components/admin/ui";
 import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
 
 // Decision 5A (admin side): the coach sees every member review with its SLA and submission, then uploads the written return.
-const tone = { ok: "text-[var(--accent-text)]", warn: "text-[var(--warning-text)]", late: "text-[var(--danger-text)]", done: "text-[var(--success-text)]", idle: "text-[var(--text-secondary)]" } as const;
+const tone = { ok: "text-[var(--text)]", warn: "text-[var(--warning-text)]", late: "text-[var(--danger-text)]", done: "text-[var(--success-text)]", idle: "text-[var(--text-secondary)]" } as const;
 
 export function AdminReviews() {
   const [rows, setRows] = useState<ReviewRow[] | null>(null);

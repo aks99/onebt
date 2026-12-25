@@ -5,6 +5,7 @@ import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
 import { currentRole } from "@/lib/roles";
 import { PRODUCT_NAME, THE_PROMISE } from "@/lib/product";
+import { Wordmark } from "@/components/brand/Wordmark";
 import { IdeaSpark } from "@/components/idea-lab/IdeaSpark";
 import { PathAndQuestions, PickAndMatch, SaveEvents, type MatchRow, type OnboardingIdea } from "@/components/onboarding/Steps";
 import { acknowledgeExpectations } from "./actions";
@@ -111,7 +112,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
   return (
     <div className="min-h-dvh bg-[var(--bg)] text-[var(--text)]">
       <header className="flex min-h-14 flex-wrap items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface)] px-4">
-        <span className="t-title">{PRODUCT_NAME}</span>
+        <span className="t-title"><Wordmark /></span>
         <div className="flex items-center gap-3">
           <ol className="hidden gap-1 sm:flex" aria-hidden="true">
             {steps.map((s, i) => <li key={s} className={`h-1.5 w-8 rounded-full ${s === step ? "bg-[var(--text)]" : i < stepIndex ? "bg-[var(--accent-solid)]" : "bg-[var(--surface-2)]"}`} />)}
