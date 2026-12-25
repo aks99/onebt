@@ -79,13 +79,13 @@ export function StageLadder({ talkId, lockedIdea, priorStages, initial }: { talk
       <Card className="flex flex-col gap-3">
         <p className="t-compact">Prior stages logged: <strong className="tabular">{priorStages.length}</strong>. <a href="/find/prior-stages" className="underline">Manage prior stages</a></p>
         <label className="flex flex-col gap-1 t-compact">Goal (optional)<textarea className={taClass} rows={2} value={goal} onChange={(e) => setGoal(e.target.value)} placeholder="e.g. apply to a TEDx in my city within a year" /></label>
-        <div><Button loading={pending} loadingLabel="Planning" disabled={!lockedIdea} onClick={generate}>Draft a stepping-stone plan with AI</Button></div>
+        <div><Button loading={pending} loadingLabel="Planning" disabled={!lockedIdea} onClick={generate}>Draft a stepping-stone plan with our system</Button></div>
         <AiActionNote>{aiNote({ keeps: "Steps you already have stay, and the new ones are added." })}</AiActionNote>
         {!lockedIdea && <p className="t-metadata text-[var(--text-muted)]">Lock an idea first to draft a plan.</p>}
       </Card>
       <MsgBanner msg={msg} what="Stage ladder" onClear={() => setMsg(null)} /><Notice text={ok} />
       {lint && <LinterNotice linterRan={lint.linterRan} flags={lint.flags} />}
-      {steps.length === 0 ? <Card><p className="t-body text-[var(--text-secondary)]">No steps yet. Press Draft a stepping-stone plan with AI above, or add your own below.</p></Card> : (
+      {steps.length === 0 ? <Card><p className="t-body text-[var(--text-secondary)]">No steps yet. Press Draft a stepping-stone plan with our system above, or add your own below.</p></Card> : (
         <ol className="flex flex-col gap-2">{steps.map((s) => (
           <li key={s.id}><Card className="flex flex-col gap-2">
             <div className="flex flex-wrap items-start justify-between gap-2"><div><span className="t-metadata rounded bg-[var(--surface-2)] px-2 py-1">{STAGE_TYPE_LABELS[s.stage_type] ?? s.stage_type}</span><h3 className={`t-body mt-1 font-medium ${s.status === "done" ? "line-through text-[var(--text-secondary)]" : ""}`}>{s.title}</h3></div>

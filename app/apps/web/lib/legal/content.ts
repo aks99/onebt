@@ -21,7 +21,7 @@ export const LEGAL_LINKS = [
   { href: "/earnings-disclaimer", label: "Earnings Disclaimer" },
   { href: "/ethics", label: "Ethics Policy" },
   { href: "/refunds", label: "Refund Policy" },
-  { href: "/ai-disclosure", label: "AI Disclosure" },
+  { href: "/how-our-system-works", label: "How our system works" },
 ] as const;
 
 export interface LegalSection { heading: string; paragraphs: string[] }
@@ -35,10 +35,10 @@ export const TERMS: LegalDoc = {
   summary: "Terms for using One Big Talk.",
   isDraft: false,
   sections: [
-    { heading: "About the service", paragraphs: [`${operator} One Big Talk provides text based tools to help members develop ideas, prepare talks, organize applications and track speaking outcomes. Nothing is recorded: no voice, face or video.`, "AI is used as a drafting and feedback aid. It can suggest text and assessments, but members remain responsible for reviewing and deciding what to use. One Big Talk does not submit applications or contact event organizers for members."] },
+    { heading: "About the service", paragraphs: [`${operator} One Big Talk provides text based tools to help members develop ideas, prepare talks, organize applications and track speaking outcomes. Nothing is recorded: no voice, face or video.`, "Our system is a drafting and feedback aid. It can suggest text and assessments, but members remain responsible for reviewing and deciding what to use. One Big Talk does not submit applications or contact event organizers for members."] },
     { heading: "Your account and use", paragraphs: ["Keep your account access secure and provide accurate information. Use the service lawfully and do not interfere with the service, other accounts or event organizers. You are responsible for the material you enter and for checking facts, permissions and organizer requirements before using or sharing your work.", "You retain your rights in the material you provide. You give One Big Talk permission to process that material as needed to provide the features you request."] },
     { heading: "Subscriptions and cancellation", paragraphs: ["Paid subscriptions are billed through Stripe. You can cancel a subscription through the billing portal available from your plan page. Cancellation stops future renewals; access may continue through the paid period, subject to the account terms and applicable law.", `Refunds are described on our separate Refund Policy page. Questions about your account or billing can be sent to ${SUPPORT_EMAIL}.`] },
-    { heading: "Service providers", paragraphs: ["The app uses Supabase, Stripe, Resend, PostHog, Sentry, Vercel and Anthropic to provide its database, payments, email, analytics, error monitoring, hosting and AI features.", "We may update the service and these terms. The current version is posted on this page. If you do not agree to a change, stop using the service and cancel any subscription through the billing portal."] },
+    { heading: "Service providers", paragraphs: ["The app uses Supabase, Stripe, Resend, PostHog, Sentry, Vercel and Anthropic to provide its database, payments, email, analytics, error monitoring, hosting and drafting features.", "We may update the service and these terms. The current version is posted on this page. If you do not agree to a change, stop using the service and cancel any subscription through the billing portal."] },
     { heading: "Disputes and contact", paragraphs: [`These terms and disputes relating to the service are governed by the laws of ${COMPANY.governingLaw}.`, `Contact ${SUPPORT_EMAIL} with questions about these terms.`] },
   ],
 };
@@ -50,8 +50,8 @@ export const PRIVACY: LegalDoc = {
   isDraft: false,
   sections: [
     { heading: "Information you provide", paragraphs: ["One Big Talk processes account and profile details, subscription and billing status, and text you enter into the service, such as ideas, drafts, answers and application material. The service is text only. Nothing is recorded: no voice, face or video.", "Payment details are handled by Stripe. One Big Talk receives information needed to manage subscriptions and payment status."] },
-    { heading: "How information is used", paragraphs: ["Information is used to operate your account, provide requested writing and feedback features, manage billing, send service messages, protect the service, and understand reliability and usage.", "When you request an AI feature, relevant text and context are sent to Anthropic so it can return drafting or feedback results. Member text is not used to train AI models."] },
-    { heading: "Service providers", paragraphs: ["One Big Talk uses Supabase, Stripe, Resend, PostHog, Sentry, Vercel and Anthropic to provide database, payment, email, analytics, error monitoring, hosting and AI services. These providers process information as needed for the services they provide.", "We may also disclose information where required by law or where needed to protect the service, its users or others."] },
+    { heading: "How information is used", paragraphs: ["Information is used to operate your account, provide requested writing and feedback features, manage billing, send service messages, protect the service, and understand reliability and usage.", "When you ask our system for a draft or for feedback, relevant text and context are sent to Anthropic, our drafting provider, so it can return the result. Member text is not used to train our system or our providers' systems."] },
+    { heading: "Service providers", paragraphs: ["One Big Talk uses Supabase, Stripe, Resend, PostHog, Sentry, Vercel and Anthropic to provide database, payment, email, analytics, error monitoring, hosting and drafting services. These providers process information as needed for the services they provide.", "We may also disclose information where required by law or where needed to protect the service, its users or others."] },
     { heading: "Cookies and authentication", paragraphs: ["One Big Talk uses strictly necessary authentication cookies set through Supabase SSR to keep you signed in, verify your session, and protect access to your account. Without these essential cookies, sign-in and member features cannot function.", "We do not use third-party advertising cookies."] },
     { heading: "Your choices and questions", paragraphs: ["You can cancel a paid subscription through the billing portal from your plan page. For questions or requests about your information, contact us at the support email below.", `One Big Talk is a product of ${COMPANY.name}, operated by ${COMPANY.operator}, ${COMPANY.hq}. Contact ${SUPPORT_EMAIL}.`] },
   ],
@@ -101,7 +101,7 @@ export const ETHICS: LegalDoc = {
     { heading: "Honest, original talks", paragraphs: [
       "Your talk must be your idea, in your words, from your own experience and work. We help you sharpen it. We do not write it for you to pass off as yours.",
       "Fact-check every claim. Do not invent stories, credentials or results, and do not tell another person's story without their consent.",
-      "Organizers may ask whether AI was used. Tell them the truth. The authorship meter and authorship note in the app exist to help you do that.",
+      "Organizers may ask how your application was written, and whether software helped. Tell them the truth. The authorship meter and authorship note in the app exist to help you do that.",
     ] },
     { heading: "No automated submission or scraping", paragraphs: [
       "The app does not crawl TED or TEDx websites, and it does not auto-submit applications. Do not use the product or any other tool to flood organizers with applications. Application quality limits exist to protect organizers.",
@@ -128,33 +128,33 @@ export const REFUNDS: LegalDoc = {
 };
 
 export const AI_DISCLOSURE: LegalDoc = {
-  slug: "ai-disclosure",
-  title: "AI Disclosure",
-  summary: "How AI is used in the product, and who is responsible.",
+  slug: "how-our-system-works",
+  title: "How our system works",
+  summary: "What our system does in the product, and who is responsible.",
   isDraft: false,
   sections: [
-    { heading: "What the AI does", paragraphs: [
-      `${PRODUCT_NAME} uses AI models from Anthropic as a drafting and feedback aid: generating idea options, scoring against a rubric, suggesting outlines and drafts, tailoring application text, and flagging claims to check. It only runs when you press an AI action.`,
+    { heading: "What our system does", paragraphs: [
+      `${PRODUCT_NAME} runs on drafting technology from Anthropic. Our system is a drafting and feedback aid: generating idea options, scoring against a rubric, suggesting outlines and drafts, tailoring application text, and flagging claims to check. It only runs when you press a drafting or feedback button.`,
     ] },
     { heading: "Text only", paragraphs: [
       "The product works with text. It does not record or analyze your voice, face or video.",
     ] },
     { heading: "You own your work, and you are responsible for it", paragraphs: [
       "The ideas, scripts and applications are yours. A person, you, reviews, edits and approves everything before it is used. Nothing is submitted to anyone for you.",
-      "AI drafts are labeled in the editor and in exports. The authorship meter shows the share of words you typed yourself, and you can export an authorship note for organizers who ask.",
-      "Organizers may ask whether AI was used, or may restrict it. Check each organizer's rules and answer honestly.",
+      "Drafts from our system are labeled in the editor and in exports. The authorship meter shows the share of words you typed yourself, and you can export an authorship note for organizers who ask.",
+      "Organizers may ask how an application was written, or may limit the use of drafting software. Check each organizer's rules and answer honestly.",
     ] },
-    { heading: "AI can be wrong", paragraphs: [
-      "AI can invent facts, sources and quotes. It does not replace fact-checking. You must verify every claim. We make no promise that AI output is accurate, original, or will lead to any result, including being chosen by an organizer.",
-      "If the AI provider is unavailable, your editors keep working and your work stays saved.",
+    { heading: "Our system can be wrong", paragraphs: [
+      "Our system can invent facts, sources and quotes. It does not replace fact-checking. You must verify every claim. We make no promise that what our system writes is accurate, original, or will lead to any result, including being chosen by an organizer.",
+      "If our drafting provider is unavailable, your editors keep working and your work stays saved.",
     ] },
-    { heading: "Your data and AI", paragraphs: [
-      "Only the text needed for the action you request is sent to the AI provider. See the Privacy Policy for how data is handled.",
-      "Member text is not used to train AI models.",
+    { heading: "Your data and our system", paragraphs: [
+      "Only the text needed for the action you request is sent to our drafting provider. See the Privacy Policy for how data is handled.",
+      "Member text is not used to train our system or our providers' systems.",
       `For questions about your information, email ${SUPPORT_EMAIL}.`,
     ] },
     { heading: "Human review", paragraphs: [
-      `The optional $${PRICING.addons.applicationReview} application and script reviews are written by a person on our team, not by AI.`,
+      `The optional $${PRICING.addons.applicationReview} application and script reviews are written by a person on our team, not by our system.`,
     ] },
   ],
 };

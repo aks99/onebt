@@ -66,7 +66,7 @@ export default function ComponentsPreview() {
         <LinterFlag flag={{ rule: "R10 Fresh idea", quote: "I have given this talk at three conferences", why: "The idea must be shared for the first time on a TEDx stage.", fix: "I have spoken to audiences of 40 to 400 on adjacent subjects; this idea has not yet been shared from any stage." }} />
       </Section>
 
-      <Section title="AI draft block (labelled, regenerate with a steer, why this, stop)">
+      <Section title="Draft block (labelled, regenerate with a steer, why this, stop)">
         <AIDraftBlock label="ai_draft" title="Throughline" steers={["shorter", "more personal", "stronger opening", "less jargon"]} onRegenerate={() => {}} onNotRight={() => {}}
           whyThis="Built from your interview answer about the night a checklist was read aloud and nobody could stop the surgeon." allowanceNote="unlimited, fair use"
           versions={[{ id: "1", label: "v1" }, { id: "2", label: "v2 (shorter)" }]}>

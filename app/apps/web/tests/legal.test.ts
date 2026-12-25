@@ -11,7 +11,7 @@ const text = (d: { sections: { heading: string; paragraphs: string[] }[] }) => d
 
 describe("legal pages (One Big Talk terms, privacy and disclosures; copied GBP refund text)", () => {
   it("has a route file for each of the six pages and the footer links to all of them", () => {
-    expect(LEGAL_LINKS.map((l) => l.href)).toEqual(["/terms", "/privacy", "/earnings-disclaimer", "/ethics", "/refunds", "/ai-disclosure"]);
+    expect(LEGAL_LINKS.map((l) => l.href)).toEqual(["/terms", "/privacy", "/earnings-disclaimer", "/ethics", "/refunds", "/how-our-system-works"]);
     for (const l of LEGAL_LINKS) expect(existsSync(join(root, "app", l.href, "page.tsx"))).toBe(true);
     expect(read("app/layout.tsx")).toContain("LEGAL_LINKS");
     expect(LEGAL_DOCS.map((d) => d.slug)).toEqual(LEGAL_LINKS.map((l) => l.href.slice(1)));
@@ -29,7 +29,7 @@ describe("legal pages (One Big Talk terms, privacy and disclosures; copied GBP r
     expect(TERMS.title).toBe("Terms of Service");
     expect(t).toContain("text based tools");
     expect(t).toContain("Nothing is recorded: no voice, face or video.");
-    expect(t).toContain("AI is used as a drafting and feedback aid");
+    expect(t).toContain("Our system is a drafting and feedback aid");
     expect(t).toContain("billing portal");
     expect(t).toContain("Supabase, Stripe, Resend, PostHog, Sentry, Vercel and Anthropic");
     expect(t).toContain("binding arbitration in Austin, Texas");
@@ -43,7 +43,7 @@ describe("legal pages (One Big Talk terms, privacy and disclosures; copied GBP r
     const t = text(PRIVACY);
     expect(t).toContain("text you enter into the service");
     expect(t).toContain("Nothing is recorded: no voice, face or video.");
-    expect(t).toContain("Member text is not used to train AI models.");
+    expect(t).toContain("Member text is not used to train our system or our providers' systems.");
     expect(t).toContain("Supabase, Stripe, Resend, PostHog, Sentry, Vercel and Anthropic");
     expect(t).toContain("strictly necessary authentication cookies");
     expect(t).toContain("Supabase SSR");
@@ -87,13 +87,14 @@ describe("legal pages (One Big Talk terms, privacy and disclosures; copied GBP r
   it("AI disclosure: aid, text only, member owns work, no-training statement and no gap marker", () => {
     const t = text(AI_DISCLOSURE);
     expect(AI_DISCLOSURE.isDraft).toBe(false);
+    expect(AI_DISCLOSURE.title).toBe("How our system works");
     expect(t).toMatch(/drafting and feedback aid/);
     expect(t).toMatch(/Text only/);
     expect(t).toMatch(/ideas, scripts and applications are yours/);
     expect(t).toMatch(/reviews, edits and approves everything/);
     expect(t).toMatch(/does not replace fact-checking/);
-    expect(t).toMatch(/no promise that AI output is accurate/);
-    expect(t).toContain("Member text is not used to train AI models.");
+    expect(t).toMatch(/no promise that what our system writes is accurate/);
+    expect(t).toContain("Member text is not used to train our system or our providers' systems.");
     expect(t).not.toContain(GAP_TAG);
     expect(t).not.toContain("[VERIFY BEFORE PUBLISH");
   });
@@ -108,7 +109,9 @@ describe("legal pages (One Big Talk terms, privacy and disclosures; copied GBP r
       expect(t).not.toContain("–");
       expect(t).not.toMatch(/[A-Za-z0-9]!(?=["'\s]|$)/);
       expect(t.toLowerCase()).not.toContain("guarantee" + "d");
+      expect(t).not.toMatch(/\bAI\b/);
     }
+    expect(text(REFUNDS)).not.toMatch(/\bAI\b/);
   });
 });
 

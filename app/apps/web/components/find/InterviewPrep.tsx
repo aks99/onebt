@@ -79,7 +79,7 @@ export function InterviewPrep({ talkId, lockedIdea, initial }: { talkId: string;
         {useCustom && <label className="flex flex-col gap-1 t-compact">Your question<input className={inputClass} value={custom} maxLength={INTERVIEW_PREP_TEXT_LIMIT} onChange={(e) => { inputChanged(); setCustom(e.target.value); }} /></label>}
         <label className="flex flex-col gap-1 t-compact">Your typed answer<textarea className={taClass} rows={7} value={answer} maxLength={INTERVIEW_PREP_TEXT_LIMIT} onChange={(e) => { inputChanged(); setAnswer(e.target.value); }} /></label>
         <div className="flex flex-wrap gap-2">
-          <Button loading={pending} loadingLabel="Reviewing" disabled={!q || preparedAnswer.length < 20} onClick={feedback}>Get AI feedback</Button>
+          <Button loading={pending} loadingLabel="Reviewing" disabled={!q || preparedAnswer.length < 20} onClick={feedback}>Get feedback from our system</Button>
           <Button variant="secondary" disabled={!q || !preparedAnswer || pending} onClick={save}>Save to log</Button>
         </div>
       </Card>
@@ -92,7 +92,7 @@ export function InterviewPrep({ talkId, lockedIdea, initial }: { talkId: string;
           <ul className="flex flex-col gap-2">{log.map((row, i) => (
             <li key={row.id ?? i}><Card className="flex flex-col gap-2">
               <p className="t-body font-medium">{row.question}</p><p className="t-compact whitespace-pre-wrap text-[var(--text-secondary)]">{row.answer}</p>
-              {hasFeedback(row.feedback) ? <FeedbackCard fb={row.feedback} compact /> : <p className="t-metadata text-[var(--text-muted)]">Saved without AI feedback.</p>}
+              {hasFeedback(row.feedback) ? <FeedbackCard fb={row.feedback} compact /> : <p className="t-metadata text-[var(--text-muted)]">Saved without feedback from our system.</p>}
               <div><Button size="sm" variant="ghost" className="min-h-11" onClick={() => del(row)}>Delete</Button></div>
             </Card></li>))}</ul>
         )}

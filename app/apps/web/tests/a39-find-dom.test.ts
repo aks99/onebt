@@ -61,7 +61,7 @@ describe("A2-M14 and A2-M15: the Applied on date", () => {
   it("an unsent application has no date box, only the reason", () => {
     render(view({ status: "drafting" }));
     expect(screen.queryByLabelText("Applied on")).toBeNull();
-    expect(screen.getByText("Set when you mark it applied")).toBeTruthy();
+    expect(screen.getByText('Set when you tick "I submitted the organizer form"')).toBeTruthy();
   });
   it("a parked application with a stray date has no date box either", () => {
     render(view({ status: "withdrawn", applied_at: "2026-01-01", parked_at: "2026-01-02T00:00:00Z" }));

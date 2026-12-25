@@ -46,8 +46,8 @@ describe("plain words on the member screens", () => {
 describe("every screen on the main path", () => {
   const SCREENS: [string, string][] = [
     ["app/(app)/find/idea-lab/page.tsx", "Read the five ideas that come back."], ["components/idea-lab/IdeaCardDetail.tsx", "You can unlock it later."], ["app/(app)/find/events/page.tsx", "Look through the events under Apply."],
-    ["app/(app)/find/targets/page.tsx", "These are the events you saved for later."], ["components/pipeline/PitchStudio.tsx", "Press Draft my Pitch Pack with AI."], ["components/write/BriefForm.tsx", "Answer the six questions in your own words."],
-    ["components/write/OutlineEditor.tsx", "Press Draft my outline with AI."], ["components/write/ScriptStudio.tsx", "Press Draft my script with AI."], ["components/deliver/Memorize.tsx", "Press Build the beat map."],
+    ["app/(app)/find/targets/page.tsx", "These are the events you saved for later."], ["components/pipeline/PitchStudio.tsx", "Press Draft my Pitch Pack with our system."], ["components/write/BriefForm.tsx", "Answer the six questions in your own words."],
+    ["components/write/OutlineEditor.tsx", "Press Draft my outline with our system."], ["components/write/ScriptStudio.tsx", "Press Draft my script with our system."], ["components/deliver/Memorize.tsx", "Press Build the beat map."],
     ["components/deliver/TimerScreen.tsx", "Choose Count-up for your first run."], ["components/amplify/Launch.tsx", "Tell us where your talk stands."],
   ];
   it.each(SCREENS)("%s says what to do and what comes next", (file, step) => {

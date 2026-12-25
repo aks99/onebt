@@ -33,7 +33,7 @@ export function Memorize({ talkId, rows: initialRows, scriptLocked, lockedVersio
   const cov = coverage(rows); const due = rows.filter((r) => r.due).length; const total = rows.reduce((n, r) => n + r.target_seconds, 0);
   const nextDue = nextDueDate(rows);
 
-  const build = () => { setMsg(null); setNote(null); start(async () => { const r = await buildBeatMap(talkId); setAskRebuild(false); if (!r.ok) setMsg({ code: r.code, message: r.message }); else { setNote(`${r.data!.count} beats.${r.data!.usedFallback ? " The model's split did not match your script word for word, so the beats follow your sections and sentences instead." : ""}`); router.refresh(); } }); };
+  const build = () => { setMsg(null); setNote(null); start(async () => { const r = await buildBeatMap(talkId); setAskRebuild(false); if (!r.ok) setMsg({ code: r.code, message: r.message }); else { setNote(`${r.data!.count} beats.${r.data!.usedFallback ? " Our system's split did not match your script word for word, so the beats follow your sections and sentences instead." : ""}`); router.refresh(); } }); };
   const gate = msg ? gateFor(msg.code, msg.message, "Beat map") : null;
 
   return (

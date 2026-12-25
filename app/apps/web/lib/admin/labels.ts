@@ -25,7 +25,7 @@ export const aiActionLabel = (key: string) => AI_ACTION[key] ?? sentence(key);
 
 const GATE: Record<string, string> = {
   idea_locked: "idea locked", brief_minimum: "Idea Brief saved (500 characters)", outline_final: "outline finalized", script_locked: "script locked",
-  dossier_min_300: "dossier of 300 characters", research_step_complete: "research step complete", organizer_ai_policy: "organizer AI policy checked",
+  dossier_min_300: "dossier of 300 characters", research_step_complete: "research step complete", organizer_ai_policy: "organizer drafting rule checked",
 };
 export const gateLabel = (key: string) => GATE[key] ?? key.replace(/_/g, " ");
 

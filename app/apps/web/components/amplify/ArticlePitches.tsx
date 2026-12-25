@@ -45,7 +45,7 @@ export function ArticlePitches({ talkId, initialTitle, initialBody, initialPitch
       <Notice text={ok} />
       {lint && <LinterNotice linterRan={lint.linterRan} flags={lint.flags} />}
       <div className="flex flex-wrap gap-2">
-        <Button variant="secondary" loading={pending} onClick={() => generate()}>{body || pitches.length ? "Draft again" : "Draft article and pitches with AI"}</Button>
+        <Button variant="secondary" loading={pending} onClick={() => generate()}>{body || pitches.length ? "Draft again" : "Draft article and pitches with our system"}</Button>
         <Button loading={pending} disabled={!dirty} onClick={save}>Save</Button>
       </div>
       {ask && <InlineConfirm question="Draft again and replace the unsaved draft on this page?" yes="Yes, replace it" no="No, keep mine" busy={pending} onYes={() => generate(true)} onNo={() => setAsk(false)} />}

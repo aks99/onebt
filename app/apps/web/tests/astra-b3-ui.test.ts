@@ -45,7 +45,7 @@ describe("ASTRA-19 the readiness panel", () => {
     const card = readinessCard(html);
     expect(card).not.toContain(">passes<"); expect(card).not.toContain(">not ready yet<");
     expect(card).toContain("Eight criteria from the application rubric.");
-    expect(html).toContain("Run the Readiness Review first. You can still mark it applied; it will not count toward your 100.");
+    expect(html).toContain("Run the Readiness Review first. You can still tick the box; it will not count toward your 100.");
     expect(html).not.toContain(">Move to Ready<");
   });
   it("shows the pass, and the way to Ready, only with the stored pass", () => {
@@ -62,14 +62,14 @@ describe("ASTRA-17 where the organizer prohibits AI drafting", () => {
     const html = detail(app({ readiness: passing, readiness_passed: true }), ev({ ai_policy: "prohibited", ai_policy_snippet: "No AI-written applications" }));
     expect(html).toContain("Fill empty fields from the parts of my Pitch Pack I wrote");
     expect(html).not.toContain("Fill empty fields from my Pitch Pack");
-    expect(html).not.toContain("Draft answers for this event with AI");
+    expect(html).not.toContain("Draft answers for this event with our system");
     expect(html).not.toContain("Suggested rewrites");
     expect(html).toContain("Drafting tools are off inside this application.");
   });
   it("elsewhere the usual prefill and personalization are offered", () => {
     const html = detail(app());
     expect(html).toContain("Fill empty fields from my Pitch Pack");
-    expect(html).toContain("Draft answers for this event with AI");
+    expect(html).toContain("Draft answers for this event with our system");
     expect(html).toContain("Uses 1 of your 3 remaining tailored applications this month. Nothing is changed until you accept a field.");
   });
 });
@@ -95,6 +95,6 @@ describe("ASTRA-14 the free plan's one Pitch Pack", () => {
   });
   it("a member, and a free member with the one pack still to use, can generate", () => {
     expect(button(studio(null), "Draft again")).toMatch(/^<button(?![^>]* disabled="")[^>]*>/);
-    expect(button(studio(1, null), "Draft my Pitch Pack with AI")).toMatch(/^<button(?![^>]* disabled="")[^>]*>/);
+    expect(button(studio(1, null), "Draft my Pitch Pack with our system")).toMatch(/^<button(?![^>]* disabled="")[^>]*>/);
   });
 });

@@ -5,7 +5,7 @@ const events = (n: number) => `${n} ${n === 1 ? "event" : "events"}`;
 
 /** Shown when no suggestion could be made for any event. */
 export function tagFailureText(failed: number) {
-  return `Could not suggest tags: the AI step did not run for ${failed === 1 ? "the 1 event" : `any of the ${failed} events`} tried. Nothing was changed. Try again in a minute.`;
+  return `Could not suggest tags: our system did not run for ${failed === 1 ? "the 1 event" : `any of the ${failed} events`} tried. Nothing was changed. Try again in a minute.`;
 }
 
 /** Shown when the run finished; says plainly when there was nothing to do or some events were missed. */

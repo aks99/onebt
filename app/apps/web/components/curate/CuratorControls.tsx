@@ -106,7 +106,7 @@ export function VerifyPanel({ rows }: { rows: VerifyRow[] }) {
   return (
     <Card className="flex flex-col gap-3">
       <h2 className="t-section">Verify queue ({rows.length})</h2>
-      <p className="t-compact text-[var(--text-secondary)]">Sorted by staleness and member interest. Open the organizer's page, then confirm the status and deadline you saw. A status is a fact with a source; a model never sets one.</p>
+      <p className="t-compact text-[var(--text-secondary)]">Sorted by staleness and member interest. Open the organizer's page, then confirm the status and deadline you saw. A status is a fact with a source; our system never sets one.</p>
       <Note msg={msg} />
       <ul className="flex flex-col divide-y divide-[var(--border-subtle)]">
         {rows.map((r) => { const e = edit[r.id] ?? { status: r.application_status, deadline: r.application_deadline ?? "", note: "" }; return (
@@ -266,7 +266,7 @@ export function TagsPanel({ rows }: { rows: TagRow[] }) {
   return (
     <Card className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="t-section">Theme tags</h2><Button size="sm" variant="secondary" loading={pending} onClick={() => run(() => suggestTags(20), (d) => tagSuccessText(d))}>Suggest for 20 untagged events</Button></div>
-      <p className="t-compact text-[var(--text-secondary)]">Haiku suggests from a controlled vocabulary; you accept. Tags feed the match ranking. Suggestions never change a status or a deadline.</p>
+      <p className="t-compact text-[var(--text-secondary)]">Our system suggests from a controlled vocabulary; you accept. Tags feed the match ranking. Suggestions never change a status or a deadline.</p>
       <Note msg={msg} />
       {rows.length === 0 && <p className="t-compact text-[var(--text-secondary)]">No suggested tags are waiting for you. Press the button to get suggestions for events that have a theme and no tags yet.</p>}
       <ul className="flex flex-col divide-y divide-[var(--border-subtle)]">

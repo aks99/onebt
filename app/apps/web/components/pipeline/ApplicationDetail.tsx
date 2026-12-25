@@ -4,7 +4,7 @@ import { useAutosave } from "@/components/ui/useAutosave";
 import { InlineConfirm } from "@/components/ui/InlineConfirm";
 import Link from "next/link";
 import { useRef, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { unstable_rethrow, useRouter } from "next/navigation";
 import { AIDraftBlock, Button, Card, LinterFlag, RubricChip, StatusBadge, usDate, type PipelineStatus } from "@onebigtalk/ui";
 import { acceptVariantField, applyReadinessFix, archiveApplication, dismissVariantField, authorshipNoteFor, checkReadiness, draftFollowUp, logOutcome, markFeedbackRequested, markFollowUpSent, moveStatus, personalize, prefillFromPack, reopenApplication, saveAnswer, saveResearch, updateDates } from "@/app/(app)/find/applications/actions";
 import { ALLOWED_MOVES, APPLICATION_RUBRIC, APPLIED_DATE_REQUIRED_MESSAGE, FOLLOW_UP_REASONS, PARKABLE_STATUSES, RESEARCH_MIN, RESEARCH_QUESTIONS, aiDraftingProhibited, appliedDateEditable, authorship, followUpAllowed, isParked, outcomeChangeWarning, readinessPanel, researchComplete, type FollowUpVerdict, type Readiness } from "@/lib/pipeline/rules";
@@ -49,6 +49,8 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
   const [variant, setVariant] = useState<{ fields: { key: string; text: string }[]; what_changed: string[]; cautions: string[]; notice?: string | null } | null>(() => savedVariant && savedVariant.fields.some((x) => fields.some((f) => f.key === x.key) && x.text.trim() !== String(app.answers?.[x.key] ?? "").trim()) ? savedVariant : null);
   const [msg, setMsg] = useState<Msg>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
+  // The "I submitted the organizer form" box: ticked while the server's question is open, until it is saved or taken back.
+  const [ticked, setTicked] = useState(false);
   const [followUp, setFollowUp] = useState<{ subject: string; body: string } | null>(app.follow_up_draft ? { subject: app.follow_up_draft.split("\n\n")[0], body: app.follow_up_draft.split("\n\n").slice(1).join("\n\n") } : null);
   // P2-L5: an outcome set from the board has a status but no date or reason yet: the form opens at once to complete it.
   const outcomeStatus = ["accepted", "declined", "withdrawn"].includes(app.status) && !isParked(app);
@@ -120,6 +122,15 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
     // Autosaves fire when a field loses focus, often because a button is being pressed: they must not make the buttons busy.
     if (AUTOSAVED.includes(what)) blurSave.save(work); else start(work);
   }
+  // Nothing is saved until the member answers the server's question. A refusal or a lost connection unticks the
+  // box; the reason shows above.
+  const canMarkSubmitted = !!ALLOWED_MOVES[app.status]?.includes("applied") && !parked;
+  const markSubmitted = (confirmed: boolean) => run("Applied", async () => {
+    const r = await moveStatus(app.id, "applied", confirmed ? { confirmed: true, appliedAt: localToday() } : { appliedAt: localToday() })
+      .catch((e: unknown) => { unstable_rethrow(e); return { ok: false as const, code: "MOVE_FAILED", message: GENERIC_ERROR }; });
+    if (!r.ok) { setTicked(false); setConfirm(null); }
+    return r;
+  }, (d) => setConfirm(d?.confirm ?? null));
   // P2-L8: answers, research notes and the notes box save after a pause in typing, and at once when the member leaves
   // the box. Saves of one box go one at a time, so each carries the answer the server last confirmed (see lib/pipeline/autosave.ts).
   const persist = (what: string, fn: () => Promise<{ ok: boolean; code?: string; message?: string; data?: any }>) => new Promise<{ ok: boolean }>((resolve) => blurSave.save(async () => { let ok = false; try { ok = await perform(what, fn); } finally { resolve({ ok }); } }));
@@ -144,7 +155,7 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
       <p className="t-compact font-medium">{parked ? "Parked: not sent" : applicationStepText(app.status)}</p>
       <p className="t-compact text-[var(--text-secondary)]">{AUTOSAVE_NOTE}</p>
       {app.stale && <div role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">Your idea or Prior Stages changed after this was written. Re-read the fields before sending.</div>}
-      {aiOff && <div role="status" className="rounded-[var(--radius)] border border-[var(--border-strong)] bg-[var(--surface-2)] p-3 t-compact">This organizer asks for applications written without AI{ev.ai_policy_snippet ? `: "${ev.ai_policy_snippet}"` : ""}. Drafting tools are off inside this application. Scoring, the linter and the completeness check stay on.</div>}
+      {aiOff && <div role="status" className="rounded-[var(--radius)] border border-[var(--border-strong)] bg-[var(--surface-2)] p-3 t-compact">This organizer asks applicants to write every answer themselves{ev.ai_policy_snippet ? `: "${ev.ai_policy_snippet}"` : ""}. Drafting tools are off inside this application. Scoring, the linter and the completeness check stay on.</div>}
       {parked && (
         <div role="status" className="flex flex-col gap-2 rounded-[var(--radius)] border border-[var(--border-strong)] bg-[var(--surface-2)] p-3 t-compact">
           <p><strong>Parked.</strong> You set this application aside before sending it. It does not use one of your 5 draft places. Reopen it to work on it again.</p>
@@ -175,7 +186,7 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
               <h2 className="t-section">Step 2. The organizer's fields</h2>
               <div className="flex flex-wrap gap-2">
                 {hasPack ? <Button size="sm" variant="secondary" loading={pending} onClick={() => run("Pitch Pack", () => prefillFromPack(app.id))}>{aiOff ? "Fill empty fields from the parts of my Pitch Pack I wrote" : "Fill empty fields from my Pitch Pack"}</Button> : <Link href="/find/pitch" className="inline-flex h-9 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact">Build your Pitch Pack first (8 min)</Link>}
-                {!aiOff && <Button size="sm" variant="milestone" disabled={!researchDone || !hasPack || pending || sent} loading={pending} onClick={() => run("Tailored applications", () => personalize(app.id), (d) => setVariant(d))}>Draft answers for this event with AI</Button>}
+                {!aiOff && <Button size="sm" variant="milestone" disabled={!researchDone || !hasPack || pending || sent} loading={pending} onClick={() => run("Tailored applications", () => personalize(app.id), (d) => setVariant(d))}>Draft answers for this event with our system</Button>}
               </div>
             </div>
             {!aiOff && <AiActionNote>{aiNote({ uses: tailoredLeft !== null ? { left: tailoredLeft, one: "tailored application", many: "tailored applications" } : null, keeps: "Nothing is changed until you accept a field." })}</AiActionNote>}
@@ -214,16 +225,22 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
           {/* Step 3: submit assist */}
           <Card className="flex flex-col gap-3">
             <h2 className="t-section">Step 3. Submit on the organizer's form</h2>
-            <p className="t-compact text-[var(--text-secondary)]">Open their form in a new tab, copy each answer across, press their submit button. Then mark it applied here. {PRODUCT_NOTE}</p>
+            <p className="t-compact text-[var(--text-secondary)]">Open their form in a new tab, copy each answer across, and submit it there. Then tick the box below. {PRODUCT_NOTE}</p>
             <div className="flex flex-wrap gap-2">
               {formUrl ? <a href={formUrl} target="_blank" rel="noreferrer" className="inline-flex h-11 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-4 t-body">Open the organizer form</a> : <span className="t-compact text-[var(--text-muted)]">No public form link on file; use the organizer's published channel.</span>}
               {fields.map((f) => (drafts[f.key] ?? "").trim() ? <CopyButton key={f.key} text={drafts[f.key]} label={`Copy ${shortLabel(f.label)}`} /> : null)}
             </div>
-            {ALLOWED_MOVES[app.status]?.includes("applied") && !parked && (
+            {(canMarkSubmitted || sent) && (
               <div className="flex flex-col gap-2">
-                {panel.state !== "passed" && <p className="t-compact text-[var(--warning-text)]">{panel.reason} You can still mark it applied; it will not count toward your 100.</p>}
-                {confirm ? <div className="flex flex-wrap items-center gap-2 t-compact"><span>{confirm}</span><Button size="sm" onClick={() => { const d = new Date(); const appliedAt = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; run("Applied", () => moveStatus(app.id, "applied", { confirmed: true, appliedAt }), () => setConfirm(null)); }}>Yes, I submitted it</Button><Button size="sm" variant="ghost" onClick={() => setConfirm(null)}>Not yet</Button></div>
-                  : <div><Button variant="milestone" loading={pending} onClick={() => { const d = new Date(); const appliedAt = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; run("Applied", () => moveStatus(app.id, "applied", { appliedAt }), (d) => { if (d?.confirm) setConfirm(d.confirm); }); }}>Mark as applied</Button></div>}
+                {canMarkSubmitted && panel.state !== "passed" && <p className="t-compact text-[var(--warning-text)]">{panel.reason} You can still tick the box; it will not count toward your 100.</p>}
+                <label className={`flex min-h-11 items-center gap-3 t-body font-medium ${sent ? "" : "cursor-pointer"}`}>
+                  {/* Not disabled while a save runs: that would drop keyboard focus. A second tap is ignored instead. */}
+                  <input type="checkbox" className="h-6 w-6 shrink-0" checked={sent || ticked} disabled={sent} aria-describedby="submitted-help"
+                    onChange={(e) => { if (sent || pending) return; if (e.target.checked) { setTicked(true); markSubmitted(false); } else { setTicked(false); setConfirm(null); } }} />
+                  I submitted the organizer form
+                </label>
+                <p id="submitted-help" role={sent ? "status" : undefined} className="t-metadata text-[var(--text-muted)]">{sent ? `Recorded${app.applied_at ? ` on ${fmtDate(app.applied_at)}` : ""}. To fix the date, use Applied on under Dates. If you pulled it back, log Withdrawn under Outcome.` : "Tick this after you press submit on the organizer's own form. Once saved, it cannot be unticked."}</p>
+                {confirm && !sent && <InlineConfirm question={confirm} yes="Yes, I submitted it" no="Not yet" busy={pending} onYes={() => markSubmitted(true)} onNo={() => { setConfirm(null); setTicked(false); }} />}
               </div>
             )}
           </Card>
@@ -263,7 +280,7 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
             <h2 className="t-section">Dates</h2>
             {appliedDateEditable(app)
               ? <label>Applied on<input type="date" required className={input} value={dateDrafts.applied_at ?? ""} onChange={(e) => { touched(); setDateDrafts((d) => ({ ...d, applied_at: e.target.value })); }} onBlur={(e) => { const v = e.target.value; if (v === (app.applied_at ?? "")) return; if (!v) { setDateDrafts((d) => ({ ...d, applied_at: app.applied_at ?? "" })); setMsg({ code: "APPLIED_DATE_REQUIRED", message: APPLIED_DATE_REQUIRED_MESSAGE, what: "Dates" }); return; } noteDateSent("applied_at", v); run("Dates", () => updateDates(app.id, { appliedAt: v }, new Date().getTimezoneOffset())); }} /></label>
-              : <p>Applied on: <span className="text-[var(--text-secondary)]">Set when you mark it applied</span></p>}
+              : <p>Applied on: <span className="text-[var(--text-secondary)]">Set when you tick "I submitted the organizer form"</span></p>}
             <label>Follow-up on<input type="date" className={input} value={dateDrafts.follow_up_at ?? ""} onChange={(e) => { touched(); setDateDrafts((d) => ({ ...d, follow_up_at: e.target.value })); }} onBlur={(e) => { const v = e.target.value; if (v !== (app.follow_up_at ?? "")) { noteDateSent("follow_up_at", v); run("Dates", () => updateDates(app.id, { followUpAt: v })); } }} /></label>
             <label>Organizer's decision date (if stated)<input type="date" className={input} value={dateDrafts.decision_date ?? ""} onChange={(e) => { touched(); setDateDrafts((d) => ({ ...d, decision_date: e.target.value })); }} onBlur={(e) => { const v = e.target.value; if (v !== (app.decision_date ?? "")) { noteDateSent("decision_date", v); run("Dates", () => updateDates(app.id, { decisionDate: v })); } }} /></label>
             <label className="flex items-center gap-2"><input type="checkbox" className="h-6 w-6" checked={noEnquiries} onChange={(e) => { const checked = e.target.checked; setNoEnquiries(checked); run("Dates", () => updateDates(app.id, { noEnquiries: checked })); }} /> Their page says not to enquire</label>
@@ -322,7 +339,7 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
 
           <Card className="flex flex-col gap-2 t-compact">
             <h2 className="t-section">Authorship</h2>
-            <p className="text-[var(--text-secondary)]">For organizers who ask whether AI was used. Counted from what you typed versus AI text you kept.</p>
+            <p className="text-[var(--text-secondary)]">For organizers who ask how your answers were written. Counted from what you typed versus text from our system that you kept.</p>
             {note ? <pre className="whitespace-pre-wrap rounded-[var(--radius)] bg-[var(--surface-2)] p-2 font-[inherit]">{note}</pre> : <div><Button size="sm" variant="ghost" onClick={() => run("Authorship", () => authorshipNoteFor(app.id), (d) => setNote(d.note))}>Show the authorship note</Button></div>}
             <p>Export this record: <a className="underline" href={`/api/export/application/${app.id}.pdf`}>PDF</a> · <a className="underline" href={`/api/export/application/${app.id}.docx`}>DOCX</a> · <a className="underline" href={`/api/export/application/${app.id}.txt`}>text</a></p>
           </Card>

@@ -68,7 +68,7 @@ beforeEach(() => {
 
 it.each(["select", "textarea"])("BUG-29 clears feedback after changing the %s and saves the edited text without it", async (field) => {
   controls().change("textarea", answer);
-  controls().click("Get AI feedback");
+  controls().click("Get feedback from our system");
   await hooks.work;
   expect(controls().shownFeedback).toEqual(feedback);
 
@@ -85,7 +85,7 @@ it("BUG-29 discards late feedback even after switching back to the evaluated que
   let resolve!: (value: unknown) => void;
   hooks.feedback.mockReturnValueOnce(new Promise((r) => { resolve = r; }));
   controls().change("textarea", answer);
-  controls().click("Get AI feedback");
+  controls().click("Get feedback from our system");
   const pending = hooks.work;
   controls().change("select", INTERVIEW_QUESTIONS[1]);
   controls().change("select", INTERVIEW_QUESTIONS[0]);
@@ -103,7 +103,7 @@ it("BUG-29 saves feedback together with the exact evaluated question and answer"
   controls().change("select", "__custom");
   controls().change("input", "  How will the audience use your idea?  ");
   controls().change("textarea", `  ${answer}  `);
-  controls().click("Get AI feedback");
+  controls().click("Get feedback from our system");
   await hooks.work;
   controls().click("Save to log");
   await hooks.work;

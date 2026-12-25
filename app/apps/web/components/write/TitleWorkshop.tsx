@@ -60,7 +60,7 @@ export function TitleWorkshop({ talkId, lockedIdea, initialCandidates, initialWi
       <Card className="flex flex-col gap-3">
         <label className="flex flex-col gap-1 t-compact">Audience<input className={inputClass} value={audience} onChange={(e) => setAudience(e.target.value)} placeholder="e.g. students, local business owners" /></label>
         <label className="flex flex-col gap-1 t-compact">Angle or notes<textarea className={taClass} rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
-        <div className="flex flex-col gap-1"><div><Button loading={pending} loadingLabel="Drafting" disabled={!lockedIdea} onClick={generate}>Draft titles with AI</Button></div><AiActionNote>{aiNote()}</AiActionNote></div>
+        <div className="flex flex-col gap-1"><div><Button loading={pending} loadingLabel="Drafting" disabled={!lockedIdea} onClick={generate}>Draft titles with our system</Button></div><AiActionNote>{aiNote()}</AiActionNote></div>
       </Card>
       <MsgBanner msg={msg} what="Title workshop" onClear={() => setMsg(null)} /><Notice text={ok} />
       {lint && <LinterNotice linterRan={lint.linterRan} flags={lint.flags} />}

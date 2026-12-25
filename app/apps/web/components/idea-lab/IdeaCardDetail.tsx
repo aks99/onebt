@@ -114,7 +114,7 @@ export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft }: { i
         )}
 
         <Card className="flex flex-col gap-3">
-          <div className="flex items-center justify-between"><h2 className="t-section">Expansion</h2><Button size="sm" variant="secondary" loading={pending} onClick={() => run("Idea Expansion", () => expandIdea(idea.id))}>{expansion ? "Develop it again" : "Develop this idea with AI"}</Button></div>
+          <div className="flex items-center justify-between"><h2 className="t-section">Expansion</h2><Button size="sm" variant="secondary" loading={pending} onClick={() => run("Idea Expansion", () => expandIdea(idea.id))}>{expansion ? "Develop it again" : "Develop this idea with our system"}</Button></div>
           <AiActionNote>Takes about a minute.</AiActionNote>
           {expansion ? (
             <div className="flex flex-col gap-3 t-body">

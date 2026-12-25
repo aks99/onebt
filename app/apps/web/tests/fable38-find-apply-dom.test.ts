@@ -95,7 +95,7 @@ describe("Application detail", () => {
   const ev: AppEvent = { id: "e1", name: "TEDxPune", city: "Pune", country_code: "IN", theme: null, form_url: null, application_deadline: null, ai_policy: "allowed", ai_policy_snippet: null, talk_length_target: null, local_connection_required: null, pitch_video_required: null, expired: false };
   const view = (a: Partial<AppDetail> = {}) => h(ApplicationDetail, { app: { ...base, ...a }, ev, fields, hasPack: true, tailoredLeft: 3, hasMemberAccess: true });
 
-  it("P2-M1: Park this application asks first, then parks; a parked one shows Reopen and no Mark as applied", async () => {
+  it("P2-M1: Park this application asks first, then parks; a parked one shows Reopen and no submitted checkbox", async () => {
     mocks.archiveApplication.mockResolvedValue({ ok: true });
     const { unmount } = render(view());
     fireEvent.click(screen.getByRole("button", { name: "Park this application" }));
@@ -107,7 +107,7 @@ describe("Application detail", () => {
     render(view({ status: "withdrawn" }));
     expect(screen.getAllByText("Parked").length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "Reopen this application" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Mark as applied" })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: "I submitted the organizer form" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Park this application" })).toBeNull();
     expect(screen.getByText(/there is no outcome/)).toBeTruthy();
   });

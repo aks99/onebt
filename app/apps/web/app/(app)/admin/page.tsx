@@ -25,7 +25,7 @@ export default async function AdminHome() {
         <Stat label="MRR" value={money(o.mrr_cents)} note={`${o.active_subscriptions ?? 0} active subscriptions, ${o.past_due ?? 0} past due`} />
         <Stat label="Founding seats left" value={`${o.founding_seats_remaining ?? 0} of 30`} note={`${o.founding_active ?? 0} founding ${Number(o.founding_active ?? 0) === 1 ? "member" : "members"} active`} />
         <Stat label="Members" value={Object.values(plans).reduce((n, v) => n + Number(v), 0)} note={`${planLabel("spark")} ${plans.spark ?? 0} · ${planLabel("founding")} ${plans.founding ?? 0} · ${planLabel("regular")} ${plans.regular ?? 0} · ${o.trials_active ?? 0} in trial`} />
-        <Stat label="AI cost this month" value={money(Math.round(Number(o.ai_cost_total_usd ?? 0) * 100))} note={`${o.credits_settled_this_month ?? 0} credits settled`} />
+        <Stat label="System cost this month" value={money(Math.round(Number(o.ai_cost_total_usd ?? 0) * 100))} note={`${o.credits_settled_this_month ?? 0} credits settled`} />
       </div>
       <section aria-labelledby="funnel" className="flex flex-col gap-2">
         <h2 id="funnel" className="t-section">Funnel by stage</h2>
@@ -48,10 +48,10 @@ export default async function AdminHome() {
           </Table>
         </section>
         <section aria-labelledby="cost" className="flex flex-col gap-2">
-          <h2 id="cost" className="t-section">AI cost by action this month</h2>
-          <Table head={["Action", "Calls", "Errors", "Cost"]} label="AI cost by action">
+          <h2 id="cost" className="t-section">System cost by action this month</h2>
+          <Table head={["Action", "Calls", "Errors", "Cost"]} label="System cost by action">
             {cost.map((c) => <tr key={c.action}><td className={td}>{aiActionLabel(c.action)}</td><td className={`${td} tabular`}>{c.calls}</td><td className={`${td} tabular`}>{c.errors}</td><td className={`${td} tabular`}>{money(Math.round(c.cost_usd * 100))}</td></tr>)}
-            {cost.length === 0 && <tr><td className={td} colSpan={4}>No model calls yet this month.</td></tr>}
+            {cost.length === 0 && <tr><td className={td} colSpan={4}>No system calls yet this month.</td></tr>}
           </Table>
         </section>
       </div>

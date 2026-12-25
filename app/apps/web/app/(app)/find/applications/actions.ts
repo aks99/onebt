@@ -109,7 +109,7 @@ export async function prefillFromPack(appId: string): Promise<ActionResult<{ fil
     entries.push({ key: f.key, text, source, ai_original: source === "user" ? "" : pre.originals[f.key] ?? text });
   }
   if (!entries.length) {
-    if (prohibited) return { ok: false, code: "AI_PROHIBITED_BY_ORGANIZER", message: "This organizer asks for applications written without AI, and no part of your Pitch Pack that you wrote yourself fits these fields. Write the answers here." };
+    if (prohibited) return { ok: false, code: "AI_PROHIBITED_BY_ORGANIZER", message: "This organizer asks applicants to write every answer themselves, and no part of your Pitch Pack that you wrote yourself fits these fields. Write the answers here." };
     return { ok: true, data: { filled: 0 } };
   }
   const r = await saveAnswers(sb, appId, entries, true);

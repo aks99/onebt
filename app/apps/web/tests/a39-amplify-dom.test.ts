@@ -72,7 +72,7 @@ describe("A2-M23 a blocked tag", () => {
 
 describe("A2-M22 the free bio rewrite", () => {
   const free = { ...launch, hasMemberAccess: false };
-  const bioButton = () => screen.getByRole("button", { name: /Rewrite my bio with AI/ }) as HTMLButtonElement;
+  const bioButton = () => screen.getByRole("button", { name: /Rewrite my bio with our system/ }) as HTMLButtonElement;
 
   it("is disabled with a line that says so when a rewrite is already stored, and the bio stays readable", () => {
     render(h(Launch, { ...free, kit: { bio_updates: { linkedin_about: "Written before.", website_bio: "", signature_line: "" } } }));

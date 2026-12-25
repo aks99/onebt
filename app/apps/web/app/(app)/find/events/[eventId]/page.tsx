@@ -80,7 +80,7 @@ export default async function EventDetailPage({ params }: { params: Promise<{ ev
           {ev.pitch_video_required != null && <p>Pitch video: {ev.pitch_video_required ? "asked for; you make it on your own device, outside the app" : "not required"}</p>}
           {ev.local_connection_required != null && <p>Local connection: {ev.local_connection_required ? "required" : "not required"}</p>}
           {ev.criteria_snippet && <p>In the organizer's words: "{ev.criteria_snippet}"{callStatusSourceUrl && <> · <a className="underline" href={callStatusSourceUrl} target="_blank" rel="noreferrer">source</a></>}</p>}
-          {ev.ai_policy && ev.ai_policy !== "unknown" && <p>AI policy for applications: <strong>{ev.ai_policy}</strong>{ev.ai_policy_snippet ? ` ("${ev.ai_policy_snippet}")` : ""}{aiPolicySourceUrl && <> · <a className="underline" href={aiPolicySourceUrl} target="_blank" rel="noreferrer">source</a></>}</p>}
+          {ev.ai_policy && ev.ai_policy !== "unknown" && <p>Organizer's rule on drafting help: <strong>{ev.ai_policy}</strong>{ev.ai_policy_snippet ? ` ("${ev.ai_policy_snippet}")` : ""}{aiPolicySourceUrl && <> · <a className="underline" href={aiPolicySourceUrl} target="_blank" rel="noreferrer">source</a></>}</p>}
           {member && <CalendarLink />}
         </Card>
         <Card className="flex flex-col gap-2 t-compact">

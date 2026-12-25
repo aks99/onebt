@@ -147,7 +147,7 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="t-section">Clip plan</h2>
           <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" loading={pending} disabled={!sourceText.trim()} onClick={() => genClips()}>{clips.length ? "Draft again" : "Draft clips with AI"}</Button>
+            <Button variant="secondary" loading={pending} disabled={!sourceText.trim()} onClick={() => genClips()}>{clips.length ? "Draft again" : "Draft clips with our system"}</Button>
             <Button variant="ghost" onClick={() => setClips((c) => [...c, emptyClip()])}>Add clip</Button>
           </div>
         </div>
@@ -187,7 +187,7 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="t-section">Quote cards & carousel</h2>
           <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" loading={pending} disabled={!sourceText.trim()} onClick={() => genQuotes()}>{quotes.length ? "Draft again" : "Draft quotes with AI"}</Button>
+            <Button variant="secondary" loading={pending} disabled={!sourceText.trim()} onClick={() => genQuotes()}>{quotes.length ? "Draft again" : "Draft quotes with our system"}</Button>
             <Button variant="ghost" onClick={() => { setQuotes((q) => [...q, { text: "" }]); setSel(quotes.length); }}>Add quote</Button>
           </div>
         </div>

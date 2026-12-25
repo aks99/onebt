@@ -22,6 +22,10 @@ const nextConfig: NextConfig = {
     "/*": ["../../packages/prompts/preamble.md", "../../packages/prompts/actions/**/*"],
     "/api/export/**": ["./lib/write/fonts/*"],
   },
+  // The disclosure page moved. Old links keep working.
+  async redirects() {
+    return [{ source: "/ai-disclosure", destination: "/how-our-system-works", permanent: true }];
+  },
   async headers() {
     return [{ source: "/(.*)", headers: securityHeaders }];
   },

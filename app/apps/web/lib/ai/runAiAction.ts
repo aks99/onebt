@@ -152,7 +152,7 @@ async function runAiActionCore<T = unknown>(
   // 1. Who may call this
   if (spec.plan !== "public") {
     if (!member) throw new AiActionError("NOT_AUTHENTICATED", "Log in to use this.");
-    if (!member.aiEnabled) throw new AiActionError("AI_DISABLED", "AI features are switched off in your settings.");
+    if (!member.aiEnabled) throw new AiActionError("AI_DISABLED", "Drafting by our system is switched off in your settings.");
     if (spec.plan === "curator" && !(member.role === "curator" || member.role === "admin")) throw new AiActionError("PLAN_REQUIRED", "Curators only.");
     if (spec.plan === "member" && !member.hasMemberAccess) {
       // A paused plan is still a plan: the screen shows the date and a way to resume, not the prices (P1-M1).
@@ -187,7 +187,7 @@ async function runAiActionCore<T = unknown>(
       case "organizer_ai_policy":
         // The organizer's published restriction always applies; it is not a feature to switch on.
         if (ctx.eventAiPolicy === "prohibited")
-          throw new AiActionError("AI_PROHIBITED_BY_ORGANIZER", "This organizer has published an AI-content restriction. The answers must be written by you; the linter and the readiness review still work.");
+          throw new AiActionError("AI_PROHIBITED_BY_ORGANIZER", "This organizer asks applicants to write every answer themselves, so drafting is off for this event. The linter and the readiness review still work.");
         break;
       case "idea_locked":
         if (!ctx.ideaLocked) throw new AiActionError("IDEA_NOT_LOCKED", "Lock one idea first.");

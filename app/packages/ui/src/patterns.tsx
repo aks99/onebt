@@ -104,7 +104,7 @@ export interface AIDraftBlockProps {
   allowanceNote?: string;            // "7 of 15 left this month"
   defaultWhyOpen?: boolean;          // Guided mode shows "Why this" without a press
 }
-const labelText: Record<DraftLabel, string> = { ai_draft: "AI draft", ai_assisted: "AI-assisted", your_words: "Your words" };
+const labelText: Record<DraftLabel, string> = { ai_draft: "Our system's draft", ai_assisted: "Our system's draft, edited", your_words: "Your words" };
 
 export function AIDraftBlock(p: AIDraftBlockProps) {
   const [why, setWhy] = React.useState(!!p.defaultWhyOpen);

@@ -14,7 +14,7 @@ export default async function AiPage() {
   const { data, error } = await sb.rpc("admin_ai_settings");
   if (error) {
     reportError(error, "admin.ai");
-    return <AdminError title="Could not load AI settings." message="A database request failed. Refresh to try again." />;
+    return <AdminError title="Could not load system settings." message="A database request failed. Refresh to try again." />;
   }
   const v = (data ?? {}) as any;
   const actions = Object.entries(registry.actions).map(([key, spec]: [string, any]) => ({ key, model: String(spec.model), credits: Number(spec.credits), plan: String(spec.plan), gates: (spec.gates ?? []) as string[], lint: !!spec.lint, version: String(spec.version), fairUse: spec.fairUse ? `${spec.fairUse.key} cap ${spec.fairUse.cap}` : null, flag: (spec.flag as string | undefined) ?? null }));

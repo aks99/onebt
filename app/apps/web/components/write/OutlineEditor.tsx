@@ -82,7 +82,7 @@ export function OutlineEditor({ talkId, versionId, doc: initial, status, version
         <div><h1 className="t-page-title">Outline</h1><p className="t-compact text-[var(--text-secondary)]">Talking points, not prose. Edit every line, then finalize. The script is written only from the finalized outline.</p></div>
         <div className="flex flex-col gap-1">
           <div className="flex flex-wrap gap-2">
-            {!final && <Button variant={doc ? "secondary" : "milestone"} disabled={!hasBrief || dirty} loading={pending} loadingLabel="Drafting the outline" onClick={() => doc ? setAsk("redo") : run(() => generateOutline(talkId), false, null)}>{doc ? "Draft again from my brief" : "Draft my outline with AI"}</Button>}
+            {!final && <Button variant={doc ? "secondary" : "milestone"} disabled={!hasBrief || dirty} loading={pending} loadingLabel="Drafting the outline" onClick={() => doc ? setAsk("redo") : run(() => generateOutline(talkId), false, null)}>{doc ? "Draft again from my brief" : "Draft my outline with our system"}</Button>}
             {doc && !final && <Button disabled={!dirty || !usable} loading={pending} onClick={() => run(() => saveOutline(versionId!, doc), true)}>Save edits</Button>}
             {doc && !final && versionId && <Button variant="milestone" disabled={dirty || consentIssues.length > 0 || !usable} loading={pending} onClick={() => run(() => finalizeOutline(versionId))}>Finalize outline</Button>}
             {final && versionId && <Button variant="ghost" loading={pending} onClick={() => setAsk("reopen")}>Reopen to edit</Button>}
@@ -98,7 +98,7 @@ export function OutlineEditor({ talkId, versionId, doc: initial, status, version
       {pending && doc && !final && <p role="status" className="t-compact text-[var(--text-secondary)]">Working on it. Your outline is read-only until this finishes, so nothing you type can be lost.</p>}
       {doc && !final && !usable && <p role="alert" className="t-compact text-[var(--warning-text)]">{OUTLINE_EMPTY_MESSAGE} Until then, Save edits and Finalize outline stay off.</p>}
       {dirty && <p role="status" className="t-compact text-[var(--warning-text)]">Unsaved edits. Press Save edits before you finalize, draft again or leave this page.</p>}
-      <WhatToDo steps={["Press Draft my outline with AI. It takes about a minute.", "Read each line and change anything that does not sound like you.", "Press Save edits, then Finalize outline."]} />
+      <WhatToDo steps={["Press Draft my outline with our system. It takes about a minute.", "Read each line and change anything that does not sound like you.", "Press Save edits, then Finalize outline."]} />
       {previousId && !dirty && !final && <AiResultNote title="A new outline is on screen" onKeep={() => setShown((x) => ({ ...x, prev: null }))} onGoBack={() => router.replace(`/write/outline?v=${previousId}`)}><p>Your earlier version is kept under Versions.</p></AiResultNote>}
       {!hasBrief && !final && <Card><p className="t-body text-[var(--text-secondary)]">{briefUnsaved ? <>Your <Link href="/write/brief" className="underline">Idea Brief</Link> has edits that are not saved yet. Open it and press Save brief; the outline is written only from the saved brief.</> : <>Save your <Link href="/write/brief" className="underline">Idea Brief</Link> first (500 characters at least). The outline is written only from it.</>}</p></Card>}
       {final && <div role="status" className="rounded-[var(--radius)] border border-[var(--accent-outline)] bg-[var(--surface-2)] p-3 t-compact">Finalized. {hasScript ? "A script exists for this outline; reopening and changing it marks the script as written from an earlier outline." : "Write the script whenever you are ready."}</div>}
@@ -141,7 +141,7 @@ export function OutlineEditor({ talkId, versionId, doc: initial, status, version
       )}
       {versions.length > 1 && (
         <details className="t-compact"><summary className="cursor-pointer py-3">Versions ({versions.length})</summary>
-          <ul className="mt-1 flex flex-col gap-1">{versions.map((v) => <li key={v.id}>v{v.version} · {v.source === "llm" ? "AI draft" : "your edit"} · {usDate(v.created_at)}{v.status === "final" ? " · final" : ""}{v.id !== versionId ? <> · <Link className="underline" href={`/write/outline?v=${v.id}`}>open</Link></> : null}</li>)}</ul></details>
+          <ul className="mt-1 flex flex-col gap-1">{versions.map((v) => <li key={v.id}>v{v.version} · {v.source === "llm" ? "our system's draft" : "your edit"} · {usDate(v.created_at)}{v.status === "final" ? " · final" : ""}{v.id !== versionId ? <> · <Link className="underline" href={`/write/outline?v=${v.id}`}>open</Link></> : null}</li>)}</ul></details>
       )}
       {final && <StepFooter back={{ href: "/write/brief", label: "Idea Brief" }} next={{ href: "/write/script", label: "write the script" }} />}
     </div>

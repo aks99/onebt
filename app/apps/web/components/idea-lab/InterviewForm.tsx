@@ -68,7 +68,7 @@ export function InterviewForm({ talkId, initial }: { talkId: string; initial: An
           ? <Button onClick={next} disabled={!ok}>Next prompt</Button>
           : <Button variant="milestone" disabled={!progress.complete || pending} loading={pending} loadingLabel="Writing your five ideas"
               onClick={() => { if (generating.current) return; generating.current = true; if (timer.current) { clearTimeout(timer.current); timer.current = null; } start(async () => { const saved = await save(p.key, value); if (!saved) { generating.current = false; return; } const r = await generateIdeas(talkId); generating.current = false; if (!r.ok) setGenError(r); else router.push("/find/idea-lab"); }); }}>
-              Draft five ideas with AI</Button>}
+              Draft five ideas with our system</Button>}
       </div>
       {/* The save note and any save error sit below the buttons: a save often lands between pressing and releasing
           a button, and text appearing above would move the button out from under the click. */}

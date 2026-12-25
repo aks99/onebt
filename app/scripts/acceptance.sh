@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 fail=0
 step() { local name="$1"; shift; if "$@" >/tmp/acceptance-step.log 2>&1; then echo "PASS  $name"; else echo "FAIL  $name"; tail -20 /tmp/acceptance-step.log; fail=1; fi; }
 
-step "copy lint (no em dashes, exclamation marks or banned phrases in app copy)" node tools/copy-lint/check.mjs
+step "copy lint (no em dashes, exclamation marks, banned phrases or AI wording in app copy)" node tools/copy-lint/check.mjs
 step "design tokens build" node packages/ui/scripts/build-tokens.mjs
 step "contrast: every token pair 4.5:1 text and 3:1 UI, light and dark" node packages/ui/scripts/check-contrast.mjs
 step "no capture: no camera, microphone, recording or media upload anywhere" node packages/ui/scripts/check-no-capture.mjs

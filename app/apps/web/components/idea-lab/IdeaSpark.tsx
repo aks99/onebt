@@ -58,7 +58,7 @@ export function IdeaSpark({ talkId, initialText = "", allowanceLeft, interviewHr
         ? <Gate {...gateFor(error.code, error.message, "Sets of ideas")!} onNotNow={() => setError(null)} />
         : <ErrorNote>{error.message} Your text is still here.</ErrorNote>)}
       <div className="flex flex-wrap items-center gap-3">
-        <Button onClick={go} disabled={!canGo} loading={pending} loadingLabel={phase === "reading" ? "Reading what you wrote" : "Writing your five ideas"}>Draft five ideas with AI</Button>
+        <Button onClick={go} disabled={!canGo} loading={pending} loadingLabel={phase === "reading" ? "Reading what you wrote" : "Writing your five ideas"}>Draft five ideas with our system</Button>
         {!pending && <a href={interviewHref} className="inline-flex min-h-11 items-center t-compact underline underline-offset-2">Or answer the eight prompts instead</a>}
       </div>
       {plan?.kind === "paused" && <p className="t-compact text-[var(--text-secondary)]">{plan.pausedText} <a href={RESUME_HREF} className="underline underline-offset-2">Resume your plan</a> to make more ideas.</p>}

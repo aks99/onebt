@@ -37,11 +37,11 @@ export default async function ReportsPage() {
         </div>
       </section>
       <section className="flex flex-col gap-2">
-        <h2 className="t-section">AI usage & cost (last 30 days)</h2>
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4"><Stat label="AI calls" value={ai.calls_30d ?? 0} /><Stat label="Estimated cost" value={usd(ai.estimated_cost_usd_30d ?? 0)} /></div>
-        <Table head={["Action", "Calls", "Cost"]} label="AI usage by action">
+        <h2 className="t-section">System usage & cost (last 30 days)</h2>
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4"><Stat label="System calls" value={ai.calls_30d ?? 0} /><Stat label="Estimated cost" value={usd(ai.estimated_cost_usd_30d ?? 0)} /></div>
+        <Table head={["Action", "Calls", "Cost"]} label="System usage by action">
           {byAction.map((a) => <tr key={a.action}><td className={td}>{a.action.replace(/_/g, " ")}</td><td className={`${td} tabular`}>{a.calls}</td><td className={`${td} tabular`}>{usd(a.cost_usd ?? 0)}</td></tr>)}
-          {byAction.length === 0 && <tr><td className={td} colSpan={3}>No AI usage recorded in the last 30 days.</td></tr>}
+          {byAction.length === 0 && <tr><td className={td} colSpan={3}>No system usage recorded in the last 30 days.</td></tr>}
         </Table>
       </section>
       {/* A failed read is said here. An empty panel would read as "no cohort has reached the reporting threshold". */}

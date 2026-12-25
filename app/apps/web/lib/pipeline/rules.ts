@@ -49,7 +49,7 @@ export function readinessPanel(readiness: Readiness | null | undefined, passedFl
 export function aiDraftingProhibited(event: { ai_policy?: string | null } | null | undefined): boolean {
   return event?.ai_policy === "prohibited";
 }
-export const AI_PROHIBITED_MESSAGE = "This organizer asks for applications written without AI. The answers must be written by you; the linter and the readiness review still work.";
+export const AI_PROHIBITED_MESSAGE = "This organizer asks applicants to write every answer themselves, so drafting is off here. The linter and the readiness review still work.";
 
 // P2-M1: an application that was parked before it was ever sent. The database keeps it as "withdrawn"; what tells it
 // apart from a real withdrawal is that nothing was ever sent (no applied date, no logged send).
@@ -65,7 +65,7 @@ export function isParked(a: { status: string; applied_at?: string | null; send_l
 export function appliedDateEditable(a: { status: string; applied_at?: string | null; send_logged_at?: string | null; parked_at?: string | null }): boolean {
   return SENT_STATUSES.includes(a.status as PipelineStatus) || (a.status === "withdrawn" && !isParked(a));
 }
-export const APPLIED_DATE_UNSENT_MESSAGE = "This application has not been sent, so it has no sent date. The date is set when you mark it applied.";
+export const APPLIED_DATE_UNSENT_MESSAGE = "This application has not been sent, so it has no sent date. The date is set when you tick the box that says you submitted the organizer form.";
 export const APPLIED_DATE_REQUIRED_MESSAGE = "A sent application needs the date you sent it. Pick a day to change it. The old date was kept.";
 /** A sent date must be a real day that is not in the future. `today` is the member's own day (YYYY-MM-DD). */
 export function sentDateProblem(date: string, today: string): string | null {
@@ -111,7 +111,7 @@ export function canMove(from: PipelineStatus, to: PipelineStatus, ctx: Transitio
   if (!ALLOWED_MOVES[from]?.includes(to)) return { ok: false, reason: "That move is not available from here." };
   if (ACTIVE_DRAFT_STATUSES.includes(to) && !ctx.isThisActive && ctx.activeDrafts >= 5) return { ok: false, reason: "Finish or park one of your 5 drafts first." };
   if (to === "ready" && !ctx.readinessPassed) return { ok: false, reason: "Ready needs the Readiness Review to pass on idea statement, why you and compliance." };
-  if (to === "applied" && !ctx.readinessPassed) return { ok: true, confirm: "Mark as applied anyway? It will not count toward your 100 ready applications." };
+  if (to === "applied" && !ctx.readinessPassed) return { ok: true, confirm: "The Readiness Review has not passed, so this one will not count toward your 100 ready applications. Did you submit it on the organizer's form?" };
   if (to === "applied") return { ok: true, confirm: "Did you submit it on the organizer's form?" };
   return { ok: true };
 }
@@ -185,7 +185,7 @@ export function authorship(answers: Record<string, string>, sources: Record<stri
 }
 
 export function authorshipNote(a: Authorship, productName: string) {
-  return `Authorship note. ${a.your_words_pct}% of the characters in this application were typed by the applicant; ${100 - a.your_words_pct}% were drafted with an AI writing assistant (${productName}) from the applicant's own notes and then kept after review. Every factual claim comes from the applicant.`;
+  return `Authorship note. ${a.your_words_pct}% of the characters in this application were typed by the applicant; ${100 - a.your_words_pct}% were drafted with writing software (${productName}) from the applicant's own notes and then kept after review. Every factual claim comes from the applicant.`;
 }
 
 // Pipeline CSV (F1.3.12).

@@ -225,10 +225,10 @@ export function Launch(p: LaunchProps) {
             <div className="flex flex-wrap items-start gap-3">
               <div className="flex flex-col items-start gap-1">
                 <Button size="sm" variant={p.plan.length ? "ghost" : "secondary"} loading={pending} onClick={() => { if (p.plan.length) setAsk("std"); else run(() => useStandardPlan(p.talkId)); }}>Use the standard plan</Button>
-                <AiActionNote>No AI. Ready at once.</AiActionNote>
+                <AiActionNote>A ready-made plan. Ready at once.</AiActionNote>
               </div>
               <div className="flex flex-col items-start gap-1">
-                <Button size="sm" variant={p.plan.length ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={() => { if (p.plan.length) setAsk("ai"); else run(() => generatePlan(p.talkId)); }}>Draft my plan with AI</Button>
+                <Button size="sm" variant={p.plan.length ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={() => { if (p.plan.length) setAsk("ai"); else run(() => generatePlan(p.talkId)); }}>Draft my plan with our system</Button>
                 <AiActionNote>Takes about a minute.</AiActionNote>
               </div>
             </div>
@@ -275,7 +275,7 @@ export function Launch(p: LaunchProps) {
             <h2 className="t-section">Step 3: Wording to share (copy kit)</h2>
             <div className="flex flex-wrap items-start gap-2">
               <div className="flex flex-col items-start gap-1">
-                <Button size="sm" variant={hasKitCopy(p.kit) ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={regenerateKit}>{hasKitCopy(p.kit) ? "Draft again" : "Draft my wording with AI"}</Button>
+                <Button size="sm" variant={hasKitCopy(p.kit) ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={regenerateKit}>{hasKitCopy(p.kit) ? "Draft again" : "Draft my wording with our system"}</Button>
                 <AiActionNote>Takes about a minute.</AiActionNote>
               </div>
               {kitDirty && <Button size="sm" loading={pending} disabled={kitFlags.some((f) => f.blocking)} onClick={saveKit}>Save edits</Button>}
@@ -310,7 +310,7 @@ export function Launch(p: LaunchProps) {
             <h2 className="t-section">Step 4: Pack for the organizer</h2>
             <div className="flex flex-wrap items-start gap-2">
               <div className="flex flex-col items-start gap-1">
-                <Button size="sm" variant={pack.titles?.length ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={regeneratePack}>{pack.titles?.length ? "Draft again" : "Draft my pack with AI"}</Button>
+                <Button size="sm" variant={pack.titles?.length ? "ghost" : "milestone"} loading={pending} disabled={!p.ideaLocked} onClick={regeneratePack}>{pack.titles?.length ? "Draft again" : "Draft my pack with our system"}</Button>
                 <AiActionNote>Takes about a minute.</AiActionNote>
               </div>
               {packDirty && <Button size="sm" loading={pending} disabled={!!packBlocked} onClick={savePack}>Save edits</Button>}
@@ -339,7 +339,7 @@ export function Launch(p: LaunchProps) {
           <label className="flex flex-col gap-1 t-compact">LinkedIn About (current)<textarea value={bioIn.linkedin_about} rows={4} onChange={(e) => setBioIn((b) => ({ ...b, linkedin_about: e.target.value }))} className={ta} /></label>
           <label className="flex flex-col gap-1 t-compact">Website bio (current)<textarea value={bioIn.website_bio} rows={3} onChange={(e) => setBioIn((b) => ({ ...b, website_bio: e.target.value }))} className={ta} /></label>
           <label className="flex flex-col gap-1 t-compact">Email signature line (current)<input value={bioIn.signature_line} onChange={(e) => setBioIn((b) => ({ ...b, signature_line: e.target.value }))} className={input} /></label>
-          <div className="flex flex-col items-start gap-1"><Button size="sm" variant="secondary" loading={pending} disabled={bioUsed || (!bioIn.linkedin_about && !bioIn.website_bio && !bioIn.signature_line)} onClick={() => run(async () => { const r = await updateBio(p.talkId, bioIn, refused.bio); if (r.ok && r.data) setBioOut({ linkedin_about: r.data.linkedin_about, website_bio: r.data.website_bio, signature_line: r.data.signature_line }); if (!r.ok && r.code === "SPARK_BIO_LIMIT") setBioLimit(true); return r; }, undefined, "bio")}>Rewrite my bio with AI{p.hasMemberAccess ? "" : " (free plan: one use)"}</Button>{bioUsed ? <p role="status" className="t-compact text-[var(--text-secondary)]">You have used the one free bio rewrite. Your bio is below and you can still copy it. Members can rewrite as often as they need.</p> : <AiActionNote>Takes about a minute.</AiActionNote>}</div>
+          <div className="flex flex-col items-start gap-1"><Button size="sm" variant="secondary" loading={pending} disabled={bioUsed || (!bioIn.linkedin_about && !bioIn.website_bio && !bioIn.signature_line)} onClick={() => run(async () => { const r = await updateBio(p.talkId, bioIn, refused.bio); if (r.ok && r.data) setBioOut({ linkedin_about: r.data.linkedin_about, website_bio: r.data.website_bio, signature_line: r.data.signature_line }); if (!r.ok && r.code === "SPARK_BIO_LIMIT") setBioLimit(true); return r; }, undefined, "bio")}>Rewrite my bio with our system{p.hasMemberAccess ? "" : " (free plan: one use)"}</Button>{bioUsed ? <p role="status" className="t-compact text-[var(--text-secondary)]">You have used the one free bio rewrite. Your bio is below and you can still copy it. Members can rewrite as often as they need.</p> : <AiActionNote>Takes about a minute.</AiActionNote>}</div>
           {bioOut && (["linkedin_about", "website_bio", "signature_line"] as const).map((k) => (
             <div key={k} className="flex flex-col gap-1">
               <div className="flex items-center justify-between"><span className="t-compact font-medium">{k === "linkedin_about" ? "LinkedIn About" : k === "website_bio" ? "Website bio" : "Signature line"}</span><CopyButton text={bioOut[k] ?? ""} /></div>

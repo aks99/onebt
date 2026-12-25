@@ -90,7 +90,7 @@ export function PriorStages({ talkId, stages, lockedIdeaText, hasMemberAccess, o
               <div className="mt-2"><CopyButton compact variant="secondary" text={`${framing.experience} ${framing.firstTime}`} /></div>
             </AIDraftBlock>
           )}
-          {!framing && <div><Button variant="secondary" loading={pending} disabled={stages.length === 0 || !hasMemberAccess} onClick={() => run("Framing", async () => { const r = await generateFraming(talkId); if (r.ok && r.data) setFraming(r.data); return r; })}>Draft framing with AI</Button></div>}
+          {!framing && <div><Button variant="secondary" loading={pending} disabled={stages.length === 0 || !hasMemberAccess} onClick={() => run("Framing", async () => { const r = await generateFraming(talkId); if (r.ok && r.data) setFraming(r.data); return r; })}>Draft framing with our system</Button></div>}
           {!framing && hasMemberAccess && stages.length === 0 && <p className="t-metadata text-[var(--text-muted)]">Add a stage first; the framing is written from what you log.</p>}
           {!hasMemberAccess && <p className="t-metadata text-[var(--text-muted)]">The log is free. Framing and the summary are member tools.</p>}
         </Card>
@@ -105,7 +105,7 @@ export function PriorStages({ talkId, stages, lockedIdeaText, hasMemberAccess, o
               <div className="mt-2"><CopyButton compact variant="secondary" text={summary.paragraph} /></div>
             </AIDraftBlock>
           )}
-          {!summary && <div><Button variant="secondary" loading={pending} disabled={!hasMemberAccess} onClick={() => run("Summary", async () => { const r = await generateExperienceSummary(talkId); if (r.ok && r.data) setSummary(r.data); return r; })}>Draft the summary with AI</Button></div>}
+          {!summary && <div><Button variant="secondary" loading={pending} disabled={!hasMemberAccess} onClick={() => run("Summary", async () => { const r = await generateExperienceSummary(talkId); if (r.ok && r.data) setSummary(r.data); return r; })}>Draft the summary with our system</Button></div>}
         </Card>
       </div>
     </div>

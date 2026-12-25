@@ -66,7 +66,7 @@ export function PitchStudio({ pack, hasLockedIdea, hasSample, packsLeft }: { pac
         <div className="flex w-full flex-col gap-1 sm:w-auto sm:items-start">
           <div className="flex flex-wrap items-end gap-2">
             <label className="flex w-full min-w-0 flex-col gap-1 t-compact sm:w-72">Anything you want it to focus on? (optional)<input value={steer} onChange={(e) => setSteer(e.target.value)} placeholder="For example: plainer, warmer, for a health audience" className="h-11 w-full min-w-0 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-body" /></label>
-            <Button variant={pack ? "secondary" : "milestone"} disabled={!hasLockedIdea || noPacksLeft} loading={pending && !confirmRedo} loadingLabel="Writing your pack" onClick={() => (pack ? setConfirmRedo(true) : run("Pitch Pack", () => generatePack(steer)))}>{pack ? "Draft again" : "Draft my Pitch Pack with AI"}</Button>
+            <Button variant={pack ? "secondary" : "milestone"} disabled={!hasLockedIdea || noPacksLeft} loading={pending && !confirmRedo} loadingLabel="Writing your pack" onClick={() => (pack ? setConfirmRedo(true) : run("Pitch Pack", () => generatePack(steer)))}>{pack ? "Draft again" : "Draft my Pitch Pack with our system"}</Button>
           </div>
           {confirmRedo && <InlineConfirm question="This writes a new version of your Pitch Pack. Parts you changed may be rewritten. Draft it again?" yes="Yes, replace it" no="No, keep mine" busy={pending} onYes={() => { setConfirmRedo(false); run("Pitch Pack", () => generatePack(steer)); }} onNo={() => setConfirmRedo(false)} />}
           {pending && <p role="status" className="t-compact">Writing your Pitch Pack. You can stay on this page and wait.</p>}
@@ -74,7 +74,7 @@ export function PitchStudio({ pack, hasLockedIdea, hasSample, packsLeft }: { pac
           {packsLeft !== null && <span className="t-metadata text-[var(--text-muted)]">{packsLeft === 0 ? "Free plan: one draft. Members draft again as often as they like." : ""}</span>}
         </div>
       </div>
-      <WhatToDo steps={["Press Draft my Pitch Pack with AI. It takes about a minute.", "Read each part and change anything that does not sound like you. Your changes are saved when you leave a box.", "Press Copy to paste a part into an organizer's form."]} />
+      <WhatToDo steps={["Press Draft my Pitch Pack with our system. It takes about a minute.", "Read each part and change anything that does not sound like you. Your changes are saved when you leave a box.", "Press Copy to paste a part into an organizer's form."]} />
       {!hasLockedIdea && <Card><p className="t-body text-[var(--text-secondary)]">Lock an idea in the Idea Lab first. The pack is written only from the locked idea, your interview and your Prior Stages.</p></Card>}
       {pack?.stale && <div role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">Your idea or Prior Stages changed after this pack was written. Draft it again, or edit the accomplishment and why-you blocks.</div>}
       {notice && <p role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">{notice}</p>}
@@ -100,7 +100,7 @@ export function PitchStudio({ pack, hasLockedIdea, hasSample, packsLeft }: { pac
                   <span className="tabular">{words(v)} words</span>
                   <LimitCounter length={v.length} limit={LIMITS.packField} />
                   <CopyButton compact text={v} />
-                  {pack.field_sources?.[b.key] === "user" && (pack.ai_fields as any)?.[b.key] !== undefined && <Button size="sm" variant="ghost" onClick={() => run("Reset", () => resetPackField(pack.id, b.key))}>Reset to AI version</Button>}
+                  {pack.field_sources?.[b.key] === "user" && (pack.ai_fields as any)?.[b.key] !== undefined && <Button size="sm" variant="ghost" title="Put back the first draft from OneBigTalk" onClick={() => run("Reset", () => resetPackField(pack.id, b.key))}>From OneBigTalk<span className="sr-only">: put back the first draft of {b.title}</span></Button>}
                   {/* After the buttons: the note appears as the member leaves the box, and must not move Copy mid-click. */}
                   <SaveStatus state={fieldState[b.key] ?? "idle"} />
                 </div>

@@ -102,7 +102,7 @@ export async function resetPackField(packId: string, key: keyof PackFields): Pro
     const { data: pack } = await sb.from("pitch_packs").select("fields, ai_fields, field_sources, updated_at").eq("id", packId).eq("user_id", user.id).maybeSingle();
     if (!pack) return { ok: false, code: "NOT_FOUND", message: "That pack is not here." };
     const ai = normalizePackFields(pack.ai_fields as PackFields)[key];
-    if (ai === undefined) return { ok: false, code: "NO_AI_VERSION", message: "There is no AI version of this field." };
+    if (ai === undefined) return { ok: false, code: "NO_AI_VERSION", message: "There is no version from OneBigTalk for this field." };
     const { data: updated, error } = await sb.from("pitch_packs").update({ fields: { ...normalizePackFields(pack.fields as PackFields), [key]: ai }, field_sources: { ...(pack.field_sources as Record<string, string>), [key]: "llm" } }).eq("id", packId).eq("user_id", user.id).eq("updated_at", pack.updated_at).select("id").maybeSingle();
     if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not reset." };
     if (updated) {

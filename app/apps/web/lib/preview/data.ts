@@ -149,7 +149,7 @@ function events(now: Date): Row[] {
     form_url: `https://${name.toLowerCase()}.example.org/apply`, form_type: "google_form", form_fields: FORM_FIELDS,
     status_source_url: `https://${name.toLowerCase()}.example.org/speakers`, past_speakers_url: `https://${name.toLowerCase()}.example.org/past`,
     deadline_time: "23:59", deadline_timezone: "Europe/London", deadline_timezone_status: "stated", status_label: null, call_opens_on: null, end_date: null,
-    attendee_tier: "100", confidence: 0.9, ai_policy: "allowed_with_disclosure", ai_policy_snippet: "Tell us if you used AI tools to prepare your application.",
+    attendee_tier: "100", confidence: 0.9, ai_policy: "allowed_with_disclosure", ai_policy_snippet: "Tell us about any writing tools you used to prepare your application.",
     ai_policy_source_url: `https://${name.toLowerCase()}.example.org/faq`, criteria_snippet: "We look for one clear idea the audience has not heard before.",
     status_evidence: "Speaker applications are open.", local_connection_required: false, pitch_video_required: false, talk_length_target: "up to 12 minutes",
     last_verified_at: timeFrom(now, -4), organizers: { name: `${name} organizing team`, website_url: `https://${name.toLowerCase()}.example.org`, website_domain: `${name.toLowerCase()}.example.org`, instagram: null, linkedin_page: null },

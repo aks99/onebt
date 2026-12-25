@@ -131,7 +131,7 @@ export function StoryBank({ talkId, initial, lockedIdea }: { talkId: string; ini
   return (
     <div className="flex flex-col gap-4" aria-busy={pending || undefined}>
       <PageHead title="Story bank">Turn your memories into story cards you can place in the talk. Typed notes only.</PageHead>
-      <GuidedHint title="How it works">Pick a prompt, type rough notes, and let AI shape them into cards. Each card is a moment, a turning point and a takeaway. Tag where it might sit: hook, middle, close or backup.</GuidedHint>
+      <GuidedHint title="How it works">Pick a prompt, type rough notes, and let our system shape them into cards. Each card is a moment, a turning point and a takeaway. Tag where it might sit: hook, middle, close or backup.</GuidedHint>
       <Card className="flex flex-col gap-3">
         <label className="flex flex-col gap-1 t-compact">Prompt
           <select className={inputClass} value={promptKey} onChange={(e) => setPromptKey(e.target.value)}>{STORY_PROMPTS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}</select>
@@ -139,7 +139,7 @@ export function StoryBank({ talkId, initial, lockedIdea }: { talkId: string; ini
         <p className="t-compact text-[var(--text-secondary)]">{prompt.prompt}</p>
         <label className="flex flex-col gap-1 t-compact">Your raw notes<textarea className={taClass} rows={6} value={notes} maxLength={STORY_LIMITS.raw_notes.max} onChange={(e) => setNotes(e.target.value)} /><Count value={notes} field="raw_notes" /></label>
         <div className="flex flex-wrap gap-2">
-          <Button loading={pending} loadingLabel="Drafting" disabled={notes.trim().length < 20 || notes.length > STORY_LIMITS.raw_notes.max} onClick={extract}>Draft story cards with AI</Button>
+          <Button loading={pending} loadingLabel="Drafting" disabled={notes.trim().length < 20 || notes.length > STORY_LIMITS.raw_notes.max} onClick={extract}>Draft story cards with our system</Button>
           <Button variant="secondary" disabled={savingStory} onClick={() => goTo("new")}>Add a card by hand</Button>
         </div>
         <AiActionNote>{aiNote()}</AiActionNote>

@@ -42,7 +42,7 @@ describe("Idea Lab: no Stop that stops nothing", () => {
     mocks.savePastedMaterial.mockResolvedValue({ ok: true });
     mocks.generateIdeas.mockReturnValue(new Promise((done) => { finish = done; }));
     spark();
-    click("Draft five ideas with AI"); await flush();
+    click("Draft five ideas with our system"); await flush();
     none(/^Stop$/);
     expect(screen.getByText(/cannot be stopped/)).toBeTruthy();
     const again = screen.getAllByRole("button").find((b) => /Writing your five ideas/.test(b.textContent ?? ""));
@@ -105,7 +105,7 @@ describe("the outline names what it will change before it does it", () => {
   it("the first draft, with nothing to replace, does not ask", async () => {
     mocks.generateOutline.mockResolvedValue({ ok: true, data: { versionId: "v1", version: 1, notice: null } });
     render(h(OutlineEditor, { talkId: "t1", versionId: null, doc: null, status: null, versions: [], slotMinutes: 10, hasBrief: true, outlinesLeft: 3, hasScript: false } as never));
-    click("Draft my outline with AI"); await flush();
+    click("Draft my outline with our system"); await flush();
     expect(mocks.generateOutline).toHaveBeenCalledTimes(1);
   });
   it("Reopen to edit says the script waits for it to be finalized again, and the script part appears only when there is a script", async () => {

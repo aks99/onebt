@@ -120,7 +120,7 @@ describe("M3: Clips and quotes", () => {
   it("each new draft names the one it replaces", async () => {
     mocks.ai.mockResolvedValueOnce({ ok: true, output: { clips: [clip("one")] }, generation: "g1" }).mockResolvedValueOnce({ ok: true, output: { clips: [clip("two")] }, generation: "g2" }).mockResolvedValueOnce({ ok: true, output: { clips: [clip("three")] }, generation: "g3" });
     render(h(ClipsQuotes, props()));
-    await click("Draft clips with AI"); await click("Draft again"); await yes(); expect(title()).toBe("two"); expect(question()).toBeNull(); await click("Draft again"); await yes();
+    await click("Draft clips with our system"); await click("Draft again"); await yes(); expect(title()).toBe("two"); expect(question()).toBeNull(); await click("Draft again"); await yes();
     expect(replaced()).toEqual([null, "g1", "g2"]); expect(title()).toBe("three");
   });
   it("after a reload the saved plan stands in for the id", async () => {
@@ -155,12 +155,12 @@ describe("M3: Clips and quotes", () => {
   });
   it("a refused plan moves on, so the next try is a new one", async () => {
     mocks.ai.mockResolvedValue({ ok: false, code: "INVALID_CLIP_PLAN", message: "Clip durations must be 60 seconds or less.", generation: "bad" });
-    render(h(ClipsQuotes, props())); await click("Draft clips with AI"); await click("Draft clips with AI");
+    render(h(ClipsQuotes, props())); await click("Draft clips with our system"); await click("Draft clips with our system");
     expect(replaced()).toEqual([null, "bad"]);
   });
   it("quotes and carousel follow the same rules, on their own", async () => {
     mocks.ai.mockResolvedValueOnce({ ok: true, output: { quotes: [{ text: "q1" }], carousel: [] }, generation: "k1" });
-    render(h(ClipsQuotes, props())); await click("Draft quotes with AI"); await click("Draft again");
+    render(h(ClipsQuotes, props())); await click("Draft quotes with our system"); await click("Draft again");
     expect(question()).toBeTruthy(); expect(mocks.ai).toHaveBeenCalledOnce();
     mocks.ai.mockResolvedValueOnce({ ok: true, output: { quotes: [{ text: "q2" }], carousel: [] }, generation: "k2" });
     await yes();
@@ -174,7 +174,7 @@ describe("M3: the other tools name what they replace", () => {
   it("Pitches", async () => {
     mocks.ai.mockResolvedValue({ ok: true, output: { article_title: "T", article_body: "B", podcast_pitches: [] }, generation: "g1" });
     render(h(ArticlePitches, { talkId: "talk", initialTitle: "", initialBody: "", initialPitches: [] }));
-    await click("Draft article and pitches with AI"); await click("Draft again"); await click("Yes, replace it"); expect(third(mocks.ai)).toEqual([null, "g1"]);
+    await click("Draft article and pitches with our system"); await click("Draft again"); await click("Yes, replace it"); expect(third(mocks.ai)).toEqual([null, "g1"]);
   });
   it("Titles", async () => {
     mocks.ai2b.mockResolvedValue({ ok: true, data: { candidates: [{ title: "T", catchphrase: "C", angle: "", tedx_compliant: true, notes: "" }] }, generation: "g1" });
@@ -193,13 +193,13 @@ describe("M3: the other tools name what they replace", () => {
     mocks.ai2b.mockResolvedValue({ ok: true, data: { strength: "a", tighten: "b", follow_up: "c", score: 3 }, generation: "g1" });
     render(h(InterviewPrep, { talkId: "talk", lockedIdea: "Idea", initial: [] }));
     type("Your typed answer", "An answer that is long enough to be read.");
-    await click("Get AI feedback"); await click("Get AI feedback"); expect(third(mocks.ai2b)).toEqual([null, "g1"]);
+    await click("Get feedback from our system"); await click("Get feedback from our system"); expect(third(mocks.ai2b)).toEqual([null, "g1"]);
   });
   it("Stage ladder moves on only when the steps were saved", async () => {
     mocks.ai2b.mockResolvedValue({ ok: true, data: { steps: [{ stage_type: "local_talk", title: "Library", why_it_helps: "", target_timing: "" }] }, generation: "g1" });
     mocks.post2b.mockResolvedValueOnce({ ok: false, code: "SAVE_FAILED", message: "no" }).mockResolvedValue({ ok: true });
     render(h(StageLadder, { talkId: "talk", lockedIdea: "Idea", priorStages: [], initial: [] }));
-    for (let i = 0; i < 3; i++) await click(/Draft a stepping-stone plan with AI/);
+    for (let i = 0; i < 3; i++) await click(/Draft a stepping-stone plan with our system/);
     expect(third(mocks.ai2b)).toEqual([null, null, "g1"]);
   });
 });

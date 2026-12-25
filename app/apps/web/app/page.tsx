@@ -36,7 +36,7 @@ const JOURNEY = Object.values(STAGE_PLAIN);
 const FAQ: { q: string; a: string }[] = [
   { q: "Will this get me chosen for a TEDx stage?", a: "Nobody can promise that, and we do not. Organizers choose ideas. What this does is help you prepare one idea properly, find the events it fits, and apply well, as many times as it takes." },
   { q: "Do you apply for me or contact organizers?", a: "No. You paste your answers into the organizer's own form and press submit there. We never submit an application, never contact an organizer, and never sell or broker a speaking slot." },
-  { q: "Does the AI write my talk?", a: "Not from nothing. You write the Idea Brief in your own words. The AI turns it into an outline, which you edit and finalize. Only then is a script drafted, from that outline alone, and you own and edit every word." },
+  { q: "Does your system write my talk?", a: "Not from nothing. You write the Idea Brief in your own words. Our system turns it into an outline, which you edit and finalize. Only then is a script drafted, from that outline alone, and you own and edit every word." },
   { q: "Do I have to record myself?", a: "No. The product is text only. Nothing asks for your camera or microphone, and nothing is recorded, uploaded or analyzed." },
   { q: "What happens when the trial ends?", a: `After ${PRICING.trial.days} days your account stays on the free plan. Your idea, its scorecard and your first application record stay with it. There is no card on file and nothing to cancel.` },
   { q: "Can I cancel?", a: "In two clicks, from your Plan page. Your first purchase has a 30-day money-back period, and what you wrote stays readable and exportable on the free plan." },

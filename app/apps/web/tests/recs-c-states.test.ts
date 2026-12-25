@@ -103,7 +103,7 @@ describe("the board shows every status and offers only moves the server takes", 
   it.each(boardPairs)("pressing the board button %s to %s moves the saved application", async (from, to) => {
     const { r } = seedApp(from);
     render(h(Board, { cards: [card(from as PipelineStatus, { id: "a1", name: "Pune" })] }));
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: label(to) })); });
+    await act(async () => { fireEvent.click(to === "applied" ? screen.getByRole("checkbox", { name: /I submitted the organizer form/ }) : screen.getByRole("button", { name: label(to) })); });
     for (let i = 0; i < 2; i++) {
       const ask = screen.queryByRole("group", { name: "Confirm" });
       if (ask) await act(async () => { fireEvent.click(within(ask).getByRole("button", { name: "Yes" })); });
@@ -126,23 +126,25 @@ describe("the detail page offers what the table allows", () => {
   const ev: AppEvent = { id: "e1", name: "TEDxPune", city: "Pune", country_code: "IN", theme: null, form_url: "https://form.example/x", application_deadline: null, ai_policy: "allowed", ai_policy_snippet: null, talk_length_target: null, local_connection_required: null, pitch_video_required: null, expired: false };
   const view = (a: Partial<AppDetail>) => render(h(ApplicationDetail, { app: { ...base, ...a }, ev, fields: [{ key: "bio", label: "Bio", required: true }], hasPack: true, tailoredLeft: 3, hasMemberAccess: true }));
   const has = (name: RegExp | string) => !!screen.queryByRole("button", { name });
+  const box = () => screen.queryByRole("checkbox", { name: "I submitted the organizer form" }) as HTMLInputElement | null;
 
-  it.each(ALL.filter((s) => s !== "withdrawn"))("%s: Mark as applied, Move to Ready, Park and the outcome control follow the table", (status) => {
+  it.each(ALL.filter((s) => s !== "withdrawn"))("%s: the submitted checkbox, Move to Ready, Park and the outcome control follow the table", (status) => {
     view({ status, applied_at: SENT.includes(status) ? "2026-01-05" : null, outcome: ["accepted", "declined"].includes(status) ? status : null, outcome_at: ["accepted", "declined"].includes(status) ? "2026-02-01" : null });
-    expect(has("Mark as applied"), "applied").toBe(EXPECTED[status].includes("applied"));
+    expect(!!box() && !box()!.disabled, "applied").toBe(EXPECTED[status].includes("applied"));
+    if (SENT.includes(status)) { expect(box()!.checked).toBe(true); expect(box()!.disabled).toBe(true); }
     expect(has("Move to Ready"), "ready").toBe(EXPECTED[status].includes("ready"));
     expect(has(/Park this application/), "park").toBe(WORKING.includes(status));
     expect(has(/Log an outcome|Change outcome/), "outcome").toBe(EXPECTED[status].includes("accepted") || ["accepted", "declined"].includes(status));
   });
   it("a sent application that was withdrawn can change its outcome but cannot be marked applied again", () => {
     view({ status: "withdrawn", applied_at: "2026-01-05", outcome: "withdrawn", outcome_at: "2026-02-01" });
-    expect(has("Mark as applied")).toBe(false);
+    expect(!!box()).toBe(false);
     expect(has(/Change outcome/)).toBe(true);
     expect(has(/Reopen/)).toBe(false);
   });
   it("a parked application offers Reopen and nothing that moves it forward", () => {
     view({ status: "withdrawn", parked_at: "2026-01-02T00:00:00Z" });
     expect(has("Reopen this application")).toBe(true);
-    expect(has("Mark as applied") || has("Move to Ready") || has(/Park this application/) || has(/outcome/i)).toBe(false);
+    expect(!!box() || has("Move to Ready") || has(/Park this application/) || has(/outcome/i)).toBe(false);
   });
 });

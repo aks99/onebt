@@ -177,7 +177,7 @@ export function AppShell({ children, talkTitle, rings, staff, admin, featureFlag
 
       <main id="main" className="mx-auto w-full max-w-[var(--content-max)] px-4 pb-24 pt-6 md:pb-10 md:pl-[calc(var(--rail)+24px)] md:pr-6">
         {!memberAccess && MEMBER_TOOL_PATHS.includes(path) && (
-          <p role="note" className="mb-4 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-2)] p-3 t-compact">This is a member tool. On the free plan, or while your plan is paused, you can look around, but saving and AI drafts here need an active membership. <Link href="/me/plan" className="underline">See the plans</Link></p>
+          <p role="note" className="mb-4 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-2)] p-3 t-compact">This is a member tool. On the free plan, or while your plan is paused, you can look around, but saving and drafts from our system here need an active membership. <Link href="/me/plan" className="underline">See the plans</Link></p>
         )}
         {children}
       </main>

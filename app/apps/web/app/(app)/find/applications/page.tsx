@@ -42,14 +42,14 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div><h1 className="t-page-title">Applications</h1><p className="t-compact text-[var(--text-secondary)]">One per event per year. You write, you submit on the organizer's form, you mark it applied.</p></div>
+        <div><h1 className="t-page-title">Applications</h1><p className="t-compact text-[var(--text-secondary)]">One per event per year. You write, you submit on the organizer's form, then you tick the box here to say you did.</p></div>
         <div className="flex flex-wrap items-center gap-3">
           <span className="t-compact tabular">{readyError ? "Ready applications sent: not available just now" : <>Ready applications sent: <strong>{counter?.sent ?? 0}</strong> of 100</>}</span>
           <a href="/api/export/pipeline.csv" className="inline-flex min-h-11 items-center t-compact underline" >Download my list (spreadsheet)</a>
           <Link href="/find/events" className="inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact">Add from the Event Finder</Link>
         </div>
       </div>
-      <GuidedHint title="How the board works">Follow each application from planned to a decision. You write and submit on the organizer's own form, then mark it applied here.</GuidedHint>
+      <GuidedHint title="How the board works">Follow each application from planned to a decision. You write and submit on the organizer's own form, then tick "I submitted the organizer form" here.</GuidedHint>
       {!appsError && activeDrafts >= 5 && <div role="status" className="rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface-2)] p-3 t-compact">You have {activeDrafts} applications in Drafting or Ready. Finish one, or press Park this application on one you will not finish, before starting another. Organizers get better applications that way.</div>}
       {!appsError && !accessError && !access && cards.length >= 1 && <div role="status" className="rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface-2)] p-3 t-compact">The free plan keeps one application record. Members keep every application, personalize each one and see the Readiness Review.</div>}
       <Card className="flex flex-col gap-2">

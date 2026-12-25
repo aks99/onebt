@@ -65,7 +65,7 @@ export function MemberReviews({ applications, scripts, canBuy }: { applications:
           <div><Link href="/pricing" className="inline-flex min-h-11 items-center rounded-[var(--radius)] bg-[var(--primary)] px-4 t-compact font-medium text-[var(--primary-foreground)]">See the plans</Link></div>
         </Card>
       )}
-      <p className="t-metadata text-[var(--text-muted)]">Reviews are written by a person on our team, not by AI. They cannot promise that an organizer will choose you, and we never contact organizers for you.</p>
+      <p className="t-metadata text-[var(--text-muted)]">Reviews are written by a person on our team, not by our system. They cannot promise that an organizer will choose you, and we never contact organizers for you.</p>
 
       <section className="flex flex-col gap-3" aria-label="Your reviews">
         <h2 className="t-section">Your reviews</h2>
