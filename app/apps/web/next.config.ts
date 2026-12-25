@@ -1,4 +1,3 @@
-import { resolve } from "node:path";
 import type { NextConfig } from "next";
 
 // Headers sent with every page.
@@ -16,7 +15,9 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
-  outputFileTracingRoot: resolve(__dirname, "../.."),
+  // The prompt files and export fonts are read from disk at run time by computed paths, which the build cannot
+  // follow on its own, so they are listed here. outputFileTracingRoot is deliberately not set: Vercel sets it to
+  // the repository root and locates this app relative to that, and Next finds the workspace root (app/) locally.
   outputFileTracingIncludes: {
     "/*": ["../../packages/prompts/preamble.md", "../../packages/prompts/actions/**/*"],
     "/api/export/**": ["./lib/write/fonts/*"],
