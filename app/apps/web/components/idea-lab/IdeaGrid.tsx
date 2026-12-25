@@ -60,7 +60,7 @@ export function IdeaGrid({ ideas, compare }: { ideas: IdeaRow[]; compare?: boole
             <li key={i.id}>
               <Card className={cx("flex h-full flex-col gap-2", sel && "border-[var(--accent-outline)]")}>
                 <div className="flex items-start justify-between gap-2">
-                  <span className="t-metadata text-[var(--ai-text)]">{i.source === "user" ? "Your words" : "Our system's draft"}</span>
+                  <span className="t-metadata text-[var(--ai-text)]">{i.source === "user" ? "Your edit" : "From OneBigTalk"}</span>
                   <ScoreLine score={i.score} />
                 </div>
                 <Link href={`/find/idea-lab/${i.id}`} className="t-section">{i.title_working ?? "Untitled idea"}</Link>

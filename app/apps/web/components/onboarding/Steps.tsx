@@ -139,7 +139,7 @@ export function PickAndMatch({ ideas, path, initialPicked = null }: { ideas: Onb
         <ul className="grid gap-3 sm:grid-cols-2">
           {ideas.map((i) => { const t = totalScore(i.score); const sel = picked === i.id; const scores = rubricScores(i.score); return (
             <li key={i.id}><Card className={cx("flex h-full flex-col gap-2", sel && "border-[var(--text)] bg-[var(--surface-2)] shadow-[inset_0_0_0_1px_var(--text)]")}>
-              <div className="flex items-center justify-between"><span className="t-metadata text-[var(--ai-text)]">Our system's draft</span>{t && <span className="t-compact tabular">Score {t.total}/{t.max}</span>}</div>
+              <div className="flex items-center justify-between"><span className="t-metadata text-[var(--ai-text)]">From OneBigTalk</span>{t && <span className="t-compact tabular">Score {t.total}/{t.max}</span>}</div>
               <h2 className={cx("t-section", sel && "font-medium")}><SelectedMark selected={sel} />{i.title_working}</h2><p className="t-compact text-[var(--text-secondary)]">{i.throughline}</p>
               <details className="t-compact">
                 <summary className="inline-flex min-h-11 cursor-pointer items-center underline underline-offset-2">Why this idea</summary>

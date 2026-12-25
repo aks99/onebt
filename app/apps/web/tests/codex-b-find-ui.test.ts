@@ -67,8 +67,8 @@ describe("finding 5: the Idea Card and the grid show an idea that was edited bef
     expect(screen.queryByLabelText("Scorecard")).toBeNull();
     expect(screen.getByText("This idea has no score. If you changed its wording, the old score was cleared. Press Score again, then lock it.")).toBeTruthy();
     // The edited field is the member's; the untouched ones are still the AI draft.
-    expect(screen.getByLabelText("Your idea in one sentence, Your words")).toBeTruthy();
-    expect(screen.getByLabelText("Who disagrees, Our system's draft")).toBeTruthy();
+    expect(screen.getByLabelText("Your idea in one sentence, Your edit")).toBeTruthy();
+    expect(screen.getByLabelText("Who disagrees, From OneBigTalk")).toBeTruthy();
   });
 
   it("the grid renders such candidates, and comparing two of them does not crash", () => {
@@ -96,7 +96,7 @@ describe("finding 5: the Idea Card and the grid show an idea that was edited bef
     mocks.refineThroughline.mockResolvedValue({ ok: true, data: { recommended: "A stop rule beats a longer checklist", alternatives: ["Anyone may stop the operation"], generation: "g1", notice: null } });
     mocks.updateIdeaField.mockResolvedValue({ ok: true });
     render(h(IdeaCardDetail, { idea: { ...idea, score: null }, expansion: null, canLock: true, scorecardsLeft: 3 }));
-    fireEvent.click(within(screen.getByLabelText("Your idea in one sentence, Our system's draft")).getByRole("button", { name: "Draft again" }));
+    fireEvent.click(within(screen.getByLabelText("Your idea in one sentence, From OneBigTalk")).getByRole("button", { name: "Draft again" }));
     const use = await screen.findAllByRole("button", { name: "Use" });
     expect(use).toHaveLength(2);
     fireEvent.click(use[0]);
@@ -106,7 +106,7 @@ describe("finding 5: the Idea Card and the grid show an idea that was edited bef
   it("finding 47: a typed edit is still saved as the member's words", async () => {
     mocks.updateIdeaField.mockResolvedValue({ ok: true });
     render(h(IdeaCardDetail, { idea: { ...idea, score: null }, expansion: null, canLock: true, scorecardsLeft: 3 }));
-    fireEvent.click(within(screen.getByLabelText("Your idea in one sentence, Our system's draft")).getByRole("button", { name: "Edit" }));
+    fireEvent.click(within(screen.getByLabelText("Your idea in one sentence, From OneBigTalk")).getByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Your idea in one sentence" }), { target: { value: "My own line" } });
     fireEvent.click(screen.getByRole("button", { name: "Save as my words" }));
     await waitFor(() => expect(mocks.updateIdeaField).toHaveBeenCalledExactlyOnceWith("i1", "throughline", "My own line"));

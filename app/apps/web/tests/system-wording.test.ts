@@ -72,12 +72,15 @@ describe("the copy lint rule", () => {
 });
 
 describe("what people see", () => {
-  it("a draft is labelled as our system's", () => {
+  it("a draft is labelled From OneBigTalk, and the member's text Your edit", () => {
     render(h(AIDraftBlock, { label: "ai_draft", title: "Bio", children: "text" }));
-    expect(screen.getByRole("region", { name: "Bio, Our system's draft" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Bio, From OneBigTalk" })).toBeTruthy();
     cleanup();
     render(h(AIDraftBlock, { label: "ai_assisted", children: "text" }));
-    expect(screen.getByText("Our system's draft, edited")).toBeTruthy();
+    expect(screen.getByText("From OneBigTalk, edited")).toBeTruthy();
+    cleanup();
+    render(h(AIDraftBlock, { label: "your_words", title: "Bio", children: "text" }));
+    expect(screen.getByRole("region", { name: "Bio, Your edit" })).toBeTruthy();
   });
   it("the Pitch Pack control reads From OneBigTalk and puts the stored draft back", async () => {
     const pack: PackRow = { id: "p1", version: 1, stale: false, created_at: "2026-11-01T12:00:00Z", pitch_kit: null, field_sources: { one_sentence: "user" }, ai_fields: { one_sentence: "First draft" } as any, fields: { one_sentence: "My own words" } };
