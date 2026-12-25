@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Card, cx, usDate } from "@onebigtalk/ui";
+import { InlineConfirm } from "@/components/ui/InlineConfirm";
 import { finalizeOutline, generateOutline, reopenOutline, saveOutline } from "@/app/(app)/write/actions";
 import { OUTLINE_EMPTY_MESSAGE, formatClock, outlineUsable, storyConsentProblems, type OutlineDoc, type OutlineSection, type TalkingPoint } from "@/lib/write/rules";
 import { Gate, gateFor } from "@/components/Gate";
@@ -53,7 +54,7 @@ export function OutlineEditor({ talkId, versionId, doc: initial, status, version
   // An action that makes a new version returns its id, and the page moves to it: the version on screen, the one
   // "Save edits" builds on and the one "Finalize" names are then the same version (ASTRA-7).
   const run = (fn: () => Promise<{ ok: boolean; code?: string; message?: string; data?: { versionId?: string; notice?: string | null } }>, wasSave = false, redoOf: string | null = null) => {
-    setMsg(null); setShown({ for: versionId });
+    setAsk(null); setMsg(null); setShown({ for: versionId });
     start(async () => {
       const r = await fn();
       if (!r.ok) { setMsg({ code: r.code ?? "ERROR", message: r.message ?? GENERIC_ERROR }); return; }
@@ -63,6 +64,8 @@ export function OutlineEditor({ talkId, versionId, doc: initial, status, version
       if (made && made !== versionId) router.replace(`/write/outline?v=${made}`); else router.refresh();
     });
   };
+  // Upstream changes say what they will hide or reset before they run. The button that asked stays on screen, so focus is not lost.
+  const [ask, setAsk] = useState<"redo" | "reopen" | null>(null);
   const update = (fn: (d: OutlineDoc) => OutlineDoc) => { if (!doc || final || pending) return; setDoc(fn(doc)); setDirty(true); };
   const setSection = (i: number, patch: Partial<OutlineSection>) => update((d) => ({ sections: d.sections.map((s, k) => k === i ? { ...s, ...patch } : s) }));
   const setPoint = (i: number, j: number, patch: Partial<TalkingPoint>) => update((d) => ({ sections: d.sections.map((s, k) => k === i ? { ...s, talking_points: s.talking_points.map((p, m) => m === j ? { ...p, ...patch } : p) } : s) }));
@@ -79,11 +82,13 @@ export function OutlineEditor({ talkId, versionId, doc: initial, status, version
         <div><h1 className="t-page-title">Outline</h1><p className="t-compact text-[var(--text-secondary)]">Talking points, not prose. Edit every line, then finalize. The script is written only from the finalized outline.</p></div>
         <div className="flex flex-col gap-1">
           <div className="flex flex-wrap gap-2">
-            {!final && <Button variant={doc ? "secondary" : "milestone"} disabled={!hasBrief || dirty} loading={pending} loadingLabel="Drafting the outline" onClick={() => run(() => generateOutline(talkId), false, doc ? versionId : null)}>{doc ? "Draft again from my brief" : "Draft my outline with AI"}</Button>}
+            {!final && <Button variant={doc ? "secondary" : "milestone"} disabled={!hasBrief || dirty} loading={pending} loadingLabel="Drafting the outline" onClick={() => doc ? setAsk("redo") : run(() => generateOutline(talkId), false, null)}>{doc ? "Draft again from my brief" : "Draft my outline with AI"}</Button>}
             {doc && !final && <Button disabled={!dirty || !usable} loading={pending} onClick={() => run(() => saveOutline(versionId!, doc), true)}>Save edits</Button>}
             {doc && !final && versionId && <Button variant="milestone" disabled={dirty || consentIssues.length > 0 || !usable} loading={pending} onClick={() => run(() => finalizeOutline(versionId))}>Finalize outline</Button>}
-            {final && versionId && <Button variant="ghost" loading={pending} onClick={() => run(() => reopenOutline(versionId))}>Reopen to edit</Button>}
+            {final && versionId && <Button variant="ghost" loading={pending} onClick={() => setAsk("reopen")}>Reopen to edit</Button>}
           </div>
+          {ask === "redo" && doc && !final && !pending && <InlineConfirm question="Draft the outline again from your brief? It uses one outline. The new outline replaces the one on screen and has to be finalized again. Your current version is kept under Versions." yes="Yes, draft again" no="No, keep this outline" onYes={() => run(() => generateOutline(talkId), false, versionId)} onNo={() => setAsk(null)} />}
+          {ask === "reopen" && final && versionId && !pending && <InlineConfirm question={`Reopen this outline to edit? It stops being final, so the script cannot be drafted or continued until you finalize it again.${hasScript ? " Your script stays, and if the outline changes it is marked as written from an earlier outline." : ""}`} yes="Yes, reopen it" no="No, keep it final" onYes={() => run(() => reopenOutline(versionId))} onNo={() => setAsk(null)} />}
           {!final && <AiActionNote>{aiNote({ uses: outlinesLeft !== null ? { left: outlinesLeft, one: "outline", many: "outlines" } : null, keeps: doc ? "Your current version is kept." : null })}</AiActionNote>}
         </div>
       </div>

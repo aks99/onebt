@@ -74,7 +74,7 @@ describe("M2: the published link in onboarding", () => {
     render(h(PathAndQuestions, { initialPath: "published" }));
     expect(screen.getByText(OFFICIAL_LINK_HINT)).toBeTruthy();
     fill("http://www.youtube.com/watch?v=abcDEF12345"); await click(/^Continue/);
-    expect(screen.getByRole("alert").textContent).toBe(OFFICIAL_LINK_ERROR);
+    expect(screen.getByRole("alert").textContent).toContain(OFFICIAL_LINK_ERROR);
     expect(mocks.startTalk).not.toHaveBeenCalled();
   });
   it("shows the server's refusal once, at the field", async () => {
@@ -82,7 +82,9 @@ describe("M2: the published link in onboarding", () => {
     render(h(PathAndQuestions, { initialPath: "published" }));
     fill("https://m.youtube.com/watch?v=abcDEF12345"); await click(/^Continue/);
     expect(mocks.startTalk).toHaveBeenCalledOnce();
-    expect(screen.getAllByRole("alert").map((e) => e.textContent)).toEqual([OFFICIAL_LINK_ERROR]);
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].textContent).toContain(OFFICIAL_LINK_ERROR);
   });
 });
 
@@ -243,7 +245,7 @@ describe("M5: the buttons", () => {
   it("a refusal is shown and nothing is refreshed", async () => {
     vi.stubGlobal("fetch", json({ error: "PAUSE_LIMIT", message: "You can pause once a year." }, 409));
     render(h(PauseControl, { nextPauseAt: null })); await click("Pause"); await click("Pause my plan");
-    expect(screen.getByRole("alert").textContent).toBe("You can pause once a year."); expect(mocks.refresh).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toContain("You can pause once a year."); expect(mocks.refresh).not.toHaveBeenCalled();
   });
   it("Resume sends resume", async () => {
     const fetchMock = json({ ok: true }); vi.stubGlobal("fetch", fetchMock);

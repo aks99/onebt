@@ -3,6 +3,7 @@ import { rankEvents, type MatchEvent, type MatchIdea, type MatchProfile, type Ma
 import type { EventCardData, MemberState } from "@/components/events/EventCard";
 import { eventSearchFilter } from "./search";
 import { applicationsByEvent, earlierLinks } from "@/lib/pipeline/cycle";
+import { freeRecordLeft } from "@/lib/pipeline/freeRecord";
 
 // Loads what the Event Finder needs with RLS on: the catalogue slice, the member's locked idea and profile,
 // accepted tags, and the member's own target, watch and application sets. Ranks in memory (a few thousand rows).
@@ -11,7 +12,7 @@ export interface Filters { country?: string; region?: string; city?: string; typ
 
 export interface FinderData {
   events: EventCardData[]; matches: Map<string, MatchResult>; state: Map<string, MemberState>;
-  apply: MatchResult[]; watch: MatchResult[]; idea: MatchIdea | null; hasMemberAccess: boolean; profile: MatchProfile;
+  apply: MatchResult[]; watch: MatchResult[]; idea: MatchIdea | null; hasMemberAccess: boolean; profile: MatchProfile; freeRecordLeft: boolean;
 }
 
 export async function loadFinder(userId: string, talkId: string | null, f: Filters, now = new Date()): Promise<FinderData> {
@@ -38,13 +39,14 @@ export async function loadFinder(userId: string, talkId: string | null, f: Filte
     }
     return q;
   }
-  const [{ data: evs, error: eventsError }, { data: idea }, { data: profile }, { data: targets }, { data: watches }, { data: apps }] = await Promise.all([
+  const [{ data: evs, error: eventsError }, { data: idea }, { data: profile }, { data: targets }, { data: watches }, { data: apps }, oneRecordLeft] = await Promise.all([
     member ? memberEvents() : sb.rpc("spark_event_preview"),
     talkId ? sb.from("ideas").select("title_working, throughline, belief_challenged").eq("talk_id", talkId).eq("status", "locked").maybeSingle() : Promise.resolve({ data: null }),
     sb.from("profiles").select("city, region, country_code, travel_radius_km, hometown, alma_mater, places_lived").eq("user_id", userId).maybeSingle(),
     sb.from("target_list").select("event_id").eq("user_id", userId),
     sb.from("event_watches").select("event_id").eq("user_id", userId),
     sb.from("applications").select("id, event_id, status, cycle_year, created_at, applied_at").eq("user_id", userId).not("event_id", "is", null).order("created_at", { ascending: true }),
+    freeRecordLeft(sb, userId),
   ]);
   if (eventsError) throw new Error(eventsError.message);
   // F1.4.4 Local-connection finder: events in the member's city, hometown, places lived, or at the alma mater.
@@ -91,5 +93,5 @@ export async function loadFinder(userId: string, talkId: string | null, f: Filte
   const shownIds = new Set([...apply, ...watch].map((r) => r.eventId));
   const shown = member ? list.filter((e) => shownIds.has(e.id)) : list;
   return { events: shown as EventCardData[], matches: member ? matches : new Map(), state,
-    apply, watch, idea: matchIdea, hasMemberAccess: member, profile: mp };
+    apply, watch, idea: matchIdea, hasMemberAccess: member, profile: mp, freeRecordLeft: oneRecordLeft };
 }

@@ -31,6 +31,7 @@ export interface JourneyInput {
   beatsDue?: number;                 // beats whose review is today or overdue (F3.6)
   eventDate?: string | null;         // once accepted or invited
   published: boolean;
+  delivered?: boolean;               // the publication state is delivered or later (isDeliveredOrLater): the talk has been given
   launchSteps: number;               // launch plan steps marked done
   launchTotal?: number;              // steps in the launch plan; when every one is done there is no next step
   weekCompleted: number;
@@ -78,6 +79,9 @@ export function nextBestAction(s: JourneyInput): NextAction {
     if (s.launchTotal !== undefined && s.launchTotal > 0 && s.launchSteps >= s.launchTotal) return { title: "Look back over your finished launch plan", minutes: 5, reason: s.launchTotal === 1 ? "because the one step of your launch plan is done" : `because all ${s.launchTotal} steps of your launch plan are done`, href: "/amplify/launch", alt: { title: "Update your bio with the talk", minutes: 5, href: "/amplify/launch#bio" } };
     return { title: "Do the next launch step", minutes: 15, reason: `because ${plural(s.launchSteps, "step")} of your launch plan are done`, href: "/amplify/launch", alt: { title: "Update your bio with the talk", minutes: 5, href: "/amplify/launch#bio" } };
   }
+
+  // Given but not yet published: rehearsal advice no longer fits. The next thing that exists is the publication state.
+  if (s.delivered) return { title: "Check your publication status and launch plan", minutes: 2, reason: "because you have given the talk and the launch plan starts from the official link", href: "/amplify/launch" };
 
   // Deadline pressure wins when an application is open and near.
   const openDeadline = s.applications
@@ -166,6 +170,8 @@ export function computeJourney(s: JourneyInput): JourneyStage[] {
     write: s.scriptLocked,
     rehearse: s.fitToTime === true && s.beatsTotal > 0 && s.beatsMastered >= s.beatsTotal,
     perform: (() => {
+      // A talk recorded as delivered or published has been given, whatever the event date says.
+      if (s.delivered || s.published) return true;
       if (!s.eventDate) return false;
       const now = s.now ?? new Date();
       // A date-only event day (YYYY-MM-DD) is not complete until the end of that day.
@@ -181,7 +187,7 @@ export function computeJourney(s: JourneyInput): JourneyStage[] {
     apply: skipsFind ? skipNote : `${sent} sent${accepted ? ", accepted" : ""}`,
     write: s.scriptLocked ? "script locked" : s.outlineFinal ? "outline final" : s.briefChars >= 500 && !s.briefSaved ? "brief not saved yet" : `brief ${Math.min(s.briefChars, 500)}/500`,
     rehearse: s.beatsTotal > 0 ? `${s.beatsMastered}/${s.beatsTotal} beats` : "not started",
-    perform: s.eventDate ? `event ${usDate(s.eventDate)}` : "no date yet",
+    perform: s.eventDate ? `event ${usDate(s.eventDate)}` : s.delivered || s.published ? "talk given" : "no date yet",
     amplify: s.published ? `${s.launchSteps} launch steps` : "not published",
   };
   if (s.path === "published") {
@@ -189,9 +195,11 @@ export function computeJourney(s: JourneyInput): JourneyStage[] {
     if (!done.position) notes.position = "talk already given";
     if (!done.write) notes.write = "talk already given";
     if (!done.rehearse) notes.rehearse = "talk already given";
-    if (!done.perform) notes.perform = s.eventDate ? notes.perform : "talk already given";
+    if (!s.eventDate) notes.perform = "talk already given";
     done.position = done.discover = done.apply = done.write = done.rehearse = done.perform = true;
   }
+  // Given is given: rehearsing is not left open behind a finished talk.
+  if ((s.delivered || s.published) && !done.rehearse) { done.rehearse = true; if (s.beatsTotal === 0) notes.rehearse = "talk already given"; }
   const firstOpen = STAGE_ORDER.findIndex((st) => !done[st]);
   return STAGE_ORDER.map((stage, i) => {
     let state: StageState;

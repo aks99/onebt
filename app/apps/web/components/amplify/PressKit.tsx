@@ -1,17 +1,18 @@
 "use client";
 import Link from "next/link";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { Button, Card } from "@onebigtalk/ui";
 import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
 import { GENERIC_ERROR } from "@/lib/ui/copy";
-import { postAmplify, type PressKitContent } from "@/lib/phase2-client";
+import { createSaveQueue, type PressKitContent } from "@/lib/phase2-client";
 import { ComplianceNote, MsgBanner, Notice, PageHead, inputClass, taClass, type Msg } from "./shared";
 
 // F4.7 Press kit: editor on one side, a clean preview on the other; PDF and Markdown come from the saved copy.
 const lines = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
 
 // neverSaved: the fields are pre-filled but nothing is stored yet, so a download would not match the preview.
-export function PressKit({ talkId, initial, neverSaved = false }: { talkId: string; initial: PressKitContent; neverSaved?: boolean }) {
+export function PressKit({ talkId, initial, neverSaved = false, updatedAt }: { talkId: string; initial: PressKitContent; neverSaved?: boolean; updatedAt?: string | null }) {
+  const queue = useRef(createSaveQueue(updatedAt)).current;
   const [unsaved, setUnsaved] = useState(neverSaved);
   const [c, setC] = useState<PressKitContent>(initial);
   const [msg, setMsg] = useState<Msg>(null); const [ok, setOk] = useState<string | null>(null);
@@ -19,7 +20,7 @@ export function PressKit({ talkId, initial, neverSaved = false }: { talkId: stri
   useUnsavedWarning(dirty);
   const set = (patch: Partial<PressKitContent>) => { setC((x) => ({ ...x, ...patch })); setDirty(true); setOk(null); };
   const save = () => { setMsg(null); setOk(null); start(async () => {
-    const r = await postAmplify("press_kit", talkId, { content: c });
+    const r = await queue.save("press_kit", talkId, { content: c });
     if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? GENERIC_ERROR }); else { setOk("Press kit saved."); setDirty(false); setUnsaved(false); }
   }); };
   const dl = "inline-flex min-h-11 items-center rounded-[var(--radius)] border border-[var(--border)] px-3 t-compact hover:bg-[var(--surface-2)]";

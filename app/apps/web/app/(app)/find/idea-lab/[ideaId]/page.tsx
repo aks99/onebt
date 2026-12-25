@@ -5,6 +5,8 @@ import { currentPeriodStart } from "@/lib/allowances";
 import { IdeaCardDetail, type Expansion, type IdeaDetail } from "@/components/idea-lab/IdeaCardDetail";
 
 export const dynamic = "force-dynamic";
+// The server actions this page hosts call the model (up to a minute).
+export const maxDuration = 60;
 
 export default async function IdeaCardPage({ params }: { params: Promise<{ ideaId: string }> }) {
   const { ideaId } = await params;

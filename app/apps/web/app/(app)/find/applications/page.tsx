@@ -25,7 +25,7 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
   const sp = await searchParams;
   const sb = await supabaseServer();
   const [{ data: apps, error: appsError }, { data: ready, error: readyError }, { data: access, error: accessError }] = await Promise.all([
-    sb.from("applications").select("id, status, applied_at, send_logged_at, parked_at, follow_up_at, follow_up_sent_at, outcome, outcome_at, event_date, readiness, readiness_passed, counts_toward_100, event_name_manual, stale, events:tracked_catalogue_events(name, city, country_code, application_deadline, application_status, expired)").eq("talk_id", talk.id).order("updated_at", { ascending: false }).limit(1000),
+    sb.from("applications").select("id, event_id, status, applied_at, send_logged_at, parked_at, follow_up_at, follow_up_sent_at, outcome, outcome_at, event_date, readiness, readiness_passed, counts_toward_100, event_name_manual, stale, events:tracked_catalogue_events(name, city, country_code, application_deadline, application_status, expired)").eq("talk_id", talk.id).order("updated_at", { ascending: false }).limit(1000),
     sb.rpc("ready_applications_detail", { p_user: user.id }),
     sb.rpc("has_member_access", { p_user: user.id }),
   ]);
@@ -35,7 +35,7 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
   const cohort = showCohort ? await cohortRows(sb) : [];
   const cards: BoardCard[] = ((apps ?? []) as any[]).map((a) => ({
     id: a.id, status: a.status as PipelineStatus, name: a.events?.name ?? a.event_name_manual ?? "Event", city: a.events?.city ?? null, deadline: a.events?.application_deadline ?? null,
-    appliedAt: a.applied_at, followUpAt: a.follow_up_at, followUpSent: !!a.follow_up_sent_at, outcomeAt: a.outcome_at, eventDate: a.event_date, readinessLevel: readinessMin(a.readiness), readinessPassed: !!a.readiness_passed, counts: !!a.counts_toward_100, stale: !!a.stale, expired: !!a.events?.expired, parked: isParked(a), outcomeDone: !!a.outcome_at,
+    appliedAt: a.applied_at, followUpAt: a.follow_up_at, followUpSent: !!a.follow_up_sent_at, outcomeAt: a.outcome_at, eventDate: a.event_date, readinessLevel: readinessMin(a.readiness), readinessPassed: !!a.readiness_passed, counts: !!a.counts_toward_100, stale: !!a.stale, expired: !!a.events?.expired, parked: isParked(a), outcomeDone: !!a.outcome_at, eventId: a.event_id ?? null,
   }));
   const counter = Array.isArray(ready) ? ready[0] : ready;
   const activeDrafts = cards.filter((c) => c.status === "drafting" || c.status === "ready").length;

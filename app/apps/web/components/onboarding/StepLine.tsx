@@ -1,9 +1,10 @@
-import { ONBOARDING_STEP_NAME, onboardingSteps, stepLine, type OnboardingStep } from "@/lib/onboarding/steps";
+import Link from "next/link";
+import { CHANGE_ANSWERS_HREF, ONBOARDING_STEP_NAME, onboardingSteps, stepLine, type OnboardingStep } from "@/lib/onboarding/steps";
 import type { TalkPath } from "@/lib/journey/recommender";
 
 // "Step 2 of 5: Share your background", with every step named under it. The names wrap on one or two lines, so they
 // never push the form down a phone screen. Done and current say so in words, not in color alone.
-export function StepLine({ path, current }: { path: TalkPath | null | undefined; current: OnboardingStep }) {
+export function StepLine({ path, current, canChange = false }: { path: TalkPath | null | undefined; current: OnboardingStep; canChange?: boolean }) {
   const steps = onboardingSteps(path);
   const at = steps.indexOf(current);
   return (
@@ -18,6 +19,8 @@ export function StepLine({ path, current }: { path: TalkPath | null | undefined;
           ))}
         </ol>
       )}
+      {/* Step 1 can be opened again, with the saved answers filled in, until onboarding is finished. */}
+      {canChange && <Link href={CHANGE_ANSWERS_HREF} className="inline-flex min-h-11 items-center self-start t-compact underline">Change my answers</Link>}
     </div>
   );
 }

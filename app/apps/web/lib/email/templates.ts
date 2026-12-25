@@ -58,7 +58,7 @@ export function planPurchasedEmail(siteUrl: string, p: { founding: boolean; peri
       what,
       `Your current period runs to ${longDate(p.periodEnd)}. Stripe has sent your receipt separately.`,
       `Everything is open now. The best next step is the one on your Today screen: ${siteUrl}/today`,
-      `You can change the period, update your card or cancel in two clicks under Me, Plan: ${siteUrl}/me/plan. If this was not the right decision, tell us within 30 days of this first purchase and we refund it.`,
+      `You can change the period, update your card or cancel in two clicks under My account: ${siteUrl}/me/plan. If this was not the right decision, tell us within 30 days of this first purchase and we refund it.`,
       THE_PROMISE,
     ].join("\n\n"),
   };
@@ -70,7 +70,7 @@ export function paymentFailedEmail(siteUrl: string): MailCopy {
     subject: `We could not take your ${PRODUCT_NAME} payment`,
     text: [
       `Your latest membership payment did not go through. This is usually an expired card or a bank check, and it is quick to fix.`,
-      `We will try again over the next few days. To update your card now, open Me, Plan: ${siteUrl}/me/plan`,
+      `We will try again over the next few days. To update your card now, open My account: ${siteUrl}/me/plan`,
       `Your work is safe whatever happens. If the payment cannot be taken, the account moves to the free plan and everything you have written stays in it.`,
     ].join("\n\n"),
   };

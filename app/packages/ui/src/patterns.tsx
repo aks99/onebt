@@ -230,7 +230,7 @@ export function GateNotice(p: GateNoticeProps) {
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
         {unknown ? (
-          <a href="/me/plan" className="inline-flex h-9 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 text-[0.875rem] font-medium text-[var(--text)] hover:bg-[var(--surface-2)]">See the plans</a>
+          <a href="/me/plan" className="inline-flex min-h-11 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 text-[0.875rem] font-medium text-[var(--text)] hover:bg-[var(--surface-2)]">See the plans</a>
         ) : founding ? (
           <>
             <Button size="sm" variant="secondary" loading={p.busyPlan === "monthly"} disabled={!!p.busyPlan} onClick={() => p.onChoosePlan?.("monthly")}>$17 a month</Button>

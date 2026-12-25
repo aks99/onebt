@@ -4,8 +4,9 @@ import { fingerprint, savedMark } from "@/lib/ui/serverState";
 import { onRadioGroupKeyDown, radioTabIndex } from "@/lib/ui/radiogroup";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Button, Card, cx } from "@onebigtalk/ui";
-import { DEFAULT_QUOTE_THEME, MAX_CLIP_SECONDS, QUOTE_THEMES, buildQuoteCardSvg, clipProblems, clipsValid, emptyClip, postAi, postAmplify, svgDataUrl, svgToPngBlob, type CarouselSlide, type Clip, type Quote, type QuoteThemeKey } from "@/lib/phase2-client";
+import { DEFAULT_QUOTE_THEME, MAX_CLIP_SECONDS, QUOTE_THEMES, buildQuoteCardSvg, clipProblems, clipsValid, emptyClip, createSaveQueue, postAi, postAmplify, svgDataUrl, svgToPngBlob, type CarouselSlide, type Clip, type Quote, type QuoteThemeKey } from "@/lib/phase2-client";
 import { InlineConfirm } from "@/components/ui/InlineConfirm";
+import { ErrorNote } from "@/components/ui/ErrorNote";
 import { GENERIC_ERROR } from "@/lib/ui/copy";
 import { ComplianceNote, CopyButton, LinterNotice, MsgBanner, Notice, PageHead, inputClass, taClass, type LinterFlagItem, type Msg } from "./shared";
 
@@ -13,7 +14,7 @@ import { ComplianceNote, CopyButton, LinterNotice, MsgBanner, Notice, PageHead, 
 // The saved plan this editor shows. Every save and every clear names it and its revision, so the one plan is changed
 // in place and a change made in another tab is never overwritten.
 export interface ClipPlanRef { id: string | null; revision: number | null }
-export interface ClipsQuotesProps { talkId: string; initialClips: Clip[]; initialPlan: ClipPlanRef; initialQuotes: Quote[]; initialCarousel: CarouselSlide[]; scriptText: string; scriptLocked: boolean; speakerName: string }
+export interface ClipsQuotesProps { talkId: string; initialClips: Clip[]; initialPlan: ClipPlanRef; initialQuotes: Quote[]; initialCarousel: CarouselSlide[]; kitUpdatedAt?: string | null; scriptText: string; scriptLocked: boolean; speakerName: string }
 
 export function ClipsQuotes(p: ClipsQuotesProps) {
   const [msg, setMsg] = useState<Msg>(null); const [ok, setOk] = useState<string | null>(null);
@@ -24,6 +25,7 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
   const [clips, setClips] = useState<Clip[]>(p.initialClips);
   const [quotes, setQuotes] = useState<Quote[]>(p.initialQuotes);
   const [carousel, setCarousel] = useState<CarouselSlide[]>(p.initialCarousel);
+  const kitQueue = useRef(createSaveQueue(p.kitUpdatedAt)).current;
   const [sel, setSel] = useState(0);
   const sourceText = source === "script" ? p.scriptText : pasted;
 
@@ -83,7 +85,7 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
     setAsk(null); apply();
   }); };
   const saveKit = () => run(async () => {
-    const r = await postAmplify("quote_kit", p.talkId, { quotes, carousel }); if (!r.ok) return fail(r); setSavedKit(fingerprint({ quotes, carousel })); setOk("Quote kit saved.");
+    const r = await kitQueue.save("quote_kit", p.talkId, { quotes, carousel }); if (!r.ok) return fail(r); setSavedKit(fingerprint({ quotes, carousel })); setOk("Quote kit saved.");
   });
 
   const upd = (i: number, patch: Partial<Clip>) => setClips((c) => c.map((x, j) => (j === i ? { ...x, ...patch } : x)));
@@ -170,13 +172,14 @@ export function ClipsQuotes(p: ClipsQuotesProps) {
                   <label className="flex flex-col t-metadata sm:col-span-2">Quotable line<input value={c.quotable_line} onChange={(e) => upd(i, { quotable_line: e.target.value })} className={inputClass} /></label>
                   <label className="flex flex-col t-metadata sm:col-span-2">Post text<textarea value={c.post_text} onChange={(e) => upd(i, { post_text: e.target.value })} rows={3} className={taClass} /></label>
                 </div>
-                {probs.length > 0 && <p role="alert" className="t-metadata text-[var(--danger-text)]">{probs.join(" ")}</p>}
+                {probs.length > 0 && <ErrorNote>{probs.join(" ")}</ErrorNote>}
                 {c.post_text && !/@TEDx/i.test(c.post_text) && <p className="t-metadata text-[var(--warning-text)]">Reminder: tag @TEDx in the post.</p>}
               </li>
             );
           })}
         </ul>
-        <div><Button loading={pending} disabled={!clipsDirty || !valid} onClick={saveClips}>Save clip plan</Button>{clipsDirty && valid && <span role="status" className="t-metadata ml-2 text-[var(--warning-text)]">Unsaved changes.</span>}{!valid && <span className="t-metadata ml-2 text-[var(--danger-text)]">Fix the clips marked above first.</span>}</div>
+        <div><Button loading={pending} disabled={!clipsDirty || !valid} onClick={saveClips}>Save clip plan</Button>{clipsDirty && valid && <span role="status" className="t-metadata ml-2 text-[var(--warning-text)]">Unsaved changes.</span>}</div>
+        {!valid && <ErrorNote>Fix the clips marked above first.</ErrorNote>}
       </Card>
 
       {/* F4.6 */}

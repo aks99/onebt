@@ -12,6 +12,8 @@ import { WhatToDo } from "@/components/ui/WhatToDo";
 import { StepFooter } from "@/components/ui/StepFooter";
 
 export const dynamic = "force-dynamic";
+// The server actions this page hosts call the model (up to a minute).
+export const maxDuration = 60;
 
 // S3.1 Idea Lab home: ideas for this talk, generate more, lock one, compare two.
 export default async function IdeaLabPage({ searchParams }: { searchParams: Promise<{ compare?: string }> }) {

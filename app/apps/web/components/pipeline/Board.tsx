@@ -5,10 +5,10 @@ import { useRouter } from "next/navigation";
 import { Button, Card, daysLeftText, usDateShort, type PipelineStatus } from "@onebigtalk/ui";
 import { ErrorNote } from "@/components/ui/ErrorNote";
 import { InlineConfirm } from "@/components/ui/InlineConfirm";
-import { PARKABLE_STATUSES } from "@/lib/pipeline/rules";
+import { BOARD_MOVES, PARKABLE_STATUSES } from "@/lib/pipeline/rules";
 import { archiveApplication, moveStatus, reopenApplication } from "@/app/(app)/find/applications/actions";
 
-export interface BoardCard { id: string; status: PipelineStatus; name: string; city: string | null; deadline: string | null; appliedAt: string | null; followUpAt: string | null; followUpSent: boolean; outcomeAt: string | null; eventDate: string | null; readinessLevel: number | null; readinessPassed: boolean; counts: boolean; stale: boolean; expired: boolean; parked?: boolean; outcomeDone?: boolean }
+export interface BoardCard { id: string; status: PipelineStatus; name: string; city: string | null; deadline: string | null; appliedAt: string | null; followUpAt: string | null; followUpSent: boolean; outcomeAt: string | null; eventDate: string | null; readinessLevel: number | null; readinessPassed: boolean; counts: boolean; stale: boolean; expired: boolean; parked?: boolean; outcomeDone?: boolean; eventId?: string | null }
 
 const COLUMNS: { key: PipelineStatus; label: string }[] = [
   { key: "planned", label: "Planned" }, { key: "researching", label: "Researching" }, { key: "drafting", label: "Drafting" }, { key: "ready", label: "Ready" },
@@ -16,7 +16,6 @@ const COLUMNS: { key: PipelineStatus; label: string }[] = [
   // P2-M1: nothing may vanish from the board. Parked and withdrawn applications sit together; Reapply holds the ones set for next cycle.
   { key: "withdrawn", label: "Withdrawn" }, { key: "reapply", label: "Reapply" },
 ];
-const MOVES: Partial<Record<PipelineStatus, PipelineStatus[]>> = { planned: ["researching", "drafting"], researching: ["drafting"], drafting: ["ready", "applied"], ready: ["applied", "drafting"], applied: ["interview"], follow_up_due: ["interview"], interview: ["accepted", "declined"] };
 
 // Kanban with move buttons (keyboard-friendly; no drag needed). On phones the columns become stacked groups.
 export function Board({ cards }: { cards: BoardCard[] }) {
@@ -75,7 +74,7 @@ export function Board({ cards }: { cards: BoardCard[] }) {
                     {k.counts && <span className="text-[var(--accent-text)]">counts toward your 100</span>}
                   </div>
                   <div className="flex flex-wrap gap-1">
-                    {!k.parked && (MOVES[k.status] ?? []).map((to) => <Button key={to} size="sm" variant="ghost" onClick={() => move(k.id, to)}>{labelFor(to)}</Button>)}
+                    {!k.parked && (BOARD_MOVES[k.status] ?? []).map((to) => <Button key={to} size="sm" variant="ghost" onClick={() => move(k.id, to)}>{labelFor(to)}</Button>)}
                     {k.parked && <Button size="sm" variant="secondary" loading={pending} onClick={() => reopen(k.id)}>Reopen<span className="sr-only"> {k.name}</span></Button>}
                     {!k.parked && PARKABLE_STATUSES.includes(k.status) && <Button size="sm" variant="ghost" aria-expanded={parking === k.id} onClick={() => setParking(parking === k.id ? null : k.id)}>Park this application<span className="sr-only">: {k.name}</span></Button>}
                   </div>

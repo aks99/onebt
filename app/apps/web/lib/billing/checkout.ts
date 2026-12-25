@@ -2,7 +2,8 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 import { reportError } from "@/lib/errors/report";
 import { LIMITS, underLimit } from "@/lib/security/rateLimit";
 import { SUPPORT_EMAIL } from "@/lib/legal/content";
-import { priceIdFor, stripe } from "./deps";
+import { missingForCheckout } from "@/lib/config/env";
+import { priceIdFor, stripe, verifyPrice } from "./deps";
 import type { Period, Tier } from "./webhook";
 
 // Creates a Stripe Checkout Session for a plan. USD only. Stripe Tax on.
@@ -33,7 +34,7 @@ import type { Period, Tier } from "./webhook";
 // The work is a pure function over injected dependencies so every rule is unit-tested without Stripe or a database.
 
 export class CheckoutError extends Error {
-  constructor(public code: "ALREADY_MEMBER" | "FOUNDING_SEATS_HELD" | "RATE_LIMITED" | "CHECKOUT_IN_PROGRESS" | "CHECKOUT_UNCONFIRMED" | "MEMBERSHIP_REQUIRED" | "RENEWAL_NOT_CHARGED" | "TERMS_CHANGED", message: string) { super(message); }
+  constructor(public code: "ALREADY_MEMBER" | "FOUNDING_SEATS_HELD" | "RATE_LIMITED" | "CHECKOUT_IN_PROGRESS" | "CHECKOUT_UNCONFIRMED" | "MEMBERSHIP_REQUIRED" | "RENEWAL_NOT_CHARGED" | "TERMS_CHANGED" | "NOT_CONFIGURED", message: string) { super(message); }
 }
 
 // A claim with no Stripe session after this long belongs to a request that died. The same limit is in claim_plan_checkout.
@@ -81,7 +82,7 @@ export interface CheckoutDeps {
 
 export interface StaleReservation { userId: string; sessionId: string }
 
-const beingConfirmed = () => new CheckoutError("ALREADY_MEMBER", "Your payment is being confirmed. Your plan will show under Me, Plan in a moment.");
+const beingConfirmed = () => new CheckoutError("ALREADY_MEMBER", "Your payment is being confirmed. Your plan will show under My account in a moment.");
 const inProgress = () => new CheckoutError("CHECKOUT_IN_PROGRESS", "A checkout is already being opened for you. Wait a moment, then try again. Nothing was charged.");
 const unconfirmed = () => new CheckoutError("CHECKOUT_UNCONFIRMED", "We could not confirm that your earlier checkout is closed, so we did not open a second one. Nothing was charged. Try again in a moment.");
 
@@ -129,7 +130,7 @@ export async function reconcileStaleCheckouts(d: Pick<CheckoutDeps, "staleReserv
 }
 
 export async function createPlanCheckoutWith(d: CheckoutDeps, userId: string, email: string, period: Period, origin: string, expectedTier?: Tier) {
-  if (await d.hasPaidPlan(userId)) throw new CheckoutError("ALREADY_MEMBER", "You already have a plan. Change or cancel it under Me, Plan.");
+  if (await d.hasPaidPlan(userId)) throw new CheckoutError("ALREADY_MEMBER", "You already have a plan. Change or cancel it under My account.");
   // P1-H1: a running subscription whose last renewal was voided by a pause. A second one beside it would be charged and
   // then sorted out as a duplicate, so a person puts this right instead.
   if (await d.hasUnchargedRenewal?.(userId)) throw new CheckoutError("RENEWAL_NOT_CHARGED", `Your plan renewed while it was paused, so that renewal was never charged. Write to ${SUPPORT_EMAIL} and we will set it right with you. Nothing was charged now.`);
@@ -189,7 +190,7 @@ export async function createPlanCheckoutWith(d: CheckoutDeps, userId: string, em
     await giveBack(seatHeld);
     if (recordError) throw recordError;
     // The database also refuses the record when the member's plan arrived while Stripe was being called.
-    if (await d.hasPaidPlan(userId).catch(() => false)) throw new CheckoutError("ALREADY_MEMBER", "You already have a plan. Change or cancel it under Me, Plan.");
+    if (await d.hasPaidPlan(userId).catch(() => false)) throw new CheckoutError("ALREADY_MEMBER", "You already have a plan. Change or cancel it under My account.");
     throw inProgress();
   }
   return { url: session.url, tier, period: effectivePeriod };
@@ -247,6 +248,7 @@ export function realCheckoutDeps(): CheckoutDeps {
     },
     priceIdFor,
     async createSession({ userId, email, priceId, tier, period, origin, idempotencyKey }) {
+      await verifyPrice(priceId);
       // Bounded well under PENDING_CLAIM_STALE_MS, so a claim is not taken over while this call is still running.
       const session = await stripe().checkout.sessions.create({
         mode: "subscription",
@@ -299,12 +301,22 @@ export async function enforceCheckoutLimit(userId: string): Promise<void> {
     throw new CheckoutError("RATE_LIMITED", "That is a lot of checkouts in one hour. Try again later. Nothing was charged.");
 }
 
+// A payment the site cannot turn into a membership is never taken. Asked before the hourly limit, so it uses up no try.
+function assertReadyToSell(): void {
+  const missing = missingForCheckout();
+  if (!missing.length) return;
+  reportError(new Error(`Checkout is closed. Missing settings: ${missing.join(", ")}`), "checkout_settings");
+  throw new CheckoutError("NOT_CONFIGURED", `Payments are not available right now. Nothing was charged. Write to ${SUPPORT_EMAIL} and we will help you.`);
+}
+
 export async function createPlanCheckout(userId: string, email: string, period: Period, origin: string, expectedTier?: Tier) {
+  assertReadyToSell();
   await enforceCheckoutLimit(userId);
   return createPlanCheckoutWith(realCheckoutDeps(), userId, email, period, origin, expectedTier);
 }
 
 export async function createAddonCheckout(userId: string, email: string, kind: "application_review" | "script_review", origin: string) {
+  assertReadyToSell();
   // L8: human reviews are sold to paying members, as the Pricing and Plan pages say. Checked here, so every route that
   // sells one applies the same rule, and before the hourly limit, so a refusal does not use up a try.
   const { data: paid, error } = await supabaseAdmin().rpc("has_paid_plan", { p_user: userId });
@@ -313,6 +325,7 @@ export async function createAddonCheckout(userId: string, email: string, kind: "
   await enforceCheckoutLimit(userId);
   const priceId = process.env[kind === "application_review" ? "STRIPE_PRICE_ADDON_APPLICATION_REVIEW" : "STRIPE_PRICE_ADDON_SCRIPT_REVIEW"];
   if (!priceId) throw new Error("add-on price not configured");
+  await verifyPrice(priceId);
   const session = await stripe().checkout.sessions.create({
     mode: "payment",
     payment_method_types: ["card"],
@@ -321,8 +334,9 @@ export async function createAddonCheckout(userId: string, email: string, kind: "
     line_items: [{ price: priceId, quantity: 1 }],
     automatic_tax: { enabled: true },
     metadata: { user_id: userId, price_id: priceId, kind },
-    success_url: `${origin}/me/plan?addon=1`,
-    cancel_url: `${origin}/me/plan`,
+    // Back to Reviews, where the next step is: sending the material to be reviewed.
+    success_url: `${origin}/reviews?bought=${kind}`,
+    cancel_url: `${origin}/reviews`,
   });
   return { url: String(session.url) };
 }

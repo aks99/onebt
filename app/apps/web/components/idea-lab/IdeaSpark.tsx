@@ -10,8 +10,8 @@ import { RESUME_HREF, freeIdeasLine } from "@/lib/access";
 import { AiActionNote } from "@/components/ui/AiActionNote";
 
 // S1.3 / S3.1 "Paste something": a bio, a book summary or a LinkedIn About, then one batch of five ideas.
-// Loading shows a two-phase indicator with a Stop control (the request completes server-side; Stop only
-// returns the member to the page). Error keeps the text.
+// Loading shows a two-phase indicator. There is no Stop: the set is written and counted once the request is sent, and
+// a Stop that only hid the wait would let a second press start (and pay for) a duplicate run. Error keeps the text.
 // `plan` (P2-M7, P1-M1): "free" is a member on the free plan whose trial is over (one set of ideas in total, not one a month);
 // "paused" is a paid plan that is paused (not a free member; `pausedText` is the sentence with the date). The button
 // matches what the note says. Without it the member is on a plan with a monthly count, or in the trial.
@@ -23,7 +23,6 @@ export function IdeaSpark({ talkId, initialText = "", allowanceLeft, interviewHr
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
   const [pending, start] = useTransition();
   const running = useRef(false);
-  const stopped = useRef(false);
   const router = useRouter();
   // The free plan's one set, once used, and a paused plan: the button is off and the note says why.
   const blocked = plan?.kind === "paused" || (plan?.kind === "free" && plan.used);
@@ -32,16 +31,13 @@ export function IdeaSpark({ talkId, initialText = "", allowanceLeft, interviewHr
   function go() {
     if (running.current) return;
     running.current = true;
-    stopped.current = false;
     setError(null);
     start(async () => {
       setPhase("reading");
       const saved = await savePastedMaterial(talkId, text);
-      if (stopped.current) { running.current = false; return; }
       if (!saved.ok) { setError(saved); setPhase("idle"); running.current = false; return; }
       setPhase("writing");
       const r = await generateIdeas(talkId, steer);
-      if (stopped.current) { running.current = false; return; }
       setPhase("idle");
       if (!r.ok) { setError(r); running.current = false; return; }
       running.current = false;
@@ -63,12 +59,11 @@ export function IdeaSpark({ talkId, initialText = "", allowanceLeft, interviewHr
         : <ErrorNote>{error.message} Your text is still here.</ErrorNote>)}
       <div className="flex flex-wrap items-center gap-3">
         <Button onClick={go} disabled={!canGo} loading={pending} loadingLabel={phase === "reading" ? "Reading what you wrote" : "Writing your five ideas"}>Draft five ideas with AI</Button>
-        {pending && <Button variant="ghost" size="sm" onClick={() => { stopped.current = true; running.current = false; setPhase("idle"); router.refresh(); }}>Stop</Button>}
         {!pending && <a href={interviewHref} className="inline-flex min-h-11 items-center t-compact underline underline-offset-2">Or answer the eight prompts instead</a>}
       </div>
       {plan?.kind === "paused" && <p className="t-compact text-[var(--text-secondary)]">{plan.pausedText} <a href={RESUME_HREF} className="underline underline-offset-2">Resume your plan</a> to make more ideas.</p>}
       {plan?.kind === "free" && <p className="t-compact text-[var(--text-secondary)]">{freeIdeasLine(plan.used)}{plan.used && <> <a href="/pricing" className="underline underline-offset-2">See the plans</a>.</>}</p>}
-      <AiActionNote>Takes about a minute. {plan ? "" : allowanceLeft === null ? "" : allowanceLeft === 0 ? "No more sets of ideas this month. " : `You have ${allowanceLeft} more ${allowanceLeft === 1 ? "set" : "sets"} of ideas this month. `}Your earlier ideas are kept.</AiActionNote>
+      <AiActionNote>Takes about a minute. {pending ? "Once it has started it cannot be stopped, and it finishes on its own. " : ""}{plan ? "" : allowanceLeft === null ? "" : allowanceLeft === 0 ? "No more sets of ideas this month. " : `You have ${allowanceLeft} more ${allowanceLeft === 1 ? "set" : "sets"} of ideas this month. `}Your earlier ideas are kept.</AiActionNote>
     </div>
   );
 }

@@ -14,9 +14,14 @@ import { ExpectationsAck } from "@/components/onboarding/ExpectationsAck";
 import { postOnboardingLanding } from "@/lib/onboarding/landing";
 import { activePreviewRole } from "@/lib/preview/server";
 import { onboardingSteps, type OnboardingStep } from "@/lib/onboarding/steps";
+import { CompactTextSize } from "@/components/me/TextSizeControl";
+import { TEXT_SIZE_COOKIE, parseTextSize } from "@/lib/ui/textSize";
+import { cookies } from "next/headers";
 import { StepLine } from "@/components/onboarding/StepLine";
 
 export const dynamic = "force-dynamic";
+// The idea step (IdeaSpark) runs its AI action from this page, so the platform limit must cover it.
+export const maxDuration = 60;
 
 // Onboarding (5.4): the first session produces a scored idea and a shortlist in under 12 minutes.
 // The step is derived from what exists, so a member who leaves and returns resumes where they were.
@@ -26,7 +31,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
   const sb = await supabaseServer();
   const sp = await searchParams;
   const [{ data: profile, error: profileError }, talk] = await Promise.all([
-    sb.from("profiles").select("expertise_line, city, country_code, expectation_acknowledged_at").eq("user_id", user.id).maybeSingle(),
+    sb.from("profiles").select("expertise_line, city, country_code, target_talk_month, expectation_acknowledged_at").eq("user_id", user.id).maybeSingle(),
     currentTalk(user.id),
   ]);
   // A failed read is not "no profile" and not "no talk": either would send an onboarded member round in a circle
@@ -41,7 +46,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
   const staffHome = role?.role === "admin" ? { href: "/admin", label: "Admin", who: "an admin" } : role?.role === "curator" ? { href: "/curate", label: "Curator Console", who: "a curator" } : null;
 
   let step: OnboardingStep;
-  // The published path has no earlier screen than "What to expect", so its Back link opens the saved answers to edit (A1-L1).
+  // "Change my answers" (and the published path's Back link, which has no earlier screen) opens the saved answers to edit (A1-L1).
   let editAnswers = false;
   let ideas: OnboardingIdea[] = [];
   if (!talk || !profile?.expertise_line) step = "path";
@@ -51,7 +56,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
     ideas = (data ?? []) as OnboardingIdea[];
     step = sp.step === "expect" ? "expect" : talk.path !== "apply" && talk.path !== "invited" ? "expect" : ideas.length === 0 ? "spark" : "pick";
     if (talk.path === "invited" && sp.step !== "expect") step = ideas.length === 0 ? "spark" : "pick";
-    if (talk.path === "published" && sp.step === "answers" && !profile?.expectation_acknowledged_at) { step = "path"; editAnswers = true; }
+    if (sp.step === "answers" && !profile?.expectation_acknowledged_at) { step = "path"; editAnswers = true; }
     // The optional events step is on the apply path only, and only once there is an idea. Anything else falls back.
     if (step === "pick" && sp.step === "events" && talk.path === "apply") step = "events";
   }
@@ -118,9 +123,18 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
       });
   }
 
+  // What the member already told us, for the "Change my answers" form. Fields of other paths stay empty.
+  const savedAnswers = {
+    expertise: profile?.expertise_line ?? "", city: profile?.city ?? "", countryCode: profile?.country_code ?? "",
+    targetMonth: profile?.target_talk_month ? String(profile.target_talk_month).slice(0, 7) : null,
+    publishedUrl: talk?.published_url ?? "",
+    ...(talk?.path === "invited" ? { eventName: (talk as { event_name_manual?: string | null }).event_name_manual ?? "", eventDate: talk.event_date ?? "", slotMinutes: talk.slot_minutes } : {}),
+  };
+  const canChangeAnswers = !profile?.expectation_acknowledged_at;
   const steps = onboardingSteps(talk?.path);
   const stepIndex = steps.indexOf(step);
   const thisYear = new Date().getUTCFullYear();
+  const textSize = parseTextSize((await cookies()).get(TEXT_SIZE_COOKIE)?.value);
 
   return (
     <div className="min-h-dvh bg-[var(--bg)] text-[var(--text)]">
@@ -128,12 +142,13 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
         <span className="t-title max-[374px]:text-[1.2rem]!"><Wordmark /></span>
         <div className="flex items-center gap-3">
           <ol className="hidden gap-1 sm:flex" aria-hidden="true">
-            {steps.map((s, i) => <li key={s} className={`h-1.5 w-8 rounded-full ${s === step ? "bg-[var(--text)]" : i < stepIndex ? "bg-[var(--accent-solid)]" : "bg-[var(--surface-2)]"}`} />)}
+            {steps.map((s, i) => <li key={s} className={`h-1.5 w-8 rounded-full border ${s === step ? "border-[var(--text)] bg-[var(--text)]" : i < stepIndex ? "border-[var(--accent-outline)] bg-[var(--accent-solid)]" : "border-[var(--border-strong)] bg-transparent"}`} />)}
           </ol>
           {/* Onboarding never traps a member: My account (plan, billing, text size) opens with no talk (P1-M3). */}
           <Link href="/me/plan" className="inline-flex min-h-11 items-center rounded-[var(--radius)] px-2 t-compact text-[var(--text-secondary)] hover:bg-[var(--surface-2)]">My account</Link>
           <form action={signOut}><button type="submit" className="inline-flex min-h-11 items-center rounded-[var(--radius)] px-2 t-compact text-[var(--text-secondary)] hover:bg-[var(--surface-2)]">Log out</button></form>
         </div>
+        <div className="w-full pb-2"><CompactTextSize initial={textSize} /></div>
       </header>
       <main className="mx-auto w-full max-w-3xl px-4 py-8">
         {staffHome && (
@@ -142,10 +157,10 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
             <Link href={staffHome.href} className="inline-flex min-h-11 items-center rounded-[var(--radius)] border border-[var(--border-strong)] bg-[var(--surface)] px-3 t-compact font-medium">Back to {staffHome.label}</Link>
           </div>
         )}
-        {step === "path" && <PathAndQuestions initialPath={talk?.path} thisYear={thisYear} {...(editAnswers ? { editing: true, initial: { expertise: profile?.expertise_line ?? "", city: profile?.city ?? "", countryCode: profile?.country_code ?? "", targetMonth: null, publishedUrl: talk?.published_url ?? "" } } : {})} />}
+        {step === "path" && <PathAndQuestions initialPath={talk?.path} thisYear={thisYear} {...(editAnswers ? { editing: true, initial: savedAnswers } : {})} />}
         {step === "spark" && talk && (
           <Card className="flex flex-col gap-4">
-            <StepLine path={talk.path} current="spark" />
+            <StepLine path={talk.path} current="spark" canChange />
             <div><h1 className="t-page-title">Give the Idea Lab something to work with</h1><p className="t-body text-[var(--text-secondary)]">Paste a bio, a book summary or your LinkedIn About. You get five candidate ideas with scores. No audio or video, ever. You only type or paste text, and it is saved to your account.</p></div>
             <IdeaSpark talkId={talk.id} initialText={pasted} allowanceLeft={null} interviewHref="/find/idea-lab/interview" />
           </Card>
@@ -154,7 +169,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
         {step === "events" && talk && <SaveEvents talkId={talk.id} matches={matches} showDeadlines={showDeadlines} loadError={eventsLoadError} path={talk.path} today={today} />}
         {step === "expect" && (
           <div className="flex flex-col gap-4">
-            <StepLine path={talk?.path ?? null} current="expect" />
+            <StepLine path={talk?.path ?? null} current="expect" canChange={!!talk && canChangeAnswers} />
             <h1 className="t-page-title">What to expect</h1>
             <Card className="flex flex-col gap-3 t-body">
               <p>Most open-call city events accept a single-digit percentage of applicants. Expect to apply to 10 to 20 well-matched events over 3 to 12 months. Many speakers hear no dozens of times before a yes.</p>

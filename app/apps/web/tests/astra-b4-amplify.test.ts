@@ -169,9 +169,13 @@ describe("ASTRA-34 a corrected link replaces the old one", () => {
 describe("ASTRA-35 wording and ticks are saved separately, by item id", () => {
   it("saving the wording sends only id and text, so a tick made meanwhile cannot be undone", async () => {
     mocks.rpc.mockResolvedValue({ data: 2, error: null });
-    const edits = [{ id: "i1", text: "New wording", done: false, when: "2027-01-04", phase: "launch" }, { id: "i2", text: "x".repeat(600) }] as unknown as { id: string; text: string }[];
+    const edits = [{ id: "i1", text: "New wording", done: false, when: "2027-01-04", phase: "launch" }, { id: "i2", text: "x".repeat(500) }] as unknown as { id: string; text: string }[];
     expect(await savePlanText("talk", edits)).toEqual({ ok: true, data: { saved: 2 } });
     expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith("save_launch_plan_text", { p_talk: "talk", p_edits: [{ id: "i1", text: "New wording" }, { id: "i2", text: "x".repeat(500) }] });
+  });
+  it("wording over 500 characters is refused with a message, never cut short and reported as saved", async () => {
+    expect(await savePlanText("talk", [{ id: "i2", text: "x".repeat(501) }])).toMatchObject({ ok: false, code: "TOO_LONG" });
+    expect(mocks.rpc).not.toHaveBeenCalled();
   });
   it("nothing to save is not a database call, and a plan replaced meanwhile is reported", async () => {
     expect(await savePlanText("talk", [])).toEqual({ ok: true, data: { saved: 0 } });

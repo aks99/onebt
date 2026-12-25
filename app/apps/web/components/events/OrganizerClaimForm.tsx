@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Button } from "@onebigtalk/ui";
+import { ErrorNote } from "@/components/ui/ErrorNote";
 import { inputClass, taClass } from "@/components/amplify/shared";
 
 // Decision 6A: public claim / update form. No account. Posts to the public claim API; a curator verifies the domain email.
@@ -57,7 +58,7 @@ export function OrganizerClaimForm({ eventId, eventName }: { eventId: string; ev
           <label className="flex flex-col t-metadata sm:col-span-2">Notes<textarea value={v.notes} onChange={set("notes")} rows={4} className={taClass} placeholder="Anything else speakers should know" /></label>
         </div>
       </fieldset>
-      {err && <p role="alert" className="t-compact text-[var(--danger-text)]">{err}</p>}
+      {err && <ErrorNote>{err}</ErrorNote>}
       <div><Button type="submit" loading={busy}>Send for verification</Button></div>
       <p className="t-metadata text-[var(--text-muted)]">No account required. A curator verifies your official domain email before publishing updates. To remove organizer contact details, email {SUPPORT}.</p>
     </form>

@@ -53,9 +53,61 @@ function outlineHasContent(output: unknown) {
   if (!outlineUsable(output)) throw new Error("outline: no section has a purpose or a talking point");
 }
 
+// The least a result must hold to be worth a charge. Most schemas allow a blank string or an empty list, so a model that
+// answered with nothing would pass them and be paid for. `words` are top-level fields that must carry text, `lists`
+// are top-level lists that must hold at least one item with words in it, and `any` means one of them is enough (a
+// fact-check of a script with no checkable claim says so in its note, a pass that finds nothing to change does too, and
+// prior stages that all overlap the idea are only listed as a warning). Every paid action is in the table, and a test
+// fails when one is not.
+type Usable = { words?: string[]; lists?: string[]; any?: boolean };
+export const USABLE: Record<string, Usable> = {
+  idea_generator: { lists: ["ideas"] },
+  idea_scorecard: { lists: ["scores"] },
+  idea_expansion: { words: ["thesis", "why_it_matters"] },
+  throughline_refine: { words: ["recommended"] },
+  brief_completeness: { lists: ["answers"] },
+  prior_stages_framing: { words: ["experience_sentences"], lists: ["overlap_warning"], any: true },
+  experience_summary: { words: ["paragraph"] },
+  readiness_review: { lists: ["scores"] },
+  script_rubric: {},
+  pitch_pack: { words: ["one_sentence", "idea_statement"], lists: ["titles"] },
+  personalization: { lists: ["fields"] },
+  outline: {},
+  script_section: {},
+  editing_pass: { lists: ["sections", "notes"], any: true },
+  factcheck: { words: ["note"], lists: ["claims"], any: true },
+  beat_map: { lists: ["beats"] },
+  run_log_summary: { words: ["trend"] },
+  clip_plan: { lists: ["clips"] },
+  launch_copy: { words: ["personal_email", "linkedin_post"] },
+  upload_pack: { words: ["description"], lists: ["titles"] },
+  launch_plan: { lists: ["items"] },
+  bio_updater: { words: ["linkedin_about", "website_bio"] },
+  quote_carousel: { lists: ["quotes"] },
+  article_pitches: { words: ["article_title", "article_body"] },
+  story_extract: { lists: ["stories"] },
+  title_workshop: { lists: ["candidates"] },
+  interview_feedback: { words: ["strength", "tighten"] },
+  stage_ladder: { lists: ["steps"] },
+};
+const hasWords = (v: unknown) => strings(v).some((t) => t.trim().length > 0);
+function carriesResult(name: string, rule: Usable) {
+  return (output: unknown) => {
+    const o = (output && typeof output === "object" ? output : {}) as Record<string, unknown>;
+    const missing = [
+      ...(rule.words ?? []).filter((k) => !(typeof o[k] === "string" && (o[k] as string).trim())),
+      ...(rule.lists ?? []).filter((k) => !(Array.isArray(o[k]) && (o[k] as unknown[]).some(hasWords))),
+    ];
+    const total = (rule.words?.length ?? 0) + (rule.lists?.length ?? 0);
+    if (rule.any ? missing.length >= total : missing.length) throw new Error(`${name}: nothing usable in ${missing.join(", ")}`);
+  };
+}
+
 const CHECKS: Record<string, (output: unknown) => void> = { script_rubric: completeRubric, upload_pack: launchCopyPasses("upload_pack"), launch_copy: launchCopyPasses("launch_copy"), clip_plan: clipsWithinSixtySeconds, script_section: sectionHasWords, outline: outlineHasContent, bio_updater: launchCopyPasses("bio_updater") };
 
 /** Throws when the output of this action is structurally valid but not usable. */
 export function checkOutput(actionKey: string, output: unknown): void {
   CHECKS[actionKey]?.(output);
+  const usable = USABLE[actionKey];
+  if (usable) carriesResult(actionKey, usable)(output);
 }

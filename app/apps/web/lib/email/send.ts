@@ -28,8 +28,15 @@ export async function sendMail(db: SupabaseClient, m: Mail, fetchFn: typeof fetc
 function escapeHtml(s: string) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
 
 // Deadline reminder copy (5.6, F1.2.4). One event per message. Facts only; no urgency theatre.
+// Whole days from today (UTC) to the deadline. days_before is the milestone (14, 7, 3, 1); a reminder the database
+// returns on a later day than its milestone must still say how many days are really left.
+export function daysLeft(deadline: string, now: Date = new Date()): number {
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  return Math.max(0, Math.round((Date.parse(deadline + "T00:00:00Z") - today) / 86400000));
+}
+
 export function deadlineReminderText(eventName: string, deadline: string, days: number, siteUrl: string) {
-  const when = days === 1 ? "tomorrow" : `in ${days} days`;
+  const when = days <= 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`;
   const date = new Date(deadline + "T00:00:00Z").toLocaleDateString("en-US", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
   return {
     subject: `${eventName}: application deadline ${when}`,

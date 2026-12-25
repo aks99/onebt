@@ -7,6 +7,8 @@ import { FactcheckPanel, type ClaimItem } from "@/components/write/FactcheckPane
 import { numbersIn, type ScriptDoc } from "@/lib/write/rules";
 
 export const dynamic = "force-dynamic";
+// The server actions this page hosts call the model (up to a minute).
+export const maxDuration = 60;
 
 // S4.4 Fact-check panel. The slides checklist is V2 (owner decision); the page carries the claims only.
 export default async function FactcheckPage() {

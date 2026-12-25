@@ -47,7 +47,7 @@ export function MemberReviews({ applications, scripts, canBuy }: { applications:
 
   return (
     <div className="flex flex-col gap-4">
-      {notice && <p role={notice.tone === "error" ? "alert" : "status"} className={cx("rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface-2)] p-3 t-compact", notice.tone === "error" && "text-[var(--danger-text)]")}>{notice.text}</p>}
+      {notice && (notice.tone === "error" ? <ErrorNote>{notice.text}</ErrorNote> : <p role="status" className="rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface-2)] p-3 t-compact">{notice.text}</p>)}
       <div className="grid gap-4 md:grid-cols-2">
         {REVIEW_KINDS.map((k) => (
           <Card key={k.kind} className="flex flex-col gap-2">

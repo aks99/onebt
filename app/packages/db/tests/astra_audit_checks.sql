@@ -798,7 +798,7 @@ begin
   v_first := public.reserve_ai_usage(v_member, 'script_draft', 40, 'a5-draft-1', v_talk, 'script_draft', 'draft-scope-1', null, null);
   v_id := (v_first->>'ledger_id')::bigint;
   perform tests.check('ASTRA-15 (C1): reserve returns ledger_id, credits, allowance_taken and fair_use_taken',
-    (select array_agg(k order by k) = array['allowance_taken', 'credits', 'fair_use_taken', 'ledger_id'] from jsonb_object_keys(v_first) k)
+    (select array_agg(k order by k collate "C") = array['allowance_taken', 'credits', 'fair_use_taken', 'ledger_id'] from jsonb_object_keys(v_first) k)
     and v_id is not null and v_first->>'credits' = '40' and v_first->>'allowance_taken' = 'true' and v_first->>'fair_use_taken' = 'false', v_first::text);
   perform tests.check('ASTRA-15: the ledger row records what was used and the month it belongs to',
     (select status = 'reserved' and credits = 40 and talk_id = v_talk and action_key = 'script_draft' and allowance_key = 'script_draft'
@@ -1015,7 +1015,7 @@ insert into public.applications (id, user_id, talk_id, event_id, cycle_year, sta
 select tests.check('ASTRA-19: the trigger that ran after the Ready gate is gone',
   not exists (select 1 from pg_trigger where tgname = 'reset_readiness_after_answer_change')
   and to_regproc('public.reset_readiness_when_answers_change') is null
-  and (select array_agg(tgname::text order by tgname) = array['applications_gate_columns', 'applications_gate_reset', 'applications_gates']
+  and (select array_agg(tgname::text order by tgname::text collate "C") = array['applications_gate_columns', 'applications_gate_reset', 'applications_gates']
     from pg_trigger where tgrelid = 'public.applications'::regclass and tgname in ('applications_gate_columns', 'applications_gate_reset', 'applications_gates')));
 select tests.check('ASTRA-19: applications left Ready without a pass were moved back to Drafting, without touching updated_at',
   (select status = 'drafting' and updated_at < now() - interval '8 days' from public.applications where id = 'a5a70000-0000-0000-0000-0000000000f1'));
@@ -1114,7 +1114,7 @@ begin
   v_second := public.save_application_answers(v_app, '[{"key":"bio","text":"B","source":"ai_assisted","ai_original":"B0","expected":""}]');
   perform tests.act_as(null);
   perform tests.check('ASTRA-6 (C4): the RPC returns answers, answer_sources, ai_originals, status and changed',
-    (select array_agg(k order by k) = array['ai_originals', 'answer_sources', 'answers', 'changed', 'status'] from jsonb_object_keys(v_first) k)
+    (select array_agg(k order by k collate "C") = array['ai_originals', 'answer_sources', 'answers', 'changed', 'status'] from jsonb_object_keys(v_first) k)
     and v_first->>'changed' = '1' and v_first->>'status' = 'drafting' and v_first->'answers' = '{"why":"A"}' and v_first->'answer_sources' = '{"why":"user"}', v_first::text);
   perform tests.check('ASTRA-6: two saves from the same stale page keep both answers',
     v_second->'answers' = '{"why":"A","bio":"B"}' and v_second->'answer_sources' = '{"why":"user","bio":"ai_assisted"}' and v_second->'ai_originals' = '{"bio":"B0"}'

@@ -18,6 +18,8 @@ async function me() {
 }
 function bump() { for (const p of ["/deliver/memorize", "/deliver/timer", "/today", "/journey"]) revalidatePath(p); }
 const codeOf = (msg: string) => msg.split(":")[0].trim();
+// A beat that is gone: the beat map was rebuilt for a newer script version after this screen was opened.
+const BEAT_GONE = "That beat is not in your beat map any more. Your script may have changed. Reload the page to practice the current version.";
 
 export interface BeatInput { order: number; section_id: string; text: string; first_words: string; purpose: string; target_seconds: number }
 
@@ -49,7 +51,7 @@ export async function buildBeatMap(talkId: string): Promise<ActionResult<{ count
 export async function updateBeat(beatId: string, patch: { first_words?: string; stage_note?: string | null }): Promise<ActionResult> {
   const { sb } = await me();
   const { error } = await sb.rpc("update_beat", { p_beat: beatId, p_first_words: patch.first_words ?? null, p_stage_note: patch.stage_note === undefined ? null : (patch.stage_note ?? "") });
-  if (error) { const code = codeOf(error.message); return { ok: false, code, message: code === "CUE_REQUIRED" ? "The cue needs at least one word." : "Could not save." }; }
+  if (error) { const code = codeOf(error.message); return { ok: false, code, message: code === "CUE_REQUIRED" ? "The cue needs at least one word." : code === "NOT_FOUND" ? BEAT_GONE : "Could not save." }; }
   bump();
   return { ok: true };
 }
@@ -58,9 +60,10 @@ export async function updateBeat(beatId: string, patch: { first_words?: string; 
 export async function drillResult(beatId: string, result: "hit" | "miss"): Promise<ActionResult<{ state: string; next_review_at: string; interval_days: number }>> {
   const { sb } = await me();
   const { data, error } = await sb.rpc("record_drill_result", { p_beat: beatId, p_result: result });
-  if (error) return { ok: false, code: codeOf(error.message), message: "Could not record that. The drill continues." };
+  if (error) { const code = codeOf(error.message); return { ok: false, code, message: code === "NOT_FOUND" ? BEAT_GONE : "Could not record that. The drill continues." }; }
+  const row = (Array.isArray(data) ? data[0] : data) as { state: string; next_review_at: string; interval_days: number } | null;
+  if (!row) return { ok: false, code: "NOT_FOUND", message: BEAT_GONE };
   bump();
-  const row = (Array.isArray(data) ? data[0] : data) as { state: string; next_review_at: string; interval_days: number };
   return { ok: true, data: row };
 }
 
@@ -108,8 +111,9 @@ export async function setTargetWpm(talkId: string, wpm: number): Promise<ActionR
   const { user, sb } = await me();
   const w = Math.round(Number(wpm));
   if (!Number.isFinite(w) || w < 110 || w > 190) return { ok: false, code: "BAD_WPM", message: "Pick a pace between 110 and 190 words a minute." };
-  const { error } = await sb.from("talks").update({ target_wpm: w }).eq("id", talkId).eq("user_id", user.id);
+  const { data, error } = await sb.from("talks").update({ target_wpm: w }).eq("id", talkId).eq("user_id", user.id).select("id");
   if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save." };
+  if (!data?.length) return { ok: false, code: "NOT_FOUND", message: "That talk could not be found, so the pace was not saved. Reload the page." };
   bump();
   revalidatePath("/write/script");
   return { ok: true };

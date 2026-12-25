@@ -4,7 +4,7 @@ import { assertCurator } from "@/lib/roles";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { supabaseServer } from "@/lib/supabase/server";
 import { parseCsv } from "@/lib/catalogue/csv";
-import { runImport, decideDiff, rejectedFiles } from "@/lib/catalogue/import";
+import { runImport, decideDiff, rejectedFiles, type Reconciliation } from "@/lib/catalogue/import";
 import { syncSource } from "@/lib/catalogue/sync";
 import { loadServiceAccount, sheetIdFrom } from "@/lib/catalogue/sheets";
 import { runActionForUser } from "@/lib/ai/server";
@@ -30,7 +30,7 @@ export async function saveSheetSource(input: { sheetUrlOrId: string; eventsTab: 
   return { ok: true, data: { id: data.id, serviceAccountEmail: sa?.client_email ?? null } };
 }
 
-export async function syncNow(sourceId: string): Promise<ActionResult<{ runId: string; summary: Record<string, number>; pending: number }>> {
+export async function syncNow(sourceId: string): Promise<ActionResult<{ runId: string; summary: Record<string, number>; pending: number; reconciliation: Reconciliation }>> {
   const { userId } = await assertCurator();
   // A no-login preview (lib/preview) never reads the owner's sheet.
   if (await activePreviewRole()) return { ok: false, code: "PREVIEW_READ_ONLY", message: "This is a preview with sample data. Nothing is synced here." };
@@ -39,11 +39,11 @@ export async function syncNow(sourceId: string): Promise<ActionResult<{ runId: s
   if (!r.ok) return { ok: false, code: "SYNC_FAILED", message: r.message };
   // A2-M31: the rows were imported, but the closing work did not finish. Say so instead of reporting success.
   if (r.result.incomplete.length) return { ok: false, code: "SYNC_PARTIAL", message: `The sheet was imported, but the run is only partly finished: ${r.result.incomplete.join("; ")}. Press Sync now again.` };
-  return { ok: true, data: { runId: r.result.runId, summary: r.result.summary as unknown as Record<string, number>, pending: r.result.pending } };
+  return { ok: true, data: { runId: r.result.runId, summary: r.result.summary as unknown as Record<string, number>, pending: r.result.pending, reconciliation: r.result.reconciliation } };
 }
 
 // CSV fallback: up to three files from one crawler run folder.
-export async function uploadCsv(form: FormData): Promise<ActionResult<{ runId: string; summary: Record<string, number>; pending: number; problems: number }>> {
+export async function uploadCsv(form: FormData): Promise<ActionResult<{ runId: string; summary: Record<string, number>; pending: number; problems: number; reconciliation: Reconciliation }>> {
   const { userId } = await assertCurator();
   const read = async (name: string) => { const f = form.get(name); return f instanceof File && f.size > 0 ? parseCsv(await f.text()) : null; };
   const [events, organizers, calls] = await Promise.all([read("events"), read("organizers"), read("calls")]);
@@ -62,7 +62,7 @@ export async function uploadCsv(form: FormData): Promise<ActionResult<{ runId: s
   }
   revalidatePath("/curate");
   if (result.incomplete.length) return { ok: false, code: "IMPORT_PARTIAL", message: `The files were imported, but the run is only partly finished: ${result.incomplete.join("; ")}. Check Import runs before uploading again.` };
-  return { ok: true, data: { runId: result.runId, summary: result.summary as unknown as Record<string, number>, pending: result.pending, problems: result.problems.length } };
+  return { ok: true, data: { runId: result.runId, summary: result.summary as unknown as Record<string, number>, pending: result.pending, problems: result.problems.length, reconciliation: result.reconciliation } };
 }
 
 export async function decide(diffId: number, accept: boolean): Promise<ActionResult> {

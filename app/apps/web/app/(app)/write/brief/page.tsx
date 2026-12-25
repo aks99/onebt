@@ -4,6 +4,8 @@ import { currentTalk } from "@/lib/talks";
 import { BriefForm } from "@/components/write/BriefForm";
 
 export const dynamic = "force-dynamic";
+// The server actions this page hosts call the model (up to a minute).
+export const maxDuration = 60;
 
 export default async function BriefPage() {
   const user = await currentUser();

@@ -5,6 +5,8 @@ import { PitchStudio, type PackRow } from "@/components/pipeline/PitchStudio";
 import { normalizePackFields } from "@/lib/pipeline/formMapper";
 
 export const dynamic = "force-dynamic";
+// The page hosts server actions that call the AI service (a write can take longer than the host default).
+export const maxDuration = 60;
 
 export default async function PitchPage() {
   const user = await currentUser();

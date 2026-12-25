@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cx } from "@onebigtalk/ui";
 
-const ITEMS = [["/admin", "Home"], ["/admin/members", "Access and members"], ["/admin/ai", "AI settings"], ["/admin/reports", "Reports"], ["/admin/billing", "Billing"], ["/admin/reviews", "Reviews"],["/admin/audit", "Audit"]] as const;
+const ITEMS = [["/admin", "Home"], ["/admin/attention", "Needs attention"], ["/admin/members", "Access and members"], ["/admin/ai", "AI settings"], ["/admin/reports", "Reports"], ["/admin/billing", "Billing"], ["/admin/reviews", "Reviews"],["/admin/audit", "Audit"]] as const;
 export function AdminNav() {
   const path = usePathname();
   return (

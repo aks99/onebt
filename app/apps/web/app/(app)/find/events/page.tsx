@@ -73,7 +73,7 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
         <label className={lab}>Event date from<input type="date" name="from" defaultValue={sp.from ?? ""} className={sel} disabled={!member} /></label>
         <label className={lab}>Event date to<input type="date" name="to" defaultValue={sp.to ?? ""} className={sel} disabled={!member} /></label>
         <label className={lab}>Talk length<select name="slot" defaultValue={sp.slot ?? ""} className={sel} disabled={!member}><option value="">Any length</option><option value="10">10+ minutes</option><option value="14">14+ minutes</option><option value="18">18 minutes</option></select></label>
-        <button type="submit" disabled={!member} className="h-11 rounded-[var(--radius)] border border-[var(--border-strong)] px-4 t-body font-medium disabled:opacity-60">Apply filters</button>
+        <button type="submit" disabled={!member} className="min-h-11 rounded-[var(--radius)] border border-[var(--border-strong)] px-4 t-body font-medium disabled:opacity-60">Apply filters</button>
         <Link href="/find/events" className="flex h-11 items-center justify-center rounded-[var(--radius)] border border-[var(--border-subtle)] t-body">Clear</Link>
       </form>
       {!member && <Gate what="The full Event Finder" reason="Free members see the three best matches. Members see every event, the deadline dates, filters and the season planner." />}
@@ -86,7 +86,7 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
         <h2 className="t-section">Apply {member ? `(${applyList.length})` : "(top 3)"}</h2>
         {applyList.length > 0 && <p className="t-compact text-[var(--text-secondary)]">Start application begins an application for the event. Save for later keeps it on your Saved events list. Tell me when it opens sends you one email when its call opens, if your reminder emails are on.</p>}
         {applyList.length === 0 ? <Card><p className="t-compact text-[var(--text-secondary)]">{watchList.length > 0 ? "No event matching these filters is open for applications right now. The events under Not open yet do match them." : "No events match these filters. Loosen one: widen the country, drop the deadline window, or allow any type."}</p></Card>
-          : applyList.map((ev) => <EventCard key={ev.id} ev={ev} match={data.matches.get(ev.id) ?? null} state={data.state.get(ev.id)!} showDeadline={member} emails={emails} />)}
+          : applyList.map((ev) => <EventCard key={ev.id} ev={ev} match={data.matches.get(ev.id) ?? null} state={data.state.get(ev.id)!} showDeadline={member} emails={emails} freeRecordLeft={data.freeRecordLeft} />)}
       </section>
       {member && watchList.length > 0 && (
         <section id="not-open-yet" className="flex flex-col gap-3">
@@ -95,7 +95,7 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
           {watchList.length > NOT_OPEN_LIMIT && (
             <p role="status" className="t-compact">{showAll ? `Showing all ${watchList.length}.` : `Showing ${shown.length} of ${watchList.length}.`} <Link href={allHref(!showAll)} className="inline-flex min-h-11 items-center underline">{showAll ? `Show the first ${NOT_OPEN_LIMIT} only` : `Show all ${watchList.length}`}</Link></p>
           )}
-          {shown.map((ev) => <EventCard key={ev.id} ev={ev} match={data.matches.get(ev.id) ?? null} state={data.state.get(ev.id)!} showDeadline emails={emails} />)}
+          {shown.map((ev) => <EventCard key={ev.id} ev={ev} match={data.matches.get(ev.id) ?? null} state={data.state.get(ev.id)!} showDeadline emails={emails} freeRecordLeft={data.freeRecordLeft} />)}
         </section>
       )}
       <StepFooter back={{ href: "/find/idea-lab", label: "Idea Lab" }} next={{ href: "/find/targets", label: "open your saved events" }} />

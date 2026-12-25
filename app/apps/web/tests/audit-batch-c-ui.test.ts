@@ -46,6 +46,7 @@ vi.mock("@/components/ui/useBlurSave", () => ({ useBlurSave: () => ({ save: vi.f
 vi.mock("@/lib/phase2-client", async (load) => ({
   ...await load<typeof import("@/lib/phase2-client")>(),
   postAmplify: hooks.saveKit,
+  createSaveQueue: () => ({ save: (...args: unknown[]) => hooks.saveKit(...args) }),
 }));
 
 function render(component: () => unknown) {
@@ -97,6 +98,8 @@ it("BUG-12 the fresh-draft button rebinds an existing script before writing any 
   const fresh = control(render(() => ScriptStudio(studio)), "Draft again from my finalized outline");
   expect(fresh.disabled).toBe(false);
   fresh.onClick();
+  // Drafting again over a script says what it does first; the member confirms.
+  elements(render(() => ScriptStudio(studio))).find(({ props }) => props.onYes)!.props.onYes();
   await hooks.work;
   expect(hooks.startScript).toHaveBeenCalledWith("talk");
   expect(hooks.nextSection).toHaveBeenCalledWith("bound");

@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import { cache } from "react";
 import { previewSupabase } from "@/lib/preview/server";
 
 // The client bound to the request cookies.
@@ -22,8 +23,10 @@ export async function supabaseServer() {
   return sessionClient();
 }
 
-export async function currentUser() {
+// Asked once per page render: the layout, the role check and the page all need it, and each getUser() is a call to
+// Supabase. cache() shares one answer inside one render only. In a server action or a route it does not cache at all.
+export const currentUser = cache(async () => {
   const sb = await supabaseServer();
   const { data } = await sb.auth.getUser();
   return data.user;
-}
+});

@@ -7,7 +7,7 @@ import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AIDraftBlock, Button, Card, LinterFlag, RubricChip, StatusBadge, usDate, type PipelineStatus } from "@onebigtalk/ui";
 import { acceptVariantField, applyReadinessFix, archiveApplication, dismissVariantField, authorshipNoteFor, checkReadiness, draftFollowUp, logOutcome, markFeedbackRequested, markFollowUpSent, moveStatus, personalize, prefillFromPack, reopenApplication, saveAnswer, saveResearch, updateDates } from "@/app/(app)/find/applications/actions";
-import { APPLICATION_RUBRIC, APPLIED_DATE_REQUIRED_MESSAGE, FOLLOW_UP_REASONS, PARKABLE_STATUSES, RESEARCH_MIN, RESEARCH_QUESTIONS, aiDraftingProhibited, appliedDateEditable, authorship, followUpAllowed, isParked, readinessPanel, researchComplete, type FollowUpVerdict, type Readiness } from "@/lib/pipeline/rules";
+import { ALLOWED_MOVES, APPLICATION_RUBRIC, APPLIED_DATE_REQUIRED_MESSAGE, FOLLOW_UP_REASONS, PARKABLE_STATUSES, RESEARCH_MIN, RESEARCH_QUESTIONS, aiDraftingProhibited, appliedDateEditable, authorship, followUpAllowed, isParked, outcomeChangeWarning, readinessPanel, researchComplete, type FollowUpVerdict, type Readiness } from "@/lib/pipeline/rules";
 import { expectedAnswer, knownAnswers, noteSaved, noteServer } from "@/lib/pipeline/answerSync";
 import { countFor, overLimit, type FormField } from "@/lib/pipeline/formMapper";
 import { Gate, gateFor } from "@/components/Gate";
@@ -56,6 +56,8 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
   const [outcomeOpen, setOutcomeOpen] = useState(outcomeNeedsDetails);
   const [outcomeChoice, setOutcomeChoice] = useState<string>(outcomeStatus ? app.status : "");
   const [parkOpen, setParkOpen] = useState(false);
+  // Withdrawing, or changing an accepted outcome, asks first and names what follows (see outcomeChangeWarning).
+  const [askOutcome, setAskOutcome] = useState<{ text: string; go: () => void } | null>(null);
   const [reasonLength, setReasonLength] = useState((app.outcome_reason ?? "").length);
   const parked = isParked(app);
   const [feedback, setFeedback] = useState<{ subject: string; body: string } | null>(null);
@@ -217,7 +219,7 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
               {formUrl ? <a href={formUrl} target="_blank" rel="noreferrer" className="inline-flex h-11 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-4 t-body">Open the organizer form</a> : <span className="t-compact text-[var(--text-muted)]">No public form link on file; use the organizer's published channel.</span>}
               {fields.map((f) => (drafts[f.key] ?? "").trim() ? <CopyButton key={f.key} text={drafts[f.key]} label={`Copy ${shortLabel(f.label)}`} /> : null)}
             </div>
-            {!sent && !parked && (
+            {ALLOWED_MOVES[app.status]?.includes("applied") && !parked && (
               <div className="flex flex-col gap-2">
                 {panel.state !== "passed" && <p className="t-compact text-[var(--warning-text)]">{panel.reason} You can still mark it applied; it will not count toward your 100.</p>}
                 {confirm ? <div className="flex flex-wrap items-center gap-2 t-compact"><span>{confirm}</span><Button size="sm" onClick={() => { const d = new Date(); const appliedAt = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; run("Applied", () => moveStatus(app.id, "applied", { confirmed: true, appliedAt }), () => setConfirm(null)); }}>Yes, I submitted it</Button><Button size="sm" variant="ghost" onClick={() => setConfirm(null)}>Not yet</Button></div>
@@ -245,7 +247,7 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
             ) : <p className="t-compact text-[var(--text-secondary)]">Eight criteria from the application rubric. Ready needs Level 3 on idea statement, why you and compliance.</p>}
             <Button size="sm" variant="secondary" loading={pending} disabled={!hasMemberAccess} onClick={() => run("Readiness Review", () => checkReadiness(app.id))}>Check readiness</Button>
             {!hasMemberAccess && <p className="t-metadata text-[var(--text-muted)]">The Readiness Review is a member tool.</p>}
-            {!sent && !parked && app.readiness_passed && app.status !== "ready" && <Button size="sm" onClick={() => run("Ready", () => moveStatus(app.id, "ready"))}>Move to Ready</Button>}
+            {ALLOWED_MOVES[app.status]?.includes("ready") && !parked && app.readiness_passed && <Button size="sm" onClick={() => run("Ready", () => moveStatus(app.id, "ready"))}>Move to Ready</Button>}
           </Card>
 
           {PARKABLE_STATUSES.includes(app.status) && !parked && (
@@ -289,7 +291,8 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
           <Card className="flex flex-col gap-2 t-compact" id="outcome">
             <h2 className="t-section">Outcome</h2>
             {parked ? <p className="text-[var(--text-secondary)]">Parked, so there is no outcome. Reopen it to work on it again.</p> : (sent || outcomeStatus) ? (outcomeOpen ? (
-              <form key={`${app.status}-${app.outcome_at ?? ""}`} className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); if (!outcomeChoice) return; const f = new FormData(e.currentTarget); const ev = f.get("eventDate"); run("Outcome", () => logOutcome(app.id, outcomeChoice as any, String(f.get("date") ?? ""), String(f.get("reason") ?? ""), outcomeChoice === "accepted" && ev !== null ? String(ev) || null : undefined, f.get("reapply") === "on", new Date().getTimezoneOffset()), (d) => { setOutcomeOpen(false); if (d?.feedbackDraft) setFeedback(d.feedbackDraft); }); }}>
+              <>
+              <form key={`${app.status}-${app.outcome_at ?? ""}`} className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); if (!outcomeChoice) return; const f = new FormData(e.currentTarget); const ev = f.get("eventDate"); const go = () => { setAskOutcome(null); run("Outcome", () => logOutcome(app.id, outcomeChoice as any, String(f.get("date") ?? ""), String(f.get("reason") ?? ""), outcomeChoice === "accepted" && ev !== null ? String(ev) || null : undefined, f.get("reapply") === "on", new Date().getTimezoneOffset()), (d) => { setOutcomeOpen(false); if (d?.feedbackDraft) setFeedback(d.feedbackDraft); }); }; const warning = outcomeChangeWarning(app.status, outcomeChoice); if (warning) setAskOutcome({ text: warning, go }); else go(); }}>
                 {outcomeNeedsDetails && <p role="status">Marked as {app.status} from the board. Add the date and any details.</p>}
                 <label>What happened<select name="outcome" required className={input} value={outcomeChoice} onChange={(e) => setOutcomeChoice(e.target.value)}><option value="" disabled>Choose an outcome</option><option value="accepted">Accepted</option><option value="declined">Declined</option><option value="withdrawn">Withdrawn: I sent it, then pulled it back</option></select></label>
                 <p className="t-metadata text-[var(--text-muted)]">To set aside something you never sent, use Park this application instead.</p>
@@ -300,6 +303,8 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
                 {outcomeChoice === "declined" && <label className="flex items-center gap-2"><input name="reapply" type="checkbox" className="h-6 w-6" defaultChecked={app.status === "declined" ? !!app.reapply_at : true} /> Remind me to re-apply next cycle</label>}
                 <div className="flex gap-2"><Button size="sm" type="submit" disabled={!outcomeChoice} loading={pending}>{app.outcome ? "Save the outcome" : "Log outcome"}</Button><Button size="sm" type="button" variant="ghost" onClick={() => setOutcomeOpen(false)}>Cancel</Button></div>
               </form>
+              {askOutcome && <InlineConfirm question={askOutcome.text} yes="Yes, go ahead" no="No, leave it" busy={pending} onYes={askOutcome.go} onNo={() => setAskOutcome(null)} />}
+              </>
             ) : (
               <>
                 {app.outcome_at || (app.outcome && !outcomeNeedsDetails) ? <p>{(app.outcome ?? app.status).charAt(0).toUpperCase() + (app.outcome ?? app.status).slice(1)}{app.outcome_at ? ` on ${fmtDate(app.outcome_at)}` : ""}{app.outcome_reason ? `: ${app.outcome_reason}` : ""}</p> : null}

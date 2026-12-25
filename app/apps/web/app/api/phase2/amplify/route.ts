@@ -7,6 +7,16 @@ import { phase2Gate } from "@/lib/phase2-gate";
 export const runtime = "nodejs";
 const MAX_BODY_BYTES = 256 * 1024;
 const fail = (error: string, status = 400, message?: string) => NextResponse.json({ error, ...(message ? { message } : {}) }, { status });
+// Saves of the four whole-document tools check the row has not changed since this screen last saw it. `seen` is the
+// updated_at text exactly as the database gave it (microseconds, so it is never put through Date). null: this screen
+// loaded no row, so only an insert may win. undefined: a tab opened before this check existed, which still upserts.
+async function saveWhole(db: Awaited<ReturnType<typeof supabaseServer>>, table: string, userId: string, talkId: string, seen: unknown, fields: Record<string, unknown>): Promise<{ stamp?: string; conflict?: boolean; error?: unknown }> {
+  if (seen !== undefined && seen !== null && typeof seen !== "string") return { error: "INVALID_SEEN" };
+  if (seen === undefined) { const { data, error } = await db.from(table).upsert({ user_id: userId, talk_id: talkId, ...fields }).select("updated_at").maybeSingle(); return { stamp: data?.updated_at, error }; }
+  if (seen === null) { const { data, error } = await db.from(table).insert({ user_id: userId, talk_id: talkId, ...fields }).select("updated_at").maybeSingle(); return error?.code === "23505" ? { conflict: true } : { stamp: data?.updated_at, error }; }
+  const { data, error } = await db.from(table).update(fields).eq("talk_id", talkId).eq("user_id", userId).eq("updated_at", seen).select("updated_at").maybeSingle();
+  return error ? { error } : data ? { stamp: data.updated_at } : { conflict: true };
+}
 export async function GET(req: Request) {
   const user = await currentUser(); if (!user) return fail("UNAUTHENTICATED", 401);
   const u = new URL(req.url), resource = u.searchParams.get("resource"), talkId = u.searchParams.get("talkId"), db = await supabaseServer();
@@ -37,7 +47,7 @@ export async function POST(req: Request) {
   if (resource === "ui_mode") { if (!["guided", "expert"].includes(payload.mode)) return fail("INVALID_MODE"); const { data, error } = await db.from("profiles").update({ ui_mode: payload.mode }).eq("user_id", user.id).select("user_id").maybeSingle(); return error || !data ? fail("SAVE_FAILED") : NextResponse.json({ ok: true, mode: payload.mode }); }
   if (!talkId) return fail("TALK_REQUIRED");
   const { data: talk } = await db.from("talks").select("id, publication, published_url").eq("id", talkId).eq("user_id", user.id).maybeSingle(); if (!talk) return fail("NOT_FOUND", 404);
-  let result: any, error: any;
+  let result: any, error: any, stamp: string | undefined;
   switch (resource) {
     case "clip_plan": {
       if (!validateClipPlan(payload.clips)) return fail("INVALID_CLIPS_OR_DURATION_OVER_60");
@@ -66,8 +76,8 @@ export async function POST(req: Request) {
       if (!error && !result) return fail("CLIP_PLAN_CHANGED", 409);
       break;
     }
-    case "quote_kit": ({ error } = await db.from("quote_kits").upsert({ user_id: user.id, talk_id: talkId, quotes: Array.isArray(payload.quotes) ? payload.quotes : [], carousel: Array.isArray(payload.carousel) ? payload.carousel : [] })); break;
-    case "press_kit": { const content = normalizePressKit(payload.content); if (content) content.official_video_url = officialVideoUrl(talk) ?? ""; if (!content || (content.contact_website && !isAllowedHttpsUrl(content.contact_website, true))) return fail("INVALID_PRESS_KIT"); ({ error } = await db.from("press_kits").upsert({ user_id: user.id, talk_id: talkId, content })); break; }
+    case "quote_kit": { const w = await saveWhole(db, "quote_kits", user.id, talkId, payload.seen, { quotes: Array.isArray(payload.quotes) ? payload.quotes : [], carousel: Array.isArray(payload.carousel) ? payload.carousel : [] }); if (w.conflict) return fail("KIT_CHANGED", 409); error = w.error; stamp = w.stamp; break; }
+    case "press_kit": { const content = normalizePressKit(payload.content); if (content) content.official_video_url = officialVideoUrl(talk) ?? ""; if (!content || (content.contact_website && !isAllowedHttpsUrl(content.contact_website, true))) return fail("INVALID_PRESS_KIT"); const w = await saveWhole(db, "press_kits", user.id, talkId, payload.seen, { content }); if (w.conflict) return fail("KIT_CHANGED", 409); error = w.error; stamp = w.stamp; break; }
     case "talk_stat": {
       // Older clients sent the stats source as published_url.
       const sourceUrl = payload.source_url === undefined ? payload.published_url : payload.source_url;
@@ -78,17 +88,17 @@ export async function POST(req: Request) {
       }, { onConflict: "talk_id,on_date" }));
       break;
     }
-    case "talk_stat_delete": if (typeof payload.on_date !== "string") return fail("INVALID"); ({ error } = await db.from("talk_stats").delete().eq("talk_id", talkId).eq("on_date", payload.on_date)); break;
-    case "pitch_article": ({ error } = await db.from("pitch_articles").upsert({ user_id: user.id, talk_id: talkId, article_title: typeof payload.article_title === "string" ? payload.article_title : "", article_body: typeof payload.article_body === "string" ? payload.article_body : "", podcast_pitches: Array.isArray(payload.podcast_pitches) ? payload.podcast_pitches : [] })); break;
+    case "talk_stat_delete": if (typeof payload.on_date !== "string") return fail("INVALID"); { ({ data: result, error } = await db.from("talk_stats").delete().eq("talk_id", talkId).eq("on_date", payload.on_date).select("on_date")); if (!error && !result?.length) return fail("NOT_FOUND", 404); break; }
+    case "pitch_article": { const w = await saveWhole(db, "pitch_articles", user.id, talkId, payload.seen, { article_title: typeof payload.article_title === "string" ? payload.article_title : "", article_body: typeof payload.article_body === "string" ? payload.article_body : "", podcast_pitches: Array.isArray(payload.podcast_pitches) ? payload.podcast_pitches : [] }); if (w.conflict) return fail("KIT_CHANGED", 409); error = w.error; stamp = w.stamp; break; }
     case "outcome": {
       const kinds = ["inquiry", "booking", "fee_change", "press", "book_note"];
       if (!kinds.includes(payload.kind) || !(payload.amount_cents == null || (Number.isInteger(payload.amount_cents) && payload.amount_cents >= 0)) || typeof payload.note !== "string" || typeof payload.consent_to_share !== "boolean") return fail("INVALID_OUTCOME");
       ({ data: result, error } = await db.from("outcomes").insert({ user_id: user.id, talk_id: talkId, kind: payload.kind, note: payload.note, amount_cents: payload.amount_cents ?? null, consent_to_share: payload.consent_to_share, occurred_at: payload.occurred_at ?? null }).select("*").single()); break;
     }
-    case "outcome_delete": if (typeof payload.id !== "string") return fail("INVALID"); ({ error } = await db.from("outcomes").delete().eq("id", payload.id).eq("user_id", user.id).eq("talk_id", talkId)); break;
-    case "slides_checklist": ({ error } = await db.from("slides_checklists").upsert({ user_id: user.id, talk_id: talkId, items: Array.isArray(payload.items) ? payload.items : [], notes: typeof payload.notes === "string" ? payload.notes : "" })); break;
+    case "outcome_delete": if (typeof payload.id !== "string") return fail("INVALID"); { ({ data: result, error } = await db.from("outcomes").delete().eq("id", payload.id).eq("user_id", user.id).eq("talk_id", talkId).select("id")); if (!error && !result?.length) return fail("NOT_FOUND", 404); break; }
+    case "slides_checklist": { const w = await saveWhole(db, "slides_checklists", user.id, talkId, payload.seen, { items: Array.isArray(payload.items) ? payload.items : [], notes: typeof payload.notes === "string" ? payload.notes : "" }); if (w.conflict) return fail("KIT_CHANGED", 409); error = w.error; stamp = w.stamp; break; }
     default: return fail("UNKNOWN_RESOURCE");
   }
   if (error) return fail("SAVE_FAILED");
-  return NextResponse.json(resource === "clip_plan" ? { ok: true, ...result } : resource === "outcome" ? { ok: true, id: result.id, row: result } : { ok: true });
+  return NextResponse.json(resource === "clip_plan" ? { ok: true, ...result } : resource === "outcome" ? { ok: true, id: result.id, row: result } : { ok: true, ...(stamp ? { updated_at: stamp } : {}) });
 }

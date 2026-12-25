@@ -72,6 +72,8 @@ it("finding 12: while a fresh draft is replacing the text, no download of the ol
     .mockResolvedValueOnce({ ok: true, data: { doc: fresh, sectionId: "hook", done: false, notice: null } })
     .mockReturnValueOnce(new Promise((done) => { finish = done; }));
   button(show(studio), "Draft again from my finalized outline").onClick();
+  // Drafting again over a script says what it does first; the member confirms.
+  elements(show(studio)).find(({ props }) => props.onYes)!.props.onYes();
   await settle();
 
   // The first new section is on screen; the page still names v1, the version the files would be made from.

@@ -26,9 +26,10 @@
   max-height: calc(100% - 32px);
   display: flex;
   flex-direction: column;
-  background: var(--surface);
+  background: var(--surface-2);
   color: var(--text);
-  border: 1px solid var(--border-subtle);
+  /* A visible edge, so the card is not lost against the dimmed page. */
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-modal);
   padding: 18px 18px 16px;
   box-shadow: 0 20px 60px color-mix(in srgb, var(--scrim) 35%, transparent);
@@ -100,5 +101,23 @@ html:has(body.touring) {
   .obt-tour-hole,
   .obt-tour-card {
     transition: none;
+  }
+}
+/* Forced colors: the dim layer and fills are dropped, so the card, the spotlight and the dots keep system-colour edges. */
+@media (forced-colors: active) {
+  .obt-tour-card {
+    border: 2px solid CanvasText;
+  }
+  .obt-tour-hole {
+    outline: 3px solid Highlight;
+  }
+  .obt-tour-dots i {
+    border-color: CanvasText;
+  }
+  .obt-tour-dots i[data-on] {
+    background: GrayText;
+  }
+  .obt-tour-dots i[data-now] {
+    background: Highlight;
   }
 }

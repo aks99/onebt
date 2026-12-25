@@ -23,7 +23,7 @@ export function AdminError({ title, message = "Refresh to try again." }: { title
 }
 
 export function Stat({ label, value, note }: { label: string; value: string | number; note?: string }) {
-  return <Card className="flex flex-col gap-1"><span className="t-label text-[var(--text-muted)]">{label}</span><span className="t-title tabular">{value}</span>{note && <span className="t-metadata text-[var(--text-secondary)]">{note}</span>}</Card>;
+  return <Card className="flex min-w-0 flex-col gap-1"><span className="t-label text-[var(--text-muted)]">{label}</span><span className="t-title tabular [overflow-wrap:anywhere]">{value}</span>{note && <span className="t-metadata text-[var(--text-secondary)]">{note}</span>}</Card>;
 }
 export function Table({ head, children, label, stickyFirstCol = false }: { head: string[]; children: React.ReactNode; label: string; stickyFirstCol?: boolean }) {
   return (

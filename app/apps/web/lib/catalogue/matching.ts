@@ -58,6 +58,8 @@ export function scoreEvent(idea: MatchIdea, profile: MatchProfile, ev: MatchEven
   if (days !== null && days < 0) bucket = "watch";
   if (ev.local_connection_required === true && !sameCity && !sameRegion) bucket = "watch";
   if (ev.expired) bucket = "watch";
+  // An event that has already happened is not one to apply to (the same event-date rule as callIsOpenNow and the database).
+  if (ev.event_date && ev.event_date < now.toISOString().slice(0, 10)) bucket = "watch";
 
   // Theme
   const t = themeSimilarity(idea, ev);

@@ -49,7 +49,7 @@ select tests.check('F37 M1: a visitor reads exactly three rows', (select count(*
 select tests.check('F37 M1: the three soonest events, soonest first',
   (select array_agg(name) from public.public_open_calls_preview()) = array['TEDxF37 1', 'TEDxF37 2', 'TEDxF37 3']);
 select tests.check('F37 M1: the rows carry the marketing columns and no deadline or link',
-  (select array_agg(k order by k) from (select jsonb_object_keys(to_jsonb(p)) as k from (select * from public.public_open_calls_preview() limit 1) p) x)
+  (select array_agg(k order by k collate "C") from (select jsonb_object_keys(to_jsonb(p)) as k from (select * from public.public_open_calls_preview() limit 1) p) x)
     = array['application_status', 'city', 'country_code', 'event_date', 'id', 'last_verified_at', 'name', 'theme']);
 select tests.check('F37 M1: the counts stay readable', (select open_calls from public.public_counts) >= 6);
 reset role;

@@ -205,12 +205,20 @@ export function BriefForm(p: BriefProps) {
 
   // The brief on the server is the one on screen: saved in full, and not typed in since.
   const briefSaved = !edited.current && (savedAt === "saved" || (!!p.briefId && !p.isDraft));
+  // Once this screen has shown a saved brief, the notice stays (and changes wording) when the first edit turns it back into a draft.
+  const wasSaved = useRef(false);
+  if (briefSaved) wasSaved.current = true;
   return (
     <div className="flex flex-col">
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
       <div className="flex flex-col gap-4" onBlur={flushDraft}>
         <div><h1 className="t-page-title">Idea Brief</h1><p className="t-compact text-[var(--text-secondary)]">Your words first. The outline is written only from this brief, and the script only from the outline you finalize. {BRIEF_MIN} characters is the minimum; {BRIEF_RECOMMENDED[0].toLocaleString("en-US")} to {BRIEF_RECOMMENDED[1].toLocaleString("en-US")} is where good talks start.</p><p className="t-compact text-[var(--text-secondary)]">{AUTOSAVE_NOTE}</p></div>
         <WhatToDo steps={["Answer the six questions in your own words. A few sentences each is enough to start.", "Your typing is saved as you go.", "At 500 characters, press Save brief. Then you can build your outline."]} />
+        {wasSaved.current && (
+          <p role="status" className="rounded-[var(--radius)] border border-[var(--border-strong)] bg-[var(--surface-2)] p-3 t-compact">
+            {briefSaved ? "If you change this saved brief, it goes back to a draft." : "This brief is a draft again."} While it is a draft, your outline cannot be drafted, and the brief is left out of the material that tells the script your voice. Press Save brief to put it back.
+          </p>
+        )}
         {BRIEF_PROMPTS.map((q) => (
           <CharCountField key={q.key} id={`brief-${q.key}`} label={q.label} hint={q.help} value={answers[q.key] ?? ""} onChange={(v) => onChange(q.key, v)} rows={q.key === "not_claiming" ? 3 : 5} maxChars={12000} strength={strength(q.key)} />
         ))}

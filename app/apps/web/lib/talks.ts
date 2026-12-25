@@ -3,6 +3,7 @@ import type { JourneyInput, Stage, TalkPath } from "@/lib/journey/recommender";
 import { dossierChars } from "@/lib/find/interview";
 import { MIN_RUN_THROUGH_SECONDS } from "@/lib/deliver/rules";
 import { isCurrentApplication } from "@/lib/pipeline/cycle";
+import { isDeliveredOrLater } from "@/lib/amplify/rules";
 
 // The Talk Record is the spine (5.1). One active talk at a time by default; the member can have more.
 
@@ -107,6 +108,7 @@ export async function loadJourneyState(userId: string, talk: Talk): Promise<{ in
       beatsDue: beatSum.due,
       eventDate: talk.event_date,
       published: talk.publication === "published",
+      delivered: isDeliveredOrLater(talk.publication),
       launchSteps: planSteps,
       launchTotal: planItems.length,
       weekCompleted: week.data?.completed ?? 0,

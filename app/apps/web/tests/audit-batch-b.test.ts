@@ -24,6 +24,7 @@ vi.mock("@/lib/roles", () => ({ assertCurator: async () => ({ userId: "curator" 
 vi.mock("@/lib/billing/deps", () => ({
   stripe: () => ({ checkout: { sessions: { create: mocked.stripeCreate } } }),
   priceIdFor: () => "price_founding",
+  verifyPrice: async () => {},
 }));
 
 function query(data: unknown, error: { message: string; code?: string } | null = null) {

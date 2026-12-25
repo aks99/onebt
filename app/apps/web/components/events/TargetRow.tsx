@@ -5,16 +5,19 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Card, StatusBadge, usDate, type PipelineStatus } from "@onebigtalk/ui";
 import { removeTarget, trackEvent, updateTarget } from "@/app/(app)/find/events/actions";
+import { callTakesApplications } from "@/lib/catalogue/openNow";
 import { CALL_STATUS_LABEL } from "@/lib/catalogue/labels";
 import { GENERIC_ERROR } from "@/lib/ui/copy";
 import { ErrorNote } from "@/components/ui/ErrorNote";
+import { InlineConfirm } from "@/components/ui/InlineConfirm";
 import { SaveStatus } from "@/components/ui/SaveStatus";
 
 export interface TargetData { eventId: string; priority: number; note: string | null; name: string; city: string | null; country_code: string | null; event_date: string | null; application_status: string; application_deadline: string | null; expired: boolean; appStatus: string | null; applicationId?: string | null; earlier?: { id: string; label: string }[]; appsKnown?: boolean }
 
-export function TargetRow({ t, showDeadline }: { t: TargetData; showDeadline: boolean }) {
+export function TargetRow({ t, showDeadline, freeRecordLeft = false }: { t: TargetData; showDeadline: boolean; freeRecordLeft?: boolean }) {
   const [note, setNote] = useState(t.note ?? "");
   const [msg, setMsg] = useState<string | null>(null);
+  const [ask, setAsk] = useState<"remove" | "start" | null>(null);
   const [noteSaved, setNoteSaved] = useState<"idle" | "saved" | "error">("idle");
   const [pending, start] = useTransition();
   const router = useRouter();
@@ -40,12 +43,14 @@ export function TargetRow({ t, showDeadline }: { t: TargetData; showDeadline: bo
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
         <input value={note} onChange={(e) => { setNote(e.target.value); setNoteSaved("idle"); }} onBlur={() => { if (note !== (t.note ?? "")) run(() => updateTarget(t.eventId, { note }), true); }} placeholder="Private note" className="h-11 shrink-0 rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-body sm:min-w-56 sm:flex-1" aria-label={`Note for ${t.name}`} />
         <div className="flex flex-wrap gap-2">
-          {t.appsKnown !== false && !t.appStatus && !t.expired && !["invitation_only", "nomination", "closed"].includes(t.application_status) && <Button size="sm" loading={pending} onClick={() => run(() => trackEvent(t.eventId))}>Start application</Button>}
+          {t.appsKnown !== false && !t.appStatus && callTakesApplications(t) && <Button size="sm" loading={pending} aria-expanded={freeRecordLeft ? ask === "start" : undefined} onClick={() => (freeRecordLeft ? setAsk("start") : run(() => trackEvent(t.eventId)))}>Start application</Button>}
           {(t.earlier ?? []).map((a) => <Link key={a.id} href={`/find/applications/${a.id}`} className="inline-flex min-h-10 items-center t-metadata underline">{a.label}</Link>)}
           {t.appStatus && t.applicationId && <Link href={`/find/applications/${t.applicationId}`} className="inline-flex h-10 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 t-compact">Open the application</Link>}
-          <Button size="sm" variant="ghost" loading={pending} aria-label={`Remove ${t.name} from Saved events`} onClick={() => { if (window.confirm(`Remove ${t.name} from your Saved events? Its priority and note go with it.${t.appStatus ? " Your application for it stays on the board." : ""}`)) run(() => removeTarget(t.eventId)); }}>Remove</Button>
+          <Button size="sm" variant="ghost" loading={pending} aria-label={`Remove ${t.name} from Saved events`} aria-expanded={ask === "remove"} onClick={() => setAsk("remove")}>Remove</Button>
         </div>
       </div>
+      {ask === "remove" && <InlineConfirm question={`Remove ${t.name} from your Saved events? Its priority and note go with it.${t.appStatus ? " Your application for it stays on the board." : ""}`} yes="Yes, remove it" no="Keep it" busy={pending} onYes={() => { setAsk(null); run(() => removeTarget(t.eventId)); }} onNo={() => setAsk(null)} />}
+      {ask === "start" && <InlineConfirm question={`The free plan includes one application record, and starting ${t.name} uses it. Members keep every application. Start this one?`} yes="Yes, start it" no="Not now" busy={pending} onYes={() => { setAsk(null); run(() => trackEvent(t.eventId)); }} onNo={() => setAsk(null)} />}
       <SaveStatus state={blurSave.saving ? "saving" : noteSaved} savedText="✓ Note saved" />
       {msg && <ErrorNote>{msg}</ErrorNote>}
     </Card>

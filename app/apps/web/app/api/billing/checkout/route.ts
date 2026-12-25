@@ -8,7 +8,7 @@ import { isJsonObject } from "@/lib/security/json";
 // Starts a Stripe Checkout. Logged-in members only, a few tries an hour, and the return address is the
 // site's configured address, never the host header of the request. The hourly limit is counted once, inside
 // the checkout functions, so this route and /api/reviews/checkout share it (ASTRA-31).
-const STATUS: Partial<Record<CheckoutError["code"], number>> = { RATE_LIMITED: 429, CHECKOUT_UNCONFIRMED: 503, MEMBERSHIP_REQUIRED: 403 };
+const STATUS: Partial<Record<CheckoutError["code"], number>> = { RATE_LIMITED: 429, CHECKOUT_UNCONFIRMED: 503, MEMBERSHIP_REQUIRED: 403, NOT_CONFIGURED: 503 };
 export async function POST(req: Request) {
   const user = await currentUser();
   if (!user?.email) return NextResponse.json({ error: "NOT_AUTHENTICATED" }, { status: 401 });

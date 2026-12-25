@@ -158,8 +158,9 @@ describe("Batch A server entry points", () => {
     mocked.rpc.mockResolvedValueOnce({ data: null, error: { message: "promotion failed" } });
     const response = await runReminders(new Request("https://example.org/api/cron/reminders"));
     expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({ error: "promotion failed" });
-    expect(mocked.rpc).toHaveBeenCalledTimes(1);
+    expect(await response.json()).toMatchObject({ error: "mark_follow_ups_due: promotion failed" });
+    // The failed step ends nothing: the deadline reminders still ran (recs-e-cron-isolation covers the rest).
+    expect(mocked.rpc).toHaveBeenCalledWith("deadline_reminders_due");
   });
 
   it("BUG-25 checks that a candidate was deployed before asking the database to activate it", async () => {

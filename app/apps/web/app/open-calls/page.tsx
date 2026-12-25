@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Card, usDateShort, usMonthYearLong } from "@onebigtalk/ui";
+import { ErrorNote } from "@/components/ui/ErrorNote";
 import { PublicDataUnavailable, isBuildPrerender, supabasePublic } from "@/lib/supabase/public";
 import { PRODUCT_NAME } from "@/lib/product";
 
@@ -38,7 +39,7 @@ export default async function OpenCallsPage() {
         <p className="t-body text-[var(--text-secondary)]">Three independently organized TEDx events whose speaker application is open right now, verified by our curators. Members see {total > 0 ? `all ${total} open calls` : "every open call"} with deadlines, match reasons and the organizer's form.</p>
       </header>
       <ul className="flex flex-col gap-3">
-        {callsError && <Card><p role="alert" className="t-compact text-[var(--danger-text)]">Open calls could not be loaded right now. Please try again shortly.</p></Card>}
+        {callsError && <ErrorNote>Open calls could not be loaded right now. Please try again shortly.</ErrorNote>}
         {!callsError && (calls ?? []).length === 0 && <Card><p className="t-compact text-[var(--text-secondary)]">No verified open calls this week. New events arrive every week.</p></Card>}
         {!callsError && ((calls ?? []) as OpenCall[]).map((c) => (
           <li key={c.id}><Card className="flex flex-col gap-1">

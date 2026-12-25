@@ -1,15 +1,16 @@
 "use client";
 import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
 import { fingerprint, savedMark } from "@/lib/ui/serverState";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { Button, Card } from "@onebigtalk/ui";
 import { InlineConfirm } from "@/components/ui/InlineConfirm";
 import { GENERIC_ERROR } from "@/lib/ui/copy";
-import { postAi, postAmplify, type PodcastPitch } from "@/lib/phase2-client";
+import { createSaveQueue, postAi, type PodcastPitch } from "@/lib/phase2-client";
 import { ComplianceNote, CopyButton, LinterNotice, MsgBanner, Notice, PageHead, inputClass, taClass, type LinterFlagItem, type Msg } from "./shared";
 
 // F4.9 Long-form article draft and five podcast pitch emails.
-export function ArticlePitches({ talkId, initialTitle, initialBody, initialPitches }: { talkId: string; initialTitle: string; initialBody: string; initialPitches: PodcastPitch[] }) {
+export function ArticlePitches({ talkId, initialTitle, initialBody, initialPitches, updatedAt }: { talkId: string; initialTitle: string; initialBody: string; initialPitches: PodcastPitch[]; updatedAt?: string | null }) {
+  const queue = useRef(createSaveQueue(updatedAt)).current;
   const [title, setTitle] = useState(initialTitle); const [body, setBody] = useState(initialBody); const [pitches, setPitches] = useState<PodcastPitch[]>(initialPitches);
   const [msg, setMsg] = useState<Msg>(null); const [ok, setOk] = useState<string | null>(null);
   const [lint, setLint] = useState<{ linterRan?: boolean; flags?: LinterFlagItem[] } | null>(null);
@@ -32,7 +33,7 @@ export function ArticlePitches({ talkId, initialTitle, initialBody, initialPitch
     setTitle(r.output?.article_title ?? ""); setBody(r.output?.article_body ?? ""); setPitches((r.output?.podcast_pitches ?? []) as PodcastPitch[]); setOk("Drafted. Edit anything, then save.");
   });
   const save = () => run(async () => {
-    const r = await postAmplify("pitch_article", talkId, { article_title: title, article_body: body, podcast_pitches: pitches }); if (!r.ok) return fail(r); setSaved(fingerprint({ title, body, pitches })); setOk("Saved.");
+    const r = await queue.save("pitch_article", talkId, { article_title: title, article_body: body, podcast_pitches: pitches }); if (!r.ok) return fail(r); setSaved(fingerprint({ title, body, pitches })); setOk("Saved.");
   });
   const upd = (i: number, patch: Partial<PodcastPitch>) => setPitches((p) => p.map((x, j) => (j === i ? { ...x, ...patch } : x)));
   const words = body.trim() ? body.trim().split(/\s+/).length : 0;

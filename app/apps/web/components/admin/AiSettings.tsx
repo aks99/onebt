@@ -6,6 +6,7 @@ import { activatePrompt, setFlag } from "@/app/(app)/admin/actions";
 import { aiActionLabel, gateLabel, planLabel } from "@/lib/admin/labels";
 import { Table, money, td, whenTime } from "@/components/admin/ui";
 import type { PromptRuntime } from "@/lib/admin/promptRuntime";
+import { ErrorNote } from "@/components/ui/ErrorNote";
 
 const sentenceFlag = (k: string) => { const s = k.replace(/_/g, " "); return s.charAt(0).toUpperCase() + s.slice(1); };
 export interface ActionRow { key: string; model: string; credits: number; plan: string; gates: string[]; lint: boolean; version: string; fairUse: string | null; flag: string | null }
@@ -16,7 +17,7 @@ export function AiSettings({ actions, flags, promptVersions, promptRuntime, eval
   const run = (fn: () => Promise<{ ok: boolean; message?: string }>) => { setMsg(null); start(async () => { const r = await fn(); if (!r.ok) setMsg(r.message ?? "That didn't work."); else router.refresh(); }); };
   return (
     <div className="flex flex-col gap-4" aria-busy={pending || undefined}>
-      {msg && <p role="alert" className="t-compact text-[var(--danger-text)]">{msg}</p>}
+      {msg && <ErrorNote>{msg}</ErrorNote>}
       <section className="flex flex-col gap-2">
         <h2 className="t-section">Model routing and credit prices (12.4, 10.3)</h2>
         <p className="t-compact text-[var(--text-secondary)]">Read from the registry the server runs. Sonnet 5.5 drafts, Haiku 5.5 scores and lints; a change is a commit to `packages/prompts/registry.json`, never a live edit. Models: {Object.entries(models).map(([k, m]) => `${k} = ${m.id} ($${m.inputPerMTok} in, $${m.outputPerMTok} out per million tokens)`).join("; ")}.</p>

@@ -4,6 +4,9 @@ import { Button } from "@onebigtalk/ui";
 import { useRouter } from "next/navigation";
 import { foundingPriceAvailable } from "@/lib/billing/subscription-selection";
 import { PAUSE_MONTHS, pauseChoices, pauseDate } from "@/lib/billing/pause-rules";
+import { ErrorNote } from "@/components/ui/ErrorNote";
+
+const PLAN_CHOICES: Record<string, string> = { monthly: "the monthly plan", six_month: "the six-month plan", twelve_month: "the twelve-month plan" };
 
 // Starts a Stripe Checkout for a plan or an add-on. Shows the fixed error text if anything fails.
 export function PlanButtons({ seatsRemaining, foundingGrace = false, signedIn }: { seatsRemaining: number; foundingGrace?: boolean; signedIn: boolean }) {
@@ -13,13 +16,20 @@ export function PlanButtons({ seatsRemaining, foundingGrace = false, signedIn }:
   // A1-M3. Set when the server says the founding price is gone, so the buttons show what is on offer now.
   const [seatTaken, setSeatTaken] = React.useState(false);
   const founding = foundingPriceAvailable(seatsRemaining, foundingGrace) && !seatTaken;
+  // The plan chosen before logging in travels in the way back (?plan=), so it is not lost on the way through login.
+  const back = (period?: string) => `/login?next=${encodeURIComponent(period ? `/pricing?plan=${period}` : "/pricing")}`;
+  // Read after the page has loaded, so the server and the browser draw the same thing first.
+  const [chosen, setChosen] = React.useState<string | undefined>(undefined);
+  React.useEffect(() => { if (signedIn) setChosen(PLAN_CHOICES[new URLSearchParams(window.location.search).get("plan") ?? ""]); }, [signedIn]);
   async function go(body: Record<string, string>, key: string) {
-    if (!signedIn) { window.location.href = `/login?next=${encodeURIComponent("/pricing")}`; return; }
+    if (!signedIn) { window.location.href = back(body.period); return; }
     setBusy(key); setError(null);
     try {
       // The tier sent is the price the member was shown, so a change in between is told and not applied.
       const r = await fetch("/api/billing/checkout", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, tier: founding ? "founding" : "regular" }) });
       const j = await r.json().catch(() => ({}));
+      // The session ran out while the member was deciding: log in again and come back to the same choice.
+      if (r.status === 401) { window.location.href = back(body.period); return; }
       if (j.url) window.location.href = j.url;
       else {
         setError(j.message ?? "That did not work. Nothing was charged. Try again."); setBusy(null);
@@ -29,6 +39,7 @@ export function PlanButtons({ seatsRemaining, foundingGrace = false, signedIn }:
   }
   return (
     <div className="flex flex-col gap-3">
+      {chosen && <p role="status" className="t-compact">You chose {chosen}. Press its button to go on to payment.</p>}
       <div className="flex flex-wrap gap-2">
         {founding ? (
           <>
@@ -40,7 +51,7 @@ export function PlanButtons({ seatsRemaining, foundingGrace = false, signedIn }:
           <Button onClick={() => go({ period: "monthly" }, "r")} loading={busy === "r"}>$97 a month</Button>
         )}
       </div>
-      {error && <p role="alert" className="t-compact text-[var(--danger-text)]">{error}</p>}
+      {error && <ErrorNote>{error}</ErrorNote>}
     </div>
   );
 }
@@ -51,6 +62,7 @@ export function AddonButtons() {
   async function go(kind: string) {
     setBusy(kind); setError(null);
     try { const r = await fetch("/api/billing/checkout", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind }) });
+      if (r.status === 401) { window.location.href = `/login?next=${encodeURIComponent("/reviews")}`; return; }
       const j = await r.json().catch(() => ({})); if (j.url) window.location.href = j.url; else { setError(j.message ?? "That did not work. Nothing was charged. Try again."); setBusy(null); }
     } catch { setError("We couldn't reach checkout. Nothing was charged. Please try again."); setBusy(null); }
   }
@@ -58,7 +70,7 @@ export function AddonButtons() {
     <div className="flex flex-wrap gap-2">
       <Button variant="secondary" size="sm" loading={busy === "application_review"} onClick={() => go("application_review")}>Application review, $497</Button>
       <Button variant="secondary" size="sm" loading={busy === "script_review"} onClick={() => go("script_review")}>Script review, $497</Button>
-      {error && <p role="alert" className="basis-full t-compact text-[var(--danger-text)]">{error}</p>}
+      {error && <ErrorNote className="basis-full">{error}</ErrorNote>}
     </div>
   );
 }
@@ -66,7 +78,7 @@ export function AddonButtons() {
 export function PortalButton({ label, variant = "secondary", task }: { label: string; variant?: "secondary" | "ghost"; task?: "card" }) {
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  return <span className="inline-flex flex-col gap-1"><Button variant={variant} size="sm" loading={busy} onClick={async () => { setBusy(true); setError(null); try { const r = await fetch("/api/billing/portal", { method: "POST", ...(task ? { headers: { "content-type": "application/json" }, body: JSON.stringify({ task }) } : {}) }); const j = await r.json().catch(() => ({})); if (j.url) window.location.href = j.url; else { setError(j.message ?? (j.error === "NO_SUBSCRIPTION" ? "There is no Stripe subscription to manage for this plan." : "Could not open billing settings. Try again.")); setBusy(false); } } catch { setError("Couldn't reach billing settings. Please try again."); setBusy(false); } }}>{label}</Button>{error && <span role="alert" className="t-metadata text-[var(--danger-text)]">{error}</span>}</span>;
+  return <span className="inline-flex flex-col gap-2"><Button variant={variant} size="sm" loading={busy} onClick={async () => { setBusy(true); setError(null); try { const r = await fetch("/api/billing/portal", { method: "POST", ...(task ? { headers: { "content-type": "application/json" }, body: JSON.stringify({ task }) } : {}) }); const j = await r.json().catch(() => ({})); if (j.url) window.location.href = j.url; else { setError(j.message ?? (j.error === "NO_SUBSCRIPTION" ? "There is no Stripe subscription to manage for this plan." : "Could not open billing settings. Try again.")); setBusy(false); } } catch { setError("Couldn't reach billing settings. Please try again."); setBusy(false); } }}>{label}</Button>{error && <ErrorNote>{error}</ErrorNote>}</span>;
 }
 
 async function sendPause(body: Record<string, unknown>, fallback: string): Promise<string | null> {
@@ -113,7 +125,7 @@ export function PauseControl({ nextPauseAt, period = "monthly", renewsAt = null 
         <Button size="sm" loading={busy} onClick={pause}>Pause my plan</Button>
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => setOpen(false)}>Not now</Button>
       </div>
-      {error && <p role="alert" className="t-compact text-[var(--danger-text)]">{error}</p>}
+      {error && <ErrorNote>{error}</ErrorNote>}
     </div>
   );
 }
@@ -123,14 +135,14 @@ export function ResumeButton() {
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   return (
-    <span className="inline-flex flex-col gap-1">
+    <span className="inline-flex flex-col gap-2">
       <Button size="sm" loading={busy} onClick={async () => {
         setBusy(true); setError(null);
         const problem = await sendPause({ action: "resume" }, "That did not work. Please try again.");
         setBusy(false);
         if (problem) setError(problem); else router.refresh();
       }}>Resume now</Button>
-      {error && <span role="alert" className="t-metadata text-[var(--danger-text)]">{error}</span>}
+      {error && <ErrorNote>{error}</ErrorNote>}
     </span>
   );
 }

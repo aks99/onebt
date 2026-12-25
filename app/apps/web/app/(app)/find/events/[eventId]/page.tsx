@@ -8,6 +8,7 @@ import { scoreEvent } from "@/lib/catalogue/matching";
 import { safeHttpUrl } from "@/lib/security/safeUrl";
 import { EventCard, type EventCardData } from "@/components/events/EventCard";
 import { CalendarLink } from "@/components/events/CalendarLink";
+import { freeRecordLeft } from "@/lib/pipeline/freeRecord";
 import { earlierLinks, splitApplications } from "@/lib/pipeline/cycle";
 
 export const dynamic = "force-dynamic";
@@ -20,7 +21,7 @@ export default async function EventDetailPage({ params }: { params: Promise<{ ev
   if (!user) redirect(`/login?next=/find/events/${eventId}`);
   const sb = await supabaseServer();
   const talk = await currentTalk(user.id);
-  const [{ data: ev }, { data: calls }, { data: tags }, { data: access }, { data: profile }, { data: idea }, { data: target }, { data: watch }, { data: apps }, { data: org }, { data: reminderRow }, { data: memberAccess }] = await Promise.all([
+  const [{ data: ev }, { data: calls }, { data: tags }, { data: access }, { data: profile }, { data: idea }, { data: target }, { data: watch }, { data: apps }, { data: org }, { data: reminderRow }, { data: memberAccess }, oneRecordLeft] = await Promise.all([
     sb.rpc("finder_event_by_id", { p_event: eventId }).maybeSingle<any>(),
     sb.from("application_calls").select("*").eq("event_id", eventId).order("edition_year", { ascending: false }),
     sb.from("event_topics").select("tag").eq("event_id", eventId).eq("accepted", true),
@@ -33,6 +34,7 @@ export default async function EventDetailPage({ params }: { params: Promise<{ ev
     sb.from("events").select("organizers(name, website_url, website_domain, instagram, linkedin_page)").eq("id", eventId).maybeSingle(),
     sb.from("profiles").select("deadline_reminders").eq("user_id", user.id).maybeSingle(),
     sb.rpc("has_member_access", { p_user: user.id }),
+    freeRecordLeft(sb, user.id),
   ]);
   if (!ev) notFound();
   const member = !!access;
@@ -63,7 +65,7 @@ export default async function EventDetailPage({ params }: { params: Promise<{ ev
       {/* The card below shows the name as a link; the page still needs a heading for screen readers and the tab title. */}
       <h1 className="sr-only">{ev.name}</h1>
       {verified !== null && verified > 60 && <div role="status" className="rounded-[var(--radius)] border border-[var(--warning-text)] bg-[var(--surface-2)] p-3 t-compact">Last verified {verified} days ago. Check the organizer's site before relying on the status or the deadline.</div>}
-      <EventCard ev={ev as EventCardData} match={member ? match : null} state={{ targeted: !!target, tracked: !!app, watched: !!watch, applicationId: app?.id ?? null, earlier: earlierLinks(earlier) }} showDeadline={member} emails={{ remindersOn: reminderRow?.deadline_reminders !== false, memberAccess: !!memberAccess }} />
+      <EventCard ev={ev as EventCardData} match={member ? match : null} state={{ targeted: !!target, tracked: !!app, watched: !!watch, applicationId: app?.id ?? null, earlier: earlierLinks(earlier) }} showDeadline={member} emails={{ remindersOn: reminderRow?.deadline_reminders !== false, memberAccess: !!memberAccess }} freeRecordLeft={oneRecordLeft} />
 
       <p className="t-metadata text-[var(--text-muted)]"><Link href={`/events/${eventId}`} className="underline">Organizer? Suggest an update</Link></p>
 

@@ -6,6 +6,8 @@ import { sendMagicLink, verifyLoginCode } from "./actions";
 import { Button } from "@onebigtalk/ui";
 import { ErrorNote } from "@/components/ui/ErrorNote";
 import { PortalButton } from "@/components/PlanButtons";
+import { CompactTextSize } from "@/components/me/TextSizeControl";
+import { TEXT_SIZE_COOKIE, parseTextSize } from "@/lib/ui/textSize";
 import { currentUser } from "@/lib/supabase/server";
 import { firstParam, safeNextPath } from "@/lib/security/safePath";
 import { PENDING_LOGIN_PARAM, pendingLoginCookieName, pendingLoginId } from "@/lib/security/pendingLogin";
@@ -22,6 +24,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   const isSent = sp.sent === "1";
   // The address this confirmation is for: the one stored under the id in this page's own URL (finding 19).
   const pending = isSent ? pendingLoginId(firstParam(raw[PENDING_LOGIN_PARAM])) : "";
+  const textSize = parseTextSize((await cookies()).get(TEXT_SIZE_COOKIE)?.value);
   const pendingEmail = pending ? (await cookies()).get(pendingLoginCookieName(pending))?.value ?? "" : "";
   // Someone already signed in (a bookmark, the Back button) gets a way straight in instead of a second link.
   const signOutFailed = sp.out === "error";
@@ -40,6 +43,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   return (
     <main className="mx-auto max-w-sm px-4 py-16">
       <p className="mb-6"><Link href="/" className="inline-flex min-h-11 items-center gap-2 t-title text-[var(--text-secondary)] hover:text-[var(--text)]"><span aria-hidden="true">←</span><Wordmark /></Link></p>
+      <div className="mb-6"><CompactTextSize initial={textSize} /></div>
       <h1 className="t-page-title mb-2">Log in or start free</h1>
       <ol className="mb-3 flex flex-col gap-1 t-body">
         <li>Step 1: type your email address and press Send me a link.</li>

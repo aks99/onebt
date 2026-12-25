@@ -192,9 +192,15 @@ export async function saveOutline(versionId: string, doc: OutlineDoc): Promise<A
   // Deleting the last section is allowed while editing, but an outline with nothing in it is not saved (A2-M4).
   if (!outlineUsable(doc)) return { ok: false, code: "OUTLINE_EMPTY", message: `${OUTLINE_EMPTY_MESSAGE} Nothing was saved; your text is still on this page.` };
   if (JSON.stringify(v.doc) === JSON.stringify(doc)) return { ok: true, data: { versionId, version: 0 } };
-  const { data: vnum } = await sb.rpc("next_outline_version", { p_outline: v.outline_id });
-  const { data: nv, error } = await sb.from("outline_versions").insert({ user_id: user.id, outline_id: v.outline_id, version: Number(vnum ?? 1), doc, status: "draft", source: "user" }).select("id, version").single();
-  if (error || !nv) return { ok: false, code: "SAVE_FAILED", message: "Could not save the edit." };
+  // Two tabs saving at the same moment ask for the same next number; the one that loses takes the next one, so both edits are kept.
+  let nv: { id: string; version: number } | null = null;
+  for (let attempt = 0; attempt < OUTLINE_VERSION_ATTEMPTS && !nv; attempt++) {
+    const { data: vnum } = await sb.rpc("next_outline_version", { p_outline: v.outline_id });
+    const { data, error } = await sb.from("outline_versions").insert({ user_id: user.id, outline_id: v.outline_id, version: Number(vnum ?? 1), doc, status: "draft", source: "user" }).select("id, version").single();
+    if (data && !error) nv = data;
+    else if (error?.code !== UNIQUE_VIOLATION) break;
+  }
+  if (!nv) return { ok: false, code: "SAVE_FAILED", message: "Could not save the edit." };
   bump();
   return { ok: true, data: { versionId: nv.id, version: nv.version } };
 }
@@ -390,11 +396,18 @@ async function saveVersionInternal(sb: Awaited<ReturnType<typeof supabaseServer>
     if (error || !data) throw new Error(error?.message ?? "Draft changed");
     return data as { id: string; version: number };
   }
-  const { data: vnum } = await sb.rpc("next_script_version", { p_script: script.id });
-  const { data, error } = await sb.from("script_versions").insert({ user_id: userId, script_id: script.id, version: Number(vnum ?? 1), doc, source, pass_key: passKey, parent_version_id: parent ?? null, ...metrics, created_by: userId }).select("id, version").single();
-  if (error) throw new Error(error.message);
+  // Two tabs saving at the same moment ask for the same next number; the one that loses takes the next one, so both versions are kept.
+  let saved: { id: string; version: number } | null = null;
+  let failure = "Could not save the version";
+  for (let attempt = 0; attempt < OUTLINE_VERSION_ATTEMPTS && !saved; attempt++) {
+    const { data: vnum } = await sb.rpc("next_script_version", { p_script: script.id });
+    const { data, error } = await sb.from("script_versions").insert({ user_id: userId, script_id: script.id, version: Number(vnum ?? 1), doc, source, pass_key: passKey, parent_version_id: parent ?? null, ...metrics, created_by: userId }).select("id, version").single();
+    if (data && !error) saved = data as { id: string; version: number };
+    else { failure = error?.message ?? failure; if (error?.code !== UNIQUE_VIOLATION) break; }
+  }
+  if (!saved) throw new Error(failure);
   await sb.rpc("log_activity", { p_kind: "script_section", p_talk: script.talk_id });
-  return data as { id: string; version: number };
+  return saved;
 }
 
 // The version an edit, a restore or a pass starts from is the one on the member's screen, named by the browser and

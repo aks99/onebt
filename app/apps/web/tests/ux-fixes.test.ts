@@ -213,7 +213,8 @@ describe("UX retest 4 fixes", () => {
   });
   it("removals ask first, and screen-reader text cannot widen the page", () => {
     expect(read("components/find/StageLadder.tsx")).toContain('window.confirm("Remove this step from your ladder?');
-    expect(read("components/events/TargetRow.tsx")).toMatch(/window\.confirm\(`Remove \$\{t\.name\} from your Saved events\?/);
+    // Now an in-line question (recs-c-confirms.test.ts runs it): still asks first, and names what goes with it.
+    expect(read("components/events/TargetRow.tsx")).toMatch(/<InlineConfirm question=\{`Remove \$\{t\.name\} from your Saved events\?/);
     expect(read("components/amplify/StatsOutcomes.tsx")).toMatch(/delStat = [^\n]*window\.confirm/);
     expect(read("components/amplify/StatsOutcomes.tsx")).toContain('className="relative -mx-2 overflow-x-auto"');
   });

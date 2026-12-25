@@ -15,5 +15,5 @@ export default async function PitchesPage() {
   if (!talk) redirect("/onboarding");
   const sb = await supabaseServer();
   const row = await safeSelect<any>(sb.from("pitch_articles").select("*").eq("talk_id", talk.id).limit(1).maybeSingle());
-  return <ArticlePitches talkId={talk.id} initialTitle={row?.article_title ?? ""} initialBody={row?.article_body ?? ""} initialPitches={row?.podcast_pitches ?? []} />;
+  return <ArticlePitches talkId={talk.id} initialTitle={row?.article_title ?? ""} initialBody={row?.article_body ?? ""} initialPitches={row?.podcast_pitches ?? []} updatedAt={row ? (row.updated_at ?? undefined) : null} />;
 }

@@ -8,6 +8,8 @@ import { draftFromEarlierOutline, draftProgress } from "@/lib/write/draft";
 import { outlineForBudget, type OutlineDoc, type ScriptDoc, type ScriptRubric } from "@/lib/write/rules";
 
 export const dynamic = "force-dynamic";
+// The server actions this page hosts call the model (up to a minute).
+export const maxDuration = 60;
 
 export default async function ScriptPage({ searchParams }: { searchParams: Promise<{ v?: string }> }) {
   const user = await currentUser();

@@ -23,7 +23,11 @@ export function validateThreeQuestions(path: OnboardingPath, q: ThreeQuestions):
   if (expertise.length > 120) errors.expertise = "Keep it to one line (120 characters).";
   if ((q.city ?? "").trim().length < 2) errors.city = "Which city are you based in?";
   if (!/^[A-Z]{2}$/.test(q.countryCode ?? "")) errors.countryCode = "Pick a country.";
-  if (q.targetMonth !== null && q.targetMonth !== undefined && !/^\d{4}-(0[1-9]|1[0-2])$/.test(q.targetMonth)) errors.targetMonth = "Pick a month, or choose not sure.";
+  if (q.targetMonth !== null && q.targetMonth !== undefined && !/^\d{4}-(0[1-9]|1[0-2])$/.test(q.targetMonth)) {
+    // A half choice says which half is missing.
+    const [y = "", m = ""] = q.targetMonth.split("-");
+    errors.targetMonth = y && !m ? "Choose a month as well as the year, or tick Not sure yet." : m && !y ? "Choose a year as well as the month, or tick Not sure yet." : "Choose a month and a year, or tick Not sure yet.";
+  }
   if (path === "invited") {
     if ((q.eventName ?? "").trim().length < 3) errors.eventName = "Which event invited you?";
     if (!q.eventDate || !/^\d{4}-\d{2}-\d{2}$/.test(q.eventDate)) errors.eventDate = "When is the event?";

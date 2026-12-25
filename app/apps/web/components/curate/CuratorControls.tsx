@@ -1,8 +1,12 @@
 "use client";
 import { useRef, useState, useTransition } from "react";
+import { reconciliationText } from "@/lib/catalogue/import";
+import { waitingText } from "@/lib/catalogue/organizers";
 import { tagSuccessText } from "@/lib/catalogue/tagMessages";
 import { useRouter } from "next/navigation";
 import { Button, Card } from "@onebigtalk/ui";
+import { InlineConfirm } from "@/components/ui/InlineConfirm";
+import { ErrorNote } from "@/components/ui/ErrorNote";
 import { readableDate, readableDateTime, readableValue } from "@/lib/dates";
 import { safeHttpUrl } from "@/lib/security/safeUrl";
 import { acceptHighConfidence, acceptTags, decide, keepBoth, mergeEvents, requestRemoval, resolveReport, saveSheetSource, suggestTags, syncNow, uploadCsv, verifyEvent } from "@/app/(app)/curate/actions";
@@ -18,7 +22,7 @@ function useRun() {
     start(async () => { const r = await fn(); setMsg(r.ok ? { ok: true, text: okText(r.data) } : { ok: false, text: r.message ?? "That didn't work." }); if (r.ok || (r as { code?: string }).code === "CONFLICT") router.refresh(); });
   return { pending, msg, run };
 }
-function Note({ msg }: { msg: Msg }) { return msg ? <p role={msg.ok ? "status" : "alert"} className={`t-compact ${msg.ok ? "text-[var(--success-text)]" : "text-[var(--danger-text)]"}`}>{msg.text}</p> : null; }
+function Note({ msg }: { msg: Msg }) { return msg ? (msg.ok ? <p role="status" className="t-compact text-[var(--success-text)]">{msg.text}</p> : <ErrorNote>{msg.text}</ErrorNote>) : null; }
 
 // Sources tab (S8.3 v1.1): the Google Sheet the app syncs from, the service account, Sync now, CSV fallback.
 export function SourcesPanel({ source, serviceAccountEmail }: { source: { id: string; label: string; google_sheet_id: string | null; events_tab: string; organizers_tab: string; calls_tab: string; last_synced_at: string | null; last_status: string | null; schedule_cron: string | null } | null; serviceAccountEmail: string | null }) {
@@ -38,7 +42,7 @@ export function SourcesPanel({ source, serviceAccountEmail }: { source: { id: st
             <label className="t-compact">Organizers tab<input className={input} value={v.organizersTab} onChange={(e) => setV({ ...v, organizersTab: e.target.value })} /></label>
             <label className="t-compact">Calls tab<input className={input} value={v.callsTab} onChange={(e) => setV({ ...v, callsTab: e.target.value })} /></label>
           </div>
-          <div className="flex flex-wrap gap-2"><Button type="submit" size="sm" loading={pending}>Save source</Button>{source && <Button type="button" size="sm" variant="milestone" loading={pending} onClick={() => run(() => syncNow(source.id), (d) => `Synced: ${d.summary.new} new, ${d.summary.changed} changed, ${d.summary.expired} expired, ${d.pending} waiting for review.`)}>Sync now</Button>}</div>
+          <div className="flex flex-wrap gap-2"><Button type="submit" size="sm" loading={pending}>Save source</Button>{source && <Button type="button" size="sm" variant="milestone" loading={pending} onClick={() => run(() => syncNow(source.id), (d) => `Synced. ${reconciliationText(d.reconciliation)} ${d.pending} waiting for review.`)}>Sync now</Button>}</div>
         </form>
         <dl className="grid grid-cols-[120px_1fr] gap-y-1 t-compact">
           <dt className="text-[var(--text-muted)]">Share with</dt><dd className="break-all">{serviceAccountEmail ?? "Service account not configured (GOOGLE_SERVICE_ACCOUNT_JSON)."}</dd>
@@ -51,7 +55,7 @@ export function SourcesPanel({ source, serviceAccountEmail }: { source: { id: st
       <Card className="flex flex-col gap-3">
         <h2 className="t-section">CSV upload (fallback)</h2>
         <p className="t-compact text-[var(--text-secondary)]">The three files from one crawler run folder. Same diff, dedup and verify pipeline.</p>
-        <form ref={fileForm} className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); const fd = new FormData(e.currentTarget); csv.run(() => uploadCsv(fd), (d) => `Imported: ${d.summary.new} new, ${d.summary.changed} changed, ${d.pending} waiting for review, ${d.problems} row ${d.problems === 1 ? "problem" : "problems"}${d.problems ? " (listed under Import runs)" : ""}.`); }}>
+        <form ref={fileForm} className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); const fd = new FormData(e.currentTarget); csv.run(() => uploadCsv(fd), (d) => `Imported. ${reconciliationText(d.reconciliation)} ${d.pending} waiting for review.${d.problems ? " The skipped rows are listed under Import runs." : ""}`); }}>
           <label className="t-compact">Run label<input name="label" className={input} placeholder="2026-11-02 incremental" /></label>
           <label className="t-compact">events.csv<input name="events" type="file" accept=".csv,text/csv" className="block min-h-11 w-full py-2 t-compact" /></label>
           <label className="t-compact">organizers.csv<input name="organizers" type="file" accept=".csv,text/csv" className="block min-h-11 w-full py-2 t-compact" /></label>
@@ -131,22 +135,45 @@ export function VerifyPanel({ rows }: { rows: VerifyRow[] }) {
 }
 
 export interface DedupRow { id: string; name: string; city: string | null; event_date: string | null; candidate_id: string; candidate_name: string; candidate_city: string | null; candidate_date: string | null; similarity: number; km: number | null; days_apart: number | null }
+// What a merge does, shown before it is confirmed: which event survives, which of the two events' values differ (the
+// kept event's values stay, the other's are not copied), and what moves to the kept event (merge_events).
+export function mergePreview(r: DedupRow, keepFirst: boolean) {
+  const keep = keepFirst ? { name: r.name, city: r.city, date: r.event_date } : { name: r.candidate_name, city: r.candidate_city, date: r.candidate_date };
+  const drop = keepFirst ? { name: r.candidate_name, city: r.candidate_city, date: r.candidate_date } : { name: r.name, city: r.city, date: r.event_date };
+  const show = (v: string | null, date = false) => v ? (date ? readableDate(v) : v) : "not known";
+  const differences = ([["Name", keep.name, drop.name, false], ["City", keep.city, drop.city, false], ["Date", keep.date, drop.date, true]] as const)
+    .filter(([, a, b]) => (a ?? "") !== (b ?? ""))
+    .map(([label, a, b, date]) => `${label}: ${show(a, date)} stays, ${show(b, date)} is not copied over`);
+  return { keepName: keep.name, dropName: drop.name, differences };
+}
+
 export function DedupPanel({ rows }: { rows: DedupRow[] }) {
   const { pending, msg, run } = useRun();
+  const [asking, setAsking] = useState<{ key: string; keepFirst: boolean } | null>(null);
   return (
     <Card className="flex flex-col gap-3">
       <h2 className="t-section">Possible duplicates ({rows.length})</h2>
-      <p className="t-compact text-[var(--text-secondary)]">Similar normalized name, same area, dates within 60 days. Merging moves watches, targets and applications to the kept event and expires the other.</p>
+      <p className="t-compact text-[var(--text-secondary)]">Similar normalized name, same area, dates within 60 days. Merging moves watches, targets, applications, reports and organizer requests to the kept event and retires the other. You see what changes before you confirm.</p>
       <Note msg={msg} />
       <ul className="flex flex-col divide-y divide-[var(--border-subtle)]">
         {rows.map((r) => (
-          <li key={`${r.id}-${r.candidate_id}`} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between t-compact">
+          <li key={`${r.id}-${r.candidate_id}`} className="flex flex-col gap-2 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between t-compact">
             <div><strong>{r.name}</strong> ({r.city}, {r.event_date ? readableDate(r.event_date) : "date unknown"}) and <strong>{r.candidate_name}</strong> ({r.candidate_city}, {r.candidate_date ? readableDate(r.candidate_date) : "date unknown"})<br /><span className="text-[var(--text-muted)]">name similarity {Math.round(r.similarity * 100)}%{r.km != null ? ` · ${Math.round(r.km)} km apart` : ""}{r.days_apart != null ? ` · ${r.days_apart} days apart` : ""}</span></div>
             <div className="flex shrink-0 flex-wrap gap-2">
-              <Button size="sm" loading={pending} onClick={() => run(() => mergeEvents(r.id, r.candidate_id), () => "Merged.")}>Keep first, merge second</Button>
-              <Button size="sm" variant="secondary" loading={pending} onClick={() => run(() => mergeEvents(r.candidate_id, r.id), () => "Merged.")}>Keep second</Button>
+              <Button size="sm" loading={pending} onClick={() => setAsking({ key: `${r.id}-${r.candidate_id}`, keepFirst: true })}>Keep first, merge second</Button>
+              <Button size="sm" variant="secondary" loading={pending} onClick={() => setAsking({ key: `${r.id}-${r.candidate_id}`, keepFirst: false })}>Keep second</Button>
               <Button size="sm" variant="ghost" loading={pending} onClick={() => run(() => keepBoth(r.id, r.candidate_id), () => "Kept both.")}>Keep both</Button>
             </div>
+            {asking?.key === `${r.id}-${r.candidate_id}` && (() => { const p = mergePreview(r, asking.keepFirst); return (
+              <div className="flex basis-full flex-col gap-2">
+                <div className="t-compact" aria-label="What this merge does">
+                  <p><strong>{p.keepName}</strong> stays. <strong>{p.dropName}</strong> is retired and cannot be merged again by mistake.</p>
+                  {p.differences.length > 0 ? <ul className="list-disc pl-5">{p.differences.map((d) => <li key={d}>{d}</li>)}</ul> : <p>The two events have the same name, city and date.</p>}
+                  <p>Saved events, applications, member reports and organizer requests for {p.dropName} move to {p.keepName}.</p>
+                </div>
+                <InlineConfirm question={`Merge ${p.dropName} into ${p.keepName}?`} yes="Yes, merge" no="No, go back" busy={pending}
+                  onYes={() => { setAsking(null); run(() => asking.keepFirst ? mergeEvents(r.id, r.candidate_id) : mergeEvents(r.candidate_id, r.id), () => "Merged."); }} onNo={() => setAsking(null)} />
+              </div>); })()}
           </li>
         ))}
       </ul>
@@ -178,7 +205,7 @@ export function OrganizersPanel({ rows, total, page, pageSize, q }: { rows: Orga
             <div>
               <strong>{o.name}</strong> {o.website_domain && safeHttpUrl(`https://${o.website_domain}`) && <a className="underline" href={safeHttpUrl(`https://${o.website_domain}`)!} target="_blank" rel="noreferrer">{o.website_domain}</a>} <span className="text-[var(--text-muted)]">· {o.city ?? ""}{o.country_code ? `, ${o.country_code}` : ""} · {o.events} event{o.events === 1 ? "" : "s"}</span><br />
               {o.contact ? <span>{o.contact.public_contact_email ?? "form only"}{o.contact.public_contact_role ? ` (${o.contact.public_contact_role})` : ""}{safeHttpUrl(o.contact.contact_source_url) ? <> · <a className="underline" href={safeHttpUrl(o.contact.contact_source_url)!} target="_blank" rel="noreferrer">source</a></> : null} · seen {readableDate(o.contact.contact_seen_at)} · {o.contact.lawful_basis_note}</span> : <span className="text-[var(--text-muted)]">no public contact stored</span>}
-              {o.removal_requested_at && <span className="block text-[var(--warning-text)]">Removal requested {readableDate(o.removal_requested_at)}{o.removal_due_at ? `; due ${readableDate(o.removal_due_at)}` : ""}.</span>}
+              {o.removal_requested_at && <span className="block text-[var(--warning-text)]">Removal requested {readableDate(o.removal_requested_at)}, {waitingText(o.removal_requested_at)}{o.removal_due_at ? `; due ${readableDate(o.removal_due_at)}` : ""}.</span>}
             </div>
             <div className="shrink-0">{o.removal_requested_at ? <Button size="sm" variant="ghost" loading={pending} onClick={() => run(() => requestRemoval(o.id, false), () => "Request cleared.")}>Clear request</Button> : <Button size="sm" variant="ghost" loading={pending} onClick={() => run(() => requestRemoval(o.id, true), () => "Removal recorded; contact deleted.")}>Organizer asked to be removed</Button>}</div>
           </li>
@@ -196,21 +223,38 @@ export function OrganizersPanel({ rows, total, page, pageSize, q }: { rows: Orga
 }
 
 export interface TicketRow { id: string; kind: string; url: string | null; note: string | null; created_at: string; event_name: string | null; event_id: string | null }
-export function TicketsPanel({ rows }: { rows: TicketRow[] }) {
+export function TicketsPanel({ rows, total, page, pageSize, q }: { rows: TicketRow[]; total: number; page: number; pageSize: number; q: string }) {
   const { pending, msg, run } = useRun();
+  const last = Math.max(1, Math.ceil(total / pageSize));
+  const link = (p: number) => `/curate?tab=tickets${q ? `&q=${encodeURIComponent(q)}` : ""}${p > 1 ? `&page=${p}` : ""}`;
+  const first = total === 0 ? 0 : (page - 1) * pageSize + 1;
   return (
     <Card className="flex flex-col gap-3">
-      <h2 className="t-section">Tickets ({rows.length})</h2>
-      <p className="t-compact text-[var(--text-secondary)]">Member reports (outdated, tip, pay-to-play). Resolve after you have checked the organizer's page; the member's tip is credited in their activity.</p>
+      <h2 className="t-section">Tickets ({total}{q ? " found" : ""})</h2>
+      <p className="t-compact text-[var(--text-secondary)]">Member reports (outdated, tip, pay-to-play). Resolve after you have checked the organizer's page; the member's tip is credited in their activity. The oldest are first. A request from an organizer to be removed is recorded under Organizers.</p>
+      <form method="get" action="/curate" role="search" className="flex flex-wrap items-end gap-2">
+        <input type="hidden" name="tab" value="tickets" />
+        <label className="flex min-w-0 flex-1 flex-col gap-1 t-metadata text-[var(--text-muted)]">Search by event, note or link<input name="q" defaultValue={q} className={input} /></label>
+        <button type="submit" className="h-11 rounded-[var(--radius)] border border-[var(--border-strong)] px-4 t-body font-medium">Search</button>
+        {q && <a href="/curate?tab=tickets" className="inline-flex h-11 items-center rounded-[var(--radius)] border border-[var(--border-subtle)] px-4 t-body">Clear</a>}
+      </form>
+      <p role="status" className="t-compact text-[var(--text-secondary)]">{total === 0 ? (q ? "No ticket matches that search." : "No open tickets.") : `Showing ${first} to ${first + rows.length - 1} of ${total}.`}</p>
       <Note msg={msg} />
       <ul className="flex flex-col divide-y divide-[var(--border-subtle)]">
         {rows.map((t) => (
           <li key={t.id} className="flex flex-col gap-1 py-3 t-compact sm:flex-row sm:items-start sm:justify-between">
-            <div><strong>{t.kind.replace(/_/g, " ")}</strong> · {t.event_name ?? "no event"} · {readableDate(t.created_at)}<br />{t.note}{safeHttpUrl(t.url) && <> · <a className="underline" href={safeHttpUrl(t.url)!} target="_blank" rel="noreferrer">link</a></>}</div>
+            <div><strong>{t.kind.replace(/_/g, " ")}</strong> · {t.event_name ?? "no event"} · {readableDate(t.created_at)} · {waitingText(t.created_at)}<br />{t.note}{safeHttpUrl(t.url) && <> · <a className="underline" href={safeHttpUrl(t.url)!} target="_blank" rel="noreferrer">link</a></>}</div>
             <div className="flex shrink-0 gap-2"><Button size="sm" loading={pending} onClick={() => run(() => resolveReport(t.id, "resolved"), () => "Resolved.")}>Resolved</Button><Button size="sm" variant="ghost" loading={pending} onClick={() => run(() => resolveReport(t.id, "dismissed"), () => "Dismissed.")}>Dismiss</Button></div>
           </li>
         ))}
       </ul>
+      {last > 1 && (
+        <nav aria-label="Ticket pages" className="flex flex-wrap items-center gap-3 t-compact">
+          {page > 1 ? <a className="inline-flex min-h-11 items-center underline" href={link(page - 1)}>Previous page</a> : null}
+          <span className="tabular">Page {page} of {last}</span>
+          {page < last ? <a className="inline-flex min-h-11 items-center underline" href={link(page + 1)}>Next page</a> : null}
+        </nav>
+      )}
     </Card>
   );
 }

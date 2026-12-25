@@ -4,6 +4,8 @@ import { loadDeliver } from "@/lib/deliver/load";
 import { Memorize } from "@/components/deliver/Memorize";
 
 export const dynamic = "force-dynamic";
+// This page hosts AI server actions (see the actions file), which can run for up to a minute.
+export const maxDuration = 60;
 
 export default async function MemorizePage({ searchParams }: { searchParams: Promise<{ sample?: string }> }) {
   const user = await currentUser();

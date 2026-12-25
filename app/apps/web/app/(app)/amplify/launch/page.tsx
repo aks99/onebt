@@ -6,6 +6,8 @@ import { parseDateRange } from "@/lib/amplify/dateRange";
 import { isOfficialUrl, type CopyKit, type PlanItem, type PublicationState, type UploadPack } from "@/lib/amplify/rules";
 
 export const dynamic = "force-dynamic";
+// This page hosts AI server actions (see the actions file), which can run for up to a minute.
+export const maxDuration = 60;
 
 export default async function LaunchPage() {
   const user = await currentUser();

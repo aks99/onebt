@@ -9,10 +9,10 @@
   --surface-oklch: oklch(18.75% 0.0068 0.88);
   --surface-2: #221C1E;
   --surface-2-oklch: oklch(23.42% 0.0100 355.79);
-  --border-subtle: #3A3133;
-  --border-subtle-oklch: oklch(32.36% 0.0134 2.82);
-  --border: #5A4E51;
-  --border-oklch: oklch(43.69% 0.0166 0.92);
+  --border-subtle: #54494C;
+  --border-subtle-oklch: oklch(41.75% 0.0155 359.43);
+  --border: #665A5C;
+  --border-oklch: oklch(47.98% 0.0159 6.30);
   --border-strong: #8A7A74;
   --border-strong-oklch: oklch(59.24% 0.0218 41.71);
   --input: #8A7A74;
@@ -96,10 +96,10 @@
   --surface-oklch: oklch(98.01% 0.0074 80.72);
   --surface-2: #EFE6D6;
   --surface-2-oklch: oklch(92.77% 0.0235 82.12);
-  --border-subtle: #E5DACA;
-  --border-subtle-oklch: oklch(89.28% 0.0247 77.45);
-  --border: #CDBFA9;
-  --border-oklch: oklch(81.03% 0.0340 79.23);
+  --border-subtle: #C6B79F;
+  --border-subtle-oklch: oklch(78.56% 0.0371 79.62);
+  --border: #A89980;
+  --border-oklch: oklch(68.93% 0.0394 80.51);
   --border-strong: #857B68;
   --border-strong-oklch: oklch(58.65% 0.0305 83.48);
   --input: #857B68;
@@ -269,8 +269,7 @@
 }
 
 :root {
-  /* --font-face-* are set by next/font on <html> (app/fonts.ts). This rule also matches <html>, and var() is resolved on
-     that same element, so the lookup works. The names after them are the fallbacks. */
+  /* --font-face-* are set by next/font on <html> (apps/web/app/fonts.ts). The rule that holds these also matches <html>, and var() is resolved on that same element, so the lookup works. The names after them are the fallbacks. */
   --font-ui: var(--font-face-inter), Inter, "Noto Sans Devanagari", "Noto Sans", system-ui, sans-serif;
   --font-editorial: var(--font-face-newsreader), Newsreader, Georgia, serif;
   --font-display: var(--font-face-fraunces), Fraunces, Newsreader, Georgia, serif;

@@ -2,14 +2,15 @@
 import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
 import { fingerprint } from "@/lib/ui/serverState";
 import { onRadioGroupKeyDown, radioTabIndex } from "@/lib/ui/radiogroup";
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useRef, useState, useTransition } from "react";
 import { Button, Card, cx } from "@onebigtalk/ui";
-import { mergeChecklist, postAmplify, redactText, slidesReadiness, type ChecklistItem } from "@/lib/phase2-client";
+import { createSaveQueue, mergeChecklist, redactText, slidesReadiness, type ChecklistItem } from "@/lib/phase2-client";
 import { GENERIC_ERROR } from "@/lib/ui/copy";
 import { CopyButton, MsgBanner, Notice, PageHead, inputClass, taClass, type Msg } from "@/components/amplify/shared";
 
 // F2.13 Slides readiness checklist and F2.16 redaction tool (runs entirely in the browser; nothing is sent anywhere).
-export function SlidesRedact({ talkId, initialItems, initialNotes, scriptText }: { talkId: string; initialItems: ChecklistItem[] | null; initialNotes: string; scriptText: string }) {
+export function SlidesRedact({ talkId, initialItems, initialNotes, scriptText, updatedAt }: { talkId: string; initialItems: ChecklistItem[] | null; initialNotes: string; scriptText: string; updatedAt?: string | null }) {
+  const queue = useRef(createSaveQueue(updatedAt)).current;
   const [items, setItems] = useState<ChecklistItem[]>(() => mergeChecklist(initialItems)); const [notes, setNotes] = useState(initialNotes);
   const [msg, setMsg] = useState<Msg>(null); const [ok, setOk] = useState<string | null>(null); const [pending, start] = useTransition();
   const [saved, setSaved] = useState(() => fingerprint({ items, notes }));
@@ -19,7 +20,7 @@ export function SlidesRedact({ talkId, initialItems, initialNotes, scriptText }:
   const sections = useMemo(() => Array.from(new Set(items.map((i) => i.section))), [items]);
   const patch = (id: string, p: Partial<ChecklistItem>) => { setItems((xs) => xs.map((x) => (x.id === id ? { ...x, ...p } : x))); setOk(null); };
   const save = () => { setMsg(null); setOk(null); start(async () => {
-    const r = await postAmplify("slides_checklist", talkId, { items, notes });
+    const r = await queue.save("slides_checklist", talkId, { items, notes });
     if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? GENERIC_ERROR }); else { setSaved(fingerprint({ items, notes })); setOk("Checklist saved."); }
   }); };
 

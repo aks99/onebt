@@ -6,6 +6,8 @@ import { PREVIEW_COOKIE } from "@/lib/preview/gate";
 import { activePreviewRole } from "@/lib/preview/server";
 import { safeNextPath } from "@/lib/security/safePath";
 import { loginCodeAllowed } from "@/lib/security/loginCodeLimit";
+import { siteUrl } from "@/lib/config/env";
+import { reportError } from "@/lib/errors/report";
 import { finishLogin } from "@/lib/auth/afterLogin";
 import { loginCode } from "@/lib/auth/otp";
 import { PENDING_LOGIN_MAX_AGE_SECONDS, PENDING_LOGIN_PARAM, isLinkRateLimited, newPendingLoginId, pendingLoginCookieName, pendingLoginId, pendingLoginOverflow } from "@/lib/security/pendingLogin";
@@ -40,7 +42,9 @@ export async function sendMagicLink(form: FormData) {
   const pending = shown || newPendingLoginId();
 
   const sb = await supabaseServer();
-  const site = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
+  let site: string;
+  try { site = siteUrl(); }
+  catch (e) { reportError(e, "login_link"); redirect(loginUrl({ error: "1", next })); }
   const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: `${site}/auth/callback?next=${encodeURIComponent(next || "/today")}` } });
   if (error) {
     if (isLinkRateLimited(error)) {

@@ -2,7 +2,7 @@ import { PRODUCT_NAME } from "@/lib/product";
 import { TOUR_STEP_COUNT, type ResolvedStep, type TourCopyVars, type TourStep } from "@/lib/tour/types";
 
 // All Quick Tour copy lives here. Uses PRODUCT_NAME; never hard-codes the product literal.
-// Copy is trimmed to stay around 30 seconds total while teaching what the screen does not already say.
+// Short, calm sentences that teach what the screen does not already say. No promise of how long it takes.
 
 export const TOUR_DIALOG_LABEL = `${PRODUCT_NAME} quick tour`;
 export const TOUR_SKIP_LABEL = "Skip tour";
@@ -11,7 +11,7 @@ export const TOUR_CLOSE_LABEL = "Close tour";
 export const TOUR_BACK_LABEL = "Back";
 export const TOUR_PREVIEW_LABEL = "Preview the quick tour";
 export const TOUR_REPLAY_HEADING = "Quick tour";
-export const TOUR_REPLAY_BODY = `A quick look around ${PRODUCT_NAME}. About 30 seconds.`;
+export const TOUR_REPLAY_BODY = `A short look around ${PRODUCT_NAME}, at your own pace.`;
 export const TOUR_REPLAY_ACTION = "Take the tour";
 
 export const TOUR_STEPS: readonly TourStep[] = [
@@ -23,7 +23,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     scroll: false,
     prefer: [],
     title: "Welcome, {firstName}.",
-    lines: ["Quick look around {product}. About 30 seconds.", "Skip any time. Replay in My account."],
+    lines: ["Here is a short look around {product}.", "You can skip it, and replay it in My account."],
     primary: "Show me around",
   },
   {
@@ -34,7 +34,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     scroll: true,
     prefer: ["bottom", "top", "right", "left"],
     title: "How your next step works.",
-    lines: ["Deadlines jump ahead of writing.", "Press Start this step to open it."],
+    lines: ["Deadlines come before writing.", "Press Start this step to open it."],
     primary: "Next",
   },
   {
@@ -44,8 +44,8 @@ export const TOUR_STEPS: readonly TourStep[] = [
     compactTarget: null,
     scroll: false,
     prefer: ["right", "top", "bottom", "left"],
-    title: "Four workspace parts.",
-    lines: ["Find ideas and events.", "Write, practice, launch."],
+    title: "Four parts of your workspace.",
+    lines: ["Here you find ideas and events.", "Then you write, practice and launch."],
     primary: "Next",
   },
   {
@@ -56,7 +56,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     scroll: false,
     prefer: ["right", "top", "bottom", "left"],
     title: "Journey is your map.",
-    lines: ["No step is locked.", "Jump anywhere anytime."],
+    lines: ["No step is locked.", "Open any step you like."],
     primary: "Next",
   },
   {
@@ -67,7 +67,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     scroll: true,
     prefer: ["bottom", "top", "right", "left"],
     title: "Go at your own pace.",
-    lines: ["Set a weekly goal or pause.", "Missed week? Fresh start, never a broken streak."],
+    lines: ["You can set a weekly goal or pause.", "A missed week is a fresh start."],
     primary: "Next",
   },
   {
@@ -78,7 +78,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     scroll: false,
     prefer: ["bottom", "left", "top", "right"],
     title: "Saving and replay.",
-    lines: ["Some fields autosave; press Save when shown.", "Replay anytime in My account."],
+    lines: ["Some fields save themselves.", "Press Save when you see that button."],
     primary: "Next",
   },
   {

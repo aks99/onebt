@@ -1,6 +1,7 @@
 // Generates tokens.css from tokens/tokens.json: semantic variables in hex and OKLCH for charcoal
 // (the default, at :root), warm paper (a scope: text areas, print sheets, .paper) and print, shadcn/ui aliases, the type scale as utility classes, and the font stacks.
-// Run: node scripts/build-tokens.mjs
+// Writes dist/tokens.css and the copy the web app imports, so the two cannot drift apart.
+// Run: node scripts/build-tokens.mjs, or with --check to change nothing in the app and fail when its copy is out of date.
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -68,7 +69,8 @@ css += `::placeholder { color: var(--text-muted); opacity: 1; }\n`;
 css += `@media screen { .print-sheet { padding: 1.5rem; border-radius: var(--radius-card); } }\n\n`;
 css += `@media print {\n${block(`:root, .dark, ${PAPER}`, tokens.print, "light")}\n}\n\n`;
 css += `:root {\n`;
-for (const [k, v] of Object.entries(tokens.fonts)) css += `  --font-${k}: ${v};\n`;
+css += `  /* ${tokens.fonts.comment}. */\n`;
+for (const [k, v] of Object.entries(tokens.fonts)) if (k !== "comment") css += `  --font-${k}: ${v};\n`;
 css += `  --prompter-bg: ${tokens.prompter.bg};\n  --prompter-text: ${tokens.prompter.text};\n`;
 css += `  --rail: ${tokens.layout.rail}px;\n  --rail-collapsed: ${tokens.layout.railCollapsed}px;\n  --content-max: ${tokens.layout.contentMax}px;\n  --right-panel: ${tokens.layout.rightPanel}px;\n`;
 tokens.space.forEach((v, i) => (css += `  --space-${i + 1}: ${v}px;\n`));
@@ -85,4 +87,11 @@ css += `\n@media (prefers-reduced-motion: reduce) { *, *::before, *::after { ani
 
 mkdirSync(join(here, "../dist"), { recursive: true });
 writeFileSync(join(here, "../dist/tokens.css"), css);
-console.log(`tokens.css written: ${css.split("\n").length} lines`);
+const appCopy = join(here, "../../../apps/web/app/styles/tokens.css");
+if (process.argv.includes("--check")) {
+  if (readFileSync(appCopy, "utf8") !== css) {
+    console.error("apps/web/app/styles/tokens.css does not match tokens.json. Run: pnpm --filter @onebigtalk/ui tokens");
+    process.exit(1);
+  }
+} else writeFileSync(appCopy, css);
+console.log(`tokens.css ${process.argv.includes("--check") ? "matches" : "written"}: ${css.split("\n").length} lines`);

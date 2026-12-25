@@ -5,6 +5,7 @@ import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
 import { STORAGE_LIMIT_MESSAGE } from "@/lib/pipeline/limits";
+import { callTakesApplications } from "@/lib/catalogue/openNow";
 import { splitApplications } from "@/lib/pipeline/cycle";
 import { TALK_TRY_AGAIN, isTalkLoadError } from "@/lib/pipeline/talkLoad";
 
@@ -76,7 +77,7 @@ export async function trackEvent(eventId: string): Promise<ActionResult<{ applic
   if (!(await trialAllows(sb, user.id, eventId))) return { ok: false, code: "TRIAL_LIMIT", message: "Your trial covers three events. Become a member to start more." };
   const { data: ev } = await sb.rpc("finder_event_by_id", { p_event: eventId }).maybeSingle<{ application_status: string; event_date: string | null; expired?: boolean }>();
   if (!ev) return { ok: false, code: "NOT_FOUND", message: "That event is not available." };
-  if (ev.expired || ev.application_status === "closed" || ev.application_status === "invitation_only" || ev.application_status === "nomination") return { ok: false, code: "NOT_OPEN_CALL", message: "This event does not take applications. You can watch it instead." };
+  if (!callTakesApplications(ev)) return { ok: false, code: "NOT_OPEN_CALL", message: "This event does not take applications. You can watch it instead." };
   // A2-M13: an application from an earlier year does not stop a new one (the database allows one per event per year). The
   // current one, if there is one, is opened instead of started twice.
   const readExisting = async () => {

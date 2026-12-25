@@ -175,6 +175,31 @@ export function PracticeTimer(p: PracticeTimerProps) {
     return () => { if (raf.current) cancelAnimationFrame(raf.current); };
   }, [running, tick]);
 
+  // Keep the screen awake while the clock runs. The browser drops the lock when the tab is hidden, so it is asked for
+  // again when the member comes back. Where it is not supported, or refused, nothing changes and nothing is said.
+  React.useEffect(() => {
+    if (!running) return;
+    let lock: { release: () => Promise<void> } | null = null;
+    let stopped = false;
+    const acquire = async () => {
+      try {
+        const wl = (navigator as unknown as { wakeLock?: { request: (t: "screen") => Promise<{ release: () => Promise<void> }> } }).wakeLock;
+        if (!wl || lock) return;
+        const got = await wl.request("screen");
+        if (stopped) { void got.release().catch(() => {}); return; }
+        lock = got;
+      } catch { /* not supported or refused: the timer works the same */ }
+    };
+    const onVisible = () => { if (document.visibilityState === "visible") { lock = null; void acquire(); } };
+    void acquire();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      stopped = true;
+      document.removeEventListener("visibilitychange", onVisible);
+      try { void lock?.release().catch(() => {}); } catch { /* already released */ }
+    };
+  }, [running]);
+
   const reset = () => { setRunning(false); accRef.current = 0; startRef.current = null; setElapsed(0); };
   const onClock = () => accRef.current + (startRef.current !== null ? (performance.now() - startRef.current) / 1000 : 0);
   // Under ten seconds nothing is lost worth a question. After that the run is held (paused) while the member decides.
@@ -211,6 +236,8 @@ export function PracticeTimer(p: PracticeTimerProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // Count-down keeps going past 0:00 and says how far over the slot the talk is, in words as well as digits.
+  const overBy = p.mode === "count_down" ? Math.max(0, Math.floor(elapsed) - p.slotSeconds) : 0;
   const shown = p.mode === "count_up" ? elapsed : Math.max(0, p.slotSeconds - elapsed);
   const currentBeat = (p.beats ?? []).filter((b) => b.startsAtSeconds <= elapsed).at(-1) ?? null;
   const checkpoints = Array.from({ length: Math.floor(p.slotSeconds / 360) }, (_, i) => (i + 1) * 360);
@@ -220,7 +247,9 @@ export function PracticeTimer(p: PracticeTimerProps) {
   return (
     <section className="flex min-h-[70vh] flex-col items-center justify-center gap-6 p-4 sm:p-6" aria-label="Practice timer">
       <p className="t-compact text-[var(--text-secondary)]">{p.mode === "count_up" ? "Count-up: learn the real length" : `Count-down to ${formatSeconds(p.slotSeconds)}`}</p>
-      <div className={cx("t-timer tabular", atCheckpoint && !p.reducedMotion && "animate-pulse")} role="timer" aria-live="off">{formatSeconds(Math.floor(shown))}</div>
+      <div className={cx("t-timer tabular", atCheckpoint && !p.reducedMotion && "animate-pulse")} role="timer" aria-live="off">{overBy > 0 ? <>{formatSeconds(overBy)} <span className="t-title">over</span></> : formatSeconds(Math.floor(shown))}</div>
+      {/* One fixed sentence, so a screen reader says it once when the slot is passed, not every second. */}
+      <p className="sr-only" role="status">{overBy > 0 ? "You are past the end of your slot. The clock keeps counting how far over you are." : ""}</p>
       <div className="relative h-3 w-full max-w-3xl rounded-full bg-[var(--surface-2)]" aria-hidden="true">
         <div className="absolute left-0 top-0 h-full rounded-full bg-[var(--accent-solid)]" style={{ width: `${pct}%` }} />
         {checkpoints.map((c) => <span key={c} className="absolute top-[-4px] h-5 w-0.5 bg-[var(--border-strong)]" style={{ left: `${(c / p.slotSeconds) * 100}%` }} title={`${c / 60} min`} />)}

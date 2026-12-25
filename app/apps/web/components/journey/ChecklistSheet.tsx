@@ -2,6 +2,7 @@ import Link from "next/link";
 import { usDate } from "@onebigtalk/ui";
 import type { ChecklistStep } from "@/lib/journey/checklist";
 import { PRINT_CSS } from "@/lib/journey/printLayout";
+import { PrintButton } from "@/components/journey/PrintButton";
 
 // The printable checklist, drawn from plain props so it can be tested and printed with no server call.
 // Boxes are bordered spans, not backgrounds, so they still print when the browser drops background graphics.
@@ -31,8 +32,9 @@ export function ChecklistSheet({ steps, today, started, loadError, here, next }:
       <style>{PRINT_CSS}</style>
       <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-2">
         <Link href="/journey" className="inline-flex min-h-11 items-center t-compact underline">Back to Journey</Link>
-        <p className="t-compact text-[var(--text-secondary)]">Use your browser's print dialog (Ctrl or Cmd and P).</p>
+        <PrintButton />
       </div>
+      <p className="no-print mb-4 t-compact text-[var(--text-secondary)]">The boxes tick themselves as your work is saved.</p>
       <h1 className="t-title">My One Big Talk checklist</h1>
       <div className="mt-2 flex flex-col gap-1 t-body" data-checklist-status>
         {!started ? (

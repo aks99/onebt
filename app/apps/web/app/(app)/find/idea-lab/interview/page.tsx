@@ -4,6 +4,8 @@ import { currentTalk } from "@/lib/talks";
 import { InterviewForm } from "@/components/idea-lab/InterviewForm";
 
 export const dynamic = "force-dynamic";
+// The server actions this page hosts call the model (up to a minute).
+export const maxDuration = 60;
 
 export default async function InterviewPage() {
   const user = await currentUser();

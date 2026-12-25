@@ -94,7 +94,7 @@ describe("tour copy and dots contract", () => {
     }
   });
 
-  it("stays within word budget for the 30-second tour", () => {
+  it("stays within a short word budget", () => {
     let total = 0;
     for (const step of TOUR_STEPS) {
       const words = [step.title, ...step.lines]

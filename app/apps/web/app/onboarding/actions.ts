@@ -4,6 +4,7 @@ import { trackLater } from "@/lib/analytics/server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
+import { PATH_CHANGE_MESSAGE } from "@/lib/onboarding/steps";
 import { postOnboardingLanding } from "@/lib/onboarding/landing";
 import { validateExistingApplication, validateThreeQuestions, statusForOutcome, type ExistingApplication, type OnboardingPath, type ThreeQuestions } from "@/lib/onboarding/validate";
 import { OFFICIAL_LINK_ERROR, normalizeOfficialUrl } from "@/lib/amplify/rules";
@@ -31,10 +32,14 @@ export async function startTalk(path: OnboardingPath, q: ThreeQuestions): Promis
     target_talk_month: q.targetMonth ? `${q.targetMonth}-01` : null,
   }).eq("user_id", user.id).select("user_id").maybeSingle();
   if (pe || !savedProfile) return { ok: false, code: "SAVE_FAILED", message: "Could not save your answers. Try again." };
+  // Until onboarding is finished, calling it again with another path moves the talk to that path. Only the fields of
+  // the chosen path are sent, so an answer typed for a path the member left cannot ride along.
   const { data: talkId, error } = await sb.rpc("start_onboarding_talk", {
-    p_path: path, p_slot: q.slotMinutes ?? null, p_event_date: q.eventDate ?? null,
-    p_event_name: q.eventName ?? null, p_url: q.publishedUrl ? normalizeOfficialUrl(q.publishedUrl) : null,
+    p_path: path, p_slot: path === "invited" ? q.slotMinutes ?? null : null, p_event_date: path === "invited" ? q.eventDate ?? null : null,
+    p_event_name: path === "invited" ? q.eventName ?? null : null, p_url: path === "published" && q.publishedUrl ? normalizeOfficialUrl(q.publishedUrl) : null,
   });
+  // The profile answers above were already saved. Only the starting point could not move.
+  if (error && /PATH_CHANGE_NOT_ALLOWED/.test(error.message ?? "")) return { ok: false, code: "PATH_CHANGE_NOT_ALLOWED", message: PATH_CHANGE_MESSAGE };
   // validateThreeQuestions applies the same rule, so this is the database having the last word. It names the field.
   if (error && /OFFICIAL_LINK_REQUIRED/.test(error.message ?? "")) return { ok: false, code: "OFFICIAL_LINK_REQUIRED", message: OFFICIAL_LINK_ERROR, detail: { publishedUrl: OFFICIAL_LINK_ERROR } };
   if (error || !talkId) return { ok: false, code: "SAVE_FAILED", message: "Could not create your Talk Record. Try again." };

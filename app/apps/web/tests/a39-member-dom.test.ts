@@ -156,12 +156,12 @@ describe("A1-L5: a failed event read is not an empty catalogue", () => {
 });
 
 describe("A1-L1: the answers step", () => {
-  it("shows the saved answers, cannot change path, and goes back to What to expect", () => {
+  it("shows the saved answers, lets the path be chosen again, and leaving goes back to What to expect", () => {
     render(h(PathAndQuestions, { initialPath: "published", editing: true, initial: { expertise: "patient safety in surgery", city: "Pune", countryCode: "IN", targetMonth: null, publishedUrl: "https://www.youtube.com/watch?v=abcdefghijk" } }));
     expect((screen.getByLabelText("City") as HTMLInputElement).value).toBe("Pune");
     expect((screen.getByLabelText(/Link to the published talk/) as HTMLInputElement).value).toContain("abcdefghijk");
-    expect(screen.queryByText(/Change path/)).toBeNull();
-    expect(screen.getByRole("link", { name: /Back to What to expect/ }).getAttribute("href")).toBe("/onboarding?step=expect");
+    expect(screen.getByRole("button", { name: /Choose a different starting point/ })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Leave my answers as they were/ }).getAttribute("href")).toBe("/onboarding?step=expect");
   });
 });
 

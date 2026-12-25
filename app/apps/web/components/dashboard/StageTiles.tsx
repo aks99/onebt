@@ -24,9 +24,8 @@ export function StageTiles({ stages, hereStage }: { stages: JourneyStage[]; here
                 {s.state === "done" && <span className="font-medium text-[var(--success-text)]"><span aria-hidden="true">✓ </span>Done</span>}
               </span>
               <span className={cx("t-body font-medium", s.state === "locked" && "text-[var(--text-secondary)]")}>
-                {s.label}
+                {STAGE_PLAIN[s.stage]}
               </span>
-              <span className="t-compact text-[var(--text-secondary)]">{STAGE_PLAIN[s.stage]}</span>
               <span className="t-metadata text-[var(--text-muted)]">{s.note}</span>
               {isHere && <span className="t-compact font-[500]! text-[var(--accent-text)]">You are here</span>}
               {s.state !== "done" && <span className="sr-only">{s.state === "in_progress" ? "in progress" : "later"}</span>}

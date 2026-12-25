@@ -7,6 +7,7 @@ import { grantExtension, setPlan, setRole } from "@/app/(app)/admin/actions";
 import { planLabel } from "@/lib/admin/labels";
 import { SETTABLE_ACCESS } from "@/lib/access";
 import { AdminError, Table, td, when, whenTime } from "@/components/admin/ui";
+import { ErrorNote } from "@/components/ui/ErrorNote";
 
 export interface MemberRow { user_id: string; email: string; display_name: string | null; role: string | null; access: string | null; plan: string | null; billing_period: string | null; founding_price: boolean | null; trial_ends_at: string | null; plan_ends_at: string | null; extension_active: boolean | null; region: string | null; stage: string | null; path: string | null; ideas_locked: number; prior_stages: number; applications_sent: number; ready_applications: number; credits_this_month: number; last_activity_at: string | null; created_at: string }
 
@@ -42,7 +43,7 @@ export function MembersTable({ rows, query, selected, timeline, allowances, nowI
         <Button size="sm" type="submit" variant="secondary">Search</Button>
         <span className="t-metadata text-[var(--text-muted)]">{rows.length} member{rows.length === 1 ? "" : "s"} shown (newest first)</span>
       </form>
-      {msg && <p role="alert" className="t-compact text-[var(--danger-text)]">{msg}</p>}
+      {msg && <ErrorNote>{msg}</ErrorNote>}
       <Table head={["Member", "Role", "Plan", "Stage", "Ideas", "Prior stages", "Applications", "Toward 100", "Credits", "Last active", ""]} label="Members" stickyFirstCol>
         {rows.map((r) => {
           const active = r.user_id === selected;
@@ -102,13 +103,13 @@ export function MembersTable({ rows, query, selected, timeline, allowances, nowI
               {member.ready_applications < 100 && <p className="t-metadata text-[var(--text-muted)]">Grant opens at 100. The count comes from applications marked Ready and sent through the app.</p>}
               <h3 className="t-label text-[var(--text-muted)]">Allowances this month</h3>
               {allowances === null
-                ? <p role="alert" className="t-metadata text-[var(--danger-text)]">Allowances could not be loaded. Refresh to try again.</p>
+                ? <ErrorNote>Allowances could not be loaded. Refresh to try again.</ErrorNote>
                 : <ul className="t-metadata">{Object.entries(allowances).filter(([k]) => k.endsWith("_used")).map(([k, v]) => <li key={k} className="tabular">{k.replace(/_used$/, "").replace(/_/g, " ")}: {v}{allowances[k.replace(/_used$/, "_allowed")] !== undefined ? ` of ${allowances[k.replace(/_used$/, "_allowed")]}` : ""}</li>)}{Object.keys(allowances).length === 0 && <li>No allowance row yet this month.</li>}</ul>}
             </div>
           </div>
           <h3 className="t-label text-[var(--text-muted)]">Talk Record timeline (A3): milestones and activity, no content</h3>
           {timeline === null
-            ? <p role="alert" className="t-compact text-[var(--danger-text)]">The timeline could not be loaded. Refresh to try again.</p>
+            ? <ErrorNote>The timeline could not be loaded. Refresh to try again.</ErrorNote>
             : (
               <ol className="flex max-h-72 flex-col gap-1 overflow-y-auto t-compact">
                 {timeline.map((t, i) => <li key={i} className="flex gap-3"><span className="w-36 shrink-0 tabular text-[var(--text-muted)]">{whenTime(t.at)}</span><span className={t.kind === "milestone" ? "font-medium" : ""}>{t.label.replace(/_/g, " ")}</span></li>)}

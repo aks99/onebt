@@ -88,18 +88,40 @@ export function isRealIsoDate(v: unknown): v is string {
 }
 
 export interface TransitionContext { activeDrafts: number; readinessPassed: boolean; isThisActive: boolean; parked?: boolean }
+// The one table of which moves exist (Astra audit, Phase 2 Priority 3). The server action, the board and the detail
+// page all read it, so a button is never offered for a move the server refuses. Parking, reopening and "follow-up due"
+// are not moves here: they have their own actions or are set by the daily job. An outcome is logged from a sent status.
+const OUTCOMES: PipelineStatus[] = ["accepted", "declined", "withdrawn"];
+export const ALLOWED_MOVES: Record<PipelineStatus, PipelineStatus[]> = {
+  planned: ["researching", "drafting", "ready", "applied"], researching: ["drafting", "ready", "applied"], drafting: ["ready", "applied"], ready: ["drafting", "applied"],
+  applied: ["interview", ...OUTCOMES], follow_up_due: ["interview", ...OUTCOMES], interview: [...OUTCOMES], reapply: [...OUTCOMES],
+  accepted: [], declined: [], withdrawn: [],
+};
+// What the board shows as one-tap buttons: the usual next step. An outcome is logged on the application page, where the
+// date and reason go with it; "applied" from Planned is the same page's Step 3.
+export const BOARD_MOVES: Partial<Record<PipelineStatus, PipelineStatus[]>> = { planned: ["researching", "drafting"], researching: ["drafting"], drafting: ["ready", "applied"], ready: ["applied", "drafting"], applied: ["interview"], follow_up_due: ["interview"], interview: ["accepted", "declined"] };
+
 // Which moves the board allows (6.3 quality gates; S3.6). "Mark applied anyway" is a confirmed move that does
 // not count toward the 100 (the database sets counts_toward_100 from readiness_passed).
 export function canMove(from: PipelineStatus, to: PipelineStatus, ctx: TransitionContext): { ok: boolean; reason?: string; confirm?: string } {
   if (from === to) return { ok: false, reason: "Already there." };
   // P2-M1: a parked application never jumps ahead (to accepted, applied and so on). It is reopened first.
   if (ctx.parked) return { ok: false, reason: "This application is parked. Reopen it first." };
+  if (OUTCOMES.includes(to) && !SENT_STATUSES.includes(from)) return { ok: false, reason: "Log an outcome once the application has been sent." };
+  if (!ALLOWED_MOVES[from]?.includes(to)) return { ok: false, reason: "That move is not available from here." };
   if (ACTIVE_DRAFT_STATUSES.includes(to) && !ctx.isThisActive && ctx.activeDrafts >= 5) return { ok: false, reason: "Finish or park one of your 5 drafts first." };
   if (to === "ready" && !ctx.readinessPassed) return { ok: false, reason: "Ready needs the Readiness Review to pass on idea statement, why you and compliance." };
   if (to === "applied" && !ctx.readinessPassed) return { ok: true, confirm: "Mark as applied anyway? It will not count toward your 100 ready applications." };
   if (to === "applied") return { ok: true, confirm: "Did you submit it on the organizer's form?" };
-  if (["accepted", "declined", "withdrawn"].includes(to) && !SENT_STATUSES.includes(from) && from !== "ready" && from !== "drafting") return { ok: false, reason: "Log an outcome once the application has been sent." };
   return { ok: true };
+}
+
+// What a member is told before an outcome is changed or withdrawn, because later screens read it. Empty when the change
+// needs no warning. Changing away from accepted takes back what the acceptance set (applications_after_change, 0038).
+export function outcomeChangeWarning(from: string, to: string): string {
+  if (from === "accepted" && to !== "accepted") return "This application is marked accepted. Changing it takes the acceptance back: the event and date it set on your talk return to what they were, and the acceptance milestone goes with it. Change it?";
+  if (to === "withdrawn" && from !== "withdrawn") return "Withdrawing marks this sent application as pulled back. It leaves your sent applications and no follow-up is offered for it. You can change the outcome later. Withdraw it?";
+  return "";
 }
 
 export interface FollowUpInput { status: string; appliedAt: string | null; followUpSentAt: string | null; decisionDate: string | null; noEnquiries: boolean; hasPublicForm: boolean; today?: string }

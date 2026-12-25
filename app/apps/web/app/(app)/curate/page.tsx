@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import Link from "next/link";
 import { Card, cx } from "@onebigtalk/ui";
 import { requireCurator } from "@/lib/roles";
@@ -9,10 +10,11 @@ import { undecidedPairs, type PairDecision } from "@/lib/catalogue/dedup";
 import { DedupPanel, DiffPanel, OrganizersPanel, SourcesPanel, TagsPanel, TicketsPanel, VerifyPanel, type DedupRow, type DiffRow, type OrganizerRow, type TagRow, type TicketRow, type VerifyRow } from "@/components/curate/CuratorControls";
 
 import { readableDateTime, readableValue, runLabel } from "@/lib/dates";
-import { isRejectedRun } from "@/lib/catalogue/import";
-import { ORGANIZER_PAGE_SIZE, pageNumber } from "@/lib/catalogue/search";
-import { loadOrganizerPage } from "@/lib/catalogue/organizers";
+import { isRejectedRun, reconciliationOf, reconciliationText } from "@/lib/catalogue/import";
+import { ORGANIZER_PAGE_SIZE, pageNumber, searchPattern } from "@/lib/catalogue/search";
+import { CURATE_PAGE_SIZE, loadOrganizerPage, requestSearchFilter } from "@/lib/catalogue/organizers";
 import { ClaimsQueue } from "@/components/curate/ClaimsQueue";
+import { ErrorNote } from "@/components/ui/ErrorNote";
 
 export const dynamic = "force-dynamic";
 
@@ -64,7 +66,7 @@ export default async function CuratePage({ searchParams }: { searchParams: Promi
         <Link href="/find/events" className="inline-flex min-h-11 items-center t-compact underline">See the Event Finder as a member</Link>
       </div>
       {loadProblems.length > 0 && (
-        <p role="alert" className="rounded-[var(--radius)] border border-[var(--danger-text)] p-3 t-compact">Could not load: {loadProblems.join(", ")}. Refresh to try again.</p>
+        <ErrorNote>Could not load: {loadProblems.join(", ")}. Refresh to try again.</ErrorNote>
       )}
       <nav aria-label="Console tabs" className="-mx-4 overflow-x-auto px-4 [scrollbar-width:none]">
         <ul className="flex gap-1">
@@ -82,7 +84,8 @@ export default async function CuratePage({ searchParams }: { searchParams: Promi
           <h2 className="t-section">Import runs</h2>
           {!runs?.length ? <p className="t-compact text-[var(--text-secondary)]">Connect the Google Sheet or import the first crawler run.</p> : (
             <div className="overflow-x-auto"><table className="w-full t-compact"><thead><tr className="text-left text-[var(--text-muted)]"><th className="py-1 pr-3">Run</th><th className="pr-3">Kind</th><th className="pr-3 tabular">Total</th><th className="pr-3 tabular">New</th><th className="pr-3 tabular">Changed</th><th className="pr-3 tabular">Unchanged</th><th className="pr-3 tabular">Expired</th><th className="pr-3 tabular">Errors</th><th>Diff</th></tr></thead>
-              <tbody>{runs.map((r) => <tr key={r.id} className="border-t border-[var(--border-subtle)]"><td className="py-1 pr-3">{readableDateTime(r.started_at)}{runLabel(r.run_label) ? ` · ${runLabel(r.run_label)}` : ""}</td><td className="pr-3">{r.kind === "google_sheet" ? "sheet" : "upload"}{isRejectedRun(r) ? " · rejected, nothing imported" : ""}</td><td className="pr-3 tabular">{r.rows_total}</td><td className="pr-3 tabular">{r.rows_new}</td><td className="pr-3 tabular">{r.rows_changed}</td><td className="pr-3 tabular">{r.rows_unchanged}</td><td className="pr-3 tabular">{r.rows_expired}</td><td className="pr-3 tabular">{r.rows_error}</td><td><Link className="inline-flex min-h-11 items-center underline" href={`/curate?tab=diff&run=${r.id}`} aria-label={`Open the changes from the run started ${readableDateTime(r.started_at)}`}>open</Link></td></tr>)}</tbody></table></div>
+              <tbody>{runs.map((r) => { const rec = reconciliationOf(r); return (<Fragment key={r.id}><tr className="border-t border-[var(--border-subtle)]"><td className="py-1 pr-3">{readableDateTime(r.started_at)}{runLabel(r.run_label) ? ` · ${runLabel(r.run_label)}` : ""}</td><td className="pr-3">{r.kind === "google_sheet" ? "sheet" : "upload"}{isRejectedRun(r) ? " · rejected, nothing imported" : ""}</td><td className="pr-3 tabular">{r.rows_total}</td><td className="pr-3 tabular">{r.rows_new}</td><td className="pr-3 tabular">{r.rows_changed}</td><td className="pr-3 tabular">{r.rows_unchanged}</td><td className="pr-3 tabular">{r.rows_expired}</td><td className="pr-3 tabular">{r.rows_error}</td><td><Link className="inline-flex min-h-11 items-center underline" href={`/curate?tab=diff&run=${r.id}`} aria-label={`Open the changes from the run started ${readableDateTime(r.started_at)}`}>open</Link></td></tr>
+                <tr><td colSpan={9} className="pb-2 text-[var(--text-secondary)]">{isRejectedRun(r) ? "Nothing was imported." : rec ? reconciliationText(rec) : "No summary was kept for this run. The counts above are all that was recorded."}</td></tr></Fragment>); })}</tbody></table></div>
           )}
           {latest?.report && ((latest.report as any).problems?.length > 0 || (latest.report as any).columnProblems?.length > 0) && (
             <details className="t-compact"><summary className="cursor-pointer py-3">Problems in the latest run</summary>
@@ -93,7 +96,7 @@ export default async function CuratePage({ searchParams }: { searchParams: Promi
               <ul className="list-disc pl-5">{((latest!.report as any).ignoredColumns ?? []).map((p: string, i: number) => <li key={`i${i}`}>{p}</li>)}{((latest!.report as any).notes ?? []).slice(0, 50).map((p: string, i: number) => <li key={`n${i}`}>{p}</li>)}</ul></details>
           )}
           {((latest?.report as any)?.incomplete?.length ?? 0) > 0 && (
-            <p role="alert" className="rounded-[var(--radius)] border border-[var(--danger-text)] p-3 t-compact">The latest run is only partly finished: {((latest!.report as any).incomplete as string[]).join("; ")}. Run the sync again.</p>
+            <ErrorNote>The latest run is only partly finished: {((latest!.report as any).incomplete as string[]).join("; ")}. Run the sync again.</ErrorNote>
           )}
           {((latest?.report as any)?.kept?.length ?? 0) > 0 && (
             <details className="t-compact"><summary className="cursor-pointer py-3">The sheet is behind in {(latest!.report as any).kept.length} {(latest!.report as any).kept.length === 1 ? "place" : "places"}: please update it</summary>
@@ -108,7 +111,7 @@ export default async function CuratePage({ searchParams }: { searchParams: Promi
       {tab === "verify" && <VerifyTab db={db} />}
       {tab === "dedup" && <DedupTab db={db} />}
       {tab === "organizers" && <OrganizersTab db={db} q={sp.q ?? ""} page={pageNumber(sp.page)} />}
-      {tab === "tickets" && <TicketsTab db={db} />}
+      {tab === "tickets" && <TicketsTab db={db} q={sp.q ?? ""} page={pageNumber(sp.page)} />}
       {tab === "claims" && <ClaimsQueue />}
       {tab === "tags" && <TagsTab db={db} />}
     </div>
@@ -118,7 +121,7 @@ export default async function CuratePage({ searchParams }: { searchParams: Promi
 type Db = ReturnType<typeof supabaseAdmin>;
 
 function TabError({ what }: { what: string }) {
-  return <Card><p role="alert" className="t-compact text-[var(--danger-text)]">Could not load {what}. Refresh to try again.</p></Card>;
+  return <Card><ErrorNote>Could not load {what}. Refresh to try again.</ErrorNote></Card>;
 }
 
 async function DiffTab({ db, runId }: { db: Db; runId: string | null }) {
@@ -183,11 +186,18 @@ async function OrganizersTab({ db, q, page }: { db: Db; q: string; page: number 
   return <OrganizersPanel rows={result.rows} total={result.total} page={page} pageSize={ORGANIZER_PAGE_SIZE} q={q} />;
 }
 
-async function TicketsTab({ db }: { db: Db }) {
-  const { data, error } = await db.from("event_reports").select("id, kind, url, note, created_at, event_id, events(name)").eq("status", "open").order("created_at", { ascending: false }).limit(100);
+async function TicketsTab({ db, q, page }: { db: Db; q: string; page: number }) {
+  let query = db.from("event_reports").select("id, kind, url, note, created_at, event_id, events(name)", { count: "exact" }).eq("status", "open");
+  if (searchPattern(q)) {
+    const { data: named } = await db.from("events").select("id").ilike("name", `%${searchPattern(q)}%`).limit(50);
+    query = query.or(requestSearchFilter(q, ["note", "url"], ((named ?? []) as { id: string }[]).map((e) => e.id))!);
+  }
+  // Oldest first: the report that has waited longest is the one to answer first.
+  const from = (page - 1) * CURATE_PAGE_SIZE;
+  const { data, count, error } = await query.order("created_at", { ascending: true }).range(from, from + CURATE_PAGE_SIZE - 1);
   if (error) return <TabError what="tickets" />;
   const rows: TicketRow[] = ((data ?? []) as any[]).map((t) => ({ id: t.id, kind: t.kind, url: t.url, note: t.note, created_at: t.created_at, event_id: t.event_id, event_name: t.events?.name ?? null }));
-  return <TicketsPanel rows={rows} />;
+  return <TicketsPanel rows={rows} total={count ?? rows.length} page={page} pageSize={CURATE_PAGE_SIZE} q={q} />;
 }
 
 async function TagsTab({ db }: { db: Db }) {

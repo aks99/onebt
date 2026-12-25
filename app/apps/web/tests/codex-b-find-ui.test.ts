@@ -452,14 +452,14 @@ describe("Admin Members", () => {
 
   it("finding 52: a timeline that could not be loaded is not shown as no activity", () => {
     render(table({ selected: "u1", timeline: null, allowances: { outlines_used: 1, outlines_allowed: 3 }, detailError: "Could not load this member's timeline. Refresh to try again." }));
-    expect(screen.getByText("The timeline could not be loaded. Refresh to try again.").getAttribute("role")).toBe("alert");
+    expect(screen.getByText("The timeline could not be loaded. Refresh to try again.").closest("[role=alert]")).not.toBeNull();
     expect(screen.queryByText("No activity yet.")).toBeNull();
     expect(screen.getByText("outlines: 1 of 3")).toBeTruthy();
   });
 
   it("finding 52: allowances that could not be loaded are not shown as no usage", () => {
     render(table({ selected: "u1", timeline: [{ at: "2026-12-22T09:00:00Z", kind: "activity", label: "idea_scored" }], allowances: null, detailError: "Could not load this member's allowances. Refresh to try again." }));
-    expect(screen.getByText("Allowances could not be loaded. Refresh to try again.").getAttribute("role")).toBe("alert");
+    expect(screen.getByText("Allowances could not be loaded. Refresh to try again.").closest("[role=alert]")).not.toBeNull();
     expect(screen.queryByText("No allowance row yet this month.")).toBeNull();
     expect(screen.getByText("idea scored")).toBeTruthy();
   });

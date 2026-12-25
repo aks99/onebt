@@ -63,14 +63,17 @@ export function sourceFor(f: FormField): Source {
   // A label that lists places to look (website, LinkedIn, social) is the Links field even when it mentions videos.
   if (/website|linkedin|social|^links?\b\s*(\(|$|:)/.test(label) && !/^(pitch )?video/.test(label)) return "links";
   const k = `${f.key} ${f.label}`.toLowerCase();
-  if (/video/.test(k)) return "video_link";
+  if (/video|(youtube|vimeo|loom)\W+(link|url|pitch)/.test(k)) return "video_link";
   if (/link|url|website|linkedin|social/.test(k)) return "links";
   if (/title/.test(k)) return "titles";
   // Specific subjects: they win over the general words below.
   if (/speaking (experience|background|history)|previous (speaking|talks?)|prior (speaking|talks?)|past (speaking|talks?)|spoken|experience.?summary/.test(k)) return "experience_summary";
-  if (/(^|[^a-z])(bio|biography)([^a-z]|$)/.test(k)) return bioSource(f);
+  // "Have you given a TEDx talk before?", "Where have you presented before?": a question about earlier talks.
+  if (/(have you|did you|ever)\b.{0,25}\b(given|delivered|presented|performed)\b|\b(given|delivered|presented|performed)\b.{0,40}\bbefore\b/.test(k)) return "experience_summary";
+  // Asking about the speaker as a person is the bio, whatever the form calls it: "personal summary", "tell us about yourself".
+  if (/(^|[^a-z])(bio|biography)([^a-z]|$)|(personal|professional|career|speaker) (summary|statement|profile|introduction)|about[ _-]?(yourself|me|you)([^a-z]|$)|introduce yourself/.test(k)) return bioSource(f);
   if (/why (this|our|the) (event|audience|city|stage)|why now|theme|audience|relevan/.test(k)) return "why_now";
-  if (/why (you|are you|should we|do you)|about you|qualif|expertise|credib|authority/.test(k)) return "why_you";
+  if (/why (you|are you|should we|do you)|qualif|expertise|credib|authority/.test(k)) return "why_you";
   if (/accomplish|achievement|proud/.test(k)) return "accomplishment";
   if (/experience|speaking|previous talk|prior/.test(k)) return "experience_summary";
   if (/one.?sentence|one.?line|in a sentence|summar|tagline|idea statement in one/.test(k) && !/describe|statement$/.test(k)) return "one_sentence";
@@ -82,7 +85,10 @@ export function trimToLimit(text: string, f: FormField) {
   const t = (text ?? "").trim();
   if (!f.limit || !f.limit_type) return t;
   if (f.limit_type === "words") { const words = t.split(/\s+/).filter(Boolean); return words.length <= f.limit ? t : words.slice(0, f.limit).join(" "); }
-  return t.length <= f.limit ? t : t.slice(0, f.limit).replace(/\s+\S*$/, "");
+  if (t.length <= f.limit) return t;
+  // A word that ends exactly at the limit is kept; only a word the limit would cut in half is dropped.
+  const cut = t.slice(0, f.limit);
+  return /\s/.test(t[f.limit]) ? cut.trimEnd() : cut.replace(/\s+\S*$/, "");
 }
 
 export function countFor(text: string, f: FormField) {

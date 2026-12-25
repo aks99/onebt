@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Card } from "@onebigtalk/ui";
 import { Wordmark } from "@/components/brand/Wordmark";
+import { STAGE_PLAIN } from "@/lib/journey/progress";
 import { CREDENTIAL, PRICING, PRODUCT_NAME, THE_PROMISE } from "@/lib/product";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 
@@ -29,7 +30,8 @@ const PILLARS: { name: string; line: string; points: string[] }[] = [
   { name: "Amplify", line: "Launch the talk the week it goes live.", points: ["A launch plan dated from the day your talk is published", "Posts, emails and a bio in the right wording", "A check that keeps you inside the sharing rules"] },
 ];
 
-const JOURNEY = ["Position", "Discover", "Apply", "Write", "Rehearse", "Perform", "Amplify"];
+// The seven steps in path order, in the same everyday words the app uses.
+const JOURNEY = Object.values(STAGE_PLAIN);
 
 const FAQ: { q: string; a: string }[] = [
   { q: "Will this get me chosen for a TEDx stage?", a: "Nobody can promise that, and we do not. Organizers choose ideas. What this does is help you prepare one idea properly, find the events it fits, and apply well, as many times as it takes." },
@@ -100,7 +102,7 @@ export default async function Home() {
               </li>
             ))}
           </ol>
-          <p className="t-body text-[var(--text-secondary)]">You always see the one next step. Most people start at Position: three questions about what you know, one idea chosen from what comes back, and three events that fit it.</p>
+          <p className="t-body text-[var(--text-secondary)]">You always see the one next step. Most people start at step 1, Choose your idea. It is three questions about what you know, one idea chosen from what comes back, and three events that fit it.</p>
         </section>
 
         <section aria-labelledby="honest-title" className="flex flex-col gap-3">

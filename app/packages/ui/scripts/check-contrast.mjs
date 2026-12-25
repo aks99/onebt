@@ -2,7 +2,7 @@
 // Also fails when the brand red is one of the two reds published for TED and TEDx.
 // Text pairs must reach 4.5:1, UI pairs 3:1 (blueprint 11.3, 11.8). Exits non-zero on any failure.
 // Run: node scripts/check-contrast.mjs
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -39,6 +39,12 @@ for (const theme of ["dark", "light", "print"]) {
     if (!ok) failures++;
     rows.push([theme, "ui", fg, bg, r.toFixed(2), ok ? "pass" : "FAIL"]);
   }
+  for (const [fg, bg, floor] of tokens.contrast_requirements.edge_pairs) {
+    const r = contrast(t[fg], t[bg]);
+    const ok = r >= floor;
+    if (!ok) failures++;
+    rows.push([theme, "edge", fg, bg, r.toFixed(2), ok ? "pass" : "FAIL"]);
+  }
   for (const name of ["primary", "accent-solid"]) {
     if (!FORBIDDEN_BRAND.includes(t[name].toUpperCase())) continue;
     failures++;
@@ -55,6 +61,18 @@ for (const [fg, bg] of tokens.contrast_requirements.cross_pairs) {
 const prompter = contrast(tokens.prompter.text, tokens.prompter.bg);
 rows.push(["prompter", "text", "text", "bg", prompter.toFixed(2), prompter >= 4.5 ? "pass" : "FAIL"]);
 if (prompter < 4.5) failures++;
+
+// The ratios above hold only at full opacity. Dimmed text once fell to 3.69:1 on the red buttons with every pair passing,
+// so opacity is kept to states that are exempt: a control that is disabled, or the moment of a hover.
+const sources = ["../src", "../../../apps/web/components", "../../../apps/web/app"].map((d) => join(here, d));
+for (const dir of sources) for (const f of readdirSync(dir, { recursive: true })) {
+  if (!f.endsWith(".tsx")) continue;
+  readFileSync(join(dir, f), "utf8").split("\n").forEach((line, i) => {
+    if (!/(?<![\w:-])opacity-(?!100\b)\d+/.test(line) || line.includes("cursor-not-allowed")) return;
+    failures++;
+    console.log(`Opacity on content that is not disabled: ${f}:${i + 1}`);
+  });
+}
 
 const pad = (s, n) => String(s).padEnd(n);
 console.log(pad("theme", 9) + pad("kind", 6) + pad("foreground", 20) + pad("background", 16) + pad("ratio", 8) + "result");

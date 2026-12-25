@@ -81,7 +81,7 @@ const go = (deps: CheckoutDeps, userId = "u1") => createPlanCheckoutWith(deps, u
 
 describe("ASTRA-3: a payment being confirmed blocks a second purchase", () => {
   it("stops with ALREADY_MEMBER and opens no Stripe session when the claim is refused", async () => {
-    const { deps, state } = checkoutFake({ claim: async () => { throw new CheckoutError("ALREADY_MEMBER", "Your payment is being confirmed. Your plan will show under Me, Plan in a moment."); } });
+    const { deps, state } = checkoutFake({ claim: async () => { throw new CheckoutError("ALREADY_MEMBER", "Your payment is being confirmed. Your plan will show under My account in a moment."); } });
     const err = await go(deps).catch((e) => e);
     expect(err).toBeInstanceOf(CheckoutError); expect(err.code).toBe("ALREADY_MEMBER"); expect(err.message).toContain("being confirmed");
     expect(state.sessions).toBe(0); expect(state.order).not.toContain("seat"); expect(state.holds.size).toBe(0);
@@ -93,7 +93,7 @@ describe("ASTRA-3: a payment being confirmed blocks a second purchase", () => {
       : { data: name === "has_paid_plan" ? false : null, error: null });
     const err = await createPlanCheckoutWith(realCheckoutDeps(), "member", "member@example.com", "monthly", "https://example.com").catch((e) => e);
     expect(err).toBeInstanceOf(CheckoutError);
-    expect(err).toMatchObject({ code: "ALREADY_MEMBER", message: "Your payment is being confirmed. Your plan will show under Me, Plan in a moment." });
+    expect(err).toMatchObject({ code: "ALREADY_MEMBER", message: "Your payment is being confirmed. Your plan will show under My account in a moment." });
     expect(mocks.stripe.checkout.sessions.create).not.toHaveBeenCalled();
     expect(rpcCalls("claim_founding_seat")).toHaveLength(0);
   });

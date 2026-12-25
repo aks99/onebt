@@ -7,7 +7,7 @@ import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
 import { onRadioGroupKeyDown, radioTabIndex } from "@/lib/ui/radiogroup";
 import { fingerprint } from "@/lib/ui/serverState";
 import { datePlanFromLaunch, generateCopyKit, generatePlan, generateUploadPack, saveCopyKit, savePlanText, saveUploadPack, setItemDoneById, setPublication, updateBio, useStandardPlan } from "@/app/(app)/amplify/actions";
-import { KIT_BLOCKS, PHASE_LABEL, PUBLICATION, SECOND_TALK_GUARD, bioLine, complianceFlags, dueNow, hasKitCopy, insertLink, isDatedWhen, isOfficialUrl, isRelative, kitText, nextMondayOrTuesday, packBlock, packBlockMessage, parseTags, planProgress, uploadPackChecks, uploadPackText, whenLabel, type CopyKit, type PlanItem, type PublicationState, type UploadPack } from "@/lib/amplify/rules";
+import { KIT_BLOCKS, PHASE_LABEL, PUBLICATION, SECOND_TALK_GUARD, bioLine, complianceFlags, dueNow, hasKitCopy, insertLink, isDatedWhen, isOfficialUrl, isRelative, kitText, nextMondayOrTuesday, packBlock, packBlockMessage, parseTags, planProgress, publicationLabel, uploadPackChecks, uploadPackText, whenLabel, type CopyKit, type PlanItem, type PublicationState, type UploadPack } from "@/lib/amplify/rules";
 import { Gate, gateFor } from "@/components/Gate";
 import { AiActionNote } from "@/components/ui/AiActionNote";
 import { ErrorNote } from "@/components/ui/ErrorNote";
@@ -34,7 +34,7 @@ export function Launch(p: LaunchProps) {
   const router = useRouter();
   const [pubSaved, setPubSaved] = useState(false);
   // The one question that is open: a redo that would replace the plan, or unsaved wording. It stays (busy) while the request runs.
-  const [ask, setAsk] = useState<null | "std" | "ai" | "kit" | "pack">(null);
+  const [ask, setAsk] = useState<null | "std" | "ai" | "kit" | "pack" | "pub">(null);
   // Set when the content guidelines check could not run on generated copy; shown until the next action.
   const [notice, setNotice] = useState<string | null>(null);
   // A generation the TEDx rules check turned down comes back with its id. The next click for the same block sends
@@ -74,6 +74,7 @@ export function Launch(p: LaunchProps) {
   const pubDirty = fingerprint(pubForm) !== pubBase;
   const savePublication = () => {
     const sent = pubForm;
+    setAsk(null);
     run(async () => {
       const r = await setPublication(p.talkId, { state: sent.state, url: sent.url || null, organizerTimeline: sent.timeline || null, windowStart: sent.ws || null, windowEnd: sent.we || null, eventName: sent.eventName || null });
       // A partial save has stored the publication itself; only the plan or the copy was not updated.
@@ -208,11 +209,12 @@ export function Launch(p: LaunchProps) {
         </div>
         {url && !isOfficialUrl(url) && <p className="t-metadata text-[var(--warning-text)]">Only the official upload counts: a youtube.com, youtu.be or ted.com link.</p>}
         <div className="flex flex-wrap items-center gap-2">
-          <Button loading={pending} disabled={state === "published" && !isOfficialUrl(url)} onClick={savePublication}>Save publication</Button>
+          <Button loading={pending} disabled={state === "published" && !isOfficialUrl(url)} onClick={() => { if (p.publication === "published" && state !== "published") setAsk("pub"); else savePublication(); }}>Save publication</Button>
           {pubDirty && <span role="status" className="t-metadata text-[var(--warning-text)]">Unsaved changes.</span>}
           {pubSaved && !pubDirty && <span role="status" className="t-compact text-[var(--success-text)]">Publication details saved.</span>}
           {p.publishedAt && <span className="t-metadata text-[var(--text-muted)]">Link logged {new Date(p.publishedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}. The plan and the copy kit carry it.</span>}
         </div>
+        {ask === "pub" && <InlineConfirm question={`Move your talk back from Published to ${publicationLabel(state)}? This clears the date the link was logged, and the link is no longer used as your official video. Your launch plan and copy stay as they are.`} yes="Yes, move it back" no="No, keep it published" busy={pending} onYes={savePublication} onNo={() => setAsk(null)} />}
       </Card>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -249,11 +251,11 @@ export function Launch(p: LaunchProps) {
                   <h3 className="t-label text-[var(--text-muted)]">{PHASE_LABEL[phase as keyof typeof PHASE_LABEL] ?? phase}</h3>
                   <ul className="flex flex-col gap-1">
                     {rows.map(({ item, index }) => (
-                      <li key={item.id ?? index} className={cx("flex items-start gap-2 py-1", item.done && "opacity-70")}>
+                      <li key={item.id ?? index} className={cx("flex items-start gap-2 py-1", item.done && "text-[var(--text-secondary)]")}>
                         <input type="checkbox" className="mt-0.5 h-6 w-6 shrink-0" checked={!!item.done} onChange={(e) => run(() => setItemDoneById(p.talkId, item.id ?? "", e.target.checked))} aria-label={`Done: ${item.text}`} />
                         <div className="min-w-0">
                           <span className={cx("t-metadata tabular", !item.done && isDatedWhen(item.when) && item.when.trim() <= p.todayIso ? "text-[var(--accent-text)]" : "text-[var(--text-muted)]")}>{whenLabel(item.when)}</span>
-                          {editingPlan && item.id ? <textarea value={planText[item.id] ?? item.text} onChange={(e) => setPlanText((t) => ({ ...t, [item.id!]: e.target.value }))} rows={2} className={ta} aria-label="Plan item" /> : <p className={cx("t-compact", item.done && "line-through")}>{item.text}</p>}
+                          {editingPlan && item.id ? <textarea value={planText[item.id] ?? item.text} onChange={(e) => setPlanText((t) => ({ ...t, [item.id!]: e.target.value }))} rows={2} maxLength={500} className={ta} aria-label="Plan item" /> : <p className={cx("t-compact", item.done && "line-through")}>{item.text}</p>}
                         </div>
                       </li>
                     ))}

@@ -100,6 +100,9 @@ export function ScriptStudio(p: StudioProps) {
   const startBlocked = noDrafts;
   const continueBlocked = noDrafts && !continuePaid;
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  // Upstream changes say what they will hide or reset before they run. The button that asked stays on screen, so focus is not lost.
+  const [ask, setAsk] = useState<"redo" | "restart" | null>(null);
+  const [unlockReason, setUnlockReason] = useState<string | null>(null);
 
   // What belonged to the version left behind does not follow to the next one. A note stays only if it is about the
   // version now shown (the page has just moved to the version an action made).
@@ -178,15 +181,17 @@ export function ScriptStudio(p: StudioProps) {
         <div className="flex flex-col gap-1">
           <div className="flex flex-wrap gap-2">
             {!doc && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess || startBlocked} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Starting"} onClick={() => writeAll()}>Draft my script with AI</Button>}
-            {redoDraft && <Button variant="milestone" disabled={dirty || !p.hasMemberAccess || startBlocked} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Starting"} onClick={() => writeAll()}>Draft again from my finalized outline</Button>}
+            {redoDraft && <Button variant="milestone" disabled={dirty || !p.hasMemberAccess || startBlocked} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Starting"} onClick={() => setAsk("redo")}>Draft again from my finalized outline</Button>}
             {unfinished && !earlierDraft && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess || continueBlocked} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Continuing"} onClick={() => writeAll()}>Continue writing ({progress.written} of {progress.total} sections written)</Button>}
-            {earlierDraft && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess || startBlocked} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Starting"} onClick={() => writeAll(true)}>Start again from my current outline</Button>}
+            {earlierDraft && <Button variant="milestone" disabled={!p.outlineFinal || !p.hasMemberAccess || startBlocked} loading={pending} loadingLabel={writingName ? `Writing ${writingName}` : "Starting"} onClick={() => setAsk("restart")}>Start again from my current outline</Button>}
             {p.canDiscard && p.scriptId && p.draftId && !confirmDiscard && <Button variant="ghost" disabled={pending} onClick={() => setConfirmDiscard(true)}>Discard this draft</Button>}
             {doc && p.versionId && !locked && !unfinished && <Button disabled={!dirty} loading={pending} onClick={() => run("Save", () => saveScriptEdit(p.scriptId!, doc, p.versionId!, settledIds), () => { setDirty(false); return { saved: true }; })}>Save edits</Button>}
             {doc && p.versionId && exportLink("pdf", "PDF")}
             {doc && p.versionId && exportLink("docx", "Word file")}
             {doc && p.versionId && exportLink("txt", "Plain text for a teleprompter")}
           </div>
+          {ask === "redo" && redoDraft && !pending && <InlineConfirm question="Draft the script again? It uses one script draft. Your saved versions are kept. The new draft is a new version with no score yet, and it needs its own fact-check." yes="Yes, draft again" no="No, keep my script" onYes={() => { setAsk(null); writeAll(); }} onNo={() => setAsk(null)} />}
+          {ask === "restart" && earlierDraft && !pending && <InlineConfirm question={`Start again from your current outline? The ${progress.written} of ${progress.total} sections already written in the earlier draft are set aside, and it uses one script draft. Your saved versions are kept.`} yes="Yes, start again" no="No, keep the draft" onYes={() => { setAsk(null); writeAll(true); }} onNo={() => setAsk(null)} />}
           {confirmDiscard && p.scriptId && p.draftId && <InlineConfirm busy={pending} question={p.versions.length > 0 ? "Discard this unfinished draft? Your saved versions are not touched." : `Discard this unfinished draft? ${progress.written} of ${progress.total} sections are written and nothing else is saved yet.`} yes="Discard the draft" no="Keep it" onYes={() => { setConfirmDiscard(false); run("Discard", () => discardDraft(p.scriptId!, p.draftId!)); }} onNo={() => setConfirmDiscard(false)} />}
           {((!doc || redoDraft) && startBlocked || earlierDraft && startBlocked || unfinished && !earlierDraft && continueBlocked) && p.hasMemberAccess && <p role="status" className="t-compact text-[var(--warning-text)]">You have no script drafts left this month, so a new draft cannot start. They reset on the first of next month. {p.versions.length > 0 ? "Your saved script stays as it is." : ""}</p>}
           {(!doc || redoDraft || earlierDraft) && (!unfinished || earlierDraft) && <AiActionNote>{aiNote({ minutes: "a few minutes and arrives one section at a time", uses: p.draftsLeft !== null ? { left: p.draftsLeft, one: "script draft", many: "script drafts" } : null, keeps: redoDraft || earlierDraft ? "Earlier versions are kept." : null })}</AiActionNote>}
@@ -270,12 +275,15 @@ export function ScriptStudio(p: StudioProps) {
             <Card className="flex flex-col gap-2 t-compact">
               <CardTitle className="t-section">Lock</CardTitle>
               {locked ? (
-                <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); run("Unlock", () => unlockScript(p.scriptId!, String(f.get("reason") ?? ""))); }}>
+                <>
+                <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); setUnlockReason(String(f.get("reason") ?? "")); }}>
                   <p>Locked on {p.versions.find((v) => v.id === p.lockedVersionId) ? `version ${p.versions.find((v) => v.id === p.lockedVersionId)!.version}` : "this version"}. Unlocking keeps it in history; later versions are marked post-lock.</p>
                   <p className="text-[var(--text-secondary)]">{UNLOCK_WARNING}</p>
                   <input name="reason" required minLength={10} placeholder="Why unlock (10 characters at least)" aria-label="Why unlock (10 characters at least)" className="h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-body" />
                   <div><Button size="sm" type="submit" variant="ghost" loading={pending}>Unlock</Button></div>
                 </form>
+                {unlockReason !== null && !pending && <InlineConfirm question="Unlock this script? Your beat map and your practice progress are hidden until you lock this same version again. Locking a new version means rebuilding the beat map in Memorize." yes="Yes, unlock it" no="No, keep it locked" onYes={() => { const reason = unlockReason; setUnlockReason(null); run("Unlock", () => unlockScript(p.scriptId!, reason)); }} onNo={() => setUnlockReason(null)} />}
+                </>
               ) : (
                 <>
                   <p className={lock.ok ? "text-[var(--text-secondary)]" : "text-[var(--warning-text)]"}>{lock.reason}</p>

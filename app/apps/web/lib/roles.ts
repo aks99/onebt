@@ -1,9 +1,11 @@
 import { redirect } from "next/navigation";
+import { cache } from "react";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 
 // Role checks for server components and actions (5.5). The database enforces the same with RLS and
 // security-definer functions; this only decides what to render and which calls to attempt.
-export async function currentRole(): Promise<{ userId: string; role: "member" | "coach" | "curator" | "admin"; access: string } | null> {
+// Shared inside one page render, like currentUser.
+export const currentRole = cache(async (): Promise<{ userId: string; role: "member" | "coach" | "curator" | "admin"; access: string } | null> => {
   const user = await currentUser();
   if (!user) return null;
   const sb = await supabaseServer();
@@ -11,7 +13,7 @@ export async function currentRole(): Promise<{ userId: string; role: "member" | 
   if (!data) return null;
   if (data.access !== "active") return null;
   return { userId: user.id, role: data.role, access: data.access };
-}
+});
 
 export async function requireCurator() {
   const r = await currentRole();

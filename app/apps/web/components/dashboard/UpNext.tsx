@@ -1,4 +1,4 @@
-import type { UpNextItem } from "@/lib/journey/progress";
+import { STAGE_PLAIN, type UpNextItem } from "@/lib/journey/progress";
 import { LinkCard } from "./links";
 
 // Compact LinkCard padding. Where the list sits on each screen size is decided by TodayView (finding 55).
@@ -18,7 +18,7 @@ export function UpNext({ items }: { items: UpNextItem[] }) {
               </span>
               <span className="t-body font-medium">
                 Step {it.number}:{" "}
-                {it.label}
+                {STAGE_PLAIN[it.stage]}
               </span>
             </span>
             <span className="t-compact text-[var(--text-secondary)]">{it.idea}</span>

@@ -148,7 +148,8 @@ describe("P2-M2 Script Studio after a failed Draft again", () => {
     mocks.writeNextSection.mockResolvedValue({ ok: false, code: "ALLOWANCE_EXHAUSTED", message: "No drafts left." });
     mocks.undoDraftStart.mockResolvedValue({ ok: true });
     studio();
-    fireEvent.click(screen.getByRole("button", { name: /Draft again from my finalized outline/ })); await flush();
+    fireEvent.click(screen.getByRole("button", { name: /Draft again from my finalized outline/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, draft again" })); await flush();
     expect(mocks.undoDraftStart).toHaveBeenCalledWith("s1", undo);
   });
 

@@ -177,6 +177,8 @@ const AMPLIFY_CODE_TEXT: Record<string, string> = {
   PLAN_PAUSED: "Your plan is paused. Resume it on the My account page to save and draft here.",
   FEATURE_OFF: "This tool is not switched on yet.",
   CLIP_PLAN_CHANGED: "This clip plan was changed in another tab. Reload the page to see the latest plan, then make your change again.",
+  KIT_CHANGED: "This was saved from another tab or device since you opened it, so nothing was overwritten. Your text is still on this screen. Copy anything you want to keep, then reload the page to see the latest version.",
+  NOT_FOUND: "That record is no longer there, possibly removed in another tab. Reload the page to see what is saved.",
   GATE_CHECK_FAILED: "We could not check your plan just now. Nothing was lost; try again in a moment.",
 };
 const failText = (j: any) => j.message ?? AMPLIFY_CODE_TEXT[String(j.error ?? j.code ?? "")] ?? GENERIC_ERROR;
@@ -187,6 +189,25 @@ export async function postAmplify(resource: string, talkId: string, payload: unk
     if (!r.ok) return { ok: false, code: j.error ?? j.code ?? "ERROR", message: failText(j) };
     return { ok: true, data: j };
   } catch { return { ok: false, code: "NETWORK", message: "Network problem. Try again." }; }
+}
+// Saves of one whole document (quote kit, press kit, article pitches, slides checklist) go one after another, each
+// carrying the updated_at that the save before it returned, so a member never conflicts with their own autosave. `seen`
+// is the stamp the page loaded: null when it loaded no row, undefined when unknown (the server then keeps the old way).
+// The stamp is kept as the exact text the database gave, never turned into a Date.
+export function createSaveQueue(initial: string | null | undefined) {
+  let seen = initial;
+  let tail: Promise<unknown> = Promise.resolve();
+  return {
+    save(resource: string, talkId: string, payload: Record<string, unknown>) {
+      const run = tail.then(async () => {
+        const r = await postAmplify(resource, talkId, seen === undefined ? payload : { ...payload, seen });
+        if (r.ok && typeof r.data?.updated_at === "string") seen = r.data.updated_at;
+        return r;
+      });
+      tail = run.catch(() => undefined);
+      return run;
+    },
+  };
 }
 // `replaces` is the id of the draft on screen (see savedMark for one that was loaded); `generation` is the id of the
 // draft that came back. Without `replaces`, the same request gets the same saved draft for two days.

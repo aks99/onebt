@@ -22,6 +22,35 @@ export interface ImportResult {
   // Work that did not finish after the rows were imported (expiring past events, marking stale calls, writing the
   // run). Empty when the run finished (A2-M31).
   incomplete: string[];
+  reconciliation: Reconciliation;
+}
+
+// What a run did, in the words a curator uses. Stored in crawler_runs.report.reconciliation (jsonb, no SQL needed).
+// "kept" are corrections made in the app that the sheet still disagrees with: they are preserved on purpose.
+// "retired" are sheet rows skipped because their event was merged into another one.
+export interface Reconciliation { imported: number; changed: number; kept: number; retired: number; expired: number; skipped: number; failedCleanup: number }
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+/** One plain sentence for a run. Zero counts are left out, so a quiet run reads "Nothing changed." */
+export function reconciliationText(r: Reconciliation): string {
+  const parts = [
+    r.imported ? `${plural(r.imported, "event or record", "events or records")} newly imported` : "",
+    r.changed ? `${r.changed} changed` : "",
+    r.kept ? `${plural(r.kept, "correction", "corrections")} made in the app kept as they are` : "",
+    r.retired ? `${plural(r.retired, "merged duplicate", "merged duplicates")} left retired` : "",
+    r.expired ? `${r.expired} expired` : "",
+    r.skipped ? `${plural(r.skipped, "row", "rows")} skipped` : "",
+    r.failedCleanup ? `${plural(r.failedCleanup, "cleanup step", "cleanup steps")} failed` : "",
+  ].filter(Boolean);
+  return parts.length ? `${parts.join(", ")}.` : "Nothing changed.";
+}
+
+/** The counts of a stored run. Runs recorded before the counts existed have none, and give null. */
+export function reconciliationOf(run: { report?: unknown }): Reconciliation | null {
+  const r = (run.report as { reconciliation?: Partial<Reconciliation> } | null)?.reconciliation;
+  if (!r || typeof r !== "object") return null;
+  const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+  return { imported: n(r.imported), changed: n(r.changed), kept: n(r.kept), retired: n(r.retired), expired: n(r.expired), skipped: n(r.skipped), failedCleanup: n(r.failedCleanup) };
 }
 
 // Files whose header row lacks a required column, as plain sentences ("events.csv is missing the column(s) name").
@@ -123,6 +152,7 @@ export async function runImport(db: SupabaseClient, input: ImportInput, opts: { 
   const items: DiffItem[] = [];
   // Fields a person set that the sheet still has an older value for (P2-M5): left alone, and listed in the run report.
   const kept: KeptField[] = [];
+  let retired = 0;
 
   // --- organizers: diff and apply --------------------------------------------------
   // Organizers first so events can link to them. The map starts from the catalogue, so an organizer that is not in
@@ -175,7 +205,7 @@ export async function runImport(db: SupabaseClient, input: ImportInput, opts: { 
     const cur = (curEventBy.get(e.tedx_event_id) as any) ?? null;
     // A2-M27: a merged duplicate stays retired. Nothing from its sheet row is compared or applied; its presence in the
     // sheet still counted above, so the sheet snapshot is complete.
-    if (cur?.merged_into) { notes.push(`${e.tedx_event_id}: ignored. This event was merged into another event, so its sheet row changes nothing.`); continue; }
+    if (cur?.merged_into) { retired++; notes.push(`${e.tedx_event_id}: ignored. This event was merged into another event, so its sheet row changes nothing.`); continue; }
     const verified = e.curator_verified === true;
     items.push(...diffRecords("event", e.tedx_event_id, e as any, cur, EVENT_FIELDS as any, verified).filter(ownFlag(e)));
     if (!e.organizer_external_id) continue;
@@ -316,15 +346,16 @@ export async function runImport(db: SupabaseClient, input: ImportInput, opts: { 
   }
   const summary = summarize(items, [...eventKeys, ...organizers.map((o) => o.external_id), ...calls.map((k) => k.call_id)], [], problems.length);
   summary.expired = expired;
+  const reconciliation: Reconciliation = { imported: summary.new, changed: summary.changed, kept: kept.length, retired, expired, skipped: problems.length, failedCleanup: incomplete.length };
   const runUpdate = await db.from("crawler_runs").update({ finished_at: now.toISOString(), rows_total: summary.total, rows_new: summary.new, rows_changed: summary.changed, rows_unchanged: summary.unchanged, rows_expired: expired, rows_error: problems.length,
-    report: { problems: problems.slice(0, 200), columnProblems, ignoredColumns, notes: notes.slice(0, 200), incomplete, pending, auto, kept: kept.slice(0, 200) } }).eq("id", runId);
+    report: { problems: problems.slice(0, 200), columnProblems, ignoredColumns, notes: notes.slice(0, 200), incomplete, pending, auto, kept: kept.slice(0, 200), reconciliation } }).eq("id", runId);
   if (runUpdate?.error) incomplete.push(`the run report was not saved: ${runUpdate.error.message}`);
   if (opts.sourceId) {
     const status = incomplete.length ? `partly finished: ${incomplete.join("; ")}`.slice(0, 300) : columnProblems.length ? "synced with column problems" : "synced";
     const sourceUpdate = await db.from("import_sources").update({ last_synced_at: now.toISOString(), last_status: status }).eq("id", opts.sourceId);
     if (sourceUpdate?.error) incomplete.push(`the source status was not saved: ${sourceUpdate.error.message}`);
   }
-  return { runId, summary, problems, columnProblems, ignoredColumns, notes, incomplete, pending, auto, expired };
+  return { runId, summary, problems, columnProblems, ignoredColumns, notes, incomplete, pending, auto, expired, reconciliation };
 }
 
 const CALL_ATTEMPTS = 3;

@@ -6,6 +6,8 @@ import { OutlineEditor, type OutlineVersionRow } from "@/components/write/Outlin
 import type { OutlineDoc } from "@/lib/write/rules";
 
 export const dynamic = "force-dynamic";
+// The server actions this page hosts call the model (up to a minute).
+export const maxDuration = 60;
 
 export default async function OutlinePage({ searchParams }: { searchParams: Promise<{ v?: string }> }) {
   const user = await currentUser();

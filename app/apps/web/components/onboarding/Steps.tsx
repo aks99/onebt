@@ -10,7 +10,7 @@ import { totalScore, rubricScores, RUBRIC, type StoredIdeaScore } from "@/lib/fi
 import { Gate, gateFor } from "@/components/Gate";
 import { OFFICIAL_LINK_HINT } from "@/lib/amplify/rules";
 import { COUNTRIES_US_FIRST } from "@/lib/onboarding/countries";
-import { continueLabel } from "@/lib/onboarding/steps";
+import { afterAnswersHref, continueLabel } from "@/lib/onboarding/steps";
 import { StepLine } from "@/components/onboarding/StepLine";
 import { ErrorNote } from "@/components/ui/ErrorNote";
 import { SelectedMark } from "@/components/ui/optionCard";
@@ -20,12 +20,12 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
 const input = "h-11 w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] px-3 t-body";
 
 // S1.1 + S1.2: pick a path, then three questions (plus the invited or published extras).
-// `editing` is the published path coming back from "What to expect" to its saved answers: they are filled in, the path
-// cannot change, and saving updates the talk it already has (A1-L1).
+// `editing` is "Change my answers" from a later step: the saved answers are filled in, the path can be chosen again, and
+// saving updates the talk the member already has (A1-L1). Until onboarding ends, another path moves the talk to it.
 export function PathAndQuestions({ initialPath, thisYear = new Date().getUTCFullYear(), editing = false, initial }: { initialPath?: OnboardingPath; thisYear?: number; editing?: boolean; initial?: ThreeQuestions }) {
   const [path, setPath] = useState<OnboardingPath | null>(initialPath ?? null);
   const [q, setQ] = useState<ThreeQuestions>(initial ?? { expertise: "", city: "", countryCode: "", targetMonth: null });
-  const [notSure, setNotSure] = useState(true);
+  const [notSure, setNotSure] = useState(!initial?.targetMonth);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -34,7 +34,8 @@ export function PathAndQuestions({ initialPath, thisYear = new Date().getUTCFull
   // The two selects compose the same "YYYY-MM" value the month input did. Half a choice stays invalid, so it is
   // explained and never saved as "not sure".
   const [yy = "", mm = ""] = (q.targetMonth ?? "").split("-");
-  const setMonthYear = (m: string, y: string) => set("targetMonth", m || y ? `${y}-${m}` : null);
+  // Choosing either one is an answer, so "Not sure yet" unticks itself. Clearing both leaves the box as it was.
+  const setMonthYear = (m: string, y: string) => { set("targetMonth", m || y ? `${y}-${m}` : null); if (m || y) setNotSure(false); };
   // A saved month outside the next four years stays selectable.
   const years = Array.from({ length: 4 }, (_, i) => String(thisYear + i));
   if (yy && !years.includes(yy)) years.push(yy);
@@ -49,13 +50,21 @@ export function PathAndQuestions({ initialPath, thisYear = new Date().getUTCFull
     return (
       <div className="flex flex-col gap-4">
         <StepLine path={null} current="path" />
-        <h1 className="t-page-title">What brings you here?</h1>
-        <div className="grid gap-3 sm:grid-cols-3">
-          {options.map((o) => (
-            <button key={o.key} onClick={() => setPath(o.key)} className="flex min-h-[120px] flex-col items-start gap-1 rounded-[var(--radius-card)] border border-[var(--border-strong)] bg-[var(--surface)] p-4 text-left hover:border-[var(--text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--focus)]">
-              <span className="t-section">{o.title}</span><span className="t-compact text-[var(--text-secondary)]">{o.sub}</span>
-            </button>
-          ))}
+        <h1 id="path-heading" className="t-page-title">What brings you here?</h1>
+        {/* "Choose one" is said in words and tied to the group, so a screen reader hears it with the three choices. */}
+        <div role="group" aria-labelledby="path-heading" aria-describedby="path-cue" className="flex flex-col gap-2">
+          <p id="path-cue" className="t-compact font-medium">Choose one of these three.</p>
+          <div className="grid gap-3 sm:grid-cols-3">
+            {options.map((o) => {
+              const current = initialPath === o.key;
+              return (
+                <button key={o.key} type="button" aria-pressed={current || undefined} onClick={() => setPath(o.key)} className="flex min-h-[120px] flex-col items-start gap-1 rounded-[var(--radius-card)] border border-[var(--border-strong)] bg-[var(--surface)] p-4 text-left hover:border-[var(--text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--focus)]">
+                  <span className="t-section"><SelectedMark selected={current} />{o.title}</span><span className="t-compact text-[var(--text-secondary)]">{o.sub}</span>
+                  {current && <span className="t-metadata font-medium">Your current choice</span>}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
     );
@@ -63,14 +72,18 @@ export function PathAndQuestions({ initialPath, thisYear = new Date().getUTCFull
 
   return (
     <form className="flex flex-col gap-4" onSubmit={(e) => {
-      e.preventDefault(); const errs = validateThreeQuestions(path, q); setErrors(errs); setMsg(null); if (Object.keys(errs).length) return;
+      e.preventDefault(); const errs = validateThreeQuestions(path, q);
+      // The box is unticked but nothing is chosen: say so, rather than saving "not sure" under an empty box.
+      if (path === "apply" && !notSure && !q.targetMonth) errs.targetMonth = "Choose a month and a year, or tick Not sure yet.";
+      setErrors(errs); setMsg(null); if (Object.keys(errs).length) return;
       // An answer the server refused is explained at its own field; anything else is said above the button.
-      start(async () => { const r = await startTalk(path, q); if (!r.ok) { if (r.detail) setErrors(r.detail as Record<string, string>); else setMsg(r.message); } else if (editing) router.push("/onboarding?step=expect"); else router.refresh(); });
+      start(async () => { const r = await startTalk(path, q); if (!r.ok) { if (r.detail) setErrors(r.detail as Record<string, string>); else setMsg(r.message); } else if (editing) router.push(afterAnswersHref(path)); else router.refresh(); });
     }}>
       <StepLine path={path} current="path" />
-      <div>{editing
-        ? <Link href="/onboarding?step=expect" className="inline-flex min-h-11 items-center t-compact text-[var(--text-secondary)] underline">← Back to What to expect</Link>
-        : <button type="button" className="inline-flex min-h-11 items-center t-compact text-[var(--text-secondary)] underline" onClick={() => setPath(null)}>← Change path</button>}</div>
+      <div className="flex flex-wrap gap-x-4">
+        {editing && <Link href={afterAnswersHref(initialPath ?? path)} className="inline-flex min-h-11 items-center t-compact text-[var(--text-secondary)] underline">← Leave my answers as they were</Link>}
+        <button type="button" className="inline-flex min-h-11 items-center t-compact text-[var(--text-secondary)] underline" onClick={() => setPath(null)}>{editing ? "Choose a different starting point" : "← Change path"}</button>
+      </div>
       <h1 className="t-page-title">{path === "apply" ? "Three questions" : "A few questions"}</h1>
       <p className="t-compact text-[var(--text-secondary)]">Everything else is asked when it is needed.</p>
       <Field label="Your expertise in one line" error={errors.expertise}><input className={input} value={q.expertise} maxLength={120} onChange={(e) => set("expertise", e.target.value)} placeholder="for example: patient safety in surgical teams" autoFocus /></Field>
@@ -82,11 +95,11 @@ export function PathAndQuestions({ initialPath, thisYear = new Date().getUTCFull
       {path === "apply" && <fieldset className="flex flex-col gap-1 t-compact">
         <legend className="mb-1">When would you like to give the talk?</legend>
         <div className="flex flex-wrap items-center gap-3">
-          <select aria-label="Month" className={cx(input, "sm:w-44")} disabled={notSure} value={mm} onChange={(e) => setMonthYear(e.target.value, yy)}><option value="">Month</option>{MONTHS.map((n, i) => <option key={n} value={String(i + 1).padStart(2, "0")}>{n}</option>)}</select>
-          <select aria-label="Year" className={cx(input, "sm:w-32")} disabled={notSure} value={yy} onChange={(e) => setMonthYear(mm, e.target.value)}><option value="">Year</option>{years.map((y) => <option key={y} value={y}>{y}</option>)}</select>
-          <label className="flex items-center gap-2 t-compact"><input type="checkbox" checked={notSure} onChange={(e) => { setNotSure(e.target.checked); if (e.target.checked) set("targetMonth", null); }} className="h-6 w-6" /> Not sure yet</label>
+          <select aria-label="Month" className={cx(input, "sm:w-44")} value={mm} onChange={(e) => setMonthYear(e.target.value, yy)}><option value="">Month</option>{MONTHS.map((n, i) => <option key={n} value={String(i + 1).padStart(2, "0")}>{n}</option>)}</select>
+          <select aria-label="Year" className={cx(input, "sm:w-32")} value={yy} onChange={(e) => setMonthYear(mm, e.target.value)}><option value="">Year</option>{years.map((y) => <option key={y} value={y}>{y}</option>)}</select>
+          <label className="flex min-h-11 items-center gap-2 t-compact"><input type="checkbox" checked={notSure} onChange={(e) => { setNotSure(e.target.checked); if (e.target.checked) set("targetMonth", null); }} className="h-6 w-6" /> Not sure yet</label>
         </div>
-        {errors.targetMonth && <span role="alert" className="text-[var(--danger-text)]">{errors.targetMonth}</span>}
+        {errors.targetMonth && <ErrorNote>{errors.targetMonth}</ErrorNote>}
       </fieldset>}
       {path === "invited" && (
         <div className="grid gap-3 sm:grid-cols-3">
@@ -103,7 +116,8 @@ export function PathAndQuestions({ initialPath, thisYear = new Date().getUTCFull
 }
 
 function Field({ label, hint, error, children }: { label: string; hint?: string; error?: string; children: React.ReactNode }) {
-  return <label className="flex flex-col gap-1 t-compact">{label}{children}{hint && !error && <span className="t-metadata text-[var(--text-secondary)]">{hint}</span>}{error && <span role="alert" className="text-[var(--danger-text)]">{error}</span>}</label>;
+  // The error sits beside the label, not inside it: a boxed note is a paragraph, which a label cannot hold.
+  return <div className="flex flex-col gap-1 t-compact"><label className="flex flex-col gap-1">{label}{children}{hint && !error && <span className="t-metadata text-[var(--text-secondary)]">{hint}</span>}</label>{error && <ErrorNote>{error}</ErrorNote>}</div>;
 }
 
 export interface MatchRow { id: string; name: string; city: string | null; country_code: string | null; theme: string | null; application_deadline: string | null; event_date: string | null; reasons: string[]; tracked: boolean }
@@ -120,7 +134,7 @@ export function PickAndMatch({ ideas, path, initialPicked = null }: { ideas: Onb
   return (
     <div className="flex flex-col gap-6" aria-busy={pending || undefined}>
       <section className="flex flex-col gap-3">
-        <StepLine path={path} current="pick" />
+        <StepLine path={path} current="pick" canChange />
         <h1 className="t-page-title">{NUMBER_WORDS[ideas.length] ?? "Your ideas"}, scored. {ideas.length === 1 ? "Pick it if you would fight for it." : "Pick the one you would fight for."}</h1>
         <ul className="grid gap-3 sm:grid-cols-2">
           {ideas.map((i) => { const t = totalScore(i.score); const sel = picked === i.id; const scores = rubricScores(i.score); return (
@@ -167,7 +181,7 @@ export function SaveEvents({ talkId, matches, showDeadlines, path, today, loadEr
   return (
     <div className="flex flex-col gap-6" aria-busy={pending || undefined}>
       <section className="flex flex-col gap-3">
-        <StepLine path={path} current="events" />
+        <StepLine path={path} current="events" canChange />
         <h1 className="t-page-title">Three events that match</h1>
         {matches.length > 0 && <p className="t-compact text-[var(--text-secondary)]">Save for later keeps an event on your Saved events list with its deadline. You start the application from there when you are ready.</p>}
         {matches.length === 0 && loadError ? (
@@ -201,7 +215,7 @@ export function SaveEvents({ talkId, matches, showDeadlines, path, today, loadEr
           </ul>
         )}
         {msg && (gate ? <Gate {...gate} onNotNow={() => setMsg(null)} /> : <ErrorNote>{msg.message}</ErrorNote>)}
-        <details className="rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--surface)] p-4">
+        <details className="rounded-[var(--radius-card)] border border-[var(--border-strong)] bg-[var(--surface)] p-4">
           <summary className="inline-flex min-h-11 cursor-pointer items-center t-section">Already applied somewhere?</summary>
           <div className="mt-2 flex flex-col gap-2">
             <p className="t-compact text-[var(--text-secondary)]">Log each one in under a minute so your journey and applications are right from day one.</p>

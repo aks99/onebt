@@ -93,3 +93,30 @@ export function rowsFrom(json: unknown): ReviewRow[] {
   const o = json as { reviews?: ReviewRow[]; data?: ReviewRow[] } | null;
   return o?.reviews ?? o?.data ?? [];
 }
+
+// Where the "your review is ready" email stands, for the coach. The daily run sends it again for a review returned in the
+// last 14 days that has not been read (review_ready_notices_due); after that nothing retries it.
+export type NoticeState = "sent" | "read" | "pending" | "failed";
+export const NOTICE_RETRY_DAYS = 14;
+export function noticeState(row: { returned_at?: string | null; opened_at?: string | null }, emailLogged: boolean, now: Date = new Date()): NoticeState {
+  if (emailLogged) return "sent";
+  if (row.opened_at) return "read";
+  const t = row.returned_at ? Date.parse(row.returned_at) : NaN;
+  return Number.isFinite(t) && now.getTime() - t > NOTICE_RETRY_DAYS * 86400000 ? "failed" : "pending";
+}
+export const NOTICE_TEXT: Record<NoticeState, string> = {
+  sent: "The member was emailed that the review is ready.",
+  read: "The member has already read the review.",
+  pending: "The email to the member has not gone out yet. The daily run tries again, so nothing needs doing.",
+  failed: "The email to the member never went out, and it is no longer retried. Please tell the member yourself that the review is ready.",
+};
+
+// The page a $497 buyer lands on after paying (success_url /reviews?bought=<kind>). The review row is made when Stripe
+// confirms the payment, which can be a moment after the member is back. A review of that kind made in the last day
+// counts as the one just bought.
+export function boughtNotice(bought: string | undefined, rows: { kind: string; created_at?: string | null }[], now: Date = new Date()): { state: "paid" | "waiting"; kind: ReviewKind } | null {
+  const kind = REVIEW_KINDS.find((k) => k.kind === bought)?.kind;
+  if (!kind) return null;
+  const recent = rows.some((r) => r.kind === kind && r.created_at && now.getTime() - Date.parse(r.created_at) < 86400000);
+  return { state: recent ? "paid" : "waiting", kind };
+}

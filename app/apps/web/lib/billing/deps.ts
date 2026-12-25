@@ -20,14 +20,59 @@ export const PRICE_ENV: Record<string, { tier?: Tier; period?: Period; addon?: "
   STRIPE_PRICE_ADDON_SCRIPT_REVIEW: { addon: "script_review", amountCents: 49700 },
 };
 
+// A price that was replaced still belongs to the members who bought it, and Stripe keeps sending its id with every renewal.
+// STRIPE_PRICE_<NAME>_PREVIOUS lists the old ids, separated by commas. An id whose amount was different carries it in
+// cents: "price_old:1900". Old prices are recognised here and never sold.
 export function priceToPlan(priceId: string): ReturnType<BillingDeps["priceToPlan"]> {
+  if (!priceId) return null;
+  const describe = (meta: (typeof PRICE_ENV)[string], amountCents: number) => meta.addon ? { addon: meta.addon, amountCents } : { tier: meta.tier!, period: meta.period!, amountCents };
+  for (const [envKey, meta] of Object.entries(PRICE_ENV)) if (process.env[envKey] === priceId) return describe(meta, meta.amountCents);
   for (const [envKey, meta] of Object.entries(PRICE_ENV)) {
-    if (process.env[envKey] && process.env[envKey] === priceId) {
-      if (meta.addon) return { addon: meta.addon, amountCents: meta.amountCents };
-      return { tier: meta.tier!, period: meta.period!, amountCents: meta.amountCents };
+    for (const entry of (process.env[`${envKey}_PREVIOUS`] ?? "").split(",")) {
+      const [id, amount] = entry.trim().split(":");
+      if (id === priceId) return describe(meta, /^\d+$/.test(amount ?? "") ? Number(amount) : meta.amountCents);
     }
   }
   return null;
+}
+
+// What is wrong with a Stripe price compared with what the site says it sells. Null when it matches.
+export function priceProblem(price: Pick<Stripe.Price, "active" | "currency" | "unit_amount" | "recurring">, meta: (typeof PRICE_ENV)[string]): string | null {
+  if (!price.active) return "is archived in Stripe";
+  if (price.currency !== "usd") return `is in ${price.currency.toUpperCase()}, not USD`;
+  if (price.unit_amount !== meta.amountCents) return `charges ${price.unit_amount ?? "no fixed amount"} cents, not ${meta.amountCents}`;
+  const months = meta.addon ? 0 : { monthly: 1, six_month: 6, twelve_month: 12 }[meta.period!];
+  const r = price.recurring;
+  const actual = !r ? 0 : r.interval === "month" ? r.interval_count : r.interval === "year" ? r.interval_count * 12 : -1;
+  if (actual !== months) return months ? `does not renew every ${months === 1 ? "month" : `${months} months`}` : "is a subscription, not a single payment";
+  return null;
+}
+
+// Prices already found right by this server, so the check costs one call to Stripe and not one per checkout.
+const verified = new Set<string>();
+
+// Stops a checkout whose price is not the one the page promised (a wrong id pasted into the settings). Only a clear
+// answer stops it: when Stripe cannot be asked, creating the session fails on its own or is right.
+export async function verifyPrice(priceId: string): Promise<void> {
+  if (verified.has(priceId)) return;
+  const meta = Object.entries(PRICE_ENV).find(([envKey]) => process.env[envKey] === priceId);
+  if (!meta) return;
+  let price: Stripe.Price;
+  try { price = await stripe().prices.retrieve(priceId, {}, { timeout: 8_000, maxNetworkRetries: 0 }); } catch { return; }
+  const problem = priceProblem(price, meta[1]);
+  if (problem) throw new Error(`${meta[0]} ${problem}`);
+  verified.add(priceId);
+}
+
+// The same check over every price setting, for the admin billing page.
+export async function priceSettingProblems(): Promise<{ name: string; problem: string }[]> {
+  const found = await Promise.all(Object.entries(PRICE_ENV).map(async ([name, meta]) => {
+    const id = process.env[name];
+    if (!id) return { name, problem: "is not set" };
+    try { const problem = priceProblem(await stripe().prices.retrieve(id, {}, { timeout: 8_000, maxNetworkRetries: 0 }), meta); return problem ? { name, problem } : null; }
+    catch (e) { return { name, problem: (e as { code?: string })?.code === "resource_missing" ? "is not a price in this Stripe account" : "could not be checked with Stripe just now" }; }
+  }));
+  return found.filter((p) => p !== null);
 }
 
 export function priceIdFor(tier: Tier, period: Period): string {

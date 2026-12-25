@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { isLiveProduction } from "@/lib/config/env";
 
 // Rate limits for the public endpoints and for checkout creation (build step 14). The count lives in the
 // database (rate_limit_hit, migration 16) because serverless instances share no memory. Raw addresses are
@@ -24,7 +25,10 @@ export function clientAddress(req: Request): string {
 }
 
 export function subjectHash(value: string): string {
-  const salt = process.env.RATE_LIMIT_SALT ?? process.env.CRON_SECRET ?? "one-big-talk";
+  // A salt everyone can read in the source is no salt. On the live site one of the secrets stands in when none is set, and
+  // with no secret at all this throws.
+  const salt = process.env.RATE_LIMIT_SALT || process.env.CRON_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || (isLiveProduction() ? "" : "one-big-talk");
+  if (!salt) throw new Error("RATE_LIMIT_SALT is not set");
   return createHash("sha256").update(`${salt}:${value}`).digest("hex").slice(0, 40);
 }
 

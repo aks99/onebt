@@ -96,9 +96,9 @@ describe("P2-L3 the no re-upload rule", () => {
 
 describe("P2-L3 a draft the app refuses is released before the charge settles", () => {
   it("checkOutput throws for blocked launch copy and for a clip over 60 seconds", () => {
-    expect(() => checkOutput("launch_copy", { posts: ["I will upload my talk to my channel."] })).toThrow();
+    expect(() => checkOutput("launch_copy", { personal_email: "I will upload my talk to my channel.", linkedin_post: "Watch it." })).toThrow();
     expect(() => checkOutput("upload_pack", { titles: ["Fine"], description: "Mirror the video on my channel", bio: "x" })).toThrow();
-    expect(() => checkOutput("launch_copy", { posts: ["Look in the mirror."] })).not.toThrow();
+    expect(() => checkOutput("launch_copy", { personal_email: "Look in the mirror.", linkedin_post: "Look in the mirror." })).not.toThrow();
     const clip = { title: "t", start_cue: "a", end_cue: "b", duration_seconds: 75, hook: "h", quotable_line: "q", post_text: "p" };
     expect(() => checkOutput("clip_plan", { clips: [clip] })).toThrow(/60 seconds/);
     expect(() => checkOutput("clip_plan", { clips: [{ ...clip, duration_seconds: 45 }] })).not.toThrow();

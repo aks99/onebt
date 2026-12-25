@@ -213,6 +213,7 @@ describe("A2-H3 and A2-M6: Script Studio", () => {
     expect(screen.getByText(/written from an earlier outline/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Discard this draft" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Start again from my current outline" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, start again" }));
     await flush();
     expect(mocks.startScript).toHaveBeenCalledWith("t1", true);
   });

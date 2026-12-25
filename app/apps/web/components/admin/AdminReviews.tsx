@@ -1,9 +1,10 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { Button, Card, cx } from "@onebigtalk/ui";
-import { EMPTY_EDIT, MAX_EDITS, cleanEdits, fulfillmentProblem, kindLabel, reviewResult, rowsFrom, slaBadge, type ReviewRow, type TrackedEdit } from "@/lib/reviews-ui";
+import { EMPTY_EDIT, MAX_EDITS, NOTICE_TEXT, cleanEdits, fulfillmentProblem, kindLabel, reviewResult, rowsFrom, slaBadge, type NoticeState, type ReviewRow, type TrackedEdit } from "@/lib/reviews-ui";
 import { inputClass, taClass } from "@/components/amplify/shared";
 import { dueDayLabel } from "@/lib/dates";
+import { ErrorNote } from "@/components/ui/ErrorNote";
 import { LimitNote } from "@/components/reviews/LimitNote";
 import { firstTooLong, type ReviewField } from "@/lib/reviews/limits";
 import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
@@ -14,25 +15,31 @@ const tone = { ok: "text-[var(--text)]", warn: "text-[var(--warning-text)]", lat
 export function AdminReviews() {
   const [rows, setRows] = useState<ReviewRow[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  // Said once a review was saved: the review is done even when the email to the member did not go out.
+  const [sentNote, setSentNote] = useState<string | null>(null);
+  const [notices, setNotices] = useState<Record<string, NoticeState>>({});
   const load = useCallback(async () => {
     try { const r = await fetch("/api/admin/reviews", { cache: "no-store" }); if (!r.ok) throw new Error("load"); setRows(rowsFrom(await r.json())); setErr(null); }
     catch { setErr("We couldn't load the reviews. Refresh to try again."); }
+    // The email state is extra: when it cannot be read, nothing is said about it rather than something wrong.
+    try { const r = await fetch("/api/admin/reviews/notices", { cache: "no-store" }); if (r.ok) setNotices((await r.json())?.notices ?? {}); } catch { /* left as it was */ }
   }, []);
   useEffect(() => { void load(); }, [load]);
   const open = (rows ?? []).filter((r) => r.status !== "returned");
   const done = (rows ?? []).filter((r) => r.status === "returned");
   return (
     <div className="flex flex-col gap-4">
-      {err && <p role="alert" className="t-compact text-[var(--danger-text)]">{err}</p>}
+      {err && <ErrorNote>{err}</ErrorNote>}
+      {sentNote && <p role="status" className="rounded-[var(--radius)] border border-[var(--border-strong)] p-3 t-compact">{sentNote}</p>}
       {rows === null && !err && <p className="t-compact text-[var(--text-secondary)]">Loading…</p>}
       {rows && <p className="t-compact text-[var(--text-secondary)]">{open.length} open, {done.length} returned.</p>}
-      <div className="flex flex-col gap-3">{open.map((r) => <Item key={r.id} row={r} onChanged={load} />)}</div>
-      {done.length > 0 && <details><summary className="cursor-pointer py-3 t-section">Returned ({done.length})</summary><div className="mt-3 flex flex-col gap-3">{done.map((r) => <Item key={r.id} row={r} onChanged={load} />)}</div></details>}
+      <div className="flex flex-col gap-3">{open.map((r) => <Item key={r.id} row={r} onChanged={load} onSent={setSentNote} notice={notices[r.id]} />)}</div>
+      {done.length > 0 && <details><summary className="cursor-pointer py-3 t-section">Returned ({done.length})</summary><div className="mt-3 flex flex-col gap-3">{done.map((r) => <Item key={r.id} row={r} onChanged={load} notice={notices[r.id]} />)}</div></details>}
     </div>
   );
 }
 
-function Item({ row, onChanged }: { row: ReviewRow; onChanged: () => void }) {
+function Item({ row, onChanged, onSent, notice }: { row: ReviewRow; onChanged: () => void; onSent?: (text: string) => void; notice?: NoticeState }) {
   const sla = slaBadge(row, new Date(), "admin");
   const body = [row.submission_text, (row as any).submission_reference_text, row.submission_notes ? `Member notes: ${row.submission_notes}` : ""].filter(Boolean).join("\n\n");
   return (
@@ -42,16 +49,17 @@ function Item({ row, onChanged }: { row: ReviewRow; onChanged: () => void }) {
         <span className={cx("t-metadata rounded-full bg-[var(--surface-2)] px-2 py-1", tone[sla.tone])}>{sla.label}</span>
       </div>
       {body ? <details open={row.status === "in_progress"}><summary className="cursor-pointer py-3 t-compact">Submission</summary><pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap rounded-[var(--radius)] bg-[var(--surface-2)] p-3 t-compact">{body}</pre></details> : <p className="t-compact text-[var(--text-secondary)]">{row.status === "purchased" ? "Paid. The member has not submitted anything yet." : "No submission text."}</p>}
-      {row.status === "in_progress" && <FulfillForm reviewId={row.id} onDone={onChanged} />}
-      {row.status === "returned" && <ReturnedView row={row} />}
+      {row.status === "in_progress" && <FulfillForm reviewId={row.id} onDone={(emailed) => { onSent?.(emailed === false ? "The review was saved and is now with the member. The email telling them it is ready has not gone out yet. The daily run tries again." : "The review was saved and the member was emailed."); onChanged(); }} />}
+      {row.status === "returned" && <ReturnedView row={row} state={notice} />}
     </Card>
   );
 }
 
-function ReturnedView({ row }: { row: ReviewRow }) {
+function ReturnedView({ row, state }: { row: ReviewRow; state?: NoticeState }) {
   const r = reviewResult(row);
   return (
     <div className="flex flex-col gap-2 t-compact">
+      {state && (state === "failed" ? <ErrorNote>{NOTICE_TEXT[state]}</ErrorNote> : <p role="status" className="text-[var(--text-secondary)]">{NOTICE_TEXT[state]}</p>)}
       <p><strong>Organizer eyes:</strong> {r.organizer_eyes}</p>
       {r.edits.map((e, i) => <p key={i}><strong>{e.location}:</strong> <del>{e.before}</del> <ins>{e.after}</ins> ({e.reason})</p>)}
       <p><strong>Next step:</strong> {r.next_step}</p>
@@ -59,7 +67,7 @@ function ReturnedView({ row }: { row: ReviewRow }) {
   );
 }
 
-function FulfillForm({ reviewId, onDone }: { reviewId: string; onDone: () => void }) {
+function FulfillForm({ reviewId, onDone }: { reviewId: string; onDone: (emailed?: boolean) => void }) {
   const [eyes, setEyes] = useState(""); const [next, setNext] = useState(""); const [edits, setEdits] = useState<TrackedEdit[]>([]);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
   // A39 A2-L7: a message about one field is shown beside that field, and the text stays where it is.
@@ -81,7 +89,7 @@ function FulfillForm({ reviewId, onDone }: { reviewId: string; onDone: () => voi
         const j = await r.json().catch(() => ({}));
         if (j?.error === "TOO_LONG" && (j.field === "organizer_eyes" || j.field === "next_step")) setFieldErr({ field: j.field, message: j.message ?? "That is too long." });
         else setErr(j?.message ?? "We couldn't save the review. Please try again.");
-      } else onDone();
+      } else onDone((await r.json().catch(() => ({})))?.emailed);
     } catch { setErr("We couldn't reach the server. Please try again."); } finally { setBusy(false); }
   };
   return (
@@ -102,7 +110,7 @@ function FulfillForm({ reviewId, onDone }: { reviewId: string; onDone: () => voi
         ))}
       </div>
       <label className="flex flex-col t-metadata">One next step<input value={next} onChange={(e) => { setNext(e.target.value); setFieldErr(null); }} className={inputClass} aria-invalid={fieldErr?.field === "next_step" || undefined} /><LimitNote field="next_step" length={next.length} message={fieldErr?.field === "next_step" ? fieldErr.message : null} /></label>
-      {err && <p role="alert" className="t-compact text-[var(--danger-text)]">{err}</p>}
+      {err && <ErrorNote>{err}</ErrorNote>}
       <div><Button type="submit" loading={busy}>Send review to member</Button></div>
     </form>
   );

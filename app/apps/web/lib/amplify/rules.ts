@@ -15,6 +15,10 @@ export const PUBLICATION: { key: PublicationState; label: string; copy: string }
   { key: "not_approved", label: "Not approved for publication", copy: "Some talks are not published. The idea, the script and the rehearsal still happened; the Pitch Pack and the bio carry the talk." },
   { key: "limited", label: "Limited distribution", copy: "The talk is up but TED is not promoting it. The launch plan works the same way; your network is the audience." },
 ];
+// The talk has been given once the state is anything after "not delivered yet". Journey step 6 ("Give the talk") counts
+// from this as well as from the event date, so a talk the member has recorded as delivered or published is never unfinished.
+export const DELIVERED_OR_LATER: ReadonlySet<string> = new Set<PublicationState>(["delivered", "awaiting_upload", "in_review", "published", "not_approved", "limited"]);
+export const isDeliveredOrLater = (publication: string | null | undefined) => !!publication && DELIVERED_OR_LATER.has(publication);
 export const publicationLabel = (k: string) => PUBLICATION.find((p) => p.key === k)?.label ?? k;
 
 // The same rule as is_official_talk_url in the database (migration 0037). m.youtube.com is what a phone copies.

@@ -21,6 +21,6 @@ export default async function ClipsPage() {
     lockedScript(sb, talk.id),
     safeSelect<any>(sb.from("profiles").select("display_name").eq("user_id", user.id).maybeSingle()),
   ]);
-  return <ClipsQuotes talkId={talk.id} initialClips={(plan?.clips as Clip[]) ?? []} initialPlan={{ id: plan?.id ?? null, revision: plan?.revision ?? null }} initialQuotes={(kit?.quotes as Quote[]) ?? []} initialCarousel={(kit?.carousel as CarouselSlide[]) ?? []}
+  return <ClipsQuotes talkId={talk.id} initialClips={(plan?.clips as Clip[]) ?? []} initialPlan={{ id: plan?.id ?? null, revision: plan?.revision ?? null }} initialQuotes={(kit?.quotes as Quote[]) ?? []} initialCarousel={(kit?.carousel as CarouselSlide[]) ?? []} kitUpdatedAt={kit ? (kit.updated_at ?? undefined) : null}
     scriptText={script.text} scriptLocked={script.locked} speakerName={profile?.display_name ?? ""} />;
 }

@@ -33,3 +33,14 @@ export function continueLabel(path: TalkPath | null | undefined, current: Onboar
   const next = steps[steps.indexOf(current) + 1];
   return next ? `Continue to Step ${steps.indexOf(next) + 1}: ${ONBOARDING_STEP_NAME[next]}` : "Continue";
 }
+
+/** Where a saved "Change my answers" form goes next. Published has only "What to expect" after it; the other paths
+ *  resolve from what exists (spark, pick), so the page decides. */
+export function afterAnswersHref(path: TalkPath): string {
+  return path === "published" ? "/onboarding?step=expect" : "/onboarding";
+}
+
+export const CHANGE_ANSWERS_HREF = "/onboarding?step=answers";
+
+/** Said when the database refuses to move the talk to another path. The other answers were already saved. */
+export const PATH_CHANGE_MESSAGE = "Your other answers were saved. Your starting point could not be changed, because you have already begun work that depends on it. It stays as it was.";

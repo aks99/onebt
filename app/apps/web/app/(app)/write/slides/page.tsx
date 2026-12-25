@@ -23,7 +23,7 @@ export default async function SlidesPage() {
   return (
     <div className="flex flex-col gap-4">
       <GuidedHint title="Slides and redaction" compliance>Slides are optional and text-only here. Remove names, emails and amounts before sharing, and keep TED and TEDx logos off every slide.</GuidedHint>
-      <SlidesRedact talkId={talk.id} initialItems={(row?.items as ChecklistItem[] | undefined) ?? null} initialNotes={row?.notes ?? ""} scriptText={text} />
+      <SlidesRedact talkId={talk.id} initialItems={(row?.items as ChecklistItem[] | undefined) ?? null} initialNotes={row?.notes ?? ""} scriptText={text} updatedAt={row ? (row.updated_at ?? undefined) : null} />
     </div>
   );
 }
