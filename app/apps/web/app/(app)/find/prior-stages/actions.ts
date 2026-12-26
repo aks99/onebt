@@ -1,8 +1,7 @@
 "use server";
-import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
-import { runActionForUser, profileText } from "@/lib/ai/server";
+import { complianceNotice, generationId, replacingAttempt, runActionForUser, profileText } from "@/lib/ai/server";
 import { framingViolations } from "@/lib/find/ideaRules";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
 import { validateStage, type StageInput } from "@/lib/find/priorStages";
@@ -32,9 +31,10 @@ export async function saveStage(input: StageInput, id?: string): Promise<ActionR
 
 export async function deleteStage(id: string): Promise<ActionResult> {
   const { user, sb } = await me();
-  const { error } = await sb.from("prior_stages").delete().eq("id", id).eq("user_id", user.id);
+  const { data, error } = await sb.from("prior_stages").delete().eq("id", id).eq("user_id", user.id).select("id").maybeSingle();
   if (error) return { ok: false, code: "DELETE_FAILED", message: "Could not remove it. Try again." };
-  revalidatePath("/find/prior-stages");
+  if (!data) return { ok: false, code: "NOT_FOUND", message: "That stage is no longer here." };
+  for (const path of ["/find/prior-stages", "/find/pitch", "/find/applications", "/journey/scorecard"]) revalidatePath(path);
   return { ok: true };
 }
 
@@ -58,7 +58,9 @@ function ideaJson(i: Record<string, unknown>) {
 
 // F1.5.2 Strong-candidate framing. Output is checked sentence by sentence for the fresh-idea rule; a violation
 // is reported and the text is not shown as approved.
-export async function generateFraming(talkId: string): Promise<ActionResult<{ experience: string; firstTime: string; overlap: { entry_id: string; why: string }[]; violations: string[]; flags: number }>> {
+// The framing and the summary are shown, not saved, so the attempt is the draft on screen (`replaces`, the generation
+// id returned with it): a retry of the same request gets the saved draft back, and Regenerate is a new one (ASTRA-11).
+export async function generateFraming(talkId: string, replaces?: string): Promise<ActionResult<{ experience: string; firstTime: string; overlap: { entry_id: string; why: string }[]; violations: string[]; flags: number; generation: string; notice: string | null }>> {
   const { user, sb } = await me();
   const [{ data: stages }, { data: idea }] = await Promise.all([
     sb.from("prior_stages").select("*").eq("user_id", user.id).order("year", { ascending: false }),
@@ -67,16 +69,16 @@ export async function generateFraming(talkId: string): Promise<ActionResult<{ ex
   if (!idea) return { ok: false, code: "IDEA_NOT_LOCKED", message: "Lock your idea first; the framing keeps it fresh against your other talks." };
   if (!stages?.length) return { ok: false, code: "NO_STAGES", message: "Add at least one stage first. If you have none, your idea carries the application." };
   const r = await runActionForUser<{ experience_sentences: string; first_time_sentence: string; overlap_warning: { entry_id: string; why: string }[] }>("prior_stages_framing", {
-    talkId, idempotencyKey: `prior-framing:${talkId}`, vars: { prior_stages: stagesText(stages), idea_json: ideaJson(idea) },
+    talkId, attempt: replacingAttempt(replaces), idempotencyKey: `prior-framing:${talkId}`, vars: { prior_stages: stagesText(stages), idea_json: ideaJson(idea) },
   });
   if (!r.ok) return r;
   const o = r.result.output;
   const violations = framingViolations(`${o.experience_sentences} ${o.first_time_sentence}`);
-  return { ok: true, data: { experience: o.experience_sentences, firstTime: o.first_time_sentence, overlap: o.overlap_warning ?? [], violations, flags: r.result.flags.length } };
+  return { ok: true, data: { experience: o.experience_sentences, firstTime: o.first_time_sentence, overlap: o.overlap_warning ?? [], violations, flags: r.result.flags.length, generation: generationId(r.result, replaces), notice: complianceNotice(r.result) } };
 }
 
 // F1.5.5 Experience summary for forms (about 60 words).
-export async function generateExperienceSummary(talkId: string): Promise<ActionResult<{ paragraph: string; wordCount: number; violations: string[] }>> {
+export async function generateExperienceSummary(talkId: string, replaces?: string): Promise<ActionResult<{ paragraph: string; wordCount: number; violations: string[]; generation: string; notice: string | null }>> {
   const { user, sb } = await me();
   const [{ data: stages }, { data: idea }, { data: profile }] = await Promise.all([
     sb.from("prior_stages").select("*").eq("user_id", user.id).order("year", { ascending: false }),
@@ -85,8 +87,8 @@ export async function generateExperienceSummary(talkId: string): Promise<ActionR
   ]);
   if (!idea) return { ok: false, code: "IDEA_NOT_LOCKED", message: "Lock your idea first." };
   const r = await runActionForUser<{ paragraph: string; word_count: number; used_entries: string[] }>("experience_summary", {
-    talkId, idempotencyKey: `prior-framing:${talkId}`, vars: { prior_stages: stages?.length ? stagesText(stages) : "none", profile: profileText(profile), idea_json: ideaJson(idea) },
+    talkId, attempt: replacingAttempt(replaces), idempotencyKey: `experience-summary:${talkId}`, vars: { prior_stages: stages?.length ? stagesText(stages) : "none", profile: profileText(profile), idea_json: ideaJson(idea) },
   });
   if (!r.ok) return r;
-  return { ok: true, data: { paragraph: r.result.output.paragraph, wordCount: r.result.output.word_count, violations: framingViolations(r.result.output.paragraph) } };
+  return { ok: true, data: { paragraph: r.result.output.paragraph, wordCount: r.result.output.paragraph.trim().split(/\s+/).filter(Boolean).length, violations: framingViolations(r.result.output.paragraph), generation: generationId(r.result, replaces), notice: complianceNotice(r.result) } };
 }

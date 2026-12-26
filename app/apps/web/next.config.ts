@@ -15,6 +15,17 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // The prompt files and export fonts are read from disk at run time by computed paths, which the build cannot
+  // follow on its own, so they are listed here. outputFileTracingRoot is deliberately not set: Vercel sets it to
+  // the repository root and locates this app relative to that, and Next finds the workspace root (app/) locally.
+  outputFileTracingIncludes: {
+    "/*": ["../../packages/prompts/preamble.md", "../../packages/prompts/actions/**/*"],
+    "/api/export/**": ["./lib/write/fonts/*"],
+  },
+  // The disclosure page moved. Old links keep working.
+  async redirects() {
+    return [{ source: "/ai-disclosure", destination: "/how-our-system-works", permanent: true }];
+  },
   async headers() {
     return [{ source: "/(.*)", headers: securityHeaders }];
   },

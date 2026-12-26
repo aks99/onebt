@@ -1,126 +1,99 @@
-import Link from "next/link";
 import { redirect } from "next/navigation";
-import { Card, DeadlineChip, StatusBadge, type PipelineStatus } from "@onebigtalk/ui";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
-import { currentTalk, loadJourneyInput, mondayIso } from "@/lib/talks";
-import { nextBestAction, weekMessage } from "@/lib/journey/recommender";
-import { WeekControls } from "@/components/today/WeekControls";
-import { CelebrationBanner } from "@/components/celebrations/CelebrationBanner";
-import { GuidedHint } from "@/components/ui/GuidedHint";
+import { currentTalk, mondayIso } from "@/lib/talks";
+import { journeyStateFor, notNowFor, workspaceForPage } from "@/lib/workspace/load";
+import { computeJourney, nextBestAction, weekMessage } from "@/lib/journey/recommender";
+import { pipelineGroups, readinessItems } from "@/lib/journey/progress";
+import { TodayView, type DeadlineRow } from "@/components/dashboard/TodayView";
+import { TourTrigger } from "@/components/tour";
 import { safeSelect } from "@/lib/phase2-server";
 import { computeActiveCelebrations } from "@/lib/phase2b-client";
+import { currentRole } from "@/lib/roles";
+import { selectDeadlines } from "@/lib/journey/deadlines";
+import { readPlanState } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 
-// S2.1 Today: one next action, this week, deadlines, pipeline, readiness. Each block reads its own data
-// so one failure does not blank the page. Phone-first: a single column that becomes two on md.
+// S2.1 Today: thin loader that passes derived dashboard data to TodayView.
 export default async function TodayPage() {
   const user = await currentUser();
   if (!user) redirect("/login?next=/today");
   const talk = await currentTalk(user.id);
-  if (!talk) redirect("/onboarding");
+  if (!talk) {
+    const role = await currentRole();
+    if (role?.role === "admin") redirect("/admin");
+    if (role?.role === "curator") redirect("/curate");
+    redirect("/onboarding");
+  }
   const sb = await supabaseServer();
-  const [input, deadlines, lastWeek, access, sparkFree] = await Promise.all([
-    loadJourneyInput(user.id, talk),
-    sb.from("applications").select("id, status, event_name_manual, events(name, application_deadline, deadline_time, deadline_timezone, deadline_timezone_status, last_verified_at, city)")
-      .eq("talk_id", talk.id).in("status", ["planned", "researching", "drafting", "ready"]).not("events.application_deadline", "is", null).limit(10),
+  const [journeyState, deadlines, lastWeek, access, sparkFree, targets, ack, planState, unopened] = await Promise.all([
+    journeyStateFor(user.id, talk),
+    sb.from("applications").select("id, status, event_name_manual, events:tracked_catalogue_events(name, application_deadline, deadline_time, deadline_timezone, deadline_timezone_status, last_verified_at, city)")
+      .eq("talk_id", talk.id).in("status", ["planned", "researching", "drafting", "ready"]).not("events.application_deadline", "is", null),
     sb.from("week_commitments").select("completed, target, paused").eq("user_id", user.id).eq("week_start", mondayIso(new Date(Date.now() - 7 * 86400000))).maybeSingle(),
     sb.rpc("has_member_access", { p_user: user.id }),
     sb.rpc("is_spark_free", { p_user: user.id }),
+    sb.from("target_list").select("event_id", { count: "exact", head: true }).eq("talk_id", talk.id),
+    safeSelect<{ expectation_acknowledged_at: string | null }>(sb.from("profiles").select("expectation_acknowledged_at").eq("user_id", user.id).maybeSingle()),
+    readPlanState(sb, user.id).catch(() => null),
+    // P2-M6: reviews that came back and have not been read. A database without opened_at yet (migration 0038 not applied)
+    // answers with an error, which safeSelect turns into null: no card, nothing else affected.
+    safeSelect<{ id: string }[]>(sb.from("reviews").select("id, returned_at, opened_at").eq("user_id", user.id).eq("status", "returned").is("opened_at", null).order("returned_at", { ascending: false })),
   ]);
+  const { input, hadError: journeyError } = journeyState;
+  const deadlinesError = !!deadlines.error || !!sparkFree.error;
+  const hideDeadlines = !!access.error || access.data !== true;
+  const suppressDeadlines = !!sparkFree.error || sparkFree.data !== false;
+  // P1-L2: without full access the database sends no deadline dates, so the list is always empty. Say that, and for a
+  // paused plan say it returns on resume. (A read that failed shows nothing extra; deadlinesError covers the other.)
+  const deadlinesLocked: "plans" | "paused" | undefined = deadlinesError ? undefined : planState?.paused ? "paused" : (!access.error && access.data !== true) || sparkFree.data === true ? "plans" : undefined;
   const dismissals = await safeSelect<{ milestone_key: string }[]>(sb.from("celebration_dismissals").select("milestone_key").eq("talk_id", talk.id));
   const celebrations = computeActiveCelebrations({ ideaLocked: input.ideaLocked, applicationsCount: input.applications.filter((a) => !!a.appliedAt).length, scriptLocked: input.scriptLocked, talkPublished: input.published, dismissedKeys: (dismissals ?? []).map((d) => d.milestone_key) });
-  const action = nextBestAction(input);
-  const missedLastWeek = !!lastWeek.data && !lastWeek.data.paused && lastWeek.data.completed < lastWeek.data.target;
-  const upcoming = (sparkFree.data ? [] : (deadlines.data ?? []) as any[])
-    .filter((a) => a.events?.application_deadline)
-    .sort((a, b) => String(a.events.application_deadline).localeCompare(String(b.events.application_deadline)))
-    .slice(0, 3);
-  const counts = countBy(input.applications.map((a) => a.status));
-  const pipeline: { label: string; statuses: PipelineStatus[] }[] = [
-    { label: "planned", statuses: ["planned", "researching", "drafting", "ready"] },
-    { label: "applied", statuses: ["applied"] }, { label: "follow-up", statuses: ["follow_up_due"] },
-    { label: "interview", statuses: ["interview"] }, { label: "accepted", statuses: ["accepted"] }, { label: "declined", statuses: ["declined"] },
-  ];
+  // The switch on and the facts readable: the workspace's own action (the one the rail and the bar use). Otherwise today's.
+  const workspace = await workspaceForPage(user.id, talk);
+  const action = workspace ? notNowFor(workspace.action, workspace.view) : nextBestAction(input);
+  const stages = computeJourney(input);
+  const missedLastWeek = !lastWeek.error && !!lastWeek.data && !lastWeek.data.paused && lastWeek.data.completed < lastWeek.data.target;
   const inWrite = ["write", "rehearse", "perform", "amplify"].includes(input.stage) || input.path !== "apply";
-
+  // A member who arrived with the talk already published has no brief, script or beats here; an all-empty checklist would read as work still owed.
+  const showReadiness = inWrite && !(input.path === "published" && input.briefChars === 0 && !input.scriptLocked && input.beatsTotal === 0);
+  // Dates before today (UTC) are not upcoming; unsent applications past their deadline are counted apart (A1-M9).
+  const picked = selectDeadlines(suppressDeadlines || deadlines.error ? [] : (deadlines.data ?? []) as any[], new Date().toISOString().slice(0, 10));
+  const upcoming: DeadlineRow[] = picked.upcoming
+    .map((a) => ({
+      id: a.id,
+      name: a.events?.name ?? a.event_name_manual,
+      deadline: a.events.application_deadline,
+      deadlineTime: a.events.deadline_time ?? null,
+      timezone: a.events.deadline_timezone ?? null,
+      timezoneStatus: a.events.deadline_timezone_status ?? "unknown",
+      // No recorded verification date stays unknown. It is never filled in with the time of this page load.
+      verifiedAt: a.events.last_verified_at ?? null,
+    }));
   return (
-    <div className="grid gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-      <section className="flex flex-col gap-4 md:col-span-2">
-        <h1 className="t-page-title">Today</h1>
-        <CelebrationBanner talkId={talk.id} items={celebrations} />
-        <GuidedHint title="How Today works">One next action, picked from where you are on your path. Do that, and the rest of the page keeps track of your week, deadlines and pipeline.</GuidedHint>
-        <Card className="flex flex-col gap-3 border-[var(--border-strong)]">
-          <div className="flex items-center justify-between"><span className="t-label text-[var(--text-muted)]">NEXT</span><span className="t-metadata tabular text-[var(--text-muted)]">{action.minutes} min</span></div>
-          <h2 className="t-title">{action.title}</h2>
-          <p className="t-body text-[var(--text-secondary)]">{action.reason}</p>
-          <div className="flex flex-wrap items-center gap-3">
-            <Link href={action.href} className="inline-flex h-11 items-center rounded-[var(--radius)] bg-[var(--primary)] px-5 font-medium text-[var(--primary-foreground)]">Start</Link>
-            {action.alt && <Link href={action.alt.href} className="t-compact text-[var(--text-secondary)] underline-offset-2 hover:underline">or: {action.alt.title} ({action.alt.minutes} min)</Link>}
-          </div>
-        </Card>
-      </section>
-
-      <section className="flex flex-col gap-4">
-        <Card>
-          <h2 className="t-label mb-3 text-[var(--text-muted)]">THIS WEEK</h2>
-          <WeekControls completed={input.weekCompleted} target={input.weekTarget} paused={input.weekPaused} message={weekMessage(input, missedLastWeek)} />
-        </Card>
-
-        <Card>
-          <h2 className="t-label mb-3 text-[var(--text-muted)]">DEADLINES</h2>
-          {upcoming.length === 0 ? (
-            <p className="t-compact text-[var(--text-secondary)]">No open deadlines tracked yet. <Link className="underline" href="/find/events">Find events</Link>.</p>
-          ) : (
-            <ul className="flex flex-col gap-2">
-              {upcoming.map((a) => (
-                <li key={a.id} className="flex flex-col gap-1">
-                  <Link href={`/find/applications/${a.id}`} className="t-body font-medium">{a.events?.name ?? a.event_name_manual}</Link>
-                  <DeadlineChip deadline={a.events.application_deadline} deadlineTime={a.events.deadline_time} organizerTimezone={a.events.deadline_timezone}
-                    timezoneStatus={a.events.deadline_timezone_status ?? "unknown"} verifiedAt={a.events.last_verified_at ?? new Date().toISOString()} sourceType="curator" hidden={!access.data} />
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-      </section>
-
-      <section className="flex flex-col gap-4">
-        <Card>
-          <h2 className="t-label mb-3 text-[var(--text-muted)]">PIPELINE</h2>
-          {input.applications.length === 0 ? (
-            <p className="t-compact text-[var(--text-secondary)]">No applications yet. <Link className="underline" href="/find/applications?log=1">Already applied somewhere? Log it.</Link></p>
-          ) : (
-            <ul className="flex flex-wrap gap-2">
-              {pipeline.map((p) => {
-                const n = p.statuses.reduce((s, st) => s + (counts[st] ?? 0), 0);
-                return <li key={p.label} className="flex items-center gap-1 t-compact"><StatusBadge status={p.statuses[0]} /><span className="tabular">{n}</span></li>;
-              })}
-            </ul>
-          )}
-        </Card>
-
-        {inWrite && (
-          <Card>
-            <h2 className="t-label mb-3 text-[var(--text-muted)]">READINESS</h2>
-            <ul className="grid grid-cols-1 gap-1 t-compact sm:grid-cols-2">
-              <Ready ok={input.briefChars >= 500} label={`brief ${Math.min(input.briefChars, 500)}/500`} />
-              <Ready ok={input.outlineFinal} label="outline final" />
-              <Ready ok={input.scriptLocked} label="script locked" />
-              <Ready ok={input.fitToTime === true} label={input.fitToTime === null ? "fit to time: no run yet" : input.fitToTime ? "last run under the slot" : "last run over the slot"} />
-              <Ready ok={input.beatsTotal > 0 && input.beatsMastered >= input.beatsTotal} label={`beats mastered ${input.beatsMastered}/${input.beatsTotal}`} />
-            </ul>
-          </Card>
-        )}
-      </section>
-    </div>
+    <>
+      <TourTrigger onboardingComplete={Boolean(ack?.expectation_acknowledged_at)} />
+      <TodayView
+        talkId={talk.id}
+        action={action}
+        stages={stages}
+        celebrations={celebrations}
+        week={{ completed: input.weekCompleted, target: input.weekTarget, paused: input.weekPaused, message: weekMessage(input, missedLastWeek) }}
+        deadlines={upcoming}
+        overdueCount={hideDeadlines ? 0 : picked.overdueCount}
+        deadlinesHidden={hideDeadlines}
+        deadlinesError={deadlinesError}
+        deadlinesLocked={deadlinesLocked}
+        reviewsReady={unopened && unopened.length > 0 ? { count: unopened.length, firstId: unopened[0].id } : null}
+        loadError={journeyError || !!lastWeek.error || !!access.error || !!targets.error}
+        savedTargetsCount={targets.count ?? 0}
+        savedTargetsError={!!targets.error}
+        trackedEvents={input.trackedEvents}
+        pipeline={pipelineGroups(input.applications)}
+        applicationsCount={input.applications.length}
+        readiness={showReadiness ? readinessItems(input) : null}
+        workspace={workspace?.view ?? null}
+      />
+    </>
   );
-}
-
-function Ready({ ok, label }: { ok: boolean; label: string }) {
-  return <li className="flex items-center gap-2"><span aria-hidden className={ok ? "text-[var(--success-text)]" : "text-[var(--text-muted)]"}>{ok ? "✓" : "○"}</span><span className={ok ? undefined : "text-[var(--text-secondary)]"}>{label}</span><span className="sr-only">{ok ? "done" : "not yet"}</span></li>;
-}
-
-function countBy(list: string[]) {
-  return list.reduce<Record<string, number>>((acc, k) => { acc[k] = (acc[k] ?? 0) + 1; return acc; }, {});
 }

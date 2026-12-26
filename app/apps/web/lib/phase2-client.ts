@@ -1,4 +1,5 @@
 // Phase 2A client-safe types and pure helpers (no server imports, no I/O). Used by the Amplify and Write screens and unit tests.
+import { GENERIC_ERROR } from "@/lib/ui/copy";
 
 export const TEDX_COMPLIANCE_LINE = "An independently organized TEDx event. Clips stay at 60 seconds or less, tag @TEDx, and never carry the TED or TEDx logo.";
 export const MAX_CLIP_SECONDS = 60;
@@ -94,7 +95,7 @@ export function buildQuoteCardSvg(quote: { text: string; attribution?: string },
   const size = lines.length > 4 ? 52 : 60; const lh = size * 1.3;
   const startY = 280 - ((lines.length - 1) * lh) / 2;
   const body = lines.map((l, i) => `<text x="100" y="${Math.round(startY + i * lh)}" font-family="Georgia, 'Times New Roman', serif" font-size="${size}" fill="${th.text}">${xmlEscape(l)}</text>`).join("");
-  const who = quote.attribution ? `<text x="100" y="500" font-family="Helvetica, Arial, sans-serif" font-size="30" fill="${th.accent}">${xmlEscape("— " + quote.attribution)}</text>` : "";
+  const who = quote.attribution ? `<text x="100" y="500" font-family="Helvetica, Arial, sans-serif" font-size="30" fill="${th.accent}">${xmlEscape("- " + quote.attribution)}</text>` : "";
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630" role="img" aria-label="${xmlEscape(quote.text.slice(0, 120))}">`
     + `<rect width="1200" height="630" fill="${th.bg}"/><rect x="40" y="40" width="1120" height="550" fill="none" stroke="${th.accent}" stroke-opacity="0.5" stroke-width="2"/>`
     + `<text x="100" y="170" font-family="Georgia, serif" font-size="140" fill="${th.accent}">“</text>${body}${who}`
@@ -135,11 +136,11 @@ export function formatStatsTrend(rows: StatRow[]) {
   });
   const withViews = sorted.filter((r) => r.views != null);
   let summary = "No stats logged yet. Add a first reading once the official video is live.";
-  if (withViews.length === 1) summary = `${withViews[0].views!.toLocaleString("en-US")} views logged. Add another reading later to see growth.`;
+  if (withViews.length === 1) summary = `${(withViews[0].views ?? 0).toLocaleString("en-US")} views logged. Add another reading later to see growth.`;
   else if (withViews.length > 1) {
-    const first = withViews[0]; const last = withViews[withViews.length - 1]; const gain = last.views! - first.views!;
-    const pct = first.views! > 0 ? Math.round((gain / first.views!) * 100) : null;
-    summary = `${gain >= 0 ? "+" : "-"}${Math.abs(gain).toLocaleString("en-US")} views between ${first.on_date} and ${last.on_date}${pct != null ? ` (${gain >= 0 ? "+" : ""}${pct}%)` : ""}.`;
+    const first = withViews[0]; const last = withViews[withViews.length - 1]; const firstViews = first.views ?? 0; const lastViews = last.views ?? 0; const gain = lastViews - firstViews;
+    const pct = firstViews > 0 ? Math.round((gain / firstViews) * 100) : null;
+    summary = `${gain >= 0 ? "+" : "-"}${Math.abs(gain).toLocaleString("en-US")} views between ${shortDate(first.on_date)} and ${shortDate(last.on_date)}${pct != null ? ` (${gain >= 0 ? "+" : ""}${pct}%)` : ""}.`;
   }
   const max = Math.max(0, ...sorted.map((r) => r.views ?? 0));
   const bars = sorted.map((r) => ({ on_date: r.on_date, views: r.views ?? 0, pct: max > 0 ? Math.round(((r.views ?? 0) / max) * 100) : 0 }));
@@ -162,20 +163,63 @@ export function outcomeTotals(rows: OutcomeRow[]) {
 }
 export const dollarsToCents = (s: string): number | null => { const n = Number(s.replace(/[$,\s]/g, "")); return s.trim() && Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : null; };
 
+// A calendar day ("2026-12-23") as "Dec 23, 2026", never shifted by the reader's time zone.
+export function shortDate(iso: string): string {
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? new Date(iso + "T00:00:00Z") : null;
+  return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : iso;
+}
+
 // ---------------- Shared fetch helper ----------------
+// Server codes that have a plain sentence of their own. Anything else falls back to the general line.
+const AMPLIFY_CODE_TEXT: Record<string, string> = {
+  MEMBERSHIP_REQUIRED: "This is a member tool. Choose a plan on the My account page to save and draft here.",
+  // P1-M1: a paused plan is still a plan. No plan to choose, a way to resume.
+  PLAN_PAUSED: "Your plan is paused. Resume it on the My account page to save and draft here.",
+  FEATURE_OFF: "This tool is not switched on yet.",
+  CLIP_PLAN_CHANGED: "This clip plan was changed in another tab. Reload the page to see the latest plan, then make your change again.",
+  KIT_CHANGED: "This was saved from another tab or device since you opened it, so nothing was overwritten. Your text is still on this screen. Copy anything you want to keep, then reload the page to see the latest version.",
+  NOT_FOUND: "That record is no longer there, possibly removed in another tab. Reload the page to see what is saved.",
+  GATE_CHECK_FAILED: "We could not check your plan just now. Nothing was lost; try again in a moment.",
+};
+const failText = (j: any) => j.message ?? AMPLIFY_CODE_TEXT[String(j.error ?? j.code ?? "")] ?? GENERIC_ERROR;
 export async function postAmplify(resource: string, talkId: string, payload: unknown): Promise<{ ok: boolean; code?: string; message?: string; data?: any }> {
   try {
     const r = await fetch("/api/phase2/amplify", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ resource, talkId, payload }) });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) return { ok: false, code: j.error ?? j.code ?? "ERROR", message: j.message ?? "That didn't work. Try again." };
+    if (!r.ok) return { ok: false, code: j.error ?? j.code ?? "ERROR", message: failText(j) };
     return { ok: true, data: j };
   } catch { return { ok: false, code: "NETWORK", message: "Network problem. Try again." }; }
 }
-export async function postAi(action: string, talkId: string, vars: Record<string, string> = {}): Promise<{ ok: boolean; code?: string; message?: string; output?: any }> {
+// Saves of one whole document (quote kit, press kit, article pitches, slides checklist) go one after another, each
+// carrying the updated_at that the save before it returned, so a member never conflicts with their own autosave. `seen`
+// is the stamp the page loaded: null when it loaded no row, undefined when unknown (the server then keeps the old way).
+// The stamp is kept as the exact text the database gave, never turned into a Date.
+export function createSaveQueue(initial: string | null | undefined, post: (resource: string, talkId: string, payload: Record<string, unknown>) => ReturnType<typeof postAmplify> = postAmplify) {
+  let seen = initial;
+  let tail: Promise<unknown> = Promise.resolve();
+  return {
+    save(resource: string, talkId: string, payload: Record<string, unknown>) {
+      const run = tail.then(async () => {
+        const r = await post(resource, talkId, seen === undefined ? payload : { ...payload, seen });
+        if (r.ok && typeof r.data?.updated_at === "string") seen = r.data.updated_at;
+        return r;
+      });
+      tail = run.catch(() => undefined);
+      return run;
+    },
+  };
+}
+// `replaces` is the id of the draft on screen (see savedMark for one that was loaded); `generation` is the id of the
+// draft that came back. Without `replaces`, the same request gets the same saved draft for two days.
+export async function postAi(action: string, talkId: string, vars: Record<string, string> = {}, replaces?: string | null): Promise<{ ok: boolean; code?: string; message?: string; output?: any; generation?: string; linterRan?: boolean; flags?: Array<{ rule: string; quote: string; why: string; fix: string }> }> {
   try {
-    const r = await fetch(`/api/ai/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ talkId, vars }) });
+    const r = await fetch(`/api/ai/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ talkId, vars, ...(replaces ? { replaces } : {}) }) });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) return { ok: false, code: j.error ?? j.code ?? "ERROR", message: j.message ?? "That didn't work. Try again." };
-    return { ok: true, output: j.output ?? j };
+    const id = typeof j.generation === "string" ? { generation: j.generation as string } : {};
+    if (!r.ok) return { ok: false, code: j.error ?? j.code ?? "ERROR", message: failText(j), ...id };
+    const meta: { linterRan?: boolean; flags?: Array<{ rule: string; quote: string; why: string; fix: string }> } = {};
+    if (typeof j.linterRan === "boolean") meta.linterRan = j.linterRan;
+    if (Array.isArray(j.flags)) meta.flags = j.flags;
+    return { ok: true, output: j.output ?? j, ...id, ...meta };
   } catch { return { ok: false, code: "NETWORK", message: "Network problem. Try again." }; }
 }

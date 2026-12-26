@@ -4,12 +4,16 @@ import { loadDeliver } from "@/lib/deliver/load";
 import { DRILLS, type DrillKind } from "@/lib/deliver/rules";
 import { DrillRunner } from "@/components/deliver/DrillRunner";
 import { SampleDrill } from "@/components/deliver/SampleDrill";
+import { activePreviewRole } from "@/lib/preview/server";
 
 export const dynamic = "force-dynamic";
 
 export default async function DrillPage({ params, searchParams }: { params: Promise<{ kind: string }>; searchParams: Promise<{ due?: string; sample?: string }> }) {
-  const { kind } = await params; const sp = await searchParams;
-  if (!DRILLS.some((d) => d.key === kind)) notFound();
+  const { kind: asked } = await params; const sp = await searchParams;
+  // A no-login preview (lib/preview) opens the first drill for a name that is not a drill; everyone else gets a 404.
+  const known = DRILLS.some((d) => d.key === asked);
+  if (!known && !(await activePreviewRole())) notFound();
+  const kind = known ? asked : DRILLS[0].key;
   const user = await currentUser();
   if (!user) redirect(`/login?next=/deliver/drill/${kind}`);
   const ctx = await loadDeliver(user.id, sp.sample === "1");

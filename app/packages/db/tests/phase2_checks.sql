@@ -1,3 +1,4 @@
+\set ON_ERROR_STOP on
 -- Phase 2A RLS, policy, ui_mode, and cohort privacy floor (>= 20 members) checks.
 begin;
 
@@ -75,6 +76,42 @@ begin
     null;
   end;
   raise notice 'PASS: Phase 2A RLS policies, cohort privacy floor (<20 suppressed, >=20 returned), and ui_mode check verified';
+end $$;
+
+-- 3. Migration 0027: a member can insert outcomes and clip plans (the row-limit trigger used to fail on
+--    both), and holds table privileges on the three 0020 tables.
+do $$
+declare uid uuid := gen_random_uuid(); tid uuid; t text;
+begin
+  insert into auth.users(id, email) values (uid, 'p2-0027@test.local');
+  insert into public.talks(user_id, title) values (uid, 'Outcome talk') returning id into tid;
+  perform set_config('request.jwt.claims', json_build_object('sub', uid, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  insert into public.outcomes(user_id, talk_id, kind, note, consent_to_share, occurred_at) values (uid, tid, 'inquiry', 'A host wrote to me', false, current_date);
+  insert into public.clip_plans(user_id, talk_id, clips) values (uid, tid, '[]'::jsonb);
+  insert into public.talk_stats(talk_id, on_date, views) values (tid, current_date, 10);
+  insert into public.pitch_articles(user_id, talk_id, article_title) values (uid, tid, 'Title');
+  insert into public.quote_kits(user_id, talk_id) values (uid, tid);
+  insert into public.slides_checklists(user_id, talk_id) values (uid, tid);
+  if (select count(*) from public.outcomes where user_id = uid) <> 1 then raise exception 'member cannot read back their outcome'; end if;
+  reset role;
+  foreach t in array array['quote_kits','pitch_articles','slides_checklists'] loop
+    if not has_table_privilege('authenticated', 'public.'||t, 'select, insert, update, delete') then raise exception 'authenticated lacks privileges on %', t; end if;
+    if has_table_privilege('anon', 'public.'||t, 'select') then raise exception 'anon can read %', t; end if;
+  end loop;
+  raise notice 'PASS: 0027 outcomes and clip plans insert; Phase 2 table grants present';
+end $$;
+
+-- 4. Migration 0028: the server role reaches every table and view in public, including those created after 0007.
+do $$
+declare t record;
+begin
+  for t in select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind in ('r','v','p') loop
+    if not has_table_privilege('service_role', 'public.'||quote_ident(t.relname), 'select') then raise exception 'service_role cannot read %', t.relname; end if;
+  end loop;
+  if not has_table_privilege('service_role', 'public.import_diffs', 'insert') then raise exception 'service_role cannot write import_diffs'; end if;
+  if has_table_privilege('anon', 'public.import_diffs', 'select') then raise exception 'anon can read import_diffs'; end if;
+  raise notice 'PASS: 0028 service_role grants cover every public table and view';
 end $$;
 
 rollback;

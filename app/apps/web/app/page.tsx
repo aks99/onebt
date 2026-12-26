@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { Card } from "@onebigtalk/ui";
+import { Wordmark } from "@/components/brand/Wordmark";
+import { STAGE_PLAIN } from "@/lib/journey/progress";
 import { CREDENTIAL, PRICING, PRODUCT_NAME, THE_PROMISE } from "@/lib/product";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 
@@ -17,8 +19,8 @@ export const dynamic = "force-dynamic";
 //  * "three to seven months": blueprint 2.2, "Timelines", sources A15, A17, A18, A127, A128;
 //  * the credential line: lib/product.ts (owner decision, confirmed 16 Nov 2026).
 
-const primaryLink = "inline-flex h-12 items-center justify-center rounded-[var(--radius)] bg-[var(--primary)] px-5 text-[16px] font-medium text-[var(--primary-foreground)] hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)]";
-const secondaryLink = "inline-flex h-12 items-center justify-center rounded-[var(--radius)] border border-[var(--border-strong)] px-5 text-[16px] font-medium text-[var(--text)] hover:bg-[var(--surface-2)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)]";
+const primaryLink = "inline-flex h-12 items-center justify-center rounded-[var(--radius)] bg-[var(--primary)] px-5 text-base font-medium text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)]";
+const secondaryLink = "inline-flex h-12 items-center justify-center rounded-[var(--radius)] border border-[var(--border-strong)] px-5 text-base font-medium text-[var(--text)] hover:bg-[var(--surface-2)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)]";
 const navLink = "inline-flex min-h-11 items-center px-2 t-compact text-[var(--text-secondary)] hover:text-[var(--text)]";
 
 const PILLARS: { name: string; line: string; points: string[] }[] = [
@@ -28,12 +30,13 @@ const PILLARS: { name: string; line: string; points: string[] }[] = [
   { name: "Amplify", line: "Launch the talk the week it goes live.", points: ["A launch plan dated from the day your talk is published", "Posts, emails and a bio in the right wording", "A check that keeps you inside the sharing rules"] },
 ];
 
-const JOURNEY = ["Position", "Discover", "Apply", "Write", "Rehearse", "Perform", "Amplify"];
+// The seven steps in path order, in the same everyday words the app uses.
+const JOURNEY = Object.values(STAGE_PLAIN);
 
 const FAQ: { q: string; a: string }[] = [
   { q: "Will this get me chosen for a TEDx stage?", a: "Nobody can promise that, and we do not. Organizers choose ideas. What this does is help you prepare one idea properly, find the events it fits, and apply well, as many times as it takes." },
   { q: "Do you apply for me or contact organizers?", a: "No. You paste your answers into the organizer's own form and press submit there. We never submit an application, never contact an organizer, and never sell or broker a speaking slot." },
-  { q: "Does the AI write my talk?", a: "Not from nothing. You write the Idea Brief in your own words. The AI turns it into an outline, which you edit and finalize. Only then is a script drafted, from that outline alone, and you own and edit every word." },
+  { q: "Does your system write my talk?", a: "Not from nothing. You write the Idea Brief in your own words. Our system turns it into an outline, which you edit and finalize. Only then is a script drafted, from that outline alone, and you own and edit every word." },
   { q: "Do I have to record myself?", a: "No. The product is text only. Nothing asks for your camera or microphone, and nothing is recorded, uploaded or analyzed." },
   { q: "What happens when the trial ends?", a: `After ${PRICING.trial.days} days your account stays on the free plan. Your idea, its scorecard and your first application record stay with it. There is no card on file and nothing to cancel.` },
   { q: "Can I cancel?", a: "In two clicks, from your Plan page. Your first purchase has a 30-day money-back period, and what you wrote stays readable and exportable on the free plan." },
@@ -45,7 +48,8 @@ async function counts(): Promise<{ seats: number | null; openCalls: number | nul
     const sb = await supabaseServer();
     const { data, error } = await sb.from("public_counts").select("*").maybeSingle();
     if (error || !data) return { seats: null, openCalls: null };
-    return { seats: Number(data.founding_seats_remaining), openCalls: Number(data.open_calls) };
+    const num = (v: unknown) => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
+    return { seats: num(data.founding_seats_remaining), openCalls: num(data.open_calls) };
   } catch { return { seats: null, openCalls: null }; }
 }
 
@@ -56,7 +60,7 @@ export default async function Home() {
   return (
     <div className="mx-auto w-full max-w-5xl px-4">
       <header className="flex flex-wrap items-center justify-between gap-2 py-4">
-        <Link href="/" className="t-title" style={{ fontFamily: "var(--font-display)" }}>{PRODUCT_NAME}</Link>
+        <Link href="/" className="t-title"><Wordmark /></Link>
         <nav aria-label="Main" className="flex flex-wrap items-center">
           <Link href="/open-calls" className={navLink}>Open calls</Link>
           <Link href="/pricing" className={navLink}>Pricing</Link>
@@ -80,7 +84,7 @@ export default async function Home() {
           <div className="grid gap-4 sm:grid-cols-2">
             {PILLARS.map((p) => (
               <Card key={p.name} className="flex flex-col gap-2">
-                <h3 className="t-label text-[var(--text-secondary)]">{p.name.toUpperCase()}</h3>
+                <h3 className="t-label text-[var(--accent-text)]">{p.name.toUpperCase()}</h3>
                 <p className="t-title">{p.line}</p>
                 <ul className="mt-1 flex list-disc flex-col gap-1 pl-5 t-body text-[var(--text-secondary)]">{p.points.map((x) => <li key={x}>{x}</li>)}</ul>
                 {p.name === "Find" && openCalls !== null && openCalls > 0 && <p className="t-compact tabular">{openCalls} verified open calls in the catalogue today.</p>}
@@ -98,7 +102,7 @@ export default async function Home() {
               </li>
             ))}
           </ol>
-          <p className="t-body text-[var(--text-secondary)]">You always see the one next step. Most people start at Position: three questions about what you know, one idea chosen from what comes back, and three events that fit it.</p>
+          <p className="t-body text-[var(--text-secondary)]">You always see the one next step. Most people start at step 1, Choose your idea. It is three questions about what you know, one idea chosen from what comes back, and three events that fit it.</p>
         </section>
 
         <section aria-labelledby="honest-title" className="flex flex-col gap-3">

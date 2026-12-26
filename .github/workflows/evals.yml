@@ -3,6 +3,10 @@ on:
   push:
     paths: ["app/packages/prompts/**", "app/packages/evals/**", ".github/workflows/evals.yml"]
   workflow_dispatch:
+    inputs:
+      prompt_versions:
+        description: "Versions to evaluate, for example outline=v2,linter=v3. Empty runs the registry versions."
+        required: false
 jobs:
   structure:
     runs-on: ubuntu-latest
@@ -24,6 +28,7 @@ jobs:
         working-directory: app/packages/evals
     env:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      PROMPT_VERSIONS: ${{ inputs.prompt_versions }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

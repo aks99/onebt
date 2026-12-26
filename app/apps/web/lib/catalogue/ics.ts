@@ -8,9 +8,21 @@ function ymd(iso: string) { return iso.replace(/-/g, "").slice(0, 8); }
 function stamp(now: Date) { return now.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z"); }
 function fold(line: string) {
   // RFC 5545: lines at most 75 octets, continuation lines start with a space
-  const out: string[] = []; let s = line;
-  while (Buffer.byteLength(s, "utf8") > 75) { let cut = 75; while (Buffer.byteLength(s.slice(0, cut), "utf8") > 75) cut--; out.push(s.slice(0, cut)); s = " " + s.slice(cut); }
-  out.push(s); return out.join("\r\n");
+  const out: string[] = [];
+  let part = "";
+  let bytes = 0;
+  for (const character of line) {
+    const width = Buffer.byteLength(character, "utf8");
+    if (bytes + width > 75) {
+      out.push(part);
+      part = " ";
+      bytes = 1;
+    }
+    part += character;
+    bytes += width;
+  }
+  out.push(part);
+  return out.join("\r\n");
 }
 
 export function icsCalendar(events: IcsEvent[], calName = "One Big Talk deadlines", now = new Date()) {

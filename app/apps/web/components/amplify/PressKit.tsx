@@ -1,20 +1,27 @@
 "use client";
-import { useState, useTransition } from "react";
+import Link from "next/link";
+import { useRef, useState, useTransition } from "react";
 import { Button, Card } from "@onebigtalk/ui";
-import { postAmplify, type PressKitContent } from "@/lib/phase2-client";
+import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
+import { GENERIC_ERROR } from "@/lib/ui/copy";
+import { createSaveQueue, type PressKitContent } from "@/lib/phase2-client";
 import { ComplianceNote, MsgBanner, Notice, PageHead, inputClass, taClass, type Msg } from "./shared";
 
 // F4.7 Press kit: editor on one side, a clean preview on the other; PDF and Markdown come from the saved copy.
 const lines = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
 
-export function PressKit({ talkId, initial }: { talkId: string; initial: PressKitContent }) {
+// neverSaved: the fields are pre-filled but nothing is stored yet, so a download would not match the preview.
+export function PressKit({ talkId, initial, neverSaved = false, updatedAt }: { talkId: string; initial: PressKitContent; neverSaved?: boolean; updatedAt?: string | null }) {
+  const queue = useRef(createSaveQueue(updatedAt)).current;
+  const [unsaved, setUnsaved] = useState(neverSaved);
   const [c, setC] = useState<PressKitContent>(initial);
   const [msg, setMsg] = useState<Msg>(null); const [ok, setOk] = useState<string | null>(null);
   const [pending, start] = useTransition(); const [dirty, setDirty] = useState(false);
+  useUnsavedWarning(dirty);
   const set = (patch: Partial<PressKitContent>) => { setC((x) => ({ ...x, ...patch })); setDirty(true); setOk(null); };
   const save = () => { setMsg(null); setOk(null); start(async () => {
-    const r = await postAmplify("press_kit", talkId, { content: c });
-    if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work." }); else { setOk("Press kit saved."); setDirty(false); }
+    const r = await queue.save("press_kit", talkId, { content: c });
+    if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? GENERIC_ERROR }); else { setOk("Press kit saved."); setDirty(false); setUnsaved(false); }
   }); };
   const dl = "inline-flex min-h-11 items-center rounded-[var(--radius)] border border-[var(--border)] px-3 t-compact hover:bg-[var(--surface-2)]";
   return (
@@ -36,17 +43,18 @@ export function PressKit({ talkId, initial }: { talkId: string; initial: PressKi
           <label className="flex flex-col t-metadata">Pull quotes (one per line)<textarea defaultValue={c.pull_quotes.join("\n")} rows={3} onChange={(e) => set({ pull_quotes: lines(e.target.value) })} className={taClass} /></label>
           <label className="flex flex-col t-metadata">Speaking topics (one per line)<textarea defaultValue={c.speaking_topics.join("\n")} rows={3} onChange={(e) => set({ speaking_topics: lines(e.target.value) })} className={taClass} /></label>
           <label className="flex flex-col t-metadata">Prior stages (one per line)<textarea defaultValue={c.prior_stages.join("\n")} rows={3} onChange={(e) => set({ prior_stages: lines(e.target.value) })} className={taClass} /></label>
-          <label className="flex flex-col t-metadata">Official video URL<input inputMode="url" value={c.official_video_url} placeholder="https://www.youtube.com/watch?v=..." onChange={(e) => set({ official_video_url: e.target.value })} className={inputClass} /></label>
+          <p className="t-metadata break-all">Official video: {c.official_video_url || "added here once you record the official link"}. <Link href="/amplify/launch" className="underline">{c.official_video_url ? "Change it on Launch" : "Record it on Launch"}</Link></p>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <label className="flex flex-col t-metadata">Contact email<input type="email" value={c.contact_email} onChange={(e) => set({ contact_email: e.target.value })} className={inputClass} /></label>
             <label className="flex flex-col t-metadata">Website (optional)<input inputMode="url" value={c.contact_website ?? ""} onChange={(e) => set({ contact_website: e.target.value })} className={inputClass} /></label>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button loading={pending} onClick={save}>Save press kit</Button>
-            <a className={dl} href={`/api/export/press-kit/${talkId}?format=pdf`}>Download PDF</a>
-            <a className={dl} href={`/api/export/press-kit/${talkId}?format=md`}>Download Markdown</a>
+            <a className={`${dl} ${unsaved ? "cursor-not-allowed opacity-60" : ""}`} aria-disabled={unsaved || undefined} href={unsaved ? undefined : `/api/export/press-kit/${talkId}?format=pdf`}>Download PDF</a>
+            <a className={`${dl} ${unsaved ? "cursor-not-allowed opacity-60" : ""}`} aria-disabled={unsaved || undefined} href={unsaved ? undefined : `/api/export/press-kit/${talkId}?format=md`}>Download Markdown</a>
           </div>
-          {dirty && <p className="t-metadata text-[var(--warning-text)]">Unsaved changes. Downloads use the last saved version.</p>}
+          {unsaved ? <p className="t-metadata text-[var(--text-muted)]">Not saved yet. Check the pre-filled fields and save once; downloads open after that.</p>
+            : dirty && <p className="t-metadata text-[var(--warning-text)]">Unsaved changes. Downloads use the last saved version.</p>}
         </Card>
         <Card className="min-w-0 break-words" aria-label="Preview">
           <p className="t-label text-[var(--text-muted)]">Preview</p>

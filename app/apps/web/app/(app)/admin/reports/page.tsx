@@ -1,8 +1,9 @@
 import { supabaseServer } from "@/lib/supabase/server";
-import { Stat, Table, td } from "@/components/admin/ui";
-import { safeSelect } from "@/lib/phase2-server";
+import { AdminError, Stat, Table, td } from "@/components/admin/ui";
 import { CohortStatsPanel } from "@/components/find/CohortStatsPanel";
-import { cohortRows } from "@/lib/phase2b-server";
+import { cohortRowsOrError } from "@/lib/phase2b-server";
+import { planLabel } from "@/lib/admin/labels";
+import { reportError } from "@/lib/errors/report";
 import type { AdminReportsV2 } from "@/lib/phase2b-client";
 
 export const dynamic = "force-dynamic";
@@ -13,9 +14,14 @@ const usd = (n: number) => `$${Number(n).toFixed(2)}`;
 // cohort stats for members are shown only when the cohort is 20 or more (F1.3.10 rule), so small numbers stay private.
 export default async function ReportsPage() {
   const sb = await supabaseServer();
-  const { data } = await sb.rpc("admin_reports");
-  const v2 = (await safeSelect<AdminReportsV2>(sb.rpc("admin_reports_v2"))) ?? {};
-  const cohort = await cohortRows(sb);
+  const [{ data, error }, { data: v2Data, error: v2Error }] = await Promise.all([sb.rpc("admin_reports"), sb.rpc("admin_reports_v2")]);
+  if (error || v2Error) {
+    reportError(error ?? v2Error, "admin.reports");
+    return <AdminError title="Could not load admin reports." message="A database request failed. Refresh to try again." />;
+  }
+  const v2 = (v2Data ?? {}) as AdminReportsV2;
+  const cohort = await cohortRowsOrError(sb);
+  if (cohort.failed) reportError(cohort.error, "admin.reports.cohort");
   const fn = v2.funnel ?? {}; const ai = v2.ai_usage ?? {}; const byAction = ai.by_action ?? [];
   const r = (data ?? {}) as any;
   const o = r.outcomes ?? {}; const ev = r.event_coverage ?? {}; const burn = r.allowance_burn ?? {}; const churn = (r.churn ?? []) as any[]; const practice = r.practice_this_week ?? {};
@@ -31,14 +37,17 @@ export default async function ReportsPage() {
         </div>
       </section>
       <section className="flex flex-col gap-2">
-        <h2 className="t-section">AI usage & cost (last 30 days)</h2>
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4"><Stat label="AI calls" value={ai.calls_30d ?? 0} /><Stat label="Estimated cost" value={usd(ai.estimated_cost_usd_30d ?? 0)} /></div>
-        <Table head={["Action", "Calls", "Cost"]} label="AI usage by action">
+        <h2 className="t-section">System usage & cost (last 30 days)</h2>
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4"><Stat label="System calls" value={ai.calls_30d ?? 0} /><Stat label="Estimated cost" value={usd(ai.estimated_cost_usd_30d ?? 0)} /></div>
+        <Table head={["Action", "Calls", "Cost"]} label="System usage by action">
           {byAction.map((a) => <tr key={a.action}><td className={td}>{a.action.replace(/_/g, " ")}</td><td className={`${td} tabular`}>{a.calls}</td><td className={`${td} tabular`}>{usd(a.cost_usd ?? 0)}</td></tr>)}
-          {byAction.length === 0 && <tr><td className={td} colSpan={3}>No AI usage recorded in the last 30 days.</td></tr>}
+          {byAction.length === 0 && <tr><td className={td} colSpan={3}>No system usage recorded in the last 30 days.</td></tr>}
         </Table>
       </section>
-      <CohortStatsPanel rows={cohort} />
+      {/* A failed read is said here. An empty panel would read as "no cohort has reached the reporting threshold". */}
+      {cohort.failed
+        ? <AdminError title="Could not load cohort statistics." message="A database request failed, so no cohort figures are shown. Refresh to try again." />
+        : <CohortStatsPanel rows={cohort.rows} />}
       <section className="flex flex-col gap-2">
         <h2 className="t-section">Application outcomes (cohort)</h2>
         {cohortOk ? (
@@ -51,7 +60,7 @@ export default async function ReportsPage() {
       <section className="flex flex-col gap-2">
         <h2 className="t-section">Churn by plan and billing period</h2>
         <Table head={["Plan", "Period", "Subscriptions", "Canceled or expired", "Churn"]} label="Churn">
-          {churn.map((c, i) => <tr key={i}><td className={td}>{c.plan}</td><td className={td}>{String(c.period ?? "").replace("_", " ")}</td><td className={`${td} tabular`}>{c.total}</td><td className={`${td} tabular`}>{c.canceled}</td><td className={`${td} tabular`}>{c.churn_pct}%</td></tr>)}
+          {churn.map((c, i) => <tr key={i}><td className={td}>{planLabel(c.plan)}</td><td className={td}>{String(c.period ?? "").replace(/_/g, " ")}</td><td className={`${td} tabular`}>{c.total}</td><td className={`${td} tabular`}>{c.canceled}</td><td className={`${td} tabular`}>{c.churn_pct}%</td></tr>)}
           {churn.length === 0 && <tr><td className={td} colSpan={5}>No subscriptions yet.</td></tr>}
         </Table>
       </section>

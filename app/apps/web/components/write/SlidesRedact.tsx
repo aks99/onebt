@@ -1,19 +1,27 @@
 "use client";
-import { useMemo, useState, useTransition } from "react";
+import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
+import { fingerprint } from "@/lib/ui/serverState";
+import { onRadioGroupKeyDown, radioTabIndex } from "@/lib/ui/radiogroup";
+import { useMemo, useRef, useState, useTransition } from "react";
 import { Button, Card, cx } from "@onebigtalk/ui";
-import { mergeChecklist, postAmplify, redactText, slidesReadiness, type ChecklistItem } from "@/lib/phase2-client";
+import { createSaveQueue, mergeChecklist, redactText, slidesReadiness, type ChecklistItem } from "@/lib/phase2-client";
+import { GENERIC_ERROR } from "@/lib/ui/copy";
 import { CopyButton, MsgBanner, Notice, PageHead, inputClass, taClass, type Msg } from "@/components/amplify/shared";
 
 // F2.13 Slides readiness checklist and F2.16 redaction tool (runs entirely in the browser; nothing is sent anywhere).
-export function SlidesRedact({ talkId, initialItems, initialNotes, scriptText }: { talkId: string; initialItems: ChecklistItem[] | null; initialNotes: string; scriptText: string }) {
+export function SlidesRedact({ talkId, initialItems, initialNotes, scriptText, updatedAt }: { talkId: string; initialItems: ChecklistItem[] | null; initialNotes: string; scriptText: string; updatedAt?: string | null }) {
+  const queue = useRef(createSaveQueue(updatedAt)).current;
   const [items, setItems] = useState<ChecklistItem[]>(() => mergeChecklist(initialItems)); const [notes, setNotes] = useState(initialNotes);
   const [msg, setMsg] = useState<Msg>(null); const [ok, setOk] = useState<string | null>(null); const [pending, start] = useTransition();
+  const [saved, setSaved] = useState(() => fingerprint({ items, notes }));
+  const dirty = fingerprint({ items, notes }) !== saved;
+  useUnsavedWarning(dirty);
   const ready = slidesReadiness(items);
   const sections = useMemo(() => Array.from(new Set(items.map((i) => i.section))), [items]);
   const patch = (id: string, p: Partial<ChecklistItem>) => { setItems((xs) => xs.map((x) => (x.id === id ? { ...x, ...p } : x))); setOk(null); };
   const save = () => { setMsg(null); setOk(null); start(async () => {
-    const r = await postAmplify("slides_checklist", talkId, { items, notes });
-    if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? "That didn't work." }); else setOk("Checklist saved.");
+    const r = await queue.save("slides_checklist", talkId, { items, notes });
+    if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? GENERIC_ERROR }); else { setSaved(fingerprint({ items, notes })); setOk("Checklist saved."); }
   }); };
 
   const [source, setSource] = useState<"script" | "paste">(scriptText ? "script" : "paste"); const [pasted, setPasted] = useState("");
@@ -31,7 +39,7 @@ export function SlidesRedact({ talkId, initialItems, initialNotes, scriptText }:
       <Card className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="t-section">Slides readiness</h2><span className="t-compact tabular text-[var(--text-secondary)]">{ready.done} of {ready.total} checked</span></div>
         <div className="h-2 w-full rounded-full bg-[var(--surface-2)]" role="progressbar" aria-valuenow={ready.percent} aria-valuemin={0} aria-valuemax={100} aria-label="Slides readiness"><div className="h-2 rounded-full bg-[var(--accent-solid)]" style={{ width: `${ready.percent}%` }} /></div>
-        {ready.ready && <p className="t-compact text-[var(--accent-text)]">All checks done. Your deck is ready for the organizer.</p>}
+        {ready.ready && <p className="t-compact text-[var(--success-text)]">All checks done. Your deck is ready for the organizer.</p>}
         {sections.map((s) => (
           <section key={s} aria-label={s}><h3 className="t-label text-[var(--text-muted)]">{s}</h3>
             <ul className="flex flex-col gap-2">{items.filter((i) => i.section === s).map((i) => (
@@ -43,15 +51,32 @@ export function SlidesRedact({ talkId, initialItems, initialNotes, scriptText }:
         ))}
         <label className="flex flex-col t-metadata">Overall notes<textarea value={notes} rows={3} onChange={(e) => setNotes(e.target.value)} className={taClass} /></label>
         <p className="t-metadata text-[var(--text-secondary)]">Never use TED or TEDx logos on slides. The organizer supplies approved branding if any is needed.</p>
-        <div><Button loading={pending} onClick={save}>Save checklist</Button></div>
+        <div><Button loading={pending} onClick={save}>Save checklist</Button>{dirty && <span role="status" className="t-metadata ml-2 text-[var(--warning-text)]">Unsaved changes.</span>}</div>
       </Card>
 
       <Card className="flex flex-col gap-3">
         <h2 className="t-section">Redaction tool</h2>
         <p className="t-compact text-[var(--text-secondary)]">Runs in your browser only. Nothing you paste here is uploaded or saved.</p>
         <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Text source">
-          <button role="radio" aria-checked={source === "script"} disabled={!scriptText} onClick={() => setSource("script")} className={cx("min-h-11 rounded-[var(--radius)] border px-3 t-compact disabled:opacity-60", source === "script" ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--border)]")}>My script</button>
-          <button role="radio" aria-checked={source === "paste"} onClick={() => setSource("paste")} className={cx("min-h-11 rounded-[var(--radius)] border px-3 t-compact", source === "paste" ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--border)]")}>Paste text</button>
+          {(() => {
+            const opts = [
+              { value: "script" as const, disabled: !scriptText, label: "My script" },
+              { value: "paste" as const, disabled: false, label: "Paste text" },
+            ];
+            return opts.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                role="radio"
+                aria-checked={source === opt.value}
+                disabled={opt.disabled}
+                tabIndex={radioTabIndex(opts, source, opt.value)}
+                onClick={() => setSource(opt.value)}
+                onKeyDown={(e) => onRadioGroupKeyDown(e, opts, source, setSource)}
+                className={cx("min-h-11 rounded-[var(--radius)] border px-3 t-compact disabled:opacity-60", source === opt.value ? "border-[var(--accent-solid)] bg-[var(--surface-2)] font-medium" : "border-[var(--input)]")}
+              >{opt.label}</button>
+            ));
+          })()}
         </div>
         {source === "paste" && <textarea aria-label="Text to redact" value={pasted} rows={6} onChange={(e) => setPasted(e.target.value)} className={taClass} placeholder="Paste the text to redact" />}
         <div className="flex flex-wrap gap-x-4">

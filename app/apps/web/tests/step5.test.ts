@@ -11,7 +11,7 @@ import { mondayIso } from "@/lib/talks";
 
 const base: JourneyInput = {
   path: "apply", stage: "position", ideaCount: 0, ideaLocked: false, dossierChars: 0, trackedEvents: 0, applications: [], priorStages: 0,
-  briefChars: 0, outlineFinal: false, scriptLocked: false, fitToTime: null, beatsMastered: 0, beatsTotal: 0, eventDate: null, published: false,
+  briefChars: 0, briefSaved: false, outlineFinal: false, scriptLocked: false, fitToTime: null, beatsMastered: 0, beatsTotal: 0, eventDate: null, published: false,
   launchSteps: 0, weekCompleted: 0, weekTarget: 3, weekPaused: false, now: new Date("2026-11-01T12:00:00Z"),
 };
 
@@ -31,19 +31,37 @@ describe("next best action (5.3)", () => {
     expect(nextBestAction({ ...base, ideaLocked: true, stage: "discover" }).href).toBe("/find/events");
   });
   it("a deadline within 10 days wins over everything", () => {
-    const a = nextBestAction({ ...base, ideaLocked: true, trackedEvents: 3, applications: [{ status: "drafting", eventName: "TEDxWilson Park", deadline: "2026-11-09" }] });
+    const a = nextBestAction({ ...base, ideaLocked: true, trackedEvents: 3, applications: [{ id: "app-1", status: "drafting", eventName: "TEDxWilson Park", deadline: "2026-11-09" }] });
     expect(a.title).toContain("TEDxWilson Park"); expect(a.reason).toBe("because the deadline is in 8 days");
+    expect(a.href).toBe("/find/applications/app-1");
   });
   it("a due follow-up is surfaced", () => {
-    const a = nextBestAction({ ...base, ideaLocked: true, trackedEvents: 1, applications: [{ status: "applied", eventName: "TEDxPune", appliedAt: "2026-10-10", followUpAt: "2026-10-24" }] });
+    const a = nextBestAction({ ...base, ideaLocked: true, trackedEvents: 1, applications: [{ id: "app-2", status: "applied", eventName: "TEDxPune", appliedAt: "2026-10-10", followUpAt: "2026-10-24", hasPublicForm: true }] });
     expect(a.title).toMatch(/follow-up to TEDxPune/);
+    expect(a.href).toBe("/find/applications/app-2");
+  });
+  it("BUG-19 applies the detail follow-up gate to scheduled recommendations", () => {
+    const due = { id: "app-2", status: "follow_up_due", eventName: "TEDxPune", appliedAt: "2026-10-10", followUpAt: "2026-10-24", hasPublicForm: true };
+    const recommend = (patch: Partial<(typeof base.applications)[number]>) =>
+      nextBestAction({ ...base, ideaLocked: true, trackedEvents: 1, applications: [{ ...due, ...patch }] }).title;
+    expect(recommend({})).toContain("Send your follow-up");
+    expect(recommend({ decisionDate: "2026-10-31" })).toContain("Send your follow-up");
+    for (const patch of [{ status: "applied", followUpSentAt: "2026-10-24" }, { noEnquiries: true },
+      { decisionDate: "2026-11-01" }, { decisionDate: "2026-11-02" }, { hasPublicForm: false },
+      { appliedAt: "2026-10-25" }, { followUpAt: "2026-11-02" }]) {
+      expect(recommend(patch)).not.toContain("Send your follow-up");
+    }
+  });
+  it("an application without an id falls back to the applications list", () => {
+    const a = nextBestAction({ ...base, ideaLocked: true, trackedEvents: 3, applications: [{ status: "drafting", eventName: "TEDxWilson Park", deadline: "2026-11-09" }] });
+    expect(a.href).toBe("/find/applications");
   });
   it("invited path skips Discover and Apply and goes to the brief", () => {
     const a = nextBestAction({ ...base, path: "invited", ideaLocked: true });
     expect(a.href).toBe("/write/brief"); expect(a.reason).toContain("0 of 500");
   });
   it("accepted with a brief: outline, then script, then drills, then timing", () => {
-    const acc = { ...base, ideaLocked: true, trackedEvents: 2, applications: [{ status: "accepted", eventName: "TEDxPune" }], briefChars: 800 };
+    const acc = { ...base, ideaLocked: true, trackedEvents: 2, applications: [{ status: "accepted", eventName: "TEDxPune" }], briefChars: 800, briefSaved: true };
     expect(nextBestAction(acc).href).toBe("/write/outline");
     expect(nextBestAction({ ...acc, outlineFinal: true }).href).toBe("/write/script");
     expect(nextBestAction({ ...acc, outlineFinal: true, scriptLocked: true, beatsTotal: 12, beatsMastered: 3 }).href).toBe("/deliver/memorize");

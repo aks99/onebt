@@ -80,6 +80,26 @@ export function verifyBeats(doc: ScriptDoc, beats: { order: number; text: string
   return { ok: true };
 }
 
+// P2-M4. The database keeps the progress of every beat whose words are unchanged, so an unchanged section has to be split
+// where it was split before: the model sees the whole script and can cut the same section in other places. `earlier` holds
+// the beats of earlier versions, newest version first. A section they still reproduce word for word gets those beats back;
+// the rest keep the new split.
+export type EarlierBeat = { version: number; order: number; section_id: string | null; text: string; first_words: string; purpose: string | null; target_seconds: number };
+export function keepKnownSplit<B extends { order: number; section_id: string | null; text: string; first_words: string; purpose: string | null; target_seconds: number }>(doc: ScriptDoc, beats: B[], earlier: EarlierBeat[]): (B | Omit<EarlierBeat, "version">)[] {
+  const versions = [...new Set(earlier.map((b) => b.version))].sort((a, b) => b - a);
+  const out: (B | Omit<EarlierBeat, "version">)[] = [];
+  for (const s of doc.sections) {
+    const words = normalizeWs(s.text);
+    const known = versions.map((v) => earlier.filter((b) => b.version === v && b.section_id === s.id).sort((a, b) => a.order - b.order)).find((list) => list.length && normalizeWs(list.map((b) => b.text).join(" ")) === words);
+    // The stored cue may be the member's own; the database puts it back. Here it is the opening words, as in every new map.
+    if (known) out.push(...known.map(({ version: _v, ...b }) => ({ ...b, first_words: firstWords(b.text) })));
+    else out.push(...beats.filter((b) => b.section_id === s.id).sort((a, b) => a.order - b.order));
+  }
+  const numbered = out.map((b, i) => ({ ...b, order: i + 1 }));
+  // Beats that name no section, or one that is not there: the new split stands as it is.
+  return verifyBeats(doc, numbered).ok ? numbered : beats;
+}
+
 // --- Spaced schedule (F3.6), mirrored from record_drill_result in the database ----------------------
 export function nextReview(p: { interval_days: number }, result: "hit" | "miss", today = new Date()): { interval_days: number; state: BeatState; next_review_at: string } {
   const d = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
@@ -102,17 +122,21 @@ export const DRILLS: { key: DrillKind; name: string; how: string; source: string
 ];
 export function drillQueue(rows: BeatRow[], onlyDue: boolean) {
   const ordered = [...rows].sort((a, b) => a.order - b.order);
-  if (onlyDue) { const due = ordered.filter((r) => r.due); return due.length ? due : ordered; }
+  if (onlyDue) return ordered.filter((r) => r.due);
   const rank = (r: BeatRow) => (r.due ? 0 : r.state === "new" ? 1 : 2);
   return ordered.sort((a, b) => rank(a) - rank(b) || a.order - b.order);
 }
 
 // Blank-fill (F3.4): remove a deterministic share of the words. Short words and the first two words stay so the
-// beat is still recognizable; the removed words are the answers for typed scoring.
+// beat is still recognizable; the removed words are the answers for typed scoring. A beat with no word long enough
+// to remove (two or three short words, or text written without spaces) comes back with no blanks and no answers:
+// there is then nothing to type or to score, and the drill is self-marked (see DrillRunner).
 export const BLANK_LEVELS = [10, 30, 60] as const;
 export function blankFill(text: string, percent: number, seed = 1): { tokens: { word: string; blank: boolean }[]; answers: string[] } {
   const words = normalizeWs(text).split(" ");
-  const candidates = words.map((w, i) => ({ w, i })).filter(({ w, i }) => i >= 2 && w.replace(/[^A-Za-z0-9'’]/g, "").length >= 3);
+  // Letters and digits of any script count (Codex audit, finding 48): a Latin-only test left a Cyrillic, Greek or
+  // accented beat with no word to remove. Length is counted in whole characters, as scoreTyped compares them.
+  const candidates = words.map((w, i) => ({ w, i })).filter(({ w, i }) => i >= 2 && Array.from(w.normalize("NFC").replace(/[^\p{L}\p{M}\p{N}'’]/gu, "")).length >= 3);
   const want = Math.max(1, Math.round((words.length * percent) / 100));
   let x = seed * 2654435761 % 4294967296;
   const rnd = () => { x = (x * 1664525 + 1013904223) % 4294967296; return x / 4294967296; };
@@ -121,7 +145,7 @@ export function blankFill(text: string, percent: number, seed = 1): { tokens: { 
   const tokens = words.map((word, i) => ({ word, blank: blanks.has(i) }));
   return { tokens, answers: tokens.filter((t) => t.blank).map((t) => t.word) };
 }
-const plain = (w: string) => w.toLowerCase().replace(/[^a-z0-9]/g, "");
+const plain = (w: string) => w.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]/gu, "").trim();
 export function scoreTyped(answers: string[], typed: string): { correct: number; total: number; hit: boolean } {
   const typedWords = normalizeWs(typed).split(" ").map(plain).filter(Boolean);
   const pool = new Map<string, number>();
@@ -156,8 +180,31 @@ export function runVerdict(durationS: number, slotMinutes: number) {
   if (diff <= 0) return { under: true, text: `${formatClock(durationS)}, ${formatClock(-diff)} inside the ${slotMinutes}-minute slot` };
   return { under: false, text: `${formatClock(durationS)}, ${formatClock(diff)} over the ${slotMinutes}-minute slot` };
 }
+// A pace is only worth showing when the run was long enough to be a real read-through. A run stopped after a few
+// seconds divides the whole script by almost nothing (129 words in 3 s reads as 2,580 wpm). The floor and the
+// plausible range match the database (migration 0029 and the 60 to 260 check on talks.measured_wpm).
+export const MIN_PACE_RUN_SECONDS = 30;
+// The same floor decides whether a timed run counts as a run-through at all. A run stopped after a few seconds
+// is still saved and listed, but it is not "a run under the slot": it does not tick readiness on Today and does
+// not earn the first-run-under-time milestone (migration 0030 applies the same rule in the database).
+export const MIN_RUN_THROUGH_SECONDS = MIN_PACE_RUN_SECONDS;
+export function isRunThrough(durationS: number): boolean { return Number.isFinite(durationS) && durationS >= MIN_RUN_THROUGH_SECONDS; }
+export const TOO_SHORT_RUN_NOTE = "too short to count as a run-through";
+export const PACE_RANGE = [60, 260] as const;
+export function runPace(wordCount: number | null | undefined, durationS: number): number | null {
+  if (!wordCount || !Number.isFinite(durationS) || durationS < MIN_PACE_RUN_SECONDS) return null;
+  const wpm = Math.round((wordCount / durationS) * 60);
+  return wpm >= PACE_RANGE[0] && wpm <= PACE_RANGE[1] ? wpm : null;
+}
+// What the run list says where the pace would go. Empty when there is no script to measure against.
+export function runPaceNote(wordCount: number | null | undefined, durationS: number): string {
+  if (!wordCount) return "";
+  const wpm = runPace(wordCount, durationS);
+  if (wpm !== null) return `${wpm} wpm`;
+  return durationS < MIN_PACE_RUN_SECONDS || (wordCount / durationS) * 60 > PACE_RANGE[1] ? "too short to measure pace" : "pace not measured";
+}
 export function measuredWpm(runs: { word_count: number | null; duration_s: number }[]) {
-  const usable = runs.filter((r) => r.word_count && r.duration_s > 0);
+  const usable = runs.filter((r) => runPace(r.word_count, r.duration_s) !== null);
   if (usable.length < 3) return null;
   return Math.round((usable.reduce((n, r) => n + (r.word_count ?? 0), 0) / usable.reduce((n, r) => n + r.duration_s, 0)) * 60);
 }

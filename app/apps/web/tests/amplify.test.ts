@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { STANDARD_PLAN, bioLine, complianceFlags, datePlan, dueNow, insertLink, isOfficialUrl, isRelative, kitText, nextMondayOrTuesday, planProgress, publicationLabel, uploadPackChecks } from "@/lib/amplify/rules";
+import { STANDARD_PLAN, bioLine, complianceFlags, datePlan, dueNow, insertLink, isOfficialUrl, isRelative, kitText, nextMondayOrTuesday, officialVideoUrl, planProgress, publicationLabel, uploadPackChecks } from "@/lib/amplify/rules";
 
 // Step 10 acceptance (9.1 principle 1, F4.1 to F4.4, F4.11): the official link, the compliance check, the plan dated
 // from the link, the upload pack rules, the bio phrasing.
@@ -72,8 +72,17 @@ import { memberLocalText, zonedToUtc } from "@onebigtalk/ui";
 describe("deadline in two timezones (11.8)", () => {
   it("converts 23:59 in New York to the member's time in Kolkata", () => {
     expect(zonedToUtc("2026-12-09", "23:59", "America/New_York")?.toISOString()).toBe("2026-12-10T04:59:00.000Z");
-    expect(memberLocalText("2026-12-09", "23:59", "America/New_York", "Asia/Kolkata")).toBe("10 Dec, 10:29 your time");
+    expect(memberLocalText("2026-12-09", "23:59", "America/New_York", "Asia/Kolkata")).toBe("Dec 10, 10:29 AM your time");
     expect(memberLocalText("2026-12-09", "23:59", "America/New_York", "America/New_York")).toBe("");
-    expect(memberLocalText("2026-07-01", "12:00", "Europe/London", "Asia/Kolkata")).toBe("1 Jul, 16:30 your time"); // BST
+    expect(memberLocalText("2026-07-01", "12:00", "Europe/London", "Asia/Kolkata")).toBe("Jul 1, 4:30 PM your time"); // BST
+  });
+});
+
+describe("BUG-23: the official video", () => {
+  it("needs both a recorded publication and an official link", () => {
+    const youtube = "https://youtu.be/abcdefg";
+    expect(officialVideoUrl({ publication: "published", published_url: ` ${youtube} ` })).toBe(youtube);
+    for (const talk of [null, { publication: "in_review", published_url: youtube }, { publication: "published", published_url: null }, { publication: "published", published_url: "https://example.com/stats" }])
+      expect(officialVideoUrl(talk)).toBeNull();
   });
 });

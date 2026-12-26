@@ -1,0 +1,98 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "organizer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "looks_for": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "rejects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "type": "string"
+              },
+              "tied_to": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason",
+              "tied_to"
+            ]
+          }
+        }
+      },
+      "required": [
+        "looks_for",
+        "rejects"
+      ]
+    },
+    "audience": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "who": {
+          "type": "string"
+        },
+        "cares_about": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "who",
+        "cares_about"
+      ]
+    },
+    "myths": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "myth": {
+            "type": "string"
+          },
+          "how_the_talk_answers": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "myth",
+          "how_the_talk_answers"
+        ]
+      }
+    },
+    "pitch_angles": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "needs_from_speaker": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "organizer",
+    "audience",
+    "myths",
+    "pitch_angles",
+    "needs_from_speaker"
+  ]
+}

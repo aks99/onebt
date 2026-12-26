@@ -1,12 +1,15 @@
 "use server";
 import { trackLater } from "@/lib/analytics/server";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
-import { runActionForUser, profileText } from "@/lib/ai/server";
+import { attemptToken, complianceNotice, generationId, replacingAttempt, runActionForUser, profileText } from "@/lib/ai/server";
 import { friendlyDatabaseError } from "@/lib/errors/friendly";
 import { INTERVIEW_PROMPTS, renderDossier, validateAnswer, type Answers } from "@/lib/find/interview";
-import { lockCheck, type Scorecard } from "@/lib/find/ideaRules";
+import { IDEA_FIELD_MAX_CHARS, lockCheck, rubricScores, type Scorecard } from "@/lib/find/ideaRules";
+import { ideaFieldKey } from "@/lib/workspace/fieldKeys";
+import { recordFieldVersion } from "@/lib/workspace/fields";
+import { TEMPLATES, wordCount } from "@/lib/workspace/sentences";
 
 // Idea Lab server actions (6.1). Every AI call goes through runActionForUser, so plan, allowance, fair use,
 // credits and the linter apply. Rows are written with RLS on as the member.
@@ -30,16 +33,25 @@ async function dossierFor(sb: Awaited<ReturnType<typeof supabaseServer>>, userId
   return created;
 }
 
-// F1.1.1: one answer at a time, autosaved. Short answers are saved as drafts but reported back as incomplete.
+// F1.1.1: one answer at a time, autosaved. Optimistic concurrency via updated_at prevents concurrent tabs
+// from silently erasing each other's answers to other prompts.
+const CONFLICT_MSG = "Another tab just updated this. Please try saving again.";
+
 export async function saveInterviewAnswer(talkId: string, key: string, text: string): Promise<ActionResult<{ complete: boolean }>> {
   const { user, sb } = await me();
   if (!INTERVIEW_PROMPTS.some((p) => p.key === key)) return { ok: false, code: "BAD_KEY", message: "Unknown prompt." };
-  const d = await dossierFor(sb, user.id, talkId);
-  const answers = { ...((d.answers as Answers) ?? {}), [key]: text.slice(0, 4000) };
-  const { error } = await sb.from("idea_dossiers").update({ answers }).eq("id", d.id);
-  if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save. Your text is still in the box; try again." };
-  const problem = validateAnswer(key, text);
-  return { ok: true, data: { complete: problem === null } };
+  const clean = text.slice(0, 4000);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const d = await dossierFor(sb, user.id, talkId);
+    const answers = { ...((d.answers as Answers) ?? {}), [key]: clean };
+    const { data: updated, error } = await sb.from("idea_dossiers").update({ answers }).eq("id", d.id).eq("user_id", user.id).eq("updated_at", d.updated_at).select("id").maybeSingle();
+    if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save. Your text is still in the box; try again." };
+    if (updated) {
+      const problem = validateAnswer(key, text);
+      return { ok: true, data: { complete: problem === null } };
+    }
+  }
+  return { ok: false, code: "CONFLICT", message: CONFLICT_MSG };
 }
 
 export async function savePastedMaterial(talkId: string, text: string): Promise<ActionResult> {
@@ -55,21 +67,27 @@ interface GeneratedIdea { title_working: string; throughline: string; belief_cha
 // F1.1.2 + F1.1.3: one batch of five ideas, each scored. The batch is one idea_batch allowance; each
 // scorecard counts toward the scorecards fair-use cap (Appendix C, 1 Nov 2026). A scorecard that fails
 // leaves the idea unscored and the member can rescore it.
-export async function generateIdeas(talkId: string, steer?: string): Promise<ActionResult<{ batchId: string; count: number; flags: number }>> {
+// The attempt is the batch this one would follow (ASTRA-11): if the ideas are generated but cannot be saved, a retry
+// sees the same latest batch, gets the saved result back and is not charged again; once the batch is saved, the next
+// click is a new batch.
+export async function generateIdeas(talkId: string, steer?: string): Promise<ActionResult<{ batchId: string; count: number; flags: number; notice: string | null }>> {
   const { user, sb } = await me();
-  const [{ data: profile }, d] = await Promise.all([
+  const [{ data: profile }, d, { data: latest, error: latestError }] = await Promise.all([
     sb.from("profiles").select("display_name, expertise_line, city, country_code, segment").eq("user_id", user.id).maybeSingle(),
     dossierFor(sb, user.id, talkId),
+    sb.from("ideas").select("batch_id").eq("user_id", user.id).eq("talk_id", talkId).not("batch_id", "is", null).order("created_at", { ascending: false }).limit(1).maybeSingle(),
   ]);
+  if (latestError) return { ok: false, code: "TRY_AGAIN", message: "We could not check your earlier ideas. Nothing was sent or charged. Try again." };
   const dossier = renderDossier((d.answers as Answers) ?? {}, d.pasted_material);
   const steerText = steer?.trim() || "none";
-  const batchId = deterministicBatchId(JSON.stringify([user.id, talkId, d.id, dossier, steerText, profileText(profile), profile?.segment ?? "other"]));
+  const attemptId = attemptToken([latest?.batch_id]);
+  const batchId = deterministicBatchId(JSON.stringify([user.id, talkId, d.id, dossier, steerText, profileText(profile), profile?.segment ?? "other", attemptId]));
   const { data: priorBatch } = await sb.from("ideas").select("id").eq("user_id", user.id).eq("batch_id", batchId);
-  if (priorBatch?.length) return { ok: true, data: { batchId, count: priorBatch.length, flags: 0 } };
+  if (priorBatch?.length) return { ok: true, data: { batchId, count: priorBatch.length, flags: 0, notice: null } };
   const { data: batchAllowed } = await sb.rpc("trial_limit_check", { p_user: user.id, p_kind: "idea_batch" });
   if (batchAllowed === false) return { ok: false, code: "TRIAL_LIMIT", message: "Your Spark plan includes one idea batch. Become a member to make more." };
   const gen = await runActionForUser<{ ideas: GeneratedIdea[] }>("idea_generator", {
-    talkId, dossierId: d.id, idempotencyKey: `idea-batch:${batchId}`,
+    talkId, dossierId: d.id, attempt: attemptId, idempotencyKey: `idea-batch:${batchId}`,
     vars: { profile: profileText(profile), dossier, steer: steerText, segment: profile?.segment ?? "other" },
   });
   if (!gen.ok) return gen;
@@ -84,7 +102,7 @@ export async function generateIdeas(talkId: string, steer?: string): Promise<Act
   await sb.rpc("log_activity", { p_kind: "idea_batch", p_talk: talkId });
   await Promise.all(inserted.map((r) => scoreIdeaInternal(r.id).catch(() => null)));
   revalidatePath("/find/idea-lab"); revalidatePath("/today"); revalidatePath("/onboarding");
-  return { ok: true, data: { batchId, count: inserted.length, flags: gen.result.flags.length } };
+  return { ok: true, data: { batchId, count: inserted.length, flags: gen.result.flags.length, notice: complianceNotice(gen.result) } };
 }
 
 function deterministicBatchId(value: string) {
@@ -102,15 +120,23 @@ function ideaJson(i: Record<string, unknown>) {
   return JSON.stringify(Object.fromEntries(pick.map((k) => [k, i[k] ?? ""])));
 }
 
+// The score is for the row as it was read here, at its revision. The database stores it only while the idea is still
+// at that revision, so a score for old wording is never attached to newer wording (A2-M1). The revision is also part
+// of the retry identity: a score for edited text is a new generation, never the saved score of the old text.
 async function scoreIdeaInternal(ideaId: string): Promise<ActionResult<Scorecard>> {
   const { user, sb } = await me();
   const { data: idea } = await sb.from("ideas").select("*").eq("id", ideaId).eq("user_id", user.id).maybeSingle();
   if (!idea) return { ok: false, code: "NOT_FOUND", message: "That idea is not here." };
-  const r = await runActionForUser<Scorecard>("idea_scorecard", { talkId: idea.talk_id, idempotencyKey: `scorecard:${idea.id}`, vars: { idea_json: ideaJson(idea) } });
+  const revision = Number(idea.revision ?? 1);
+  const r = await runActionForUser<Scorecard>("idea_scorecard", { talkId: idea.talk_id, idempotencyKey: `scorecard:${idea.id}:${revision}`, vars: { idea_json: ideaJson(idea) } });
   if (!r.ok) return r;
-  const score = { ...r.result.output, flags: r.result.flags, scored_at: new Date().toISOString() };
-  await sb.from("ideas").update({ score }).eq("id", ideaId);
-  await sb.rpc("log_activity", { p_kind: "idea_scored", p_talk: idea.talk_id });
+  const score: Record<string, unknown> = { ...r.result.output, flags: r.result.flags, scored_at: new Date().toISOString() };
+  const { data: saved, error } = await sb.rpc("save_idea_score", { p_idea: ideaId, p_revision: revision, p_score: score });
+  if (error) return { ok: false, code: "SAVE_FAILED", message: "The score was calculated but could not be saved." };
+  if (saved === "changed") return { ok: false, code: "IDEA_CHANGED", message: "You edited this idea while it was being scored, so that score was not saved. Score it again to get one for the new wording." };
+  if (saved !== "saved") return { ok: false, code: "SAVE_FAILED", message: "The score was calculated but could not be saved." };
+  const { error: activityError } = await sb.rpc("log_activity", { p_kind: "idea_scored", p_talk: idea.talk_id });
+  if (activityError) return { ok: false, code: "SAVE_FAILED", message: "The score was saved, but activity could not be recorded." };
   return { ok: true, data: r.result.output };
 }
 
@@ -120,48 +146,98 @@ export async function rescoreIdea(ideaId: string) {
   return r;
 }
 
-// F1.1.8 Idea Expansion
-export async function expandIdea(ideaId: string): Promise<ActionResult> {
+// F1.1.8 Idea Expansion. The attempt is the expansion this one would follow: a retry after a failed save gets the
+// saved result back; once an expansion is saved, "Expand again" is a new one.
+export async function expandIdea(ideaId: string): Promise<ActionResult<{ notice: string | null }>> {
   const { user, sb } = await me();
   const { data: idea } = await sb.from("ideas").select("*").eq("id", ideaId).eq("user_id", user.id).maybeSingle();
   if (!idea) return { ok: false, code: "NOT_FOUND", message: "That idea is not here." };
-  const [{ data: profile }, { data: d }] = await Promise.all([
+  const [{ data: profile }, { data: d }, { data: latest, error: latestError }] = await Promise.all([
     sb.from("profiles").select("display_name, expertise_line, city, country_code, segment").eq("user_id", user.id).maybeSingle(),
     idea.dossier_id ? sb.from("idea_dossiers").select("answers, pasted_material").eq("id", idea.dossier_id).maybeSingle() : Promise.resolve({ data: null }),
+    sb.from("idea_expansions").select("id").eq("idea_id", ideaId).eq("user_id", user.id).order("created_at", { ascending: false }).limit(1).maybeSingle(),
   ]);
+  if (latestError) return { ok: false, code: "TRY_AGAIN", message: "We could not check your earlier expansion. Nothing was sent or charged. Try again." };
   const r = await runActionForUser<{ thesis: string; why_it_matters: string; key_points: string[]; story_candidates: unknown[]; evidence_to_find: string[]; contrast: unknown }>("idea_expansion", {
-    talkId: idea.talk_id, idempotencyKey: `idea-expansion:${idea.id}`,
+    talkId: idea.talk_id, attempt: attemptToken([latest?.id]), idempotencyKey: `idea-expansion:${idea.id}`,
     vars: { idea_json: ideaJson(idea), dossier: d ? renderDossier((d.answers as Answers) ?? {}, d.pasted_material) : "none provided", profile: profileText(profile) },
   });
   if (!r.ok) return r;
   const o = r.result.output;
   const { error } = await sb.from("idea_expansions").insert({ user_id: user.id, idea_id: ideaId, thesis: o.thesis, why_it_matters: o.why_it_matters, key_points: o.key_points, story_candidates: o.story_candidates, evidence_to_find: o.evidence_to_find, contrast: o.contrast, source: "llm" });
-  if (error) return { ok: false, code: "SAVE_FAILED", message: "Generated but not saved. Try again." };
+  if (error) return { ok: false, code: "SAVE_FAILED", message: "Generated but not saved. Try again; you were charged once." };
   revalidatePath(`/find/idea-lab/${ideaId}`);
-  return { ok: true };
+  return { ok: true, data: { notice: complianceNotice(r.result) } };
 }
 
 // F1.1.5 Throughline Builder: returns options; the member picks or edits. Nothing is written until they do.
-export async function refineThroughline(ideaId: string, steer: string): Promise<ActionResult<{ recommended: string; alternatives: string[] }>> {
+// The options are shown, not saved, so the attempt is the set of options on screen (`replaces`, the generation id
+// returned with it): a retry of the same request gets the saved options back, and asking again is a new set.
+export async function refineThroughline(ideaId: string, steer: string, replaces?: string): Promise<ActionResult<{ recommended: string; alternatives: string[]; generation: string; notice: string | null }>> {
   const { user, sb } = await me();
   const { data: idea } = await sb.from("ideas").select("*").eq("id", ideaId).eq("user_id", user.id).maybeSingle();
   if (!idea) return { ok: false, code: "NOT_FOUND", message: "That idea is not here." };
   const r = await runActionForUser<{ recommended: string; alternatives: string[] }>("throughline_refine", {
-    talkId: idea.talk_id, idempotencyKey: `throughline:${idea.id}`, vars: { throughline: idea.throughline ?? "", idea_json: ideaJson(idea), steer: steer?.trim() || "none" },
+    talkId: idea.talk_id, attempt: replacingAttempt(replaces), idempotencyKey: `throughline:${idea.id}`, vars: { throughline: idea.throughline ?? "", idea_json: ideaJson(idea), steer: steer?.trim() || "none" },
   });
   if (!r.ok) return r;
-  return { ok: true, data: { recommended: clampWords(r.result.output.recommended, 15), alternatives: r.result.output.alternatives.map((a) => clampWords(a, 15)) } };
+  return { ok: true, data: { recommended: clampWords(r.result.output.recommended, 15), alternatives: r.result.output.alternatives.map((a) => clampWords(a, 15)), generation: generationId(r.result, replaces), notice: complianceNotice(r.result) } };
 }
 
-// Your words: any field can be edited; the edit is the member's and is labelled so.
-export async function updateIdeaField(ideaId: string, field: EditableField, value: string): Promise<ActionResult> {
+// Your words: track per-field provenance inside score.field_sources without flipping row-level source,
+// so untouched AI fields keep showing as ai_draft. (ideas has no dedicated field_sources column.)
+// `source` says where the text came from: "user" for words the member typed, "llm" for an AI suggestion they
+// accepted as it stands (the throughline builder's "Use"). An accepted suggestion is never recorded as the member's
+// own words (Codex audit, finding 47). Any other value counts as the member's words.
+// An idea that has not been scored keeps a score object without a `scores` list after an edit; every reader of
+// the scorecard goes through rubricScores (lib/find/ideaRules), which treats that as "not scored" (finding 5).
+export async function updateIdeaField(ideaId: string, field: EditableField, value: string, source: "user" | "llm" = "user"): Promise<ActionResult<{ unscored: boolean }>> {
   const { user, sb } = await me();
   if (!EDITABLE.includes(field)) return { ok: false, code: "BAD_FIELD", message: "That field cannot be edited." };
-  const v = field === "throughline" ? clampWords(value, 15) : value.slice(0, 2000);
-  const { error } = await sb.from("ideas").update({ [field]: v, source: "user" }).eq("id", ideaId).eq("user_id", user.id);
-  if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save that edit." };
-  revalidatePath(`/find/idea-lab/${ideaId}`);
-  return { ok: true };
+  if (typeof value !== "string") return { ok: false, code: "BAD_INPUT", message: "Enter text for this field." };
+  const v = field === "throughline" ? value.trim() : value;
+  const wordLimit = TEMPLATES.hook.maxWords;
+  if (field === "throughline" && wordCount(v) > wordLimit) {
+    return { ok: false, code: "TOO_LONG", message: `Your idea sentence can be ${wordLimit} words at most. Shorten it and save again.` };
+  }
+  if (field !== "throughline" && v.length > IDEA_FIELD_MAX_CHARS) {
+    return { ok: false, code: "TOO_LONG", message: `This field can be ${IDEA_FIELD_MAX_CHARS.toLocaleString("en-US")} characters at most. Shorten it and save again.` };
+  }
+  const fieldSource = source === "llm" ? "llm" : "user";
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { data: current } = await sb.from("ideas").select("*").eq("id", ideaId).eq("user_id", user.id).maybeSingle();
+    if (!current) return { ok: false, code: "NOT_FOUND", message: "That idea is not here." };
+    const row = current as Record<string, unknown>;
+    const prevScore = row.score && typeof row.score === "object" && !Array.isArray(row.score) ? (row.score as Record<string, unknown>) : {};
+    const prevFieldSources = prevScore.field_sources && typeof prevScore.field_sources === "object" && !Array.isArray(prevScore.field_sources) ? (prevScore.field_sources as Record<string, string>) : {};
+    const nextScore = { ...prevScore, field_sources: { ...prevFieldSources, [field]: fieldSource } };
+    const { data: updated, error } = await sb.from("ideas").update({ [field]: v, score: nextScore }).eq("id", ideaId).eq("user_id", user.id).eq("updated_at", current.updated_at).select("id").maybeSingle();
+    if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save that edit." };
+    if (updated) {
+      revalidatePath(`/find/idea-lab/${ideaId}`); revalidatePath("/find/idea-lab");
+      if (field === "throughline") await recordThroughlineVersions(sb, user.id, ideaId, row, prevFieldSources, v, fieldSource);
+      // The database drops the assessment when scored text changes and keeps only who wrote each field (A2-M1).
+      return rubricScores(prevScore).length > 0 && String(row[field] ?? "") !== v ? { ok: true, data: { unscored: true } } : { ok: true };
+    }
+  }
+  return { ok: false, code: "CONFLICT", message: CONFLICT_MSG };
+}
+
+// Previous versions of the idea sentence (plan 4.4). Each idea has its own list, so one candidate's sentence is never put
+// back into another. Runs after the save and never fails it.
+async function recordThroughlineVersions(sb: Awaited<ReturnType<typeof supabaseServer>>, userId: string, ideaId: string, row: Record<string, unknown>, prevSources: Record<string, string>, value: string, source: "user" | "llm") {
+  try {
+    const talkId = row.talk_id;
+    if (typeof talkId !== "string" || !talkId || row.status === "archived") return;
+    const fieldKey = ideaFieldKey(ideaId);
+    // The first edit must not lose the sentence it replaces. It keeps its own source.
+    const old = typeof row.throughline === "string" ? row.throughline : "";
+    if (old.trim() && old !== value) {
+      const was = prevSources.throughline ?? (row.source === "user" ? "user" : "llm");
+      await recordFieldVersion(sb, { userId, talkId, fieldKey, value: old, source: was === "user" ? "member" : "system" });
+    }
+    await recordFieldVersion(sb, { userId, talkId, fieldKey, value, source: source === "user" ? "member" : "system" });
+  } catch { /* the save already happened */ }
 }
 
 // F1.1.9 Idea Lock. The database function is the authority; lockCheck gives the same answer early.
@@ -196,7 +272,7 @@ export async function unlockIdea(talkId: string, reason: string): Promise<Action
 
 export async function archiveIdea(ideaId: string): Promise<ActionResult> {
   const { user, sb } = await me();
-  const { error } = await sb.from("ideas").update({ status: "archived", archived_at: new Date().toISOString() }).eq("id", ideaId).eq("user_id", user.id).neq("status", "locked");
+  const { error } = await sb.rpc("archive_idea", { p_idea: ideaId });
   if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not archive." };
   revalidatePath("/find/idea-lab");
   return { ok: true };
@@ -207,7 +283,9 @@ export async function pickIdea(ideaId: string): Promise<ActionResult> {
   const { user, sb } = await me();
   const { data: idea } = await sb.from("ideas").select("talk_id, title_working").eq("id", ideaId).eq("user_id", user.id).maybeSingle();
   if (!idea) return { ok: false, code: "NOT_FOUND", message: "That idea is not here." };
-  const { error } = await sb.from("talks").update({ title: idea.title_working }).eq("id", idea.talk_id).eq("user_id", user.id);
+  const { data: picked, error } = await sb.from("talks").update({ title: idea.title_working })
+    .eq("id", idea.talk_id).eq("user_id", user.id).is("idea_id", null).select("id").maybeSingle();
   if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save your pick." };
+  if (!picked) return { ok: false, code: "ANOTHER_IDEA_LOCKED", message: "This talk already has a locked idea." };
   return { ok: true };
 }

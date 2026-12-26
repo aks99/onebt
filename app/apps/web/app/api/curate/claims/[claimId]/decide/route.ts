@@ -12,29 +12,26 @@ export async function POST(req: Request, { params }: { params: Promise<{ claimId
   if (!/^[0-9a-f-]{36}$/i.test(id)) return NextResponse.json({ error: "INVALID_ID" }, { status: 400 });
   let body: any;
   try { body = await req.json(); } catch { return NextResponse.json({ error: "INVALID" }, { status: 400 }); }
-  if (!["approved", "rejected"].includes(body?.decision) || (body.review_note !== undefined && (typeof body.review_note !== "string" || body.review_note.length > 2000))) return NextResponse.json({ error: "INVALID" }, { status: 400 });
-
-  const db = supabaseAdmin();
-  const claim = await db.from("organizer_claims").select("id,event_id,proposed_updates").eq("id", id).maybeSingle();
-  if (claim.error) return NextResponse.json({ error: "LOAD_FAILED" }, { status: 500 });
-  if (!claim.data) return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 });
-  const { data, error } = await db.from("organizer_claims").update({ status: body.decision, reviewed_by: user.id, reviewed_at: new Date().toISOString(), review_note: body.review_note ?? null }).eq("id", id).eq("status", "pending").select("*").maybeSingle();
-  if (error) return NextResponse.json({ error: "UPDATE_FAILED" }, { status: 500 });
-  if (!data) return NextResponse.json({ error: "ALREADY_DECIDED" }, { status: 409 });
-
-  const proposed = claim.data.proposed_updates ?? {};
-  const updates: Record<string, unknown> = {};
-  if (body.decision === "approved") {
-    if (proposed.call_status !== undefined) updates.application_status = proposed.call_status;
-    if (proposed.application_deadline !== undefined) updates.application_deadline = proposed.application_deadline;
-    if (proposed.application_url !== undefined) updates.form_url = proposed.application_url;
-    if (proposed.public_contact_email !== undefined) updates.public_contact_email = proposed.public_contact_email;
-    if (Object.keys(updates).length) {
-      const eventResult = await db.from("events").update(updates).eq("id", claim.data.event_id);
-      if (eventResult.error) return NextResponse.json({ error: "EVENT_UPDATE_FAILED" }, { status: 500 });
-    }
+  if (!body || !["approved", "rejected"].includes(body.decision) || (body.review_note !== undefined && (typeof body.review_note !== "string" || body.review_note.length > 2000))) return NextResponse.json({ error: "INVALID" }, { status: 400 });
+  const admin = supabaseAdmin();
+  // The event the claim named when it was sent. A merge since then moves a pending claim to the event that was kept,
+  // and approving applies the changes there (A2-M28).
+  const { data: before } = await admin.from("organizer_claims").select("event_id").eq("id", id).maybeSingle();
+  const { data, error } = await admin.rpc("decide_organizer_claim", { p_claim: id, p_actor: user.id, p_decision: body.decision, p_review_note: body.review_note ?? null });
+  if (error) {
+    if (error.message.includes("CLAIM_NOT_FOUND")) return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 });
+    if (error.message.includes("CLAIM_ALREADY_DECIDED")) return NextResponse.json({ error: "ALREADY_DECIDED", message: "Someone already decided this claim. The list will refresh." }, { status: 409 });
+    if (error.message.includes("CLAIM_EVENT_REQUIRED")) return NextResponse.json({ error: "EVENT_REQUIRED" }, { status: 409 });
+    if (error.message.includes("CLAIM_EVENT_NOT_FOUND")) return NextResponse.json({ error: "EVENT_NOT_FOUND", message: "The event for this claim could not be found, so nothing was applied." }, { status: 409 });
+    return NextResponse.json({ error: "DECISION_FAILED" }, { status: 500 });
   }
-  const audit = await db.from("audit_log").insert({ actor_id: user.id, actor_role: role, action: `organizer_claim_${body.decision}`, resource_type: "organizer_claim", resource_id: id, details: { event_id: claim.data.event_id, fields: Object.keys(updates) } });
-  if (audit.error) return NextResponse.json({ error: "AUDIT_FAILED" }, { status: 500 });
+  const decided = (data ?? null) as { event_id?: string | null } | null;
+  const asked = (before as { event_id?: string | null } | null)?.event_id ?? null;
+  const appliedTo = decided?.event_id ?? asked;
+  if (body.decision === "approved" && asked && appliedTo && asked !== appliedTo) {
+    const { data: ev } = await admin.from("events").select("name").eq("id", appliedTo).maybeSingle();
+    const name = (ev as { name?: string | null } | null)?.name ?? "another event";
+    return NextResponse.json({ ok: true, claim: data, movedToEvent: { id: appliedTo, name }, message: `Approved. The event in this claim was merged into ${name}, so the changes were applied to ${name}.` });
+  }
   return NextResponse.json({ ok: true, claim: data });
 }

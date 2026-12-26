@@ -1,11 +1,22 @@
 "use client";
 import { useState } from "react";
 import { Button } from "@onebigtalk/ui";
+import { ErrorNote } from "@/components/ui/ErrorNote";
 import { inputClass, taClass } from "@/components/amplify/shared";
 
 // Decision 6A: public claim / update form. No account. Posts to the public claim API; a curator verifies the domain email.
 const STATUSES = [["", "No change"], ["open", "Open"], ["announced", "Announced"], ["rolling", "Rolling"], ["closed", "Closed"], ["nomination", "Nomination only"], ["invitation_only", "Invitation only"]] as const;
 const SUPPORT = "support@globalbookpublishing.com";
+
+const CLAIM_ERROR_MESSAGES: Record<string, string> = {
+  DUPLICATE_PENDING_CLAIM: "A pending update request from this email already exists for this event. A curator will review it shortly.",
+  RATE_LIMITED: "Too many requests. Please try again later.",
+  INVALID_ID: "This event link is not valid.",
+  NOT_FOUND: "This event could not be found or is no longer open for updates.",
+  INVALID: "Please check your details and try again. Use a valid email and an http or https application URL.",
+  LOAD_FAILED: "We couldn't check existing requests right now. Please try again shortly.",
+  CREATE_FAILED: "We couldn't save your request right now. Please try again shortly.",
+};
 
 export function OrganizerClaimForm({ eventId, eventName }: { eventId: string; eventName: string }) {
   const [v, setV] = useState({ claimant_name: "", claimant_email: "", role: "", call_status: "", application_deadline: "", application_form_url: "", public_contact_email: "", notes: "" });
@@ -20,7 +31,11 @@ export function OrganizerClaimForm({ eventId, eventName }: { eventId: string; ev
     setBusy(true);
     try {
       const r = await fetch(`/api/public/events/${eventId}/claim`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ claimant_name: v.claimant_name.trim(), claimant_email: v.claimant_email.trim(), claimant_role: v.role.trim(), proposed_updates: updates }) });
-      if (!r.ok) { const j = await r.json().catch(() => ({})); setErr(j?.message ?? (r.status === 429 ? "Too many requests. Please try again later." : "We couldn't send that. Please check the form and try again.")); }
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        const code = typeof j?.error === "string" ? j.error : "";
+        setErr(j?.message ?? CLAIM_ERROR_MESSAGES[code] ?? (r.status === 429 ? CLAIM_ERROR_MESSAGES.RATE_LIMITED : "We couldn't send that. Please check the form and try again."));
+      }
       else setSent(true);
     } catch { setErr("We couldn't reach the server. Please try again."); } finally { setBusy(false); }
   };
@@ -43,7 +58,7 @@ export function OrganizerClaimForm({ eventId, eventName }: { eventId: string; ev
           <label className="flex flex-col t-metadata sm:col-span-2">Notes<textarea value={v.notes} onChange={set("notes")} rows={4} className={taClass} placeholder="Anything else speakers should know" /></label>
         </div>
       </fieldset>
-      {err && <p role="alert" className="t-compact text-[var(--danger-text)]">{err}</p>}
+      {err && <ErrorNote>{err}</ErrorNote>}
       <div><Button type="submit" loading={busy}>Send for verification</Button></div>
       <p className="t-metadata text-[var(--text-muted)]">No account required. A curator verifies your official domain email before publishing updates. To remove organizer contact details, email {SUPPORT}.</p>
     </form>

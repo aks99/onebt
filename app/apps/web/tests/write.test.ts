@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BRIEF_MIN, TEMPLATES, briefChars, briefSavable, coverage, cutPercent, defaultSections, estimateSeconds, factcheckText, jargon, lockCheck, numbersIn, paceLine, prompterText, quirks, readability, storyConsentProblems, syllables, wordBudget, wordsIn, type OutlineDoc, type ScriptDoc, type ScriptRubric } from "@/lib/write/rules";
+import { BRIEF_MIN, TEMPLATES, briefChars, briefSavable, coverage, cutPercent, defaultSections, estimateSeconds, factcheckText, jargon, lockCheck, numbersIn, outlineForBudget, paceLine, prompterText, quirks, readability, storyConsentProblems, syllables, wordBudget, wordsIn, type OutlineDoc, type ScriptDoc, type ScriptRubric } from "@/lib/write/rules";
 import { factcheckPdf, outlinePdf, scriptDocx, scriptPdf } from "@/lib/write/exporters";
 
 // Step 8 acceptance (7.7): the brief minimum, the word budget, coverage, the quirk list, the lock gate, exports.
@@ -142,5 +142,24 @@ describe("script draft in progress", () => {
   });
   it("gives each section of each draft its own retry key", () => {
     expect(sectionKey("d1", "s1")).toBe("script:d1:s1"); expect(sectionKey("d1", "s2")).not.toBe(sectionKey("d2", "s2"));
+  });
+});
+
+describe("BUG-13: the current talk settings", () => {
+  const section = (id: string, target_seconds: number, target_words: number) => ({ id, kind: "idea" as const, purpose: id, talking_points: [], story_slot: false, target_seconds, target_words, ending_point: false });
+  it("rescales a ten-minute outline to a five-minute talk and keeps each section's share", () => {
+    const five = outlineForBudget({ sections: [section("a", 120, 300), section("b", 360, 900)] }, 5, 150);
+    expect(five.sections.map((s) => s.target_words)).toEqual([wordBudget(5, 150).target / 4, wordBudget(5, 150).target * 3 / 4].map(Math.round));
+    expect(five.sections.reduce((n, s) => n + s.target_seconds, 0)).toBe(276);
+  });
+  it("still gives every section a target when the outline holds no times or no numbers at all", () => {
+    expect(outlineForBudget({ sections: [section("a", 0, 100), section("b", 0, 300)] }, 5, 150).sections[1].target_words).toBe(Math.round(wordBudget(5, 150).target * 0.75));
+    expect(outlineForBudget({ sections: [section("a", 0, 0), section("b", 0, 0)] }, 5, 150).sections[0].target_words).toBe(Math.round(wordBudget(5, 150).target / 2));
+    expect(outlineForBudget({ sections: [] }, 5, 150).sections).toEqual([]);
+  });
+  it("an outdated score cannot lock, with or without a written reason", () => {
+    const passing = { scores: [1, 3, 9, 11].map((criterion) => ({ criterion, level: 3 })) } as unknown as ScriptRubric;
+    expect(lockCheck(passing).ok).toBe(true);
+    expect(lockCheck(passing, "A reason that is easily long enough.", true)).toMatchObject({ ok: false, overridable: false });
   });
 });

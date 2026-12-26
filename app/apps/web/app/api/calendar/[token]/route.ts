@@ -1,6 +1,6 @@
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { icsCalendar } from "@/lib/catalogue/ics";
-import { hideEventDeadlines } from "@/lib/catalogue/deadlines";
+import { exportUnavailable } from "@/lib/errors/unavailable";
 
 // Per-member calendar feed (F1.2.4): subscribe once, every tracked deadline appears with 14/7/3/1-day alarms.
 // The token is the only key; the database checks it and the member's access.
@@ -10,14 +10,11 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
   const { token } = await params;
   const clean = token.replace(/\.ics$/i, "");
   const db = supabaseAdmin();
-  const { data: calendarToken } = await db.from("calendar_tokens").select("user_id").eq("token", clean).maybeSingle();
-  const { data: membership } = calendarToken?.user_id
-    ? await db.from("memberships").select("plan, trial_ends_at, extension_until, extension_active").eq("user_id", calendarToken.user_id).maybeSingle()
-    : { data: null };
-  const sparkFree = membership?.plan === "spark" && (!membership.trial_ends_at || new Date(membership.trial_ends_at) <= new Date()) && !(membership.extension_active && (!membership.extension_until || new Date(membership.extension_until) > new Date()));
-  const { data } = await db.rpc("calendar_feed", { p_token: clean });
-  const rows = ((data ?? []) as { event_id: string; event_name: string; deadline: string; city: string | null; country_code: string | null; event_url: string | null }[])
-    .filter((r) => hideEventDeadlines({ application_deadline: r.deadline }, sparkFree).application_deadline);
+  const { data, error } = await db.rpc("calendar_feed", { p_token: clean });
+  // A calendar app replaces what it holds with whatever a 200 returns. An empty feed sent because the read failed
+  // would remove every deadline from the member's calendar, so a failed read is a 503 the app retries (ASTRA-36).
+  if (error) return exportUnavailable();
+  const rows = (data ?? []) as { event_id: string; event_name: string; deadline: string; city: string | null; country_code: string | null }[];
   const site = process.env.NEXT_PUBLIC_SITE_URL ?? "https://onebigtalk.com";
   const body = icsCalendar(rows.map((r) => ({
     uid: `${r.event_id}-${r.deadline}@onebigtalk`, date: r.deadline, summary: `${r.event_name}: application deadline`,

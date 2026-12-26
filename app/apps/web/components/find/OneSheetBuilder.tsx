@@ -1,19 +1,35 @@
 "use client";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
+import { fingerprint } from "@/lib/ui/serverState";
+import { GENERIC_ERROR } from "@/lib/ui/copy";
+import { createSaveQueue } from "@/lib/phase2-client";
 import { Button, Card } from "@onebigtalk/ui";
+import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
 import { GuidedHint } from "@/components/ui/GuidedHint";
 import { MsgBanner, Notice, PageHead, inputClass, taClass, type Msg } from "@/components/amplify/shared";
 import { postPhase2b, type OneSheetContent } from "@/lib/phase2b-client";
 
 // F1.4.5 Speaker one-sheet: a single page you can attach to an application. Text and links only.
-export function OneSheetBuilder({ talkId, initial }: { talkId: string; initial: OneSheetContent }) {
+// neverSaved: the fields are pre-filled but nothing is stored yet, so a download would be an empty page.
+export function OneSheetBuilder({ talkId, updatedAt = null, initial, neverSaved = false }: { talkId: string; updatedAt?: string | null; initial: OneSheetContent; neverSaved?: boolean }) {
+  const queue = useRef(createSaveQueue(updatedAt, (kind, id, payload) => postPhase2b({ ...payload, kind, talkId: id }))).current;
+  const [unsaved, setUnsaved] = useState(neverSaved);
   const [c, setC] = useState<OneSheetContent>({ ...initial, talk_takeaways: [...initial.talk_takeaways, "", "", ""].slice(0, 3) });
   const [msg, setMsg] = useState<Msg>(null); const [ok, setOk] = useState<string | null>(null); const [pending, start] = useTransition();
-  const [dirty, setDirty] = useState(false);
-  const patch = (p: Partial<OneSheetContent>) => { setC((x) => ({ ...x, ...p })); setDirty(true); setOk(null); };
+  const [saved, setSaved] = useState(() => fingerprint(c));
+  const dirty = fingerprint(c) !== saved;
+  useUnsavedWarning(dirty);
+  const patch = (p: Partial<OneSheetContent>) => { setC((x) => ({ ...x, ...p })); setOk(null); };
   const save = () => start(async () => {
-    const r = await postPhase2b({ kind: "one_sheet_save", talkId, content: { ...c, talk_takeaways: c.talk_takeaways.map((t) => t.trim()).filter(Boolean) } });
-    if (!r.ok) return setMsg({ code: r.code ?? "ERROR", message: r.message }); setMsg(null); setDirty(false); setOk("One-sheet saved.");
+    const r = await queue.save("one_sheet_save", talkId, { content: { ...c, talk_takeaways: c.talk_takeaways.map((t) => t.trim()).filter(Boolean) } });
+    if (!r.ok) {
+      setMsg({ code: r.code ?? "ERROR", message: r.message ?? GENERIC_ERROR });
+      return;
+    }
+    setMsg(null);
+    setSaved(fingerprint(c));
+    setUnsaved(false);
+    setOk("One-sheet saved.");
   });
   const base = `/api/export/one-sheet/${talkId}`;
   const text = (k: "speaker_name" | "headline" | "contact_email" | "contact_website" | "location", label: string, type = "text") => (
@@ -32,10 +48,11 @@ export function OneSheetBuilder({ talkId, initial }: { talkId: string; initial: 
         {text("contact_email", "Contact email", "email")}{text("contact_website", "Website", "url")}{text("location", "Location")}
         <div className="flex flex-wrap items-center gap-2">
           <Button loading={pending} loadingLabel="Saving" onClick={save}>Save one-sheet</Button>
-          <a href={`${base}?format=pdf`} className="inline-flex h-11 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-4 t-compact">Download PDF</a>
-          <a href={`${base}?format=md`} className="inline-flex h-11 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-4 t-compact">Download Markdown</a>
+          <a href={unsaved ? undefined : `${base}?format=pdf`} aria-disabled={unsaved || undefined} className={`inline-flex h-11 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-4 t-compact ${unsaved ? "cursor-not-allowed opacity-60" : ""}`}>Download PDF</a>
+          <a href={unsaved ? undefined : `${base}?format=md`} aria-disabled={unsaved || undefined} className={`inline-flex h-11 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-4 t-compact ${unsaved ? "cursor-not-allowed opacity-60" : ""}`}>Download Markdown</a>
         </div>
-        {dirty && <p className="t-metadata text-[var(--text-muted)]">Save first: downloads use your last saved version.</p>}
+        {unsaved ? <p className="t-metadata text-[var(--text-muted)]">Not saved yet. Check the pre-filled fields and save once; downloads open after that.</p>
+          : dirty && <p className="t-metadata text-[var(--text-muted)]">Save first: downloads use your last saved version.</p>}
       </Card>
       <MsgBanner msg={msg} what="One-sheet" onClear={() => setMsg(null)} /><Notice text={ok} />
     </div>

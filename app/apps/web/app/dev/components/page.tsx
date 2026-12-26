@@ -17,13 +17,15 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
+const FIXED_NOW = new Date("2026-11-01T12:00:00Z");
+
 export default function ComponentsPreview() {
   const [brief, setBrief] = React.useState("");
-  const [dark, setDark] = React.useState(false);
+  const [dark, setDark] = React.useState(true);
   const [drillResult, setDrillResult] = React.useState<string>("");
   const [timerResult, setTimerResult] = React.useState<string>("");
   React.useEffect(() => { document.documentElement.className = dark ? "dark" : "light"; }, [dark]);
-  const today = new Date();
+  const today = FIXED_NOW;
   const iso = (d: number) => new Date(today.getTime() + d * 86400000).toISOString().slice(0, 10);
 
   return (
@@ -47,10 +49,10 @@ export default function ComponentsPreview() {
       </Section>
 
       <Section title="Deadline chips (provenance on every deadline)">
-        <DeadlineChip deadline={iso(9)} deadlineTime="23:59" organizerTimezone="Europe/London" timezoneStatus="stated" verifiedAt={new Date(today.getTime() - 4 * 86400000).toISOString()} sourceType="organizer_site" />
-        <DeadlineChip deadline={iso(21)} timezoneStatus="unknown" verifiedAt={today.toISOString()} sourceType="google_sheet" />
-        <DeadlineChip deadline={iso(9)} timezoneStatus="stated" verifiedAt={today.toISOString()} sourceType="curator" hidden />
-        <DeadlineChip deadline={iso(-3)} timezoneStatus="inferred" verifiedAt={new Date(today.getTime() - 40 * 86400000).toISOString()} sourceType="ted_directory" />
+        <DeadlineChip now={FIXED_NOW} deadline={iso(9)} deadlineTime="23:59" organizerTimezone="Europe/London" timezoneStatus="stated" verifiedAt={new Date(today.getTime() - 4 * 86400000).toISOString()} sourceType="organizer_site" />
+        <DeadlineChip now={FIXED_NOW} deadline={iso(21)} timezoneStatus="unknown" verifiedAt={today.toISOString()} sourceType="google_sheet" />
+        <DeadlineChip now={FIXED_NOW} deadline={iso(9)} timezoneStatus="stated" verifiedAt={today.toISOString()} sourceType="curator" hidden />
+        <DeadlineChip now={FIXED_NOW} deadline={iso(-3)} timezoneStatus="inferred" verifiedAt={new Date(today.getTime() - 40 * 86400000).toISOString()} sourceType="ted_directory" />
       </Section>
 
       <Section title="Rubric chips and linter flags">
@@ -64,7 +66,7 @@ export default function ComponentsPreview() {
         <LinterFlag flag={{ rule: "R10 Fresh idea", quote: "I have given this talk at three conferences", why: "The idea must be shared for the first time on a TEDx stage.", fix: "I have spoken to audiences of 40 to 400 on adjacent subjects; this idea has not yet been shared from any stage." }} />
       </Section>
 
-      <Section title="AI draft block (labelled, regenerate with a steer, why this, stop)">
+      <Section title="Draft block (labelled, regenerate with a steer, why this, stop)">
         <AIDraftBlock label="ai_draft" title="Throughline" steers={["shorter", "more personal", "stronger opening", "less jargon"]} onRegenerate={() => {}} onNotRight={() => {}}
           whyThis="Built from your interview answer about the night a checklist was read aloud and nobody could stop the surgeon." allowanceNote="unlimited, fair use"
           versions={[{ id: "1", label: "v1" }, { id: "2", label: "v2 (shorter)" }]}>
@@ -88,6 +90,7 @@ export default function ComponentsPreview() {
       <Section title="Gate notice (inline, never a wall)">
         <GateNotice what="Write the script from your finalized outline" reason="Members get 3 full drafts a month, 5 outlines and 30 editing passes." seatsRemaining={17} trialAvailable onStartTrial={() => {}} onChoosePlan={() => {}} onNotNow={() => {}} />
         <GateNotice what="Write the script from your finalized outline" reason="Members get 3 full drafts a month." seatsRemaining={0} trialAvailable={false} onChoosePlan={() => {}} onNotNow={() => {}} />
+        <GateNotice what="Write the script from your finalized outline" reason="Members get 3 full drafts a month." seatsRemaining={null} trialAvailable={false} onChoosePlan={() => {}} onNotNow={() => {}} />
         <GateNotice what="script drafts" reason="" seatsRemaining={17} trialAvailable={false} exhausted={{ used: 3, allowed: 3, resetsOn: "1 Dec" }} />
       </Section>
 

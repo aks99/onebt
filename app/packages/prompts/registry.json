@@ -318,7 +318,8 @@
       "lint": true,
       "version": "v1",
       "maxTokens": 4000,
-      "maxInputChars": 30000
+      "maxInputChars": 30000,
+      "flag": "quote_cards"
     },
     "article_pitches": {
       "model": "sonnet",
@@ -328,7 +329,8 @@
       "lint": true,
       "version": "v1",
       "maxTokens": 6000,
-      "maxInputChars": 40000
+      "maxInputChars": 40000,
+      "flag": "article_pitches"
     },
     "story_extract": {
       "model": "sonnet",
@@ -373,6 +375,90 @@
       "maxTokens": 2500,
       "maxInputChars": 16000,
       "flag": "stage_ladder"
+    },
+    "sentence_suggest": {
+      "model": "sonnet",
+      "credits": 3,
+      "plan": "member",
+      "gates": [
+        "idea_locked"
+      ],
+      "lint": true,
+      "version": "v1",
+      "maxTokens": 800,
+      "maxInputChars": 12000
+    },
+    "polish_grammar": {
+      "model": "haiku",
+      "credits": 1,
+      "plan": "member",
+      "gates": [],
+      "lint": false,
+      "version": "v1",
+      "maxTokens": 1200,
+      "maxInputChars": 6000
+    },
+    "polish_stronger": {
+      "model": "sonnet",
+      "credits": 2,
+      "plan": "member",
+      "gates": [],
+      "lint": true,
+      "version": "v1",
+      "maxTokens": 1200,
+      "maxInputChars": 6000
+    },
+    "audience_avatar": {
+      "model": "sonnet",
+      "credits": 10,
+      "plan": "member",
+      "gates": [
+        "idea_locked"
+      ],
+      "lint": true,
+      "version": "v1",
+      "maxTokens": 3000,
+      "maxInputChars": 20000
+    },
+    "story_card": {
+      "model": "sonnet",
+      "credits": 5,
+      "plan": "member",
+      "gates": [],
+      "lint": true,
+      "version": "v1",
+      "maxTokens": 1500,
+      "maxInputChars": 16000
+    },
+    "readiness_scorecard": {
+      "model": "haiku",
+      "credits": 5,
+      "plan": "member",
+      "gates": [],
+      "lint": false,
+      "version": "v1",
+      "maxTokens": 3000,
+      "maxInputChars": 30000
+    },
+    "visibility_review": {
+      "model": "haiku",
+      "credits": 3,
+      "plan": "member",
+      "gates": [],
+      "lint": false,
+      "version": "v1",
+      "maxTokens": 1500,
+      "maxInputChars": 12000
+    },
+    "stage_plan": {
+      "model": "sonnet",
+      "credits": 5,
+      "plan": "member",
+      "gates": [],
+      "lint": true,
+      "version": "v1",
+      "maxTokens": 2500,
+      "maxInputChars": 20000
     }
   },
   "models": {

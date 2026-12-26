@@ -4,6 +4,7 @@ import { Button, Card } from "@onebigtalk/ui";
 import { GuidedHint } from "@/components/ui/GuidedHint";
 import { MsgBanner, Notice, PageHead, inputClass, taClass, type Msg } from "@/components/amplify/shared";
 import { postPhase2b, type OrganizerResearchRow } from "@/lib/phase2b-client";
+import { safeHttpUrl } from "@/lib/security/safeUrl";
 
 export interface LinkOption { id: string; name: string }
 const blank = (): OrganizerResearchRow => ({ event_name: "", theme: "", organizer_names: "", past_talks_notes: "", audience_profile: "", angle_fit: "", source_url: "", event_id: null, application_id: null });
@@ -22,7 +23,7 @@ export function OrganizerResearch({ talkId, initial, applications }: { talkId: s
     const saved = { ...editing, ...(r.data ?? {}) };
     setRows((l) => editing.id ? l.map((x) => x.id === editing.id ? saved : x) : [saved, ...l]); setEditing(null); setOk("Research card saved."); setMsg(null);
   });
-  const del = (row: OrganizerResearchRow) => start(async () => {
+  const del = (row: OrganizerResearchRow) => window.confirm(`Delete the research card for ${row.event_name || "this event"}? This cannot be undone.`) && start(async () => {
     if (row.id) { const r = await postPhase2b({ kind: "research_delete", talkId, id: row.id }); if (!r.ok) return setMsg({ code: r.code ?? "ERROR", message: r.message }); }
     setRows((l) => l.filter((x) => x !== row));
   });
@@ -60,7 +61,7 @@ export function OrganizerResearch({ talkId, initial, applications }: { talkId: s
             {r.audience_profile && <p className="text-[var(--text-secondary)]"><strong>Audience:</strong> {r.audience_profile}</p>}
             {r.angle_fit && <p className="text-[var(--text-secondary)]"><strong>Angle fit:</strong> {r.angle_fit}</p>}
             {r.application_id && <p className="t-metadata text-[var(--text-muted)]">Linked: {applications.find((a) => a.id === r.application_id)?.name ?? "application"}</p>}
-            {r.source_url && /^https?:\/\//.test(r.source_url) && <a href={r.source_url} target="_blank" rel="noreferrer" className="underline">Source</a>}
+            {safeHttpUrl(r.source_url) && <a href={safeHttpUrl(r.source_url)!} target="_blank" rel="noreferrer" className="underline">Source</a>}
             <div className="mt-auto flex gap-1"><Button size="sm" variant="ghost" className="min-h-11" onClick={() => setEditing(r)}>Edit</Button><Button size="sm" variant="ghost" className="min-h-11" onClick={() => del(r)}>Delete</Button></div>
           </Card></li>))}</ul>
       )}

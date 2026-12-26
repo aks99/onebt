@@ -1,5 +1,8 @@
 name: Database migrations and RLS tests
 on:
+  schedule:
+    - cron: "17 8 * * 1"
+  workflow_dispatch:
   push:
     paths: ["app/packages/db/**", ".github/workflows/db-tests.yml"]
   pull_request:

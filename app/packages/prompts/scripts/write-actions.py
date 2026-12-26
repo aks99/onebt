@@ -231,7 +231,7 @@ Match the speaker's rhythm and vocabulary from their own writing: {{writing_samp
 Finalized outline: {{outline_json}}
 Prior sections: {{prior_text}}
 Profile: {{profile}}
-"""), S(text=T(), word_count=I(0), covered_point_ids=A(T()), uncovered=A(S(id=T(), why=T())), claims=A(T())))
+"""), S(text={"type": "string", "minLength": 1}, word_count=I(0), covered_point_ids=A(T()), uncovered=A(S(id=T(), why=T())), claims=A(T())))
 
 ACTIONS["editing_pass"] = (textwrap.dedent("""
 Apply the editing pass "{{pass_key}}" to the script sections below and return a JSON patch: only the

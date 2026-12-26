@@ -22,5 +22,9 @@ npx promptfoo@latest eval -c promptfoo.linter.yaml      # one suite
 bash scripts/run-all.sh                                   # every suite; exits non-zero on any failure
 ```
 
+The prompts are built by the product's own renderer (`packages/prompts/src/index.ts`, Node 22.18 or later). To evaluate a
+candidate before activating it, name its version: `PROMPT_VERSIONS=outline=v2 npx promptfoo@latest eval -c promptfoo.outline.yaml`.
+Name every version that is active in the console the same way; an action that is not named runs its registry version.
+
 Regenerate fixtures: `python3 scripts/write-fixtures.py`. Structural check without an API key: `node scripts/check-suite.mjs`.
 Targets from 13.15: linter recall at least 95 percent and false positives at most 5 percent; every other suite at 100 percent. A regression blocks deploy (`.github/workflows/evals.yml`).

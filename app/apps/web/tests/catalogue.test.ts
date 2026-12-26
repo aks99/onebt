@@ -141,7 +141,7 @@ describe("calendar feed and reminders (F1.2.4)", () => {
   });
   it("reminder copy states the fact and promises nothing", () => {
     const m = deadlineReminderText("TEDxPune", "2026-12-09", 7, "https://onebigtalk.com");
-    expect(m.subject).toBe("TEDxPune: application deadline in 7 days"); expect(m.text).not.toMatch(/guarantee|selected|hurry/i); expect(m.text).toContain("9 December 2026");
+    expect(m.subject).toBe("TEDxPune: application deadline in 7 days"); expect(m.text).not.toMatch(/guarantee|selected|hurry/i); expect(m.text).toContain("December 9, 2026");
     expect(deadlineReminderText("x", "2026-12-09", 1, "").subject).toMatch(/tomorrow/);
   });
 });

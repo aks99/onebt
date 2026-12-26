@@ -1,4 +1,5 @@
 import * as React from "react";
+import { usDate } from "./dates";
 import { Button, Card, cx } from "./primitives";
 
 // The global patterns the screen inventory says the designer delivers once (Section 10 there):
@@ -14,7 +15,7 @@ export interface DeadlineChipProps {
   deadlineTime?: string | null;     // HH:MM in the organizer's timezone
   organizerTimezone?: string | null;
   timezoneStatus: TimezoneStatus;
-  verifiedAt: string;               // ISO datetime
+  verifiedAt?: string | null;       // ISO datetime (null when verification date is unknown)
   sourceType: "organizer_site" | "ted_directory" | "curator" | "google_sheet" | "member_tip";
   memberTimezone?: string;
   hidden?: boolean;                 // Free plan: "in 9 days (upgrade to see the date)"
@@ -28,6 +29,15 @@ export function daysUntil(iso: string, now = new Date()) {
 }
 export function daysSince(iso: string, now = new Date()) {
   return Math.floor((now.getTime() - new Date(iso).getTime()) / 86400000);
+}
+
+/** "12 days left", "1 day left", "closes today" or "closed". */
+export function daysLeftText(days: number) {
+  return days < 0 ? "closed" : days === 0 ? "closes today" : `${days} ${days === 1 ? "day" : "days"} left`;
+}
+/** "today", "1 day ago" or "12 days ago". */
+export function daysAgoText(days: number) {
+  return days <= 0 ? "today" : `${days} ${days === 1 ? "day" : "days"} ago`;
 }
 
 // A wall-clock time in one timezone as a UTC instant (two passes handle DST on the day itself).
@@ -50,26 +60,26 @@ export function memberLocalText(dateIso: string, hhmm: string, organizerTz: stri
   if (!memberTz || memberTz === organizerTz) return "";
   const utc = zonedToUtc(dateIso, hhmm, organizerTz);
   if (!utc) return "";
-  try { return new Intl.DateTimeFormat("en-GB", { timeZone: memberTz, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(utc) + " your time"; } catch { return ""; }
+  try { return new Intl.DateTimeFormat("en-US", { timeZone: memberTz, day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(utc) + " your time"; } catch { return ""; }
 }
 
 export function DeadlineChip(p: DeadlineChipProps) {
   const now = p.now ?? new Date();
   const days = daysUntil(p.deadline, now);
-  const verifiedDays = daysSince(p.verifiedAt, now);
+  const verifiedDays = p.verifiedAt ? Math.max(0, daysSince(p.verifiedAt, now)) : null;
   const urgent = days <= 7;
-  const dateText = p.hidden ? "date shown to members" : new Date(p.deadline + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  const dateText = p.hidden ? "date shown to members" : usDate(p.deadline);
   const stated = !p.hidden && p.timezoneStatus === "stated" && !!p.deadlineTime && !!p.organizerTimezone;
   const timeText = stated ? ` ${p.deadlineTime} ${p.organizerTimezone}` : "";
   const localText = stated ? memberLocalText(p.deadline, p.deadlineTime!, p.organizerTimezone!, p.memberTimezone) : "";
   return (
-    <span className={cx("inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-[var(--radius)] border px-2 py-1 text-[13px] leading-[18px]",
+    <span className={cx("inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-[var(--radius)] border px-2 py-1 text-[0.8125rem] leading-[1.125rem]",
       urgent ? "border-[var(--warning-text)]" : "border-[var(--border-subtle)]", "bg-[var(--surface)]")}>
-      <span className="font-medium tabular">{days >= 0 ? `${days} d left` : "closed"}</span>
+      <span className="font-medium tabular">{daysLeftText(days)}</span>
       <span className="text-[var(--text-secondary)]">{dateText}{timeText}</span>
       {localText && <span className="text-[var(--text-muted)]">{localText}</span>}
       {!p.hidden && p.timezoneStatus === "unknown" && <span className="text-[var(--text-muted)]">timezone not stated by the organizer</span>}
-      <span className="text-[var(--text-muted)]">verified {verifiedDays === 0 ? "today" : `${verifiedDays} d ago`}, {sourceLabel[p.sourceType]}</span>
+      <span className="text-[var(--text-muted)]">{verifiedDays === null ? `check date unknown, ${sourceLabel[p.sourceType]}` : `checked ${daysAgoText(verifiedDays)}, ${sourceLabel[p.sourceType]}`}</span>
     </span>
   );
 }
@@ -92,11 +102,12 @@ export interface AIDraftBlockProps {
   onStop?: () => void;
   onNotRight?: (reason: string) => void;
   allowanceNote?: string;            // "7 of 15 left this month"
+  defaultWhyOpen?: boolean;          // Guided mode shows "Why this" without a press
 }
-const labelText: Record<DraftLabel, string> = { ai_draft: "AI draft", ai_assisted: "AI-assisted", your_words: "Your words" };
+const labelText: Record<DraftLabel, string> = { ai_draft: "From OneBigTalk", ai_assisted: "From OneBigTalk, edited", your_words: "Your edit" };
 
 export function AIDraftBlock(p: AIDraftBlockProps) {
-  const [why, setWhy] = React.useState(false);
+  const [why, setWhy] = React.useState(!!p.defaultWhyOpen);
   const [notRight, setNotRight] = React.useState(false);
   const isAi = p.label !== "your_words";
   return (
@@ -129,7 +140,7 @@ export function AIDraftBlock(p: AIDraftBlockProps) {
         <footer className="mt-3 flex flex-wrap items-center gap-2">
           {p.onRegenerate && (
             <>
-              <Button size="sm" variant="secondary" onClick={() => p.onRegenerate?.()}>Regenerate</Button>
+              <Button size="sm" variant="secondary" onClick={() => p.onRegenerate?.()}>Draft again</Button>
               {(p.steers ?? []).map((s) => (
                 <Button key={s} size="sm" variant="ghost" onClick={() => p.onRegenerate?.(s)}>{s}</Button>
               ))}
@@ -157,14 +168,48 @@ export function AIDraftBlock(p: AIDraftBlockProps) {
 export interface GateNoticeProps {
   what: string;                      // "Write the script from your finalized outline"
   reason: string;                    // "Members get 3 full drafts a month"
-  seatsRemaining: number;            // founding seats left; 0 switches to the regular price
+  seatsRemaining: number | null;     // founding seats left; 0 switches to the regular price; null (not known) links to the plans
   trialAvailable: boolean;
   onStartTrial?: () => void;
   onChoosePlan?: (period: "monthly" | "six_month" | "twelve_month" | "regular_monthly") => void;
+  busyPlan?: "monthly" | "six_month" | "twelve_month" | "regular_monthly" | null;
   onNotNow?: () => void;
   exhausted?: { used: number; allowed: number; resetsOn: string };   // the allowance-exhausted variant
+  // A paid plan that is paused (P1-M1): the date and a way back, never prices. `text` is the sentence ("Your plan is paused until ...").
+  paused?: { text: string; resumeHref: string };
+  // A limit every plan has (fair use, the monthly ceiling; P2-M8): a neutral "used this month" notice, never prices.
+  limit?: { resetsOn: string };
+  // The plan state has not arrived yet: the reason shows and the price buttons wait, so they never flash.
+  checking?: boolean;
 }
 export function GateNotice(p: GateNoticeProps) {
+  if (p.paused) {
+    return (
+      <div role="region" aria-label="Plan paused" className="rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--surface)] p-4">
+        <p className="t-section">{p.what}</p>
+        <p className="t-compact text-[var(--text-secondary)]">{p.paused.text} Resume it to use this again.</p>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <a href={p.paused.resumeHref} className="inline-flex h-11 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 text-[0.875rem] font-medium text-[var(--text)] hover:bg-[var(--surface-2)]">Resume your plan</a>
+          {p.onNotNow && <Button size="sm" variant="ghost" onClick={p.onNotNow}>Not now</Button>}
+        </div>
+      </div>
+    );
+  }
+  if (p.limit) {
+    return (
+      <div role="status" className="rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface-2)] p-3 t-compact text-[var(--text-secondary)]">
+        You have used this month's allowance for {p.what.toLowerCase()}. It resets on {p.limit.resetsOn}.
+      </div>
+    );
+  }
+  if (p.checking) {
+    return (
+      <div role="status" className="rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--surface)] p-4">
+        <p className="t-section">{p.what}</p>
+        <p className="t-compact text-[var(--text-secondary)]">{p.reason}</p>
+      </div>
+    );
+  }
   if (p.exhausted) {
     return (
       <div role="status" className="rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface-2)] p-3 t-compact text-[var(--text-secondary)]">
@@ -172,7 +217,8 @@ export function GateNotice(p: GateNoticeProps) {
       </div>
     );
   }
-  const founding = p.seatsRemaining > 0;
+  const unknown = p.seatsRemaining === null;
+  const founding = !unknown && (p.seatsRemaining as number) > 0;
   return (
     <div role="region" aria-label="Member feature" className="rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--surface)] p-4">
       <div className="flex items-start gap-2">
@@ -183,20 +229,23 @@ export function GateNotice(p: GateNoticeProps) {
         </div>
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
-        {founding ? (
+        {unknown ? (
+          <a href="/me/plan" className="inline-flex min-h-11 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-3 text-[0.875rem] font-medium text-[var(--text)] hover:bg-[var(--surface-2)]">See the plans</a>
+        ) : founding ? (
           <>
-            <Button size="sm" variant="secondary" onClick={() => p.onChoosePlan?.("monthly")}>$17 a month</Button>
-            <Button size="sm" variant="secondary" onClick={() => p.onChoosePlan?.("six_month")}>$77 for six months</Button>
-            <Button size="sm" variant="secondary" onClick={() => p.onChoosePlan?.("twelve_month")}>$147 for twelve months</Button>
+            <Button size="sm" variant="secondary" loading={p.busyPlan === "monthly"} disabled={!!p.busyPlan} onClick={() => p.onChoosePlan?.("monthly")}>$17 a month</Button>
+            <Button size="sm" variant="secondary" loading={p.busyPlan === "six_month"} disabled={!!p.busyPlan} onClick={() => p.onChoosePlan?.("six_month")}>$77 for six months</Button>
+            <Button size="sm" variant="secondary" loading={p.busyPlan === "twelve_month"} disabled={!!p.busyPlan} onClick={() => p.onChoosePlan?.("twelve_month")}>$147 for twelve months</Button>
           </>
         ) : (
-          <Button size="sm" variant="secondary" onClick={() => p.onChoosePlan?.("regular_monthly")}>$97 a month</Button>
+          <Button size="sm" variant="secondary" loading={p.busyPlan === "regular_monthly"} disabled={!!p.busyPlan} onClick={() => p.onChoosePlan?.("regular_monthly")}>$97 a month</Button>
         )}
       </div>
       {founding && <p className="mt-2 t-metadata text-[var(--text-muted)] tabular">{p.seatsRemaining} of 30 founding seats left. Price kept for life while active.</p>}
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {p.trialAvailable && <Button size="sm" variant="milestone" onClick={p.onStartTrial}>Start 3-day free trial</Button>}
-        <Button size="sm" variant="ghost" onClick={p.onNotNow}>Not now</Button>
+        {/* Held while a checkout request runs: dismissing then would not stop the request from opening checkout. */}
+        {p.onNotNow && <Button size="sm" variant="ghost" disabled={!!p.busyPlan} onClick={p.onNotNow}>Not now</Button>}
       </div>
       <p className="mt-2 t-metadata text-[var(--text-muted)]">We do not guarantee a stage. One promise: 100 ready applications and no yes, and your access is extended free while you keep applying.</p>
     </div>
@@ -206,7 +255,7 @@ export function GateNotice(p: GateNoticeProps) {
 // ---------------------------------------------------------------
 // AllowanceMeter: used and allowed, reset date, courtesy at 80%, exhausted (10.3). Never credits.
 // ---------------------------------------------------------------
-export function AllowanceMeter({ label, used, allowed, resetsOn }: { label: string; used: number; allowed: number; resetsOn: string }) {
+export function AllowanceMeter({ label, used, allowed, resetsOn, note }: { label: string; used: number; allowed: number; resetsOn: string; note?: string }) {
   const ratio = allowed === 0 ? 1 : Math.min(1, used / allowed);
   const left = Math.max(0, allowed - used);
   const state = left === 0 ? "exhausted" : ratio >= 0.8 ? "courtesy" : "ok";
@@ -219,9 +268,10 @@ export function AllowanceMeter({ label, used, allowed, resetsOn }: { label: stri
       <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--surface-2)]" role="progressbar" aria-valuemin={0} aria-valuemax={allowed} aria-valuenow={used} aria-label={`${label}: ${used} of ${allowed} used`}>
         <div className={cx("h-full rounded-full", state === "exhausted" ? "bg-[var(--text-muted)]" : "bg-[var(--accent-solid)]")} style={{ width: `${ratio * 100}%` }} />
       </div>
-      <span className="t-metadata text-[var(--text-muted)]">
-        {state === "exhausted" ? `Used up. Resets ${resetsOn}.` : state === "courtesy" ? `Nearly there. Resets ${resetsOn}.` : `Resets ${resetsOn}.`}
-      </span>
+      {/* A note replaces the reset text; with no reset date (a lifetime or unavailable allowance) there is none to show. */}
+      {(note || resetsOn) && <span className="t-metadata text-[var(--text-muted)]">
+        {note ? note : state === "exhausted" ? `Used up. Resets ${resetsOn}.` : state === "courtesy" ? `Nearly there. Resets ${resetsOn}.` : `Resets ${resetsOn}.`}
+      </span>}
     </div>
   );
 }
@@ -239,7 +289,8 @@ export interface CharCountFieldProps extends Omit<React.TextareaHTMLAttributes<H
   strength?: "thin" | "adequate" | "strong";   // completeness advice (13.3b)
 }
 export function CharCountField({ label, value, onChange, minChars = 0, maxChars, hint, strength, id, className, ...rest }: CharCountFieldProps) {
-  const fieldId = id ?? React.useId();
+  const generatedId = React.useId();
+  const fieldId = id ?? generatedId;
   const n = value.length;
   const short = minChars > 0 && n < minChars;
   return (
@@ -253,7 +304,7 @@ export function CharCountField({ label, value, onChange, minChars = 0, maxChars,
         aria-describedby={`${fieldId}-count`}
         className="t-editor-body min-h-[120px] w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-3 text-[var(--text)]" {...rest} />
       <p id={`${fieldId}-count`} className={cx("t-metadata tabular", short ? "text-[var(--warning-text)]" : "text-[var(--text-muted)]")} aria-live="polite">
-        {minChars > 0 ? `${n} / ${minChars} minimum${short ? `, ${minChars - n} more characters needed` : ""}` : `${n} characters`}
+        {minChars > 0 ? short ? `${n} of ${minChars} characters. About ${Math.round(minChars / 6)} words is enough. ${minChars - n} characters to go.` : `${n} of ${minChars} characters. That is enough.` : `${n} characters`}
         {maxChars ? ` (max ${maxChars})` : ""}
       </p>
     </div>
@@ -278,7 +329,7 @@ export function EmptyState({ title, description, actionLabel, onAction, minutes 
       </ol>
       <h3 className="t-title">{title}</h3>
       {description && <p className="t-body text-[var(--text-secondary)]">{description}</p>}
-      <Button onClick={onAction}>{actionLabel} <span className="t-metadata opacity-80 tabular">{minutes} min</span></Button>
+      <Button onClick={onAction}>{actionLabel} <span className="t-metadata tabular">{minutes} min</span></Button>
     </Card>
   );
 }

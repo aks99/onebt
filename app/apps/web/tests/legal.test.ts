@@ -7,57 +7,66 @@ import { welcomeEmail } from "@/lib/email/templates";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p: string) => readFileSync(join(root, p), "utf8");
+// Owner wording, December 2026. tests/system-wording.test.ts checks that no legal page names the vendor.
+const SYSTEM_PHRASE = "our proprietary system built on the analysis of top 10,000+ TEDx talks";
 const text = (d: { sections: { heading: string; paragraphs: string[] }[] }) => d.sections.flatMap((s) => [s.heading, ...s.paragraphs]).join("\n");
 
-describe("legal pages (GBP verbatim + One Big Talk pages)", () => {
+describe("legal pages (One Big Talk terms, privacy and disclosures; copied GBP refund text)", () => {
   it("has a route file for each of the six pages and the footer links to all of them", () => {
-    expect(LEGAL_LINKS.map((l) => l.href)).toEqual(["/terms", "/privacy", "/earnings-disclaimer", "/ethics", "/refunds", "/ai-disclosure"]);
+    expect(LEGAL_LINKS.map((l) => l.href)).toEqual(["/terms", "/privacy", "/earnings-disclaimer", "/ethics", "/refunds", "/how-our-system-works"]);
     for (const l of LEGAL_LINKS) expect(existsSync(join(root, "app", l.href, "page.tsx"))).toBe(true);
     expect(read("app/layout.tsx")).toContain("LEGAL_LINKS");
     expect(LEGAL_DOCS.map((d) => d.slug)).toEqual(LEGAL_LINKS.map((l) => l.href.slice(1)));
     expect(read("app/earnings-disclaimer/page.tsx")).toContain("EARNINGS_DISCLAIMER");
   });
-  it("GBP-sourced pages are final (isDraft false); the renderer shows the draft notice only for drafts", () => {
-    for (const d of [TERMS, PRIVACY, EARNINGS_DISCLAIMER, REFUNDS]) expect(d.isDraft).toBe(false);
+  it("all published pages are final (isDraft false); the renderer shows the draft notice only for drafts", () => {
+    for (const d of LEGAL_DOCS) expect(d.isDraft).toBe(false);
     const page = read("components/public/LegalPage.tsx");
     expect(page).toMatch(/doc\.isDraft\s*&&/);
     expect(page).toContain("DRAFT_NOTICE");
     expect(DRAFT_NOTICE).toMatch(/owner review/);
   });
-  it("Terms: verbatim GBP body with its exact headings, operator, governing law and arbitration", () => {
+  it("Terms describe One Big Talk, its text-only AI aid, cancellation and Texas dispute terms", () => {
     const t = text(TERMS);
-    expect(TERMS.title).toBe("Terms and Conditions");
-    for (const h of ["General", "Definitions", "Author Rights", "Limitations", "Interactive Features", "Dispute Resolution", "Payment Plans", "Refunds and Fees", "Class Action Waiver", "Indemnity", "Severability", "Agreement"]) {
-      expect(TERMS.sections.map((s) => s.heading)).toContain(h);
-    }
-    expect(t).toContain("operated by Global Management Network LLC (“GBP,” “the Company,” “we,” “our,” or “us”)");
-    expect(t).toContain("GBP is a partnership publisher. We are not a traditional publisher or a hybrid publisher.");
-    expect(t).toContain("our liability to you shall in no event exceed the total amount you have paid us during the three (3) month period immediately preceding any claim");
-    expect(t).toContain("governed by and construed in accordance with the laws of the State of Texas and any dispute shall be subject to binding arbitration in Austin, Texas.");
-    expect(t).toContain("By accessing this Site, you agree to abide and be bound by these Terms and Conditions.");
+    expect(TERMS.title).toBe("Terms of Service");
+    expect(t).toContain("text based tools");
+    expect(t).toContain("Nothing is recorded: no voice, face or video.");
+    expect(t).toContain("Our system is a drafting and feedback aid");
+    expect(t).toContain("billing portal");
+    expect(t).toContain("Supabase, Stripe, Resend, PostHog, Sentry and Vercel");
+    expect(t).toContain(`Drafting and scoring run on ${SYSTEM_PHRASE}.`);
+    expect(t).toContain("binding arbitration in Austin, Texas");
+    expect(t).toContain("laws of the State of Texas");
     expect(t).toContain(SUPPORT_EMAIL);
     expect(t).not.toContain("Skip to content");
     expect(t).not.toMatch(/Full-service publishing for experts/);
     expect(t).not.toMatch(/All rights reserved/);
   });
-  it("Privacy: verbatim GBP body", () => {
+  it("Privacy describes actual text data, essential auth cookies, and named service providers without invented retention claims", () => {
     const t = text(PRIVACY);
-    expect(PRIVACY.summary).toBe("Last updated: November 19, 2026");
-    expect(t).toContain("owned by Global Book Publishing, operated by Global Management Network LLC");
-    expect(t).toContain("We will retain your information for as long as your account is active or as needed to provide you services.");
-    expect(t).toContain("We will respond to your access request within 30 days.");
-    expect(t).toContain("GBP does not receive or store your full card number.");
-    expect(t).toContain("Meta (Facebook) Pixel");
-    expect(t).toContain("support [at] globalbookpublishing [dot] com");
+    expect(t).toContain("text you enter into the service");
+    expect(t).toContain("Nothing is recorded: no voice, face or video.");
+    expect(t).toContain("Member text is not used to train our system or our providers' systems.");
+    expect(t).toContain("Supabase, Stripe, Resend, PostHog, Sentry and Vercel");
+    expect(t).toContain(`relevant text and context are processed by ${SYSTEM_PHRASE}`);
+    // Unnamed, but still said: member text reaches an outside provider.
+    expect(t).toContain("an outside drafting provider");
+    expect(t).toContain("strictly necessary authentication cookies");
+    expect(t).toContain("Supabase SSR");
+    expect(t).toContain(SUPPORT_EMAIL);
+    expect(t).not.toMatch(/retain.{0,30}for \d+|within \d+ days/i);
     expect(t).not.toMatch(/Full-service publishing for experts|All rights reserved|Skip to content/);
   });
-  it("Earnings Disclaimer: verbatim GBP body", () => {
+  it("Earnings Disclaimer: tailored to One Big Talk speaking coaching and tools", () => {
     const t = text(EARNINGS_DISCLAIMER);
-    expect(t).toContain("We do not promise that you will earn any money from your book");
-    expect(t).toContain("Author stories are not typical results.");
-    expect(t).toContain("Bestseller status is not an income guarantee.");
-    expect(t).toContain("You are responsible for your own decisions and results. If you have questions, contact support@globalbookpublishing.com.");
-    expect(EARNINGS_DISCLAIMER.sections.flatMap((s) => s.paragraphs)).toHaveLength(6);
+    expect(t).toContain("One Big Talk");
+    expect(t).toContain("independently organized TEDx events");
+    expect(t).toContain("We do not promise that you will be selected for any stage");
+    expect(t).toContain("speaking fees");
+    expect(t).toContain("100 ready applications access extension");
+    expect(t).toContain(SUPPORT_EMAIL);
+    expect(t).not.toContain("Global Book Publishing helps authors write, publish, and launch books");
+    expect(t).not.toContain("Bestseller status");
   });
   it("Refunds: verbatim GBP Refunds and Fees, still non-refundable", () => {
     const t = text(REFUNDS);
@@ -70,7 +79,7 @@ describe("legal pages (GBP verbatim + One Big Talk pages)", () => {
   });
   it("Ethics: independence, no pay-to-play, honest talks, no scraping or auto-submission, GBP facts", () => {
     const t = text(ETHICS);
-    expect(ETHICS.isDraft).toBe(true);
+    expect(ETHICS.isDraft).toBe(false);
     expect(t).toMatch(/not affiliated with, endorsed by, or sponsored by TED Conferences, LLC/);
     expect(t).toMatch(/never charges for, sells or guarantees a speaking slot/);
     expect(t).toMatch(/submit applications for you/);
@@ -81,31 +90,35 @@ describe("legal pages (GBP verbatim + One Big Talk pages)", () => {
     expect(t).toContain(SUPPORT_EMAIL);
     expect(t).not.toContain("[VERIFY BEFORE PUBLISH");
   });
-  it("AI disclosure: aid, text only, member owns work, human in the loop, retention, marked gap, no invented terms", () => {
+  it("AI disclosure: aid, text only, member owns work, no-training statement and no gap marker", () => {
     const t = text(AI_DISCLOSURE);
-    expect(AI_DISCLOSURE.isDraft).toBe(true);
+    expect(AI_DISCLOSURE.isDraft).toBe(false);
+    expect(AI_DISCLOSURE.title).toBe("How our system works");
+    expect(t).toContain(`One Big Talk runs on ${SYSTEM_PHRASE}.`);
     expect(t).toMatch(/drafting and feedback aid/);
     expect(t).toMatch(/Text only/);
     expect(t).toMatch(/ideas, scripts and applications are yours/);
     expect(t).toMatch(/reviews, edits and approves everything/);
     expect(t).toMatch(/does not replace fact-checking/);
-    expect(t).toMatch(/no promise that AI output is accurate/);
-    expect(t).toContain("for as long as your account is active or as needed to provide you services");
-    expect(t).toContain(`${GAP_TAG}: confirm data processing and no-training terms with AI sub-processors before publish]`);
+    expect(t).toMatch(/no promise that what our system writes is accurate/);
+    expect(t).toContain("Member text is not used to train our system or our providers' systems.");
+    expect(t).not.toContain(GAP_TAG);
     expect(t).not.toContain("[VERIFY BEFORE PUBLISH");
   });
   it("operator facts come from the GBP pages", () => {
     expect(COMPANY.operator).toBe("Global Management Network LLC");
     expect(COMPANY.hq).toContain("Austin, Texas");
   });
-  it("One Big Talk pages pass the copy lint rules (no em dash, exclamation or banned phrase)", () => {
-    // GBP pages are verbatim and exempt. The GAP marker keeps its required em dash.
-    for (const d of [ETHICS, AI_DISCLOSURE]) {
-      const t = text(d).replaceAll(GAP_TAG, "[GAP");
+  it("One Big Talk pages pass the copy lint rules (no em dash, en dash, exclamation or banned phrase)", () => {
+    for (const d of [TERMS, PRIVACY, EARNINGS_DISCLAIMER, ETHICS, AI_DISCLOSURE]) {
+      const t = text(d);
       expect(t).not.toContain("—");
+      expect(t).not.toContain("–");
       expect(t).not.toMatch(/[A-Za-z0-9]!(?=["'\s]|$)/);
       expect(t.toLowerCase()).not.toContain("guarantee" + "d");
+      expect(t).not.toMatch(/\bAI\b/);
     }
+    expect(text(REFUNDS)).not.toMatch(/\bAI\b/);
   });
 });
 

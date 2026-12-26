@@ -6,6 +6,8 @@ import { GuidedHint } from "@/components/ui/GuidedHint";
 import { withOneRetry } from "@/lib/find/priorStages";
 
 export const dynamic = "force-dynamic";
+// The page hosts server actions that call the AI service (a write can take longer than the host default).
+export const maxDuration = 60;
 
 // S3.9. The overlap check runs server-side for every entry against the talk's locked idea.
 export default async function PriorStagesPage() {

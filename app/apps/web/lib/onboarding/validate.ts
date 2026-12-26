@@ -1,4 +1,5 @@
 // Onboarding (5.4, S1.1 to S1.5). Three profile questions only; everything else is asked when needed.
+import { OFFICIAL_LINK_ERROR, isOfficialUrl } from "@/lib/amplify/rules";
 
 export type OnboardingPath = "apply" | "invited" | "published";
 
@@ -22,14 +23,19 @@ export function validateThreeQuestions(path: OnboardingPath, q: ThreeQuestions):
   if (expertise.length > 120) errors.expertise = "Keep it to one line (120 characters).";
   if ((q.city ?? "").trim().length < 2) errors.city = "Which city are you based in?";
   if (!/^[A-Z]{2}$/.test(q.countryCode ?? "")) errors.countryCode = "Pick a country.";
-  if (q.targetMonth !== null && q.targetMonth !== undefined && !/^\d{4}-(0[1-9]|1[0-2])$/.test(q.targetMonth)) errors.targetMonth = "Pick a month, or choose not sure.";
+  if (q.targetMonth !== null && q.targetMonth !== undefined && !/^\d{4}-(0[1-9]|1[0-2])$/.test(q.targetMonth)) {
+    // A half choice says which half is missing.
+    const [y = "", m = ""] = q.targetMonth.split("-");
+    errors.targetMonth = y && !m ? "Choose a month as well as the year, or tick Not sure yet." : m && !y ? "Choose a year as well as the month, or tick Not sure yet." : "Choose a month and a year, or tick Not sure yet.";
+  }
   if (path === "invited") {
     if ((q.eventName ?? "").trim().length < 3) errors.eventName = "Which event invited you?";
     if (!q.eventDate || !/^\d{4}-\d{2}-\d{2}$/.test(q.eventDate)) errors.eventDate = "When is the event?";
     if (!q.slotMinutes || q.slotMinutes < 3 || q.slotMinutes > 18) errors.slotMinutes = "Slot length between 3 and 18 minutes.";
   }
   if (path === "published") {
-    if (!q.publishedUrl || !/^https?:\/\/\S+$/i.test(q.publishedUrl)) errors.publishedUrl = "Paste the public link to your published talk.";
+    if (!(q.publishedUrl ?? "").trim()) errors.publishedUrl = "Paste the public link to your published talk.";
+    else if (!isOfficialUrl(q.publishedUrl)) errors.publishedUrl = OFFICIAL_LINK_ERROR;
   }
   return errors;
 }

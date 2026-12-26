@@ -4,6 +4,7 @@ import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
+import * as prompts from "../prompts/render.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
 const expected = { "linter.yaml": 110, "idea_scorecard.yaml": 50, "outline.yaml": 20, "script_section.yaml": 20, "prior_stages.yaml": 10, "personalization.yaml": 10, "run_log_summary.yaml": 10, "injection.yaml": 5, "story_consent.yaml": 5 };
@@ -19,8 +20,14 @@ for (const c of readdirSync(root).filter((x) => x.startsWith("promptfoo.") && x.
   const cfg = YAML.parse(readFileSync(join(root, c), "utf8"));
   const fn = String(cfg.prompts[0]).split(":").pop();
   const src = readFileSync(join(root, "prompts/render.mjs"), "utf8");
+  const testsFile = join(root, String(cfg.tests).replace("file://", ""));
   if (!src.includes(`export const ${fn}`)) { console.log(`FAIL ${c}: prompt function ${fn} missing`); problems++; }
-  if (!existsSync(join(root, String(cfg.tests).replace("file://", "")))) { console.log(`FAIL ${c}: tests file missing`); problems++; }
+  else if (!existsSync(testsFile)) { console.log(`FAIL ${c}: tests file missing`); problems++; }
+  // Every fixture has to render with the production renderer, which refuses a missing input.
+  else for (const t of YAML.parse(readFileSync(testsFile, "utf8"))) {
+    try { await prompts[fn]({ vars: t.vars }); }
+    catch (error) { console.log(`FAIL ${c}: ${t.description}: ${error.message}`); problems++; }
+  }
   if (!cfg.providers[0].config.tools?.[0]?.input_schema) { console.log(`FAIL ${c}: no structured output schema`); problems++; }
 }
 console.log(problems ? `${problems} problems` : `eval suite: 9 suites, 240 fixtures, structure ok`);

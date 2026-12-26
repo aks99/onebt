@@ -1,6 +1,8 @@
 "use client";
 import { useState, useTransition } from "react";
-import { cx } from "@onebigtalk/ui";
+import { SaveStatus } from "@/components/ui/SaveStatus";
+import { ErrorNote } from "@/components/ui/ErrorNote";
+import { SelectedMark, optionCardClass } from "@/components/ui/optionCard";
 import { postAmplify } from "@/lib/phase2-client";
 
 // Platform P8: Guided (step-by-step hints) or Expert (compact workspace).
@@ -24,13 +26,13 @@ export function UiModeToggle({ talkId, initial }: { talkId: string | null; initi
       <div role="radiogroup" aria-label="Workspace mode" className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         {OPTIONS.map((o) => (
           <button key={o.key} role="radio" aria-checked={mode === o.key} disabled={pending} onClick={() => choose(o.key)}
-            className={cx("min-h-11 rounded-[var(--radius)] border p-3 text-left", mode === o.key ? "border-[var(--accent-solid)] bg-[var(--surface-2)]" : "border-[var(--border)] hover:bg-[var(--surface-2)]")}>
-            <span className="t-body block font-medium">{o.label}</span><span className="t-compact text-[var(--text-secondary)]">{o.copy}</span>
+            className={optionCardClass(mode === o.key)}>
+            <span className={mode === o.key ? "t-body block font-[500]!" : "t-body block"}><SelectedMark selected={mode === o.key} />{o.label}</span><span className="t-compact font-normal text-[var(--text-secondary)]">{o.copy}</span>
           </button>
         ))}
       </div>
-      {err && <p role="alert" className="t-compact text-[var(--danger-text)]">{err}</p>}
-      {saved && !err && <p role="status" className="t-metadata text-[var(--accent-text)]">Saved.</p>}
+      {err && <ErrorNote>{err}</ErrorNote>}
+      <SaveStatus state={err ? "idle" : pending ? "saving" : saved ? "saved" : "idle"} />
     </div>
   );
 }

@@ -1,4 +1,5 @@
 // Client-safe Phase 2B types, prompt banks and fetch helpers. No server imports here.
+import { GENERIC_ERROR } from "@/lib/ui/copy";
 
 export type Placement = "hook" | "middle" | "close" | "backup";
 export type StageType = "local_talk" | "podcast" | "workshop" | "panel" | "community";
@@ -8,6 +9,11 @@ export type MilestoneKey = "idea_locked" | "first_application" | "script_locked"
 export interface StoryCard { id?: string; prompt_key: string; raw_notes: string; title: string; moment: string; turning_point: string; takeaway: string; placement: Placement }
 export interface TitleCandidate { title: string; catchphrase: string; angle: string; tedx_compliant: boolean; notes?: string }
 export interface InterviewPrepRow { id?: string; application_id?: string | null; question: string; answer: string; feedback?: InterviewFeedback | null; created_at?: string }
+export const INTERVIEW_PREP_TEXT_LIMIT = 12_000;
+export function interviewPrepText(value: unknown) {
+  return typeof value === "string" ? value.trim().slice(0, INTERVIEW_PREP_TEXT_LIMIT).trimEnd() : "";
+}
+
 export interface InterviewFeedback { strength: string; tighten: string; follow_up: string; score: number }
 export interface OrganizerResearchRow { id?: string; event_id?: string | null; application_id?: string | null; event_name: string; theme: string; organizer_names: string; past_talks_notes: string; audience_profile: string; angle_fit: string; source_url: string }
 export interface OneSheetContent { speaker_name: string; headline: string; locked_idea: string; bio: string; talk_takeaways: string[]; prior_stages: string[]; contact_email: string; contact_website: string; location: string }
@@ -52,7 +58,7 @@ export const COHORT_EMPTY_COPY = "Cohort statistics appear once at least 20 memb
 export interface Celebration { key: MilestoneKey; title: string; body: string; href: string; cta: string }
 const CELEBRATIONS: Celebration[] = [
   { key: "idea_locked", title: "Your idea is locked", body: "You chose one idea worth spreading. Everything else now builds on it.", href: "/write/brief", cta: "Write your idea brief" },
-  { key: "first_application", title: "First application sent", body: "Most people never get this far. Whatever the answer, you showed up.", href: "/find/interview-prep", cta: "Practice the interview" },
+  { key: "first_application", title: "First application sent", body: "Most people never get this far. Whatever the answer, you showed up.", href: "/find/applications", cta: "Review your applications" },
   { key: "script_locked", title: "Script locked", body: "The words are settled. Now make them yours out loud.", href: "/deliver/memorize", cta: "Start memorizing" },
   { key: "talk_published", title: "Talk published", body: "Your idea is out in the world. Help the right people find it.", href: "/amplify/launch", cta: "Plan your launch" },
 ];
@@ -62,13 +68,32 @@ export function computeActiveCelebrations(i: { ideaLocked: boolean; applications
   return CELEBRATIONS.filter((c) => earned[c.key] && !dismissed.has(c.key));
 }
 
-type Res<T> = { ok: true; data: T } | { ok: false; message: string; code?: string };
+export interface LinterFlag { rule: string; quote: string; why: string; fix: string }
+type Res<T> = { ok: true; data: T; generation?: string; linterRan?: boolean; flags?: LinterFlag[] } | { ok: false; message: string; code?: string };
 async function post(url: string, body: unknown): Promise<{ ok: boolean; status: number; json: any }> {
   const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const json = await r.json().catch(() => ({}));
   return { ok: r.ok, status: r.status, json };
 }
-function errMsg(j: any) { return (typeof j?.message === "string" && j.message) || (typeof j?.error === "string" && j.error) || "That didn't work. Try again."; }
+// Server codes are for logs, never for members: each maps to a plain sentence.
+const CODE_TEXT: Record<string, string> = {
+  INVALID: "Some details are missing or not valid. Check the fields (links must start with https://) and try again.",
+  SAVE_FAILED: "Could not save that. Nothing was lost on this page; try again.",
+  DELETE_FAILED: "Could not delete that. Try again.",
+  DOCUMENT_CHANGED: "This was changed since you opened it. Reload the page to see the latest version before saving again.",
+  LOAD_FAILED: "Could not load this. Reload the page and try again.",
+  NOT_FOUND: "That item is no longer here. Reload the page.",
+  FEATURE_OFF: "This tool is not switched on yet.",
+  MEMBERSHIP_REQUIRED: "This is a member tool. Choose a plan on the My account page to save and draft here.",
+  // P1-M1: a paused plan is still a plan. No plan to choose, a way to resume.
+  PLAN_PAUSED: "Your plan is paused. Resume it on the My account page to save and draft here.",
+  GATE_CHECK_FAILED: "We could not check your plan just now. Nothing was lost; try again in a moment.",
+  INPUT_TOO_LARGE: "That is too much text to save in one go. Shorten it and try again.",
+  ROW_TOO_LARGE: "That is too much text to save in one go. Shorten it and try again.",
+  ROW_LIMIT_REACHED: "You have reached the limit for this list. Delete one you no longer need, then try again.",
+  UNAUTHENTICATED: "Your session ended. Log in again to continue.",
+};
+function errMsg(j: any) { return (typeof j?.message === "string" && j.message) || (typeof j?.error === "string" && (CODE_TEXT[j.error] ?? (/^[A-Z0-9_]+$/.test(j.error) ? "" : j.error))) || GENERIC_ERROR; }
 
 export async function postPhase2b<T = any>(payload: { kind: string; talkId: string; [k: string]: unknown }): Promise<Res<T>> {
   try {
@@ -77,11 +102,15 @@ export async function postPhase2b<T = any>(payload: { kind: string; talkId: stri
     return { ok: true, data: r.json?.data as T };
   } catch { return { ok: false, message: "Network problem. Try again.", code: "NETWORK" }; }
 }
-export async function callPhase2bAi<T = any>(action: string, talkId: string, vars: Record<string, unknown>): Promise<Res<T>> {
+// `replaces` and `generation`: see postAi in phase2-client.ts.
+export async function callPhase2bAi<T = any>(action: string, talkId: string, vars: Record<string, unknown>, replaces?: string | null): Promise<Res<T>> {
   try {
-    const r = await post(`/api/ai/${action}`, { talkId, vars });
+    const r = await post(`/api/ai/${action}`, { talkId, vars, ...(replaces ? { replaces } : {}) });
     if (!r.ok || r.json?.error) return { ok: false, message: errMsg(r.json), code: typeof r.json?.error === "string" ? r.json.error : r.json?.code };
-    return { ok: true, data: (r.json?.output ?? r.json) as T };
+    const meta: { linterRan?: boolean; flags?: LinterFlag[] } = {};
+    if (typeof r.json?.linterRan === "boolean") meta.linterRan = r.json.linterRan;
+    if (Array.isArray(r.json?.flags)) meta.flags = r.json.flags;
+    return { ok: true, data: (r.json?.output ?? r.json) as T, ...(typeof r.json?.generation === "string" ? { generation: r.json.generation as string } : {}), ...meta };
   } catch { return { ok: false, message: "Network problem. Try again.", code: "NETWORK" }; }
 }
 export function newStepId() { return `s_${Math.random().toString(36).slice(2, 10)}`; }
