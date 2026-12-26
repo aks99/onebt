@@ -259,7 +259,7 @@ describe("finding 28: Stage Ladder", () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     render(ladder(steps));
     fireEvent.click(statusButton("Library evening", "Done"));
-    expect(mocks.post).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1));
     // Every step control is held until the save returns.
     await waitFor(() => expect(statusButton("Guest on a podcast", "Planned").disabled).toBe(true));
     expect((screen.getByRole("button", { name: "Remove step: Guest on a podcast" }) as HTMLButtonElement).disabled).toBe(true);
@@ -272,17 +272,19 @@ describe("finding 28: Stage Ladder", () => {
   });
 
   it("a failed save goes back to the last ladder the server accepted, not to an older one", async () => {
-    mocks.post.mockResolvedValueOnce({ ok: true, data: {} });
+    const updated_at = "2026-12-25T09:00:00.123456+00:00";
+    mocks.post.mockResolvedValueOnce({ ok: true, data: { updated_at } });
     render(ladder(steps));
     fireEvent.click(statusButton("Library evening", "Done"));
-    await flush();
-    expect(statusButton("Library evening", "Done").getAttribute("aria-pressed")).toBe("true");
+    await waitFor(() => expect(statusButton("Library evening", "Done").getAttribute("aria-pressed")).toBe("true"));
+    await waitFor(() => expect(statusButton("Guest on a podcast", "Planned").disabled).toBe(false));
     // The next change fails: the first one, which the server holds, stays on screen.
     mocks.post.mockResolvedValueOnce({ ok: false, code: "SAVE_FAILED", message: "Could not save the ladder." });
     fireEvent.click(statusButton("Guest on a podcast", "Planned"));
-    await flush();
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Could not save the ladder."));
     expect(statusButton("Guest on a podcast", "Suggested").getAttribute("aria-pressed")).toBe("true");
     expect(statusButton("Library evening", "Done").getAttribute("aria-pressed")).toBe("true");
+    expect(mocks.post.mock.calls[1][0].seen).toBe(updated_at);
     expect(mocks.post.mock.calls[1][0].steps.map((s: StageLadderStep) => s.status)).toEqual(["done", "planned"]);
   });
 });

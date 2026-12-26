@@ -167,5 +167,37 @@ begin
   perform upg.check('probe: a curator can verify a seeded event', ok, detail);
 end $probe$;
 
+-- Existing users exercise the new functions and delete trigger after upgrade.
+do $probe$
+declare ok boolean; detail text;
+begin
+  begin
+    perform upg.as_member(upg.u(10));
+    delete from public.prior_stages where id = upg.id(15, 1);
+    ok := (select count(*) = 2 and bool_and(stale) from public.pitch_packs where user_id = upg.u(10));
+    perform public.unlock_idea(upg.t(13), 'Try the first angle again');
+    ok := ok and (select idea_id is null and title is null from public.talks where id = upg.t(13));
+    raise exception 'ROLLBACK_PROBE';
+  exception when others then
+    if sqlerrm <> 'ROLLBACK_PROBE' then ok := false; detail := 'raised: ' || sqlerrm; end if;
+  end;
+  perform upg.check('probe: removing a pre-upgrade stage invalidates its packs and unlocking clears the repaired title', ok, detail);
+end $probe$;
+
+do $probe$
+declare ok boolean; detail text;
+begin
+  begin
+    update public.user_roles set role = 'admin' where user_id = upg.u(12);
+    perform upg.as_member(upg.u(12));
+    ok := (select not extension_active from public.admin_members('upg-8@test.local'))
+      and (select extension_active from public.admin_members('upg-9@test.local'));
+    raise exception 'ROLLBACK_PROBE';
+  exception when others then
+    if sqlerrm <> 'ROLLBACK_PROBE' then ok := false; detail := 'raised: ' || sqlerrm; end if;
+  end;
+  perform upg.check('probe: the member listing distinguishes expired and open-ended extension grants from before the upgrade', ok, detail);
+end $probe$;
+
 -- The probes left nothing behind.
 select upg.check('probe: nothing a probe did was kept', not exists (select 1 from upg.drift()), (select string_agg(tbl || ' ' || key || ' ' || what, '; ') from upg.drift()));

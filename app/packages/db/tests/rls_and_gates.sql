@@ -388,6 +388,8 @@ update public.ideas set score = '{"gate_passed":false,"scores":[{"criterion":1,"
   where id = '1b000000-0000-0000-0000-000000000051';
 select tests.expect_error('step5: platitude cannot be locked', $q$select public.lock_idea('1b000000-0000-0000-0000-000000000051')$q$, 'IDEA_GATE_FAILED');
 select tests.expect_error('step5: platitude cannot be locked even with a reason', $q$select public.lock_idea('1b000000-0000-0000-0000-000000000051', 'I really want this one because it is my brand')$q$, 'IDEA_GATE_FAILED');
+-- The onboarding pick stores the first idea's title without locking it.
+update public.talks set title = 'Be your authentic self' where id = '7b000000-0000-0000-0000-000000000005';
 -- Level 2 on evidence needs a written override reason; Level 3 everywhere locks cleanly
 insert into public.ideas (id, user_id, talk_id, title_working, throughline, belief_challenged, score)
 values ('1b000000-0000-0000-0000-000000000052', 'bbbbbbbb-0000-0000-0000-000000000002', '7b000000-0000-0000-0000-000000000005',
@@ -398,6 +400,8 @@ select tests.check('step5: lock with an override reason succeeds',
   (select status from public.lock_idea('1b000000-0000-0000-0000-000000000052', 'The two hospital studies are listed in my evidence notes; I will cite them in the brief.')) = 'locked');
 select tests.check('step5: lock moves the talk to Discover and snapshots the profile',
   (select stage = 'discover' and idea_id = '1b000000-0000-0000-0000-000000000052' and profile_snapshot is not null and profile_snapshot ? 'expertise_line' and not (profile_snapshot ? 'headshot_path') from public.talks where id = '7b000000-0000-0000-0000-000000000005'));
+select tests.check('0043: locking a different idea replaces the title picked during onboarding',
+  (select title = 'Hospital checklists fail without a stop rule' from public.talks where id = '7b000000-0000-0000-0000-000000000005'));
 select tests.check('step5: lock awards the idea_locked milestone', (select count(*) from public.milestones where user_id = 'bbbbbbbb-0000-0000-0000-000000000002' and talk_id = '7b000000-0000-0000-0000-000000000005' and key = 'idea_locked') = 1);
 select tests.check('step5: lock logs activity for the week', (select count(*) from public.activity_log where user_id = 'bbbbbbbb-0000-0000-0000-000000000002' and kind = 'idea_locked') = 1);
 select tests.expect_error('step5: a second idea cannot be locked on the same talk', $q$select public.lock_idea('1b000000-0000-0000-0000-000000000051', 'x')$q$, 'ANOTHER_IDEA_LOCKED');
@@ -430,6 +434,8 @@ select tests.expect_error('step5: unlock needs a reason', $q$select public.unloc
 select public.unlock_idea('7b000000-0000-0000-0000-000000000005', 'Changing the angle to the stop rule itself');
 select tests.check('step5: unlock returns the idea to candidate and the talk to Position',
   (select status = 'candidate' from public.ideas where id = '1b000000-0000-0000-0000-000000000052') and (select stage = 'position' and idea_id is null from public.talks where id = '7b000000-0000-0000-0000-000000000005'));
+select tests.check('0043: unlocking clears the talk title',
+  (select title is null from public.talks where id = '7b000000-0000-0000-0000-000000000005'));
 select tests.check('step5: unlock marks the pitch pack stale', (select stale from public.pitch_packs where id = '9b000000-0000-0000-0000-000000000005'));
 select tests.check('step5: member sees no audit rows', (select count(*) from public.audit_log) = 0);
 reset role;
@@ -1329,6 +1335,45 @@ select tests.check('BUG-24: readiness-checked send-anyway and withdrawn sends ar
     (select sum(public.ready_applications_sent(user_id)) from (select distinct user_id from public.applications) a));
 select tests.logout();
 reset role;
+
+-- Migration 0043: an extension's stored flag is not a claim that it is still current.
+update public.memberships set extension_active = true, extension_until = now() - interval '1 day'
+where user_id = 'aaaaaaaa-0000-0000-0000-000000000001';
+update public.memberships set extension_active = true, extension_until = now() + interval '1 day'
+where user_id = 'bbbbbbbb-0000-0000-0000-000000000002';
+update public.memberships set extension_active = true, extension_until = null
+where user_id = 'cccccccc-0000-0000-0000-000000000003';
+set role authenticated;
+select tests.login('dddddddd-0000-0000-0000-000000000004');
+select tests.check('0043: admins see expired, current and open-ended extensions correctly',
+  (select not extension_active from public.admin_members('a@example.com') where user_id = 'aaaaaaaa-0000-0000-0000-000000000001')
+  and (select extension_active from public.admin_members('b@example.com') where user_id = 'bbbbbbbb-0000-0000-0000-000000000002')
+  and (select extension_active from public.admin_members('curator@example.com')));
+select tests.logout();
+reset role;
+
+-- Removing a prior stage invalidates the owning member's drafts but leaves others and submitted applications alone.
+update public.pitch_packs set stale = false where id in ('9a000000-0000-0000-0000-000000000001', '9b000000-0000-0000-0000-000000000005');
+insert into public.applications (id, user_id, talk_id, status, event_name_manual) values
+  ('00430000-0000-0000-0000-000000000001', 'bbbbbbbb-0000-0000-0000-000000000002', '7b000000-0000-0000-0000-000000000005', 'planned', 'Draft event'),
+  ('00430000-0000-0000-0000-000000000002', 'bbbbbbbb-0000-0000-0000-000000000002', '7b000000-0000-0000-0000-000000000005', 'applied', 'Submitted event');
+set role authenticated;
+select tests.login('aaaaaaaa-0000-0000-0000-000000000001');
+delete from public.prior_stages where id = '5b000000-0000-0000-0000-000000000001';
+select tests.login('bbbbbbbb-0000-0000-0000-000000000002');
+select tests.check('0043: another member cannot delete the stage or invalidate its pack',
+  exists (select 1 from public.prior_stages where id = '5b000000-0000-0000-0000-000000000001')
+  and (select not stale from public.pitch_packs where id = '9b000000-0000-0000-0000-000000000005'));
+delete from public.prior_stages where id = '5b000000-0000-0000-0000-000000000001';
+select tests.check('0043: deleting a stage marks the owner pack and draft application stale',
+  not exists (select 1 from public.prior_stages where id = '5b000000-0000-0000-0000-000000000001')
+  and (select stale from public.pitch_packs where id = '9b000000-0000-0000-0000-000000000005')
+  and (select stale from public.applications where id = '00430000-0000-0000-0000-000000000001')
+  and (select not stale from public.applications where id = '00430000-0000-0000-0000-000000000002'));
+select tests.logout();
+reset role;
+select tests.check('0043: prior stage delete leaves the other member pack current',
+  (select not stale from public.pitch_packs where id = '9a000000-0000-0000-0000-000000000001'));
 
 commit;
 

@@ -1,3 +1,5 @@
+import { readPlanState } from "@/lib/access";
+import { PlanPauseNotice } from "@/components/ui/PlanPauseNotice";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Card, StatusBadge, type PipelineStatus } from "@onebigtalk/ui";
@@ -29,6 +31,7 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
     sb.rpc("ready_applications_detail", { p_user: user.id }),
     sb.rpc("has_member_access", { p_user: user.id }),
   ]);
+  const planState = access ? undefined : accessError ? null : await readPlanState(sb, user.id).catch(() => null);
   const role = await currentRole();
   // A2-M32: a plan check that failed is not "no access".
   const showCohort = !accessError && (!!access || role?.role === "admin");
@@ -51,7 +54,8 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
       </div>
       <GuidedHint title="How the board works">Follow each application from planned to a decision. You write and submit on the organizer's own form, then tick "I submitted the organizer form" here.</GuidedHint>
       {!appsError && activeDrafts >= 5 && <div role="status" className="rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface-2)] p-3 t-compact">You have {activeDrafts} applications in Drafting or Ready. Finish one, or press Park this application on one you will not finish, before starting another. Organizers get better applications that way.</div>}
-      {!appsError && !accessError && !access && cards.length >= 1 && <div role="status" className="rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface-2)] p-3 t-compact">The free plan keeps one application record. Members keep every application, personalize each one and see the Readiness Review.</div>}
+      {planState?.paused && <PlanPauseNotice until={planState.pausedUntil} />}
+      {!appsError && planState && !planState.paid && cards.length >= 1 && <div role="status" className="rounded-[var(--radius)] border border-[var(--border-subtle)] bg-[var(--surface-2)] p-3 t-compact">The free plan keeps one application record. Members keep every application, personalize each one and see the Readiness Review.</div>}
       <Card className="flex flex-col gap-2">
         <h2 className="t-section">Already applied somewhere?</h2>
         <LogExisting talkId={talk.id} open={sp.log === "1"} />

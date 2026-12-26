@@ -6,9 +6,10 @@ import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { attemptToken, complianceNotice, generationId, replacingAttempt, runActionForUser, profileText } from "@/lib/ai/server";
 import { friendlyDatabaseError } from "@/lib/errors/friendly";
 import { INTERVIEW_PROMPTS, renderDossier, validateAnswer, type Answers } from "@/lib/find/interview";
-import { lockCheck, rubricScores, type Scorecard } from "@/lib/find/ideaRules";
+import { IDEA_FIELD_MAX_CHARS, lockCheck, rubricScores, type Scorecard } from "@/lib/find/ideaRules";
 import { ideaFieldKey } from "@/lib/workspace/fieldKeys";
 import { recordFieldVersion } from "@/lib/workspace/fields";
+import { TEMPLATES, wordCount } from "@/lib/workspace/sentences";
 
 // Idea Lab server actions (6.1). Every AI call goes through runActionForUser, so plan, allowance, fair use,
 // credits and the linter apply. Rows are written with RLS on as the member.
@@ -193,7 +194,15 @@ export async function refineThroughline(ideaId: string, steer: string, replaces?
 export async function updateIdeaField(ideaId: string, field: EditableField, value: string, source: "user" | "llm" = "user"): Promise<ActionResult<{ unscored: boolean }>> {
   const { user, sb } = await me();
   if (!EDITABLE.includes(field)) return { ok: false, code: "BAD_FIELD", message: "That field cannot be edited." };
-  const v = field === "throughline" ? clampWords(value, 15) : String(value ?? "").slice(0, 2000);
+  if (typeof value !== "string") return { ok: false, code: "BAD_INPUT", message: "Enter text for this field." };
+  const v = field === "throughline" ? value.trim() : value;
+  const wordLimit = TEMPLATES.hook.maxWords;
+  if (field === "throughline" && wordCount(v) > wordLimit) {
+    return { ok: false, code: "TOO_LONG", message: `Your idea sentence can be ${wordLimit} words at most. Shorten it and save again.` };
+  }
+  if (field !== "throughline" && v.length > IDEA_FIELD_MAX_CHARS) {
+    return { ok: false, code: "TOO_LONG", message: `This field can be ${IDEA_FIELD_MAX_CHARS.toLocaleString("en-US")} characters at most. Shorten it and save again.` };
+  }
   const fieldSource = source === "llm" ? "llm" : "user";
   for (let attempt = 0; attempt < 3; attempt++) {
     const { data: current } = await sb.from("ideas").select("*").eq("id", ideaId).eq("user_id", user.id).maybeSingle();
@@ -274,7 +283,9 @@ export async function pickIdea(ideaId: string): Promise<ActionResult> {
   const { user, sb } = await me();
   const { data: idea } = await sb.from("ideas").select("talk_id, title_working").eq("id", ideaId).eq("user_id", user.id).maybeSingle();
   if (!idea) return { ok: false, code: "NOT_FOUND", message: "That idea is not here." };
-  const { error } = await sb.from("talks").update({ title: idea.title_working }).eq("id", idea.talk_id).eq("user_id", user.id);
+  const { data: picked, error } = await sb.from("talks").update({ title: idea.title_working })
+    .eq("id", idea.talk_id).eq("user_id", user.id).is("idea_id", null).select("id").maybeSingle();
   if (error) return { ok: false, code: "SAVE_FAILED", message: "Could not save your pick." };
+  if (!picked) return { ok: false, code: "ANOTHER_IDEA_LOCKED", message: "This talk already has a locked idea." };
   return { ok: true };
 }

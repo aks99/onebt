@@ -402,6 +402,14 @@ describe("reviewVisibility", () => {
     expect(call[1].vars).toMatchObject({ name: NAME, idea_sentence: IDEA, promise: "I help teams rest." });
     expect(JSON.parse(call[1].vars.findings_json).pages[0].title).toContain("Rest and recovery");
   });
+  it("omits a legacy promise whose completion flag was set on a template", async () => {
+    await ready();
+    const promise = world.tables.talk_sentences.find((r) => r.key === "promise")!;
+    promise.sentence = "I help teams [see or get] more rest.";
+    world.generate.mockResolvedValue({ ok: true, result: { output: out, llmCallId: "c1", linterRan: true } });
+    expect((await reviewVisibility("t1")).ok).toBe(true);
+    expect(world.generate.mock.calls[0][1].vars.promise).toBe("");
+  });
   it("uses the same attempt for the same findings and a new one when they change", async () => {
     await ready();
     world.generate.mockResolvedValue({ ok: true, result: { output: out, llmCallId: "c1", linterRan: true } });

@@ -1,15 +1,17 @@
 "use client";
 import { useRef, useState, useTransition } from "react";
+import { createSaveQueue } from "@/lib/phase2-client";
 import { Button, Card } from "@onebigtalk/ui";
 import { GuidedHint } from "@/components/ui/GuidedHint";
 import { AiActionNote } from "@/components/ui/AiActionNote";
-import { aiNote } from "@/lib/ui/copy";
+import { aiNote, GENERIC_ERROR } from "@/lib/ui/copy";
 import { LinterNotice, MsgBanner, Notice, PageHead, inputClass, taClass, type LinterFlagItem, type Msg } from "@/components/amplify/shared";
 import { savedMark } from "@/lib/ui/serverState";
 import { STAGE_TYPES, STAGE_TYPE_LABELS, STEP_STATUSES, STEP_STATUS_LABELS, callPhase2bAi, newStepId, postPhase2b, type StageLadderStep, type StageType, type StepStatus } from "@/lib/phase2b-client";
 
 // F1.5.4 Stage ladder: stepping-stone stages to build experience before applying. Suggestions, not guarantees.
-export function StageLadder({ talkId, lockedIdea, priorStages, initial }: { talkId: string; lockedIdea: string; priorStages: string[]; initial: StageLadderStep[] }) {
+export function StageLadder({ talkId, updatedAt = null, lockedIdea, priorStages, initial }: { talkId: string; updatedAt?: string | null; lockedIdea: string; priorStages: string[]; initial: StageLadderStep[] }) {
+  const queue = useRef(createSaveQueue(updatedAt, (kind, id, payload) => postPhase2b({ ...payload, kind, talkId: id }))).current;
   const [steps, setSteps] = useState(initial); const [goal, setGoal] = useState("");
   const stepsRef = useRef(initial);
   const [msg, setMsg] = useState<Msg>(null); const [ok, setOk] = useState<string | null>(null); const [pending, start] = useTransition();
@@ -26,11 +28,11 @@ export function StageLadder({ talkId, lockedIdea, priorStages, initial }: { talk
   const confirmed = useRef(initial);
   const persistNow = async (next: StageLadderStep[], done: string) => {
     setStepsSync(next);
-    const r = await postPhase2b({ kind: "stage_ladder_save", talkId, steps: next });
+    const r = await queue.save("stage_ladder_save", talkId, { steps: next });
     if (!r.ok) {
       setStepsSync(confirmed.current);
       setOk(null);
-      setMsg({ code: r.code ?? "ERROR", message: r.message });
+      setMsg({ code: r.code ?? "ERROR", message: r.message ?? GENERIC_ERROR });
       return false;
     }
     confirmed.current = next;

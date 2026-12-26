@@ -87,7 +87,7 @@ export async function draftStoryFromNotes(talkId: string, input: { storyType: St
     const [idea, themes] = await Promise.all([lockedIdeaText(me.sb, me.talk.id), loadThemeOptions(me.sb, me.talk.id)]);
     const r = await runMemberGeneration<Drafted>("story_card", {
       talkId: me.talk.id, attempt: replacingAttempt(replaces), idempotencyKey: `story:${me.talk.id}:${storyType}`,
-      vars: { type_instruction: `Use story_type ${storyType}.`, themes: themes.length ? themes.join(", ") : "none", locked_idea: idea || "none yet", note_kind: "core story note", note: own },
+      vars: { type_instruction: `Use story_type ${storyType}.`, themes: themes.length ? themes.join(", ") : "none", locked_idea: idea.slice(0, 2000) || "none yet", note_kind: "core story note", note: own },
     });
     if (!r.ok) return { ok: false, code: r.code, message: r.message, detail: r.detail };
     const { card, missing } = cardFromDraft(r.result.output, storyType);

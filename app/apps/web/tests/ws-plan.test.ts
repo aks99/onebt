@@ -137,7 +137,7 @@ describe("templates", () => {
     const w = buildWeeks("hook_clarity", "target_fit");
     expect(w.map((x) => x.focus)).toEqual(["Hook clarity", "Target list fit", "Pitching", "Visibility and scorecard"]);
     expect(w.map((x) => x.week)).toEqual([1, 2, 3, 4]);
-    expect(w[0].actions[0].id).toBe("hook_clarity.1");
+    expect(w[0].actions[0]).toMatchObject({ id: "hook_clarity.1", href: "/find/idea-lab" });
     expect(w.every((x) => x.actions.every((a) => !a.done && a.done_at === null))).toBe(true);
   });
   it("never repeats the anchor as the second focus", () => {
@@ -175,6 +175,10 @@ describe("plan helpers", () => {
     expect(w).toHaveLength(1);
     expect(w[0].actions).toEqual([{ id: "a", text: "x".repeat(300), href: null, done: false, done_at: null }]);
   });
+  it("corrects the first hook action in a saved plan and preserves its completion", () => {
+    const weeks = parseWeeks([{ actions: [{ id: "hook_clarity.1", text: "Write your idea in 15 words or fewer.", href: "/find/promise", done: true, done_at: "2026-12-25" }] }]);
+    expect(weeks[0].actions[0]).toMatchObject({ href: "/find/idea-lab", done: true, done_at: "2026-12-25" });
+  });
   it("applyTick is idempotent and reports unknown ids", () => {
     const w = base();
     expect(applyTick(w, "nope", true, "n")).toMatchObject({ found: false, changed: false });
@@ -190,7 +194,7 @@ describe("plan helpers", () => {
       { week: 2, actions: [{ id: "bio_authority.1", text: "z".repeat(400) }] },
     ] };
     const m = mergeTailored(base(), out);
-    expect(m[0].actions[0]).toMatchObject({ text: "Specific words", done: true, done_at: "2026-12-25T00:00:00Z", href: "/find/promise" });
+    expect(m[0].actions[0]).toMatchObject({ text: "Specific words", done: true, done_at: "2026-12-25T00:00:00Z", href: "/find/idea-lab" });
     expect(m[0].actions[1].text).toBe(base()[0].actions[1].text);
     expect(m[0].focus).toBe("Hook clarity");
     expect(m[1].actions[0].text).toHaveLength(300);
@@ -316,7 +320,7 @@ describe("tailorPlan", () => {
     expect(p.weeks[0].actions[0].text).toContain("nurses");
     expect(p.weeks[0].actions[1].done).toBe(true);
     expect(p.actions_done).toBe(1);
-    expect(p.weeks[0].actions[0].href).toBe("/find/promise");
+    expect(p.weeks[0].actions[0].href).toBe("/find/idea-lab");
     expect(p.where_start).toBe("Start with the hook.");
   });
   it("never replaces what the member wrote in Where I will start", async () => {

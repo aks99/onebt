@@ -1,3 +1,5 @@
+import { actionSpec } from "@onebigtalk/prompts";
+import { inputSizeError } from "@/lib/ai/runAiAction";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { activePreviewRole } from "@/lib/preview/server";
@@ -12,7 +14,7 @@ import { workspaceRefusal } from "./switch";
 
 // The one door for the workspace's drafting actions (plan 5.0). Every refusal below happens before the rate count is
 // spent and before anything reaches the model, in this order: preview role, signed in, the workspace switch, the talk is
-// the caller's, brand tool access (has_paid_member_access), rate limit, then the shared runner (plan, size, credits, linter, retry).
+// the caller's, brand tool access (has_paid_member_access), input size, rate limit, then the shared runner.
 
 const refuse = (code: string, message: string): { ok: false; code: string; message: string } => ({ ok: false, code, message });
 
@@ -44,6 +46,8 @@ export async function runMemberGeneration<T = unknown>(action: WorkspaceAction, 
       return until ? refuse("PLAN_PAUSED", pausedSentence(until)) : refuse("PLAN_REQUIRED", "This is a member feature.");
     }
 
+    const oversize = inputSizeError(req.vars ?? {}, actionSpec(action));
+    if (oversize) return { ...refuse(oversize.code, oversize.message), detail: oversize.detail };
     if (!(await underLimit(db, limit.bucket, subjectHash(user.id), limit.rule))) return refuse("RATE_LIMITED", limitMessage(limit.rule));
   } catch {
     return refuse("TRY_AGAIN", "We could not check that just now. Nothing was sent or charged. Try again.");

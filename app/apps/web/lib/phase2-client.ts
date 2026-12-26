@@ -194,13 +194,13 @@ export async function postAmplify(resource: string, talkId: string, payload: unk
 // carrying the updated_at that the save before it returned, so a member never conflicts with their own autosave. `seen`
 // is the stamp the page loaded: null when it loaded no row, undefined when unknown (the server then keeps the old way).
 // The stamp is kept as the exact text the database gave, never turned into a Date.
-export function createSaveQueue(initial: string | null | undefined) {
+export function createSaveQueue(initial: string | null | undefined, post: (resource: string, talkId: string, payload: Record<string, unknown>) => ReturnType<typeof postAmplify> = postAmplify) {
   let seen = initial;
   let tail: Promise<unknown> = Promise.resolve();
   return {
     save(resource: string, talkId: string, payload: Record<string, unknown>) {
       const run = tail.then(async () => {
-        const r = await postAmplify(resource, talkId, seen === undefined ? payload : { ...payload, seen });
+        const r = await post(resource, talkId, seen === undefined ? payload : { ...payload, seen });
         if (r.ok && typeof r.data?.updated_at === "string") seen = r.data.updated_at;
         return r;
       });

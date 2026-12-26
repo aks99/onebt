@@ -1,3 +1,4 @@
+import { hasTemplatePlaceholder } from "./sentences";
 import type { SentenceKey, SentenceRow } from "./types";
 
 // The speaker's own saved sentences, as one block of context for the pitch and avatar prompts (plan 5.1 and 5.3). Pure.
@@ -21,6 +22,7 @@ export function positioningText(rows: readonly Pick<SentenceRow, "key" | "senten
   const byKey = new Map<string, string>();
   for (const r of Array.isArray(rows) ? rows : []) {
     if (!r || r.complete !== true || byKey.has(r.key)) continue;
+    if (typeof r.sentence !== "string" || hasTemplatePlaceholder(r.sentence)) continue;
     const text = tidy(r.sentence, 1200);
     if (text) byKey.set(r.key, text);
   }

@@ -1,16 +1,18 @@
 "use client";
 import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
 import { fingerprint, savedMark } from "@/lib/ui/serverState";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
+import { createSaveQueue } from "@/lib/phase2-client";
 import { Button, Card } from "@onebigtalk/ui";
 import { GuidedHint } from "@/components/ui/GuidedHint";
 import { AiActionNote } from "@/components/ui/AiActionNote";
-import { aiNote } from "@/lib/ui/copy";
+import { aiNote, GENERIC_ERROR } from "@/lib/ui/copy";
 import { LinterNotice, MsgBanner, Notice, PageHead, inputClass, taClass, type LinterFlagItem, type Msg } from "@/components/amplify/shared";
 import { TEDX_REMINDER, callPhase2bAi, postPhase2b, type TitleCandidate } from "@/lib/phase2b-client";
 
 // F2.14 Catchphrase & title workshop. Compliance reminder is always visible, in either UI mode.
-export function TitleWorkshop({ talkId, lockedIdea, initialCandidates, initialWinner }: { talkId: string; lockedIdea: string; initialCandidates: TitleCandidate[]; initialWinner: { title: string; catchphrase: string } | null }) {
+export function TitleWorkshop({ talkId, updatedAt = null, lockedIdea, initialCandidates, initialWinner }: { talkId: string; updatedAt?: string | null; lockedIdea: string; initialCandidates: TitleCandidate[]; initialWinner: { title: string; catchphrase: string } | null }) {
+  const queue = useRef(createSaveQueue(updatedAt, (kind, id, payload) => postPhase2b({ ...payload, kind, talkId: id }))).current;
   const [cands, setCands] = useState<TitleCandidate[]>(initialCandidates);
   const [winner, setWinner] = useState(initialWinner);
   const [audience, setAudience] = useState(""); const [notes, setNotes] = useState("");
@@ -35,8 +37,8 @@ export function TitleWorkshop({ talkId, lockedIdea, initialCandidates, initialWi
   const persist = (list: TitleCandidate[], w: { title: string; catchphrase: string } | null, done: string, onSuccess?: () => void) => {
     setMsg(null); setOk(null);
     start(async () => {
-      const r = await postPhase2b({ kind: "title_save", talkId, candidates: list, winner_title: w?.title ?? "", winner_catchphrase: w?.catchphrase ?? "" });
-      if (!r.ok) return fail(r.message, r.code);
+      const r = await queue.save("title_save", talkId, { candidates: list, winner_title: w?.title ?? "", winner_catchphrase: w?.catchphrase ?? "" });
+      if (!r.ok) return fail(r.message ?? GENERIC_ERROR, r.code);
       onSuccess?.();
       setSaved(fingerprint({ cands: list, winner: w }));
       setOk(done);

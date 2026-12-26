@@ -21,44 +21,46 @@ export const FIX_HREF: Record<Exclude<DimensionKey, "stage_readiness">, string> 
 };
 export const STAGE_HREF = { before: "/write/brief", after: "/deliver/memorize" } as const;
 
-/** The link for a dimension, from the table only. A saved stage_readiness row may carry either of its two table links. */
+/** The fallback when a dimension has no failed check. */
 export function hrefFor(key: DimensionKey, saved?: unknown): string {
   if (key === "stage_readiness") return saved === STAGE_HREF.after ? STAGE_HREF.after : STAGE_HREF.before;
   return FIX_HREF[key];
 }
 
-// The action a failed check turns into. Keyed by the check id.
-const ACTIONS: Record<string, string> = {
-  idea_locked: "Lock your idea in the Idea Lab",
-  idea_gate: "Rescore your idea and work on what holds it back",
-  belief_filled: "Write the belief your idea challenges",
-  hook_exists: "Write your idea in one sentence",
-  hook_short: "Cut your idea sentence to 15 words or fewer",
-  party_saved: "Save your say-it-at-a-party version",
-  stories_three: "Save three core stories",
-  stories_seven: "Save all seven core story types",
-  stories_details: "Give every core story a turning point and a takeaway",
-  bio_exists: "Write a short bio",
-  bio_why_you: "Fill in why you are the one to give this talk",
-  bio_prior_stage: "Log one stage you have already spoken on",
-  video_link: "Save a link to your pitch video in the kit",
-  video_shots: "Tick six of the eight items on the shot checklist",
-  video_review: "Type all four self-review answers",
-  target_three: "Track three or more events",
-  target_actionable: "Save an event you can still apply to",
-  target_avatar: "Save your audience profile",
-  pitch_fresh: "Build your Pitch Pack, or refresh it after your edits",
-  pitch_statement: "Bring your idea statement to 150 to 260 words",
-  pitch_promise: "Complete your Speaker Promise",
-  stage_brief: "Save your Idea Brief",
-  stage_prior: "Log one stage you have already spoken on",
-  stage_review: "Type a self-review of your pitch video in the kit",
-  stage_script: "Lock your script",
-  stage_fit: "Time a run of your locked script that fits your slot",
-  stage_beats: "Master 80% of your beats",
+// Each first failed check tells the member what to do and takes them to the tool that does it.
+const ACTIONS: Record<string, { text: string; href: string }> = {
+  idea_locked: { text: "Lock your idea in the Idea Lab", href: "/find/idea-lab" },
+  idea_gate: { text: "Rescore your idea and work on what holds it back", href: "/find/idea-lab" },
+  belief_filled: { text: "Write the belief your idea challenges", href: "/find/idea-lab" },
+  hook_exists: { text: "Write your idea in one sentence", href: "/find/idea-lab" },
+  hook_short: { text: "Cut your idea sentence to 15 words or fewer", href: "/find/idea-lab" },
+  party_saved: { text: "Save your say-it-at-a-party version", href: "/find/promise" },
+  stories_three: { text: "Save three core stories", href: "/write/stories" },
+  stories_seven: { text: "Save all seven core story types", href: "/write/stories" },
+  stories_details: { text: "Give every core story a turning point and a takeaway", href: "/write/stories" },
+  bio_exists: { text: "Write a short bio", href: "/find/pitch" },
+  bio_why_you: { text: "Fill in why you are the one to give this talk", href: "/find/pitch" },
+  bio_prior_stage: { text: "Log one stage you have already spoken on", href: "/find/prior-stages" },
+  video_link: { text: "Save a link to your pitch video in the kit", href: "/find/pitch" },
+  video_shots: { text: "Tick six of the eight items on the shot checklist", href: "/find/pitch" },
+  video_review: { text: "Type all four self-review answers", href: "/find/pitch" },
+  target_three: { text: "Track three or more events", href: "/find/events" },
+  target_actionable: { text: "Save an event you can still apply to", href: "/find/events" },
+  target_avatar: { text: "Save your audience profile", href: "/find/avatar" },
+  pitch_fresh: { text: "Build your Pitch Pack, or refresh it after your edits", href: "/find/pitch" },
+  pitch_statement: { text: "Bring your idea statement to 150 to 260 words", href: "/find/pitch" },
+  pitch_promise: { text: "Complete your Speaker Promise", href: "/find/promise" },
+  stage_brief: { text: "Save your Idea Brief", href: "/write/brief" },
+  stage_prior: { text: "Log one stage you have already spoken on", href: "/find/prior-stages" },
+  stage_review: { text: "Type a self-review of your pitch video in the kit", href: "/find/pitch" },
+  stage_script: { text: "Lock your script", href: "/write/script" },
+  stage_fit: { text: "Time a run of your locked script that fits your slot", href: "/deliver/timer" },
+  stage_beats: { text: "Master 80% of your beats", href: "/deliver/memorize" },
 };
-/** The action a check id turns into, or a safe sentence for an id this file does not know. */
-export const actionFor = (id: string): string => (Object.hasOwn(ACTIONS, id) ? ACTIONS[id] : "Work on this step");
+function firstFix(checks: readonly Pick<DimensionCheck, "ok" | "id">[]) {
+  const failed = checks.find((c) => !c.ok);
+  return failed && Object.hasOwn(ACTIONS, failed.id) ? ACTIONS[failed.id] : null;
+}
 
 const check = (id: string, ok: boolean, text: string): DimensionCheck => ({ id, ok, text });
 const filled = (s: unknown) => typeof s === "string" && s.trim().length > 0;
@@ -107,7 +109,7 @@ export const dimensionRules: DimensionRules = (e) => {
       check("stage_prior", e.priorStages >= 1, "You have logged a prior stage"),
       check("stage_review", e.selfReviewAnswers >= 1, "You have typed a self-review of your pitch")]],
   ];
-  return rows.map(([key, href, checks]) => ({ key, checks, href, rulesPct: Math.round((checks.filter((c) => c.ok).length / 3) * 100) } satisfies DimensionRuleResult));
+  return rows.map(([key, href, checks]) => ({ key, checks, href: firstFix(checks)?.href ?? href, rulesPct: Math.round((checks.filter((c) => c.ok).length / 3) * 100) } satisfies DimensionRuleResult));
 };
 
 // ----- the merge -----
@@ -132,13 +134,12 @@ export function mergeScorecard(rules: DimensionRuleResult[], modelDimensions: Mo
   const dimensions: DimensionResult[] = DIMENSIONS.map((key) => {
     const r = rules.find((x) => x.key === key);
     if (!r) throw new Error(`MISSING_RULES_${key}`);
-    const firstFailed = r.checks.find((c) => !c.ok);
-    const ruleFix = firstFailed ? actionFor(firstFailed.id) : NOTHING_TO_FIX;
+    const ruleFix = firstFix(r.checks);
     const m = model.get(key);
-    if (!m) return { key, score: r.rulesPct, rulesPct: r.rulesPct, level: null, checks: r.checks, reason: "", fix: ruleFix, href: r.href };
+    if (!m) return { key, score: r.rulesPct, rulesPct: r.rulesPct, level: null, checks: r.checks, reason: "", fix: ruleFix?.text ?? NOTHING_TO_FIX, href: r.href };
     const level = Math.min(4, Math.max(1, Math.round(m.level))) as 1 | 2 | 3 | 4;
     const score = Math.round(0.5 * r.rulesPct + 0.5 * ((level - 1) / 3) * 100);
-    return { key, score, rulesPct: r.rulesPct, level, checks: r.checks, reason: clip(m.reason, CAPS.reason), fix: clip(m.fix, CAPS.fix) || (firstFailed ? ruleFix : `Strengthen your ${DIMENSION_LABELS[key].toLowerCase()}`), href: r.href };
+    return { key, score, rulesPct: r.rulesPct, level, checks: r.checks, reason: clip(m.reason, CAPS.reason), fix: ruleFix?.text ?? (clip(m.fix, CAPS.fix) || `Strengthen your ${DIMENSION_LABELS[key].toLowerCase()}`), href: r.href };
   });
   const method = model.size > 0 ? "system" : "rules";
   const rank = (k: DimensionKey) => DIMENSION_TIE_ORDER.indexOf(k);
@@ -179,14 +180,19 @@ export function parseSavedScorecard(raw: unknown): SavedScorecard | null {
     seen.add(d.key);
     const checks = (Array.isArray(d.checks) ? d.checks : []).filter(obj).slice(0, 3)
       .map((c) => ({ id: typeof c.id === "string" ? c.id.slice(0, 40) : "", ok: c.ok === true, text: clip(c.text, 160) })).filter((c) => c.text);
-    found.push({ key: d.key, label: DIMENSION_LABELS[d.key], score, checks, reason: clip(d.reason, CAPS.reason), fix: clip(d.fix, CAPS.fix), href: hrefFor(d.key, d.href) });
+    const ruleFix = firstFix(checks);
+    const fallback = d.key === "stage_readiness" && checks.some((c) => c.id === "stage_script") ? STAGE_HREF.after : hrefFor(d.key, d.href);
+    found.push({ key: d.key, label: DIMENSION_LABELS[d.key], score, checks, reason: clip(d.reason, CAPS.reason),
+      fix: ruleFix?.text ?? clip(d.fix, CAPS.fix), href: ruleFix?.href ?? fallback });
   }
   const dimensions = DIMENSIONS.flatMap((k) => found.filter((d) => d.key === k));
   const topFixes: SavedScorecard["topFixes"] = [];
   for (const f of Array.isArray(raw.top_fixes) ? raw.top_fixes : []) {
     if (!obj(f) || !isKey(f.key) || topFixes.length >= 3) continue;
-    const title = clip(f.title, CAPS.title);
-    if (title) topFixes.push({ key: f.key, title, href: hrefFor(f.key, f.href) });
+    const dimension = found.find((d) => d.key === f.key);
+    const ruleFix = dimension && firstFix(dimension.checks);
+    const title = clip(ruleFix?.text ?? f.title, CAPS.title);
+    if (title) topFixes.push({ key: f.key, title, href: dimension?.href ?? hrefFor(f.key, f.href) });
   }
   return { id: raw.id, method: raw.method === "system" ? "system" : "rules", overall, createdAt: raw.created_at, dimensions, topFixes };
 }

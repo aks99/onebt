@@ -3,20 +3,11 @@ import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { officialVideoUrl } from "@/lib/amplify/rules";
 import { isAllowedHttpsUrl, normalizePressKit, validateClipPlan } from "@/lib/amplify/phase2";
 import { phase2Gate } from "@/lib/phase2-gate";
+import { saveWhole } from "@/lib/whole-document";
 
 export const runtime = "nodejs";
 const MAX_BODY_BYTES = 256 * 1024;
 const fail = (error: string, status = 400, message?: string) => NextResponse.json({ error, ...(message ? { message } : {}) }, { status });
-// Saves of the four whole-document tools check the row has not changed since this screen last saw it. `seen` is the
-// updated_at text exactly as the database gave it (microseconds, so it is never put through Date). null: this screen
-// loaded no row, so only an insert may win. undefined: a tab opened before this check existed, which still upserts.
-async function saveWhole(db: Awaited<ReturnType<typeof supabaseServer>>, table: string, userId: string, talkId: string, seen: unknown, fields: Record<string, unknown>): Promise<{ stamp?: string; conflict?: boolean; error?: unknown }> {
-  if (seen !== undefined && seen !== null && typeof seen !== "string") return { error: "INVALID_SEEN" };
-  if (seen === undefined) { const { data, error } = await db.from(table).upsert({ user_id: userId, talk_id: talkId, ...fields }).select("updated_at").maybeSingle(); return { stamp: data?.updated_at, error }; }
-  if (seen === null) { const { data, error } = await db.from(table).insert({ user_id: userId, talk_id: talkId, ...fields }).select("updated_at").maybeSingle(); return error?.code === "23505" ? { conflict: true } : { stamp: data?.updated_at, error }; }
-  const { data, error } = await db.from(table).update(fields).eq("talk_id", talkId).eq("user_id", userId).eq("updated_at", seen).select("updated_at").maybeSingle();
-  return error ? { error } : data ? { stamp: data.updated_at } : { conflict: true };
-}
 export async function GET(req: Request) {
   const user = await currentUser(); if (!user) return fail("UNAUTHENTICATED", 401);
   const u = new URL(req.url), resource = u.searchParams.get("resource"), talkId = u.searchParams.get("talkId"), db = await supabaseServer();

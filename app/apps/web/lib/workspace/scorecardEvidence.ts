@@ -4,7 +4,7 @@ import type { Talk } from "@/lib/talks";
 import type { WorkspaceSb } from "./access";
 import { journeyStateFor } from "./load";
 import { dimensionRules } from "./scorecard";
-import { wordCount } from "./sentences";
+import { hasTemplatePlaceholder, wordCount } from "./sentences";
 import type { RuleEvidence, StoryType } from "./types";
 
 // What the Readiness Scorecard reads (plan 5.4). Server side, through the member's own client. Every read must succeed:
@@ -42,7 +42,7 @@ async function gather(sb: WorkspaceSb, userId: string, talk: Talk): Promise<Gath
 
     const ideaRow = (idea.data ?? null) as Obj | null;
     // Only finished sentences: a half-filled one still shows its bracketed blanks and is neither a bio nor evidence.
-    const sentenceRows = ((sentences.data ?? []) as Obj[]).filter((r) => typeof r.key === "string" && r.complete === true);
+    const sentenceRows = ((sentences.data ?? []) as Obj[]).filter((r) => r.complete === true && typeof r.sentence === "string" && !hasTemplatePlaceholder(r.sentence));
     const sentenceOf = (key: string) => sentenceRows.find((r) => r.key === key);
     const pack = (packs.data ?? null) as Obj | null;
     const fields: Obj = isObj(pack?.fields) ? pack!.fields as Obj : {};

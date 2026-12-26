@@ -1,7 +1,7 @@
 import { MembersOnly } from "@/components/workspace/MembersOnly";
 import { PromiseBuilder } from "@/components/promise/PromiseBuilder";
 import { openWorkspaceScreen } from "@/lib/workspace/access";
-import { TEMPLATES, SENTENCE_KEYS } from "@/lib/workspace/sentences";
+import { hasTemplatePlaceholder, TEMPLATES, SENTENCE_KEYS } from "@/lib/workspace/sentences";
 import type { SentenceRow } from "@/lib/workspace/types";
 
 export const dynamic = "force-dynamic";
@@ -31,7 +31,7 @@ export default async function PromisePage() {
       </MembersOnly>
     );
   }
-  const saved = Object.fromEntries(rows.map((r) => [r.key, { parts: r.parts ?? {}, sentence: r.sentence, mode: r.mode, source: r.source, complete: r.complete }]));
+  const saved = Object.fromEntries(rows.map((r) => [r.key, { parts: r.parts ?? {}, sentence: r.sentence, mode: r.mode, source: r.source, complete: r.complete && !hasTemplatePlaceholder(r.sentence) }]));
   return (
     <div className="flex flex-col gap-4">
       <h1 className="t-page-title">Speaker Promise</h1>

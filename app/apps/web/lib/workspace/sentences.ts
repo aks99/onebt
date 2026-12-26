@@ -33,8 +33,7 @@ export const TEMPLATES: Record<SentenceKey, SentenceSpec> = {
 export const SENTENCE_KEYS = Object.keys(TEMPLATES) as SentenceKey[];
 const specFor = (key: unknown): SentenceSpec | null => (typeof key === "string" && Object.hasOwn(TEMPLATES, key) ? TEMPLATES[key as SentenceKey] : null);
 
-/** Words, counted the way the database and clampWords count them: everything between spaces, a lone dash included. A
- * kinder count here would call a 15-word idea sentence complete and let the save cut its last word. */
+/** Words between whitespace, including a lone dash, as in the idea sentence limit. */
 export function wordCount(text: string): number {
   return String(text ?? "").split(/\s+/).filter(Boolean).length;
 }
@@ -125,6 +124,13 @@ export function compose(key: SentenceKey, parts: unknown, opts: { blanks?: "show
   return out.trim();
 }
 
+const PLACEHOLDERS = new Set(Object.values(TEMPLATES).flatMap((template) =>
+  template.slots.map((slot) => `[${slot.placeholder.toLowerCase()}]`)));
+
+export function hasTemplatePlaceholder(text: string): boolean {
+  return (text.match(/\[[^\[\]]*\]/g) ?? []).some((part) => PLACEHOLDERS.has(clean(part).toLowerCase()));
+}
+
 /** Complete: every blank filled (builder) or at least 20 characters (freeform), and within the word limit. The party
  * version has no blanks, so it is always judged as freeform. */
 export function isComplete(key: SentenceKey, parts: unknown, mode: "builder" | "freeform", sentence: string): boolean {
@@ -132,9 +138,10 @@ export function isComplete(key: SentenceKey, parts: unknown, mode: "builder" | "
   if (!spec) return false;
   if (mode === "freeform" || spec.freeformOnly) {
     const text = typeof sentence === "string" ? sentence.trim() : "";
-    return text.length >= 20 && wordCount(text) <= spec.maxWords;
+    return text.length >= 20 && !hasTemplatePlaceholder(text) && wordCount(text) <= spec.maxWords;
   }
   const p = validateParts(key, parts);
   if (!spec.slots.every((s) => p[s.id])) return false;
-  return wordCount(compose(key, p)) <= spec.maxWords;
+  const text = compose(key, p);
+  return !hasTemplatePlaceholder(text) && wordCount(text) <= spec.maxWords;
 }

@@ -1,3 +1,5 @@
+export const IDEA_FIELD_MAX_CHARS = 2000;
+
 // Idea Lock gate (F1.1.9, 13.3) and the fresh-idea overlap check (F1.5.3) as pure TypeScript, for instant UI
 // feedback. The database functions idea_lock_check and topic_overlap are the authority; these mirror them.
 

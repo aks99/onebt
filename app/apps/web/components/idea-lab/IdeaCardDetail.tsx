@@ -3,7 +3,7 @@ import { useId, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AIDraftBlock, Button, Card, LinterFlag } from "@onebigtalk/ui";
 import { expandIdea, lockIdea, refineThroughline, rescoreIdea, updateIdeaField } from "@/app/(app)/find/idea-lab/actions";
-import { RUBRIC, lockCheck, rubricScores, totalScore, type StoredIdeaScore } from "@/lib/find/ideaRules";
+import { IDEA_FIELD_MAX_CHARS, RUBRIC, lockCheck, rubricScores, totalScore, type StoredIdeaScore } from "@/lib/find/ideaRules";
 import { RubricRow, UnlockButton } from "./IdeaGrid";
 import { Gate, gateFor } from "@/components/Gate";
 import { ErrorNote } from "@/components/ui/ErrorNote";
@@ -15,6 +15,7 @@ import { GENERIC_ERROR } from "@/lib/ui/copy";
 import { HookBuilderCard, type BuilderCardSaved } from "@/components/promise/BuilderCards";
 import { FieldTools } from "@/components/workspace/FieldTools";
 import { ideaFieldKey } from "@/lib/workspace/fieldKeys";
+import { TEMPLATES, wordCount } from "@/lib/workspace/sentences";
 
 export interface IdeaDetail {
   id: string; talk_id: string; status: "candidate" | "locked" | "archived"; source: string;
@@ -96,6 +97,9 @@ export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft, build
               {isEditing ? (
                 <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); run("Edit", async () => { const r = await updateIdeaField(idea.id, f.key, draft); if (r.ok) setEditing(null); return r; }); }}>
                   <textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={3} className="w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-3 t-body" aria-label={f.title} />
+                  <p className="t-metadata tabular text-[var(--text-secondary)]">{f.key === "throughline"
+                    ? `${wordCount(draft)} of ${TEMPLATES.hook.maxWords} words`
+                    : `${draft.length} of ${IDEA_FIELD_MAX_CHARS} characters`}</p>
                   <div className="flex gap-2"><Button size="sm" type="submit" loading={pending}>Save as my words</Button><Button size="sm" type="button" variant="ghost" onClick={() => setEditing(null)}>Cancel</Button></div>
                 </form>
               ) : (

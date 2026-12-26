@@ -1,3 +1,5 @@
+import { actionSpec } from "@onebigtalk/prompts";
+import { inputChars } from "@/lib/ai/runAiAction";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // The pure core-story rules, the two story actions and the What's new actions, against a small in-memory client so the
@@ -173,6 +175,16 @@ describe("draftStoryFromNotes", () => {
     expect(call[1].vars.themes).toContain("slow");
     expect(r).toMatchObject({ ok: true, data: { missing: ["Who was there?"], generation: expect.stringContaining("gen-c1"), notice: null, card: { story_type: "origin", themes: ["slow"], title: "A title", raw_notes: NOTES } } });
     expect(table("story_bank")).toHaveLength(0);
+  });
+  it("sends all 12,000 accepted note characters with bounded idea context", async () => {
+    world.generate.mockResolvedValue(modelOut());
+    world.tables.ideas[0].belief_challenged = "ignored ".repeat(2000);
+    const notes = "y".repeat(12000);
+    const r = await draftStoryFromNotes("t1", { storyType: "origin", notes });
+    const vars = world.generate.mock.calls[0][1].vars;
+    expect(vars.note).toBe(notes);
+    expect(inputChars(vars)).toBeLessThanOrEqual(actionSpec("story_card").maxInputChars!);
+    expect(r).toMatchObject({ ok: true, data: { card: { raw_notes: notes } } });
   });
   it("says none yet when there is no locked idea, and shows the compliance notice", async () => {
     world.tables.ideas = []; world.generate.mockResolvedValue({ ok: true, result: { llmCallId: "c2", linterRan: false, output: {} } });

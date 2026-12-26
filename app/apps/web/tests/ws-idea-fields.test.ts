@@ -14,6 +14,7 @@ function client() {
     const q: any = {
       select: () => q,
       eq: (c: string, v: unknown) => { filters.push((r) => r[c] === v); return q; },
+      is: (c: string, v: null) => { filters.push((r) => r[c] === v); return q; },
       neq: (c: string, v: unknown) => { filters.push((r) => r[c] !== v); return q; },
       order: (c: string, o?: { ascending?: boolean }) => { sorts.push([c, o?.ascending !== false]); return q; },
       limit: (n: number) => { max = n; return q; },
@@ -49,7 +50,7 @@ vi.mock("@/lib/supabase/server", () => ({ currentUser: async () => world.user, s
 vi.mock("@/lib/ai/server", () => ({ attemptToken: () => "a", complianceNotice: () => null, generationId: () => "g", replacingAttempt: () => "r", runActionForUser: vi.fn(), profileText: () => "" }));
 
 import { ideaFieldKey } from "@/lib/workspace/fieldKeys";
-import { updateIdeaField } from "@/app/(app)/find/idea-lab/actions";
+import { pickIdea, updateIdeaField } from "@/app/(app)/find/idea-lab/actions";
 
 const idea = (id: string, over: Row = {}) => ({ id: ID[id], talk_id: "t1", user_id: "u1", status: "candidate", source: "user", throughline: "", score: null, updated_at: `2026-12-25T09:00:0${id.slice(-1)}Z`, ...over });
 const ID: Record<string, string> = { i1: "11111111-1111-4111-8111-111111111111", i2: "22222222-2222-4222-8222-222222222222" };
@@ -122,9 +123,35 @@ describe("recording versions of the idea sentence", () => {
     expect(world.tables.field_versions ?? []).toEqual([]);
   });
 
+  it("rejects overlong edits without changing the row or recording a shortened version", async () => {
+    const current: Row = idea("i1", { throughline: "Before", evidence_notes: "Existing evidence" });
+    world.tables.ideas = [current];
+    expect(await edit("i1", "word ".repeat(16))).toMatchObject({ ok: false, code: "TOO_LONG" });
+    expect(await updateIdeaField(ID.i1, "evidence_notes", "x".repeat(2001))).toMatchObject({ ok: false, code: "TOO_LONG" });
+    expect(current).toMatchObject({ throughline: "Before", evidence_notes: "Existing evidence" });
+    expect(versions()).toEqual([]);
+
+    const boundary = "word ".repeat(15).trim();
+    expect(await edit("i1", boundary)).toMatchObject({ ok: true });
+    expect(versions()).toEqual(["Before|member", boundary + "|member"]);
+    expect(await updateIdeaField(ID.i1, "evidence_notes", "x".repeat(2000))).toMatchObject({ ok: true });
+    expect(current.evidence_notes).toHaveLength(2000);
+  });
+
   it("other fields never touch the version list", async () => {
     world.tables.ideas = [idea("i1")];
     await updateIdeaField(ID.i1, "antagonist", "Some critics");
     expect(versions()).toEqual([]);
   });
+});
+
+it("a stale onboarding pick cannot replace the locked idea's title", async () => {
+  const talk = { id: "t1", user_id: "u1", title: "The locked title", idea_id: ID.i2 as string | null };
+  world.tables.talks = [talk];
+  world.tables.ideas = [idea("i1", { title_working: "Candidate title" })];
+  expect(await pickIdea(ID.i1)).toMatchObject({ ok: false, code: "ANOTHER_IDEA_LOCKED" });
+  expect(talk.title).toBe("The locked title");
+  talk.idea_id = null;
+  expect(await pickIdea(ID.i1)).toMatchObject({ ok: true });
+  expect(talk.title).toBe("Candidate title");
 });

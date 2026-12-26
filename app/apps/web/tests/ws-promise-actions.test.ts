@@ -16,7 +16,7 @@ function client() {
     const q: any = {
       select: () => q,
       eq: (c: string, v: unknown) => { filters.push((r) => r[c] === v); return q; },
-      neq: (c: string, v: unknown) => { filters.push((r) => r[c] !== v); return q; },
+      neq: (c: string, v: unknown) => { filters.push((r) => (c === "parts" ? JSON.stringify(r[c]) : r[c]) !== v); return q; },
       order: (c: string, o?: { ascending?: boolean }) => { sorts.push([c, o?.ascending !== false]); return q; },
       limit: (n: number) => { max = n; return q; },
       maybeSingle: () => { one = true; return q; },
@@ -67,7 +67,9 @@ vi.mock("@/lib/workspace/generate", () => ({ runMemberGeneration: (...a: unknown
 vi.mock("@/app/(app)/find/idea-lab/actions", () => ({}));
 
 import { saveSentence, suggestSentence } from "@/app/(app)/find/promise/actions";
-import { compose } from "@/lib/workspace/sentences";
+import { actionSpec } from "@onebigtalk/prompts";
+import { inputChars } from "@/lib/ai/runAiAction";
+import { compose, TEMPLATES } from "@/lib/workspace/sentences";
 
 const rows = () => world.tables.talk_sentences ?? [];
 const versions = () => world.tables.field_versions ?? [];
@@ -108,6 +110,27 @@ describe("saveSentence", () => {
     await saveSentence("t1", "promise", { parts: { who: "x" }, sentence: "my half written own words", mode: "freeform", source: "member" });
     expect(versions()).toHaveLength(1);
   });
+  it("does not replace saved freeform wording with empty blanks and clears a builder draft without storing the template", async () => {
+    const own = "I help teachers get their evenings back.";
+    await saveSentence("t1", "promise", { parts: {}, sentence: own, mode: "freeform", source: "member" });
+    expect(await saveSentence("t1", "promise", built({ parts: {}, sentence: compose("promise", {}) }))).toEqual({ ok: true });
+    expect(rows()[0]).toMatchObject({ sentence: own, complete: true });
+    // Old rows can hold free text under a builder mode with no parts.
+    rows()[0].mode = "builder";
+    await saveSentence("t1", "promise", built({ parts: {} }));
+    expect(rows()[0]).toMatchObject({ sentence: own, complete: true });
+
+    await saveSentence("t1", "divergent", built({ parts: { usual: "Rest is lazy" } }));
+    expect(await saveSentence("t1", "divergent", built({ parts: {} }))).toEqual({ ok: true });
+    expect(rows()[1]).toMatchObject({ sentence: "", parts: {}, complete: false, mode: "builder" });
+  });
+
+  it("keeps free text containing template placeholders incomplete", async () => {
+    const sentence = "I teach a workshop about how to [result].";
+    await saveSentence("t1", "promise", { parts: {}, sentence, mode: "freeform", source: "member" });
+    expect(rows()[0]).toMatchObject({ sentence, complete: false });
+  });
+
   it("a version that could not be recorded does not fail the save", async () => {
     world.failOn["field_versions.insert"] = "boom";
     const r = await saveSentence("t1", "promise", built());
@@ -158,6 +181,24 @@ describe("suggestSentence", () => {
     expect(rows()).toHaveLength(0);
     expect(versions()).toHaveLength(0);
   });
+  it("fits full idea fields, the interview, and the largest set of typed blanks into the prompt budget", async () => {
+    lock();
+    const long = '"'.repeat(2000);
+    Object.assign(world.tables.ideas[0], Object.fromEntries(
+      ["title_working", "throughline", "belief_challenged", "antagonist", "evidence_notes", "audience_action", "why_this_speaker", "talk_type"].map((key) => [key, long]),
+    ));
+    world.tables.idea_dossiers = [{ user_id: "u1", talk_id: "t1", pasted_material: "notes ".repeat(2000) }];
+    world.tables.profiles = [{ user_id: "u1", display_name: long }];
+    world.generate.mockResolvedValue(out([]));
+    const parts = Object.fromEntries(TEMPLATES.bio.slots.map((slot) => [slot.id, slot.options?.[0] ?? '"'.repeat(slot.maxChars)]));
+    expect((await suggestSentence("t1", "bio", parts)).ok).toBe(true);
+    const vars = world.generate.mock.calls[0][1].vars;
+    expect(inputChars(vars)).toBeLessThanOrEqual(actionSpec("sentence_suggest").maxInputChars!);
+    expect(JSON.parse(vars.idea_json).evidence_notes.length).toBeLessThan(long.length);
+    expect(JSON.parse(vars.parts_json)).toEqual(parts);
+    expect(vars.dossier).toHaveLength(6000);
+  });
+
   it("needs a locked idea and says to lock it first", async () => {
     world.tables.ideas = [{ id: "i1", talk_id: "t1", user_id: "u1", status: "candidate" }];
     const r = await suggestSentence("t1", "promise", {});

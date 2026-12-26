@@ -34,7 +34,7 @@ export async function deleteStage(id: string): Promise<ActionResult> {
   const { data, error } = await sb.from("prior_stages").delete().eq("id", id).eq("user_id", user.id).select("id").maybeSingle();
   if (error) return { ok: false, code: "DELETE_FAILED", message: "Could not remove it. Try again." };
   if (!data) return { ok: false, code: "NOT_FOUND", message: "That stage is no longer here." };
-  revalidatePath("/find/prior-stages");
+  for (const path of ["/find/prior-stages", "/find/pitch", "/find/applications", "/journey/scorecard"]) revalidatePath(path);
   return { ok: true };
 }
 

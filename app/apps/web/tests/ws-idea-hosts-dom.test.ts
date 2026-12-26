@@ -79,6 +79,19 @@ describe("Idea Card hook host", () => {
     expect(screen.getByText("Your idea in one sentence")).toBeTruthy();
   });
 
+  it("shows the word count and keeps the typed sentence in the edit box after a limit refusal", async () => {
+    m.updateIdeaField.mockResolvedValue({ ok: false, code: "TOO_LONG", message: "Shorten your idea sentence and save again." });
+    detail();
+    fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[0]);
+    const box = screen.getByRole("textbox", { name: "Your idea in one sentence" }) as HTMLTextAreaElement;
+    const text = "word ".repeat(16).trim();
+    fireEvent.change(box, { target: { value: text } });
+    expect(screen.getByText("16 of 15 words")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Save as my words" })); await flush();
+    expect(screen.getByText("Shorten your idea sentence and save again.")).toBeTruthy();
+    expect(box.value).toBe(text);
+  });
+
   it("the toggle opens and closes the builder and says so in aria-expanded and aria-controls", () => {
     detail({ builder: { hook: saved() } });
     const t = screen.getByRole("button", { name: "Build it with blanks" });

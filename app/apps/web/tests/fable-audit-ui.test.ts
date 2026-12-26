@@ -206,9 +206,9 @@ describe("M3: the other tools name what they replace", () => {
 
 describe("M4 and M5: the Plan page", () => {
   const soon = "2027-06-10T00:00:00Z", member = { plan: "regular", billing_period: "monthly", founding_price: false, plan_ends_at: soon, paused_until: null, last_paused_at: null };
-  const show = async (m: Record<string, unknown> = {}, s: Record<string, unknown> | null = {}) => {
+  const show = async (m: Record<string, unknown> = {}, s: Record<string, unknown> | null = {}, paid = true) => {
     mocks.tables = { memberships: { ...member, ...m }, subscriptions: s ? [{ id: "sub_1", status: "active", cancel_at: null, canceled_at: null, ...s }] : [], public_counts: { founding_seats_remaining: 5 } };
-    mocks.rpcs = { has_paid_plan: true, ready_applications_sent: 0 };
+    mocks.rpcs = { has_paid_plan: paid, ready_applications_sent: 0 };
     return render(await PlanPage({ searchParams: Promise.resolve({}) })).container.textContent!;
   };
   beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-05-20T12:00:00Z") }); });
@@ -229,6 +229,10 @@ describe("M4 and M5: the Plan page", () => {
     expect(screen.getByRole("button", { name: "Resume now" })).toBeTruthy(); expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
   });
   it("a pause used this year says when the next one can start", async () => { expect(await show({ last_paused_at: "2027-01-01T00:00:00Z" })).toContain("You can pause again from January 1, 2028."); });
+  it("explains why allowances are locked after an extension expires", async () => {
+    const text = await show({ plan: "spark", extension_active: true, extension_until: "2027-05-19T00:00:00Z" }, null, false);
+    expect(text).toContain("On the free plan the tools they count stay locked");
+  });
   it("a plan without a subscription has nothing to pause", async () => { await show({}, null); expect(screen.queryByRole("button", { name: "Pause" })).toBeNull(); });
 });
 

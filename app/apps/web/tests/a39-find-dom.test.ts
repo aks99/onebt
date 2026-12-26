@@ -38,6 +38,7 @@ import { ApplicationDetail, type AppDetail, type AppEvent } from "@/components/p
 import { PitchStudio, type PackRow } from "@/components/pipeline/PitchStudio";
 import { EventCard, type EventCardData } from "@/components/events/EventCard";
 import EventsPage from "@/app/(app)/find/events/page";
+import PitchPage from "@/app/(app)/find/pitch/page";
 import ApplicationsPage from "@/app/(app)/find/applications/page";
 import TargetsPage from "@/app/(app)/find/targets/page";
 import type { FormField } from "@/lib/pipeline/formMapper";
@@ -137,6 +138,19 @@ describe("A2-M9 counters and refusals on screen", () => {
 
 describe("A2-M10 and A2-M11: the pitch video kit", () => {
   const pack = (id: string, kit: PackRow["pitch_kit"]): PackRow => ({ id, version: 1, fields: { one_sentence: "One.", pitch_video_script_90s: "Idea. Why. You." }, ai_fields: {}, field_sources: {}, stale: false, pitch_kit: kit, created_at: "2026-01-01" });
+
+  it("a paused member can read the pack and has a dated resume link", async () => {
+    mocks.tables = {
+      pitch_packs: { data: pack("p1", {}) }, ideas: { data: { id: "i1" } },
+      memberships: { data: { paused_until: new Date(Date.now() + 30 * 86400000).toISOString() } },
+      "rpc:has_member_access": { data: false }, "rpc:has_paid_plan": { data: true },
+    };
+    render(await PitchPage());
+    expect(screen.getByRole("link", { name: "Resume your plan" }).getAttribute("href")).toBe("/me/plan");
+    expect(screen.getByText(/Your plan is paused until/)).toBeTruthy();
+    expect(screen.queryByText(/Free plan: one draft/)).toBeNull();
+    expect((screen.getByRole("button", { name: "Draft again" }) as HTMLButtonElement).disabled).toBe(true);
+  });
   const kit = { length_seconds: 120, checklist: { "Standing, not sitting": true }, self_review: { redo: "Slower" }, link: "https://youtu.be/abc" };
   it("a half-typed link is sent as typed, so the server can keep the stored one, and the message is shown", async () => {
     mocks.savePitchKit.mockResolvedValue({ ok: false, code: "LINK_NOT_VALID", message: "Not saved yet: paste the whole link, starting with http:// or https://. Your link from before is kept, and your other changes were saved." });
@@ -243,4 +257,18 @@ describe("A2-M32 a failed read is not an empty list", () => {
     expect(screen.getByText(/Press Start application on an event to begin your first one/)).toBeTruthy();
     expect(screen.getByText(/Ready applications sent/).textContent).toContain("4");
   });
+});
+
+it("the applications board shows the pause date and resume link with an existing application", async () => {
+  mocks.tables = {
+    applications: { data: [{ id: "a1", status: "planned", event_name_manual: "A saved event" }] },
+    "rpc:ready_applications_detail": { data: { sent: 0 } },
+    "rpc:has_member_access": { data: false },
+    "rpc:has_paid_plan": { data: true },
+    memberships: { data: { paused_until: new Date(Date.now() + 30 * 86400000).toISOString() } },
+  };
+  render(await ApplicationsPage({ searchParams: Promise.resolve({}) }));
+  expect(screen.getByText(/Your plan is paused until/)).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Resume your plan" }).getAttribute("href")).toBe("/me/plan");
+  expect(screen.queryByText(/free plan keeps one application/)).toBeNull();
 });

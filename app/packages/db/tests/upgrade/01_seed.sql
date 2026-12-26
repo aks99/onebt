@@ -130,6 +130,23 @@ select set_config('request.jwt.claims', json_build_object('sub', upg.u(12), 'rol
 select public.merge_events(upg.e(2), upg.e(3));
 select set_config('request.jwt.claims', '', false);
 
+-- Records made while locking kept the originally picked title.
+insert into public.talks (id, user_id, title, stage) values
+  (upg.t(13), upg.u(10), 'The picked angle', 'discover'),
+  (upg.t(14), upg.u(10), 'An independent title', 'discover');
+insert into public.ideas (id, talk_id, user_id, title_working, status) values
+  (upg.id(14, 1), upg.t(13), upg.u(10), 'The picked angle', 'candidate'),
+  (upg.id(14, 2), upg.t(13), upg.u(10), 'The locked angle', 'locked'),
+  (upg.id(14, 3), upg.t(14), upg.u(10), 'Another locked angle', 'locked');
+update public.talks set idea_id = upg.id(14, 2) where id = upg.t(13);
+update public.talks set idea_id = upg.id(14, 3) where id = upg.t(14);
+
+insert into public.prior_stages (id, user_id, organization, topic, year, month)
+values (upg.id(15, 1), upg.u(10), 'Hospital network', 'Slow decisions', 2025, 3);
+update public.pitch_packs set stale = false where user_id = upg.u(10);
+update public.memberships set extension_active = true, extension_until = now() - interval '1 day' where user_id = upg.u(8);
+update public.memberships set extension_active = true, extension_until = null where user_id = upg.u(9);
+
 -- ===================================================================================================
 -- Snapshot of every seeded row, and the changes the migrations promise to make to them
 -- ===================================================================================================
@@ -137,6 +154,8 @@ create table upg.before (tbl text not null, key text not null, row jsonb not nul
 -- The seeded rows as they are now. The same view is read after each migration.
 create view upg.live as
   select 'talks'::text as tbl, id::text as key, to_jsonb(t) as row from public.talks t where user_id::text like '5eed0001-%'
+  union all select 'ideas', id::text, to_jsonb(t) from public.ideas t where user_id::text like '5eed0001-%'
+  union all select 'prior_stages', id::text, to_jsonb(t) from public.prior_stages t where user_id::text like '5eed0001-%'
   union all select 'applications', id::text, to_jsonb(t) from public.applications t where user_id::text like '5eed0001-%'
   union all select 'memberships', user_id::text, to_jsonb(t) from public.memberships t where user_id::text like '5eed0001-%'
   union all select 'subscriptions', id, to_jsonb(t) from public.subscriptions t where user_id::text like '5eed0001-%'
@@ -158,6 +177,7 @@ create table upg.expected (tbl text not null, key text not null, cols text[] not
 insert into upg.expected select tbl, '*', array['updated_at'], 'touched by any write' from (select distinct tbl from upg.before) x;
 insert into upg.expected values
   ('talks', upg.t(1)::text, array['event_date'], '0038 P2-M3: the talk takes the new date of its accepted application'),
+  ('talks', upg.t(13)::text, array['title'], '0043 BUG-5: use the locked title when the old title names another idea on the same talk'),
   ('talks', upg.t(12)::text, array['event_id'], '0039 A1-M12: a talk set to a merged event follows the merge'),
   ('invoices', 'in_upg_orphan', array['subscription_id'], '0039 A1-M2: an invoice with no subscription is attached when there is exactly one'),
   ('idea_briefs', upg.id(11, 10)::text, array['is_draft', 'char_count'], '0039 A2-M3: a "final" brief that reached 500 characters on spaces alone is a draft again, and counts only its words'),

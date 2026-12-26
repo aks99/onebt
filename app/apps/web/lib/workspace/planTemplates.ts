@@ -14,7 +14,7 @@ const FOCUS: Record<DimensionKey, [PlanAction, PlanAction, PlanAction]> = {
     { id: "idea_originality.3", text: "Read your idea aloud, change what does not sound like you, then lock it.", href: "/find/idea-lab" },
   ],
   hook_clarity: [
-    { id: "hook_clarity.1", text: "Write your idea in 15 words or fewer.", href: "/find/promise" },
+    { id: "hook_clarity.1", text: "Write your idea in 15 words or fewer.", href: "/find/idea-lab" },
     { id: "hook_clarity.2", text: "Say your idea to one person and write down what they repeat back.", href: null },
     { id: "hook_clarity.3", text: "Save the short version you could say at a party.", href: "/find/promise" },
   ],

@@ -119,7 +119,6 @@ async function putBack(sb: Sb, userId: string, talkId: string, fieldKey: string,
     return w.ok ? { ok: true } : { ok: false, code: w.code, message: w.message };
   }
   if (kind === "idea") {
-    // The idea writer cuts a sentence to 15 words without saying so. Cutting a version the member chose is not putting it back.
     if (wordCount(value) > 15) return NOTHING_CHANGED("That version is over 15 words, which is the limit for your idea in one sentence.");
     // The key names the idea, so a sentence only ever goes back into the idea it came from.
     const ideaId = ideaIdOf(fieldKey);

@@ -66,6 +66,12 @@ describe("runMemberGeneration guards", () => {
     expect(w.order).toEqual(["preview", "user", "switch", "talk", "access", "limit", "runner"]);
     expect(w.runner).toHaveBeenCalledWith("polish_grammar", req);
   });
+  it.each(["sentence_suggest", "story_card"] as const)("refuses oversized %s input before spending the daily try", async (action) => {
+    const r = await runMemberGeneration(action, { ...req, vars: { text: "x".repeat(20000) } });
+    expect(r).toMatchObject({ ok: false, code: "INPUT_TOO_LARGE" });
+    expect(w.hits).toHaveLength(0);
+    expect(w.runner).not.toHaveBeenCalled();
+  });
   it("spends the count on the member's own bucket from limits.ts, with a hashed subject", async () => {
     await runMemberGeneration("audience_avatar", req);
     expect(w.hits).toHaveLength(1);

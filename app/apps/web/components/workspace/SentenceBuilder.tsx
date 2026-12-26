@@ -6,7 +6,7 @@ import { InlineConfirm } from "@/components/ui/InlineConfirm";
 import { SaveStatus, type SaveState } from "@/components/ui/SaveStatus";
 import { useBlurSave } from "@/components/ui/useBlurSave";
 import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
-import { fingerprint } from "@/lib/ui/serverState";
+import { fingerprint, noteSentValue } from "@/lib/ui/serverState";
 import { TEMPLATES, compose, estimateSeconds, validateParts, wordCount, type SentenceTemplate } from "@/lib/workspace/sentences";
 import type { FieldSource } from "@/lib/workspace/types";
 import { FieldTools } from "./FieldTools";
@@ -23,6 +23,9 @@ import { ProvenancePill } from "./ProvenancePill";
 type Mode = "builder" | "freeform";
 export interface SentenceValue { parts: Record<string, string>; sentence: string; mode: Mode; source: FieldSource }
 type Parts = Record<string, string>;
+
+const valuePrint = (key: SentenceTemplate["key"], { parts, sentence, mode, source }: SentenceValue) =>
+  fingerprint({ parts: validateParts(key, parts), sentence, mode, source });
 
 export function SentenceBuilder({ template, initial, freeformLabel, maxWords, wpm, hint, onSave, onSuggest, onPending, tools }: {
   template: SentenceTemplate; initial: SentenceValue; freeformLabel: string; maxWords?: number; wpm?: number | null; hint?: string;
@@ -41,7 +44,8 @@ export function SentenceBuilder({ template, initial, freeformLabel, maxWords, wp
     const parts = validateParts(key, v.parts);
     const saved = typeof v.sentence === "string" ? v.sentence : "";
     // Rule 1: text with no blanks behind it is the member's own wording.
-    const own = freeformOnly || (v.mode === "freeform") || (saved.trim() !== "" && Object.keys(parts).length === 0);
+    const emptyTemplate = !freeformOnly && saved.trim() === compose(key, {});
+    const own = freeformOnly || (!emptyTemplate && (v.mode === "freeform" || (saved.trim() !== "" && Object.keys(parts).length === 0)));
     return { parts: v.parts && typeof v.parts === "object" ? { ...v.parts } : {}, mode: (own ? "freeform" : "builder") as Mode, free: own ? saved : "", freeOwn: own && saved !== "", source: v.source };
   };
   const first = start(initial);
@@ -50,18 +54,26 @@ export function SentenceBuilder({ template, initial, freeformLabel, maxWords, wp
   const [free, setFree] = useState(first.free);
   const [freeOwn, setFreeOwn] = useState(first.freeOwn);   // true once the freeform text is the member's, not a copy of the blanks
   const [source, setSource] = useState<FieldSource>(first.source);
-  const [dirty, setDirty] = useState(false);               // typed or changed here and not yet handed to onSave
+  const [freeSource, setFreeSource] = useState(first.source);
+  const [dirty, setDirty] = useState(false);
+  // A view switch leaves the save tied to the last edited wording.
+  const editMode = useRef<Mode>(first.mode);
+  const sent = useRef<Record<string, string[]>>({});
   const [state, setState] = useState<SaveState>("idle");
   const [failure, setFailure] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);          // a polish or an earlier version is on its way into the box
   const [confirm, setConfirm] = useState<Parts | null>(null);   // suggestions for blanks the member already filled
 
   // Follow the parent's new value, but never over text that has not been saved.
-  const print = fingerprint(initial);
+  const print = valuePrint(key, initial);
   const [seen, setSeen] = useState(print);
   if (print !== seen) {
     setSeen(print);
-    if (!dirty && !applying) { const n = start(initial); setParts(n.parts); setMode(n.mode); setFree(n.free); setFreeOwn(n.freeOwn); setSource(n.source); setState("idle"); setFailure(null); setConfirm(null); }
+    if (!sent.current.value?.includes(print) && !dirty && !applying && state !== "saving") {
+      const next = start(initial);
+      setParts(next.parts); setMode(next.mode); setFree(next.free); setFreeOwn(next.freeOwn);
+      setSource(next.source); setFreeSource(next.source); setState("idle"); setFailure(null); setConfirm(null);
+    }
   }
 
   const composedShow = compose(key, parts);
@@ -72,19 +84,27 @@ export function SentenceBuilder({ template, initial, freeformLabel, maxWords, wp
   const allFilled = template.slots.every((s) => parts[s.id]?.trim());   // a half-filled sentence is not polished
 
   // ----- saving -----
-  // A suggestion that was accepted, or a switch of view, can wait unsaved with nothing left to blur. Leaving asks first.
+  // A suggestion can wait unsaved with nothing left to blur. Leaving asks first.
   useUnsavedWarning(dirty);
   const pendingNow = dirty || state === "saving";
   const tellPending = useRef(onPending);
   tellPending.current = onPending;
   useEffect(() => { tellPending.current?.(pendingNow); }, [pendingNow]);
   const blur = useBlurSave();
-  const latest = useRef({ parts, mode, free, composedShow, source });
-  latest.current = { parts, mode, free, composedShow, source };
+  const latest = useRef({ parts, free, freeOwn, freeSource, source });
+  latest.current = { parts, free, freeOwn, freeSource, source };
   const flight = useRef<Promise<boolean> | null>(null), again = useRef(false), edits = useRef(0);
   const unsaved = useRef(dirty);   // read after an await, where the `dirty` of an old render is out of date
   unsaved.current = dirty;
-  const payload = (): SentenceValue => { const c = latest.current; return { parts: validateParts(key, c.parts), sentence: c.mode === "freeform" ? c.free : c.composedShow, mode: c.mode, source: c.source }; };
+  function payload(): SentenceValue {
+    const current = latest.current;
+    const clean = validateParts(key, current.parts);
+    const hasParts = Object.keys(clean).length > 0;
+    if (editMode.current === "freeform" || (!hasParts && current.freeOwn && current.free.trim())) {
+      return { parts: clean, sentence: current.free, mode: "freeform", source: current.freeSource };
+    }
+    return { parts: clean, sentence: hasParts ? compose(key, clean) : "", mode: "builder", source: current.source };
+  }
   /** Saves what is in the box. The answer comes once everything typed by then is saved (true) or a save failed (false). */
   function send(): Promise<boolean> {
     if (flight.current) { again.current = true; return flight.current; }
@@ -96,7 +116,11 @@ export function SentenceBuilder({ template, initial, freeformLabel, maxWords, wp
     const sentAt = edits.current;
     unsaved.current = false; setDirty(false); setState("saving"); setFailure(null);
     let ok = false, message: string | undefined;
-    try { const r = await onSave(payload()); ok = !!r?.ok; message = r?.message; } catch { ok = false; }
+    const value = payload();
+    const echo = valuePrint(key, value);
+    noteSentValue(sent.current, "value", echo);
+    try { const r = await onSave(value); ok = !!r?.ok; message = r?.message; } catch { ok = false; }
+    if (!ok) sent.current.value = sent.current.value.filter((print) => print !== echo);
     if (!ok) { unsaved.current = true; setDirty(true); setState("error"); setFailure(message ?? "Not saved. Your text is still here. Try again."); again.current = false; return false; }
     if (again.current || edits.current !== sentAt) { again.current = false; return write(); }
     setState("saved");
@@ -109,8 +133,9 @@ export function SentenceBuilder({ template, initial, freeformLabel, maxWords, wp
     setApplying(true);
     try {
       while (unsaved.current || flight.current) if (!(await (unsaved.current ? send() : flight.current))) return false;
-      edits.current++; setFree(next); setFreeOwn(true); setMode("freeform"); setSource(src);
-      latest.current = { ...latest.current, mode: "freeform", free: next, source: src };
+      edits.current++; editMode.current = "freeform";
+      setFree(next); setFreeOwn(true); setMode("freeform"); setFreeSource(src);
+      latest.current = { ...latest.current, free: next, freeOwn: true, freeSource: src };
       await send();
       return true;
     } finally { setApplying(false); }
@@ -119,16 +144,21 @@ export function SentenceBuilder({ template, initial, freeformLabel, maxWords, wp
     if (e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)) return;   // moving between blanks is not leaving
     if (dirty) save();
   };
-  const edited = () => { edits.current++; setDirty(true); setSource("member"); if (state !== "saving") setState("idle"); setFailure(null); };
+  const edited = (kind: Mode, src: FieldSource = "member") => {
+    edits.current++; editMode.current = kind; setDirty(true);
+    if (kind === "builder") setSource(src); else setFreeSource(src);
+    if (state !== "saving") setState("idle");
+    setFailure(null);
+  };
 
   // ----- editing -----
-  const setBlank = (slot: string, v: string) => { setParts((p) => ({ ...p, [slot]: v })); edited(); };
-  const typeFree = (v: string) => { setFree(v); setFreeOwn(true); edited(); };
+  const setBlank = (slot: string, v: string) => { setParts((p) => ({ ...p, [slot]: v })); edited("builder"); };
+  const typeFree = (v: string) => { setFree(v); setFreeOwn(true); edited("freeform"); };
   function toFreeform() {
-    if (!freeOwn) setFree(compose(key, parts, { blanks: "hide" }));
-    setMode("freeform"); setDirty(true);
+    if (!freeOwn) setFree(Object.keys(validateParts(key, parts)).length ? composedOwn : "");
+    setMode("freeform");
   }
-  const toBlanks = () => { setMode("builder"); setDirty(true); };
+  const toBlanks = () => setMode("builder");
 
   // ----- suggest -----
   const [suggesting, setSuggesting] = useState(false);
@@ -150,14 +180,14 @@ export function SentenceBuilder({ template, initial, freeformLabel, maxWords, wp
     const empty: Parts = {}, differing: Parts = {};
     for (const s of template.slots) { const v = sug[s.id]; if (!v) continue; if (!cur[s.id]?.trim()) empty[s.id] = v; else if (cur[s.id].trim() !== v) differing[s.id] = v; }
     const filled = Object.keys(empty).length;
-    if (filled) { setParts((p) => { const n = { ...p }; for (const k of Object.keys(empty)) if (!n[k]?.trim()) n[k] = empty[k]; return n; }); edits.current++; setDirty(true); setSource("system"); }
+    if (filled) { setParts((p) => { const n = { ...p }; for (const k of Object.keys(empty)) if (!n[k]?.trim()) n[k] = empty[k]; return n; }); edited("builder", "system"); }
     if (Object.keys(differing).length) setConfirm(differing);
     setSuggestNote(filled ? "Added to the blanks that were empty. Read it and change anything that is not you." : Object.keys(differing).length ? null : "Nothing new to add. Your blanks already match.");
   }
   function replaceTyped() {
     if (!confirm) return;
     const next = confirm;
-    setParts((p) => ({ ...p, ...next })); edits.current++; setDirty(true); setSource("system"); setConfirm(null); setSuggestNote("Replaced with the suggestions.");
+    setParts((p) => ({ ...p, ...next })); edited("builder", "system"); setConfirm(null); setSuggestNote("Replaced with the suggestions.");
   }
 
   // The sentence is announced after a pause, not on every key.
@@ -183,7 +213,7 @@ export function SentenceBuilder({ template, initial, freeformLabel, maxWords, wp
   return (
     <div className="flex flex-col gap-3" onBlur={leave}>
       <div className="flex flex-wrap items-center gap-2">
-        <ProvenancePill source={source} />
+        <ProvenancePill source={mode === "freeform" && freeOwn ? freeSource : source} />
         <SaveStatus state={blur.saving && state !== "error" ? "saving" : state} />
         {dirty && state === "idle" && <span className="t-compact text-[var(--text-secondary)]">Not saved yet</span>}
       </div>

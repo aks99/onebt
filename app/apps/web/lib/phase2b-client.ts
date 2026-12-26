@@ -80,6 +80,7 @@ const CODE_TEXT: Record<string, string> = {
   INVALID: "Some details are missing or not valid. Check the fields (links must start with https://) and try again.",
   SAVE_FAILED: "Could not save that. Nothing was lost on this page; try again.",
   DELETE_FAILED: "Could not delete that. Try again.",
+  DOCUMENT_CHANGED: "This was changed since you opened it. Reload the page to see the latest version before saving again.",
   LOAD_FAILED: "Could not load this. Reload the page and try again.",
   NOT_FOUND: "That item is no longer here. Reload the page.",
   FEATURE_OFF: "This tool is not switched on yet.",

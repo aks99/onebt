@@ -176,7 +176,7 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
       </Card>
       <Card className="mt-6">
         <h2 className="t-section mb-3">Allowances {resetsOn && !freePlan && <span className="t-compact text-[var(--text-secondary)]">(reset {resetsOn})</span>}</h2>
-        {!paid && !trialActive && !m?.extension_active && <p className="t-compact mb-3 text-[var(--text-secondary)]">These are a member's monthly allowances. On the free plan the tools they count stay locked, apart from what the free plan includes; they open again with a membership.</p>}
+        {!paid && !trialActive && !extensionActive && <p className="t-compact mb-3 text-[var(--text-secondary)]">These are a member's monthly allowances. On the free plan the tools they count stay locked, apart from what the free plan includes; they open again with a membership.</p>}
         <div className="grid gap-4 sm:grid-cols-2">
           {rows.map((r) => {
             // A1-M7. The free plan's one set of ideas is for good and never resets. A locked tool has no reset date either.

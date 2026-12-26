@@ -16,7 +16,7 @@ const TABLE: Record<string, { model: string; credits: number; lint: boolean; max
   polish_grammar: { model: "haiku", credits: 1, lint: false, maxTokens: 1200, maxInputChars: 6000, gates: [], lintContext: null, vars: ["field_label", "text"] },
   polish_stronger: { model: "sonnet", credits: 2, lint: true, maxTokens: 1200, maxInputChars: 6000, gates: [], lintContext: "application", vars: ["max_words", "field_label", "idea_sentence", "text"] },
   audience_avatar: { model: "sonnet", credits: 10, lint: true, maxTokens: 3000, maxInputChars: 20000, gates: ["idea_locked"], lintContext: "application", vars: ["idea_json", "positioning", "dossier", "events", "research_notes"] },
-  story_card: { model: "sonnet", credits: 5, lint: true, maxTokens: 1500, maxInputChars: 8000, gates: [], lintContext: "idea", vars: ["type_instruction", "themes", "locked_idea", "note_kind", "note"] },
+  story_card: { model: "sonnet", credits: 5, lint: true, maxTokens: 1500, maxInputChars: 16000, gates: [], lintContext: "idea", vars: ["type_instruction", "themes", "locked_idea", "note_kind", "note"] },
   readiness_scorecard: { model: "haiku", credits: 5, lint: false, maxTokens: 3000, maxInputChars: 30000, gates: [], lintContext: null, vars: ["evidence_json"] },
   visibility_review: { model: "haiku", credits: 3, lint: false, maxTokens: 1500, maxInputChars: 12000, gates: [], lintContext: null, vars: ["name", "idea_sentence", "promise", "findings_json"] },
   stage_plan: { model: "sonnet", credits: 5, lint: true, maxTokens: 2500, maxInputChars: 20000, gates: [], lintContext: "application", vars: ["anchor_label", "template_json", "scorecard_json", "evidence_json"] },

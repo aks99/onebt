@@ -428,7 +428,7 @@
       "lint": true,
       "version": "v1",
       "maxTokens": 1500,
-      "maxInputChars": 8000
+      "maxInputChars": 16000
     },
     "readiness_scorecard": {
       "model": "haiku",

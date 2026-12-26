@@ -55,7 +55,7 @@ export function parseWeeks(raw: unknown): PlanWeek[] {
       const x = a as Record<string, unknown>;
       if (typeof x.id !== "string" || !x.id || x.id.length > 60) continue;
       const done = x.done === true;
-      actions.push({ id: x.id, text: typeof x.text === "string" ? x.text.slice(0, ACTION_TEXT_MAX) : "", href: safeHref(x.href), done, done_at: done ? isoLike(x.done_at) : null });
+      actions.push({ id: x.id, text: typeof x.text === "string" ? x.text.slice(0, ACTION_TEXT_MAX) : "", href: x.id === "hook_clarity.1" && x.href === "/find/promise" ? "/find/idea-lab" : safeHref(x.href), done, done_at: done ? isoLike(x.done_at) : null });
     }
     out.push({ week: n, focus: typeof o.focus === "string" ? o.focus.slice(0, 80) : "", actions });
   });

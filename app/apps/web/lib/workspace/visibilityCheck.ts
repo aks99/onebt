@@ -1,6 +1,7 @@
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { subjectHash, underLimit } from "@/lib/security/rateLimit";
 import { MAX_PAGES_PER_CHECK, fetchTalkLink, newRequestBudget, safeFetchPages } from "@/lib/security/safeFetch";
+import { hasTemplatePlaceholder } from "./sentences";
 import { VISIBILITY_CHECK_LIMIT, limitMessage } from "./limits";
 import { validateLinks, type Links, type PageFetch, type RowLike, type TalkFetch } from "./visibility";
 
@@ -39,7 +40,10 @@ export async function readContext(sb: Sb, userId: string, talkId: string): Promi
     const idea = ((ideas.data as { throughline?: string; status?: string }[] | null) ?? []);
     const chosen = idea.find((i) => i.status === "locked" && text(i.throughline)) ?? idea.find((i) => text(i.throughline));
     const rows = ((sentences.data as { key: string; sentence: string; complete: boolean }[] | null) ?? []);
-    const done = (k: string) => text(rows.find((r) => r.key === k && r.complete === true)?.sentence);
+    const done = (k: string) => {
+      const sentence = text(rows.find((r) => r.key === k && r.complete === true)?.sentence);
+      return sentence && !hasTemplatePlaceholder(sentence) ? sentence : null;
+    };
     const fields = ((pack.data as { fields?: Record<string, unknown> } | null)?.fields ?? {}) as Record<string, unknown>;
     const sheetBio = text(((sheet.data as { content?: Record<string, unknown> } | null)?.content ?? {}).bio);
     return {

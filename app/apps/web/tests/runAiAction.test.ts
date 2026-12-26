@@ -79,6 +79,14 @@ function fake(opts: { flags?: Record<string, boolean>; allowanceFails?: boolean;
 const outlineVars = { slot_minutes: 10, target_wpm: 150, word_budget: 1450, structure_template: "ted_four_beat", idea_brief: {}, idea_json: {}, expansion_json: {}, profile: {} };
 
 describe("runAiAction gates", () => {
+  it.each(["pitch_pack", "bio_updater"])("refuses a paused member's %s before charging", async (action) => {
+    const { deps, state } = fake();
+    deps.pausedUntil = async () => "2027-07-20T12:00:00Z";
+    await expect(runAiAction(action, {}, { ...member, hasMemberAccess: false }, { ideaLocked: true }, "paused", deps))
+      .rejects.toMatchObject({ code: "PLAN_PAUSED", message: expect.stringContaining("July 20, 2027") });
+    expect(state.reserved).toHaveLength(0);
+    expect(state.calls).toBe(0);
+  });
   it("refuses an outline from a brief under 500 characters, with nothing charged", async () => {
     const { deps, state } = fake();
     await expect(runAiAction("outline", outlineVars, member, { briefCharCount: 499, ideaLocked: true }, "k1", deps)).rejects.toMatchObject({ code: "BRIEF_TOO_SHORT" });

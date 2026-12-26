@@ -121,6 +121,38 @@ describe("the four rules that protect saved text", () => {
     expect(screen.queryByRole("combobox")).toBeNull();
   });
 
+  it("switching views and leaving makes no save, and clearing all blanks keeps the saved wording", async () => {
+    const { onSave } = mount("promise", {}, { parts: {}, sentence: SAVED, mode: "freeform", source: "polish" });
+    fireEvent.click(screen.getByRole("button", { name: "Use the blanks" }));
+    fireEvent.blur(box(/^I help who/)); await flush();
+    expect(onSave).not.toHaveBeenCalled();
+
+    type(box(/^I help who/), "teachers");
+    type(box(/^I help who/), "");
+    fireEvent.blur(box(/^I help who/)); await flush();
+    expect(onSave).toHaveBeenCalledExactlyOnceWith({ parts: {}, sentence: SAVED, mode: "freeform", source: "polish" });
+    fireEvent.click(screen.getByRole("button", { name: "Write it my own way" }));
+    expect(box(/Your own wording/).value).toBe(SAVED);
+  });
+
+  it("keeps free text and the selected view when refreshed with its own builder save", async () => {
+    const t = mount("promise", {}, { parts: {}, sentence: SAVED, mode: "freeform", source: "member" });
+    fireEvent.click(screen.getByRole("button", { name: "Use the blanks" }));
+    type(box(/^I help who/), "teachers");
+    fireEvent.blur(box(/^I help who/)); await flush();
+    t.rerender({ initial: { ...t.onSave.mock.calls[0][0] as Init, complete: false } });
+    expect(box(/^I help who/).value).toBe("teachers");
+    fireEvent.click(screen.getByRole("button", { name: "Write it my own way" }));
+    expect(box(/Your own wording/).value).toBe(SAVED);
+    fireEvent.blur(box(/Your own wording/)); await flush();
+    expect(t.onSave).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens a previously stored empty template as blanks", () => {
+    mount("promise", {}, { parts: {}, sentence: "I help [who] [see or get] [what] so they [result].", mode: "freeform", source: "member" });
+    expect(box(/^I help who/).value).toBe("");
+  });
+
   it("2 and 3: freeform starts from the blanks, keeps what is typed there, and is restored after a trip to the blanks", async () => {
     const { onSave } = mount("promise", {}, { parts: FILLED, sentence: "", mode: "builder", source: "member" });
     fireEvent.click(screen.getByRole("button", { name: "Write it my own way" }));

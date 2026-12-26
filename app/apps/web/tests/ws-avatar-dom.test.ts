@@ -40,6 +40,17 @@ describe("empty state", () => {
     fireEvent.click(screen.getByRole("button", { name: "Write my organizer profile" })); await flush();
     expect(mocks.generateAvatar).toHaveBeenCalledWith("t1");
   });
+  it("keeps the first draft's guidelines warning when the saved profile replaces the empty view", async () => {
+    const notice = "The content guidelines check could not run on this draft.";
+    let finish!: (result: unknown) => void;
+    mocks.generateAvatar.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    const t = view();
+    fireEvent.click(screen.getByRole("button", { name: "Write my organizer profile" }));
+    t.rerender(h(AvatarView, { talkId: "t1", profile: PROFILE, notes: "", hasLockedIdea: true, stale: false, edited: false }));
+    await act(async () => { finish({ ok: true, data: { notice } }); });
+    expect(screen.getByText(notice)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Write it again" })).toBeTruthy();
+  });
   it("sends a member with no locked idea to the Idea Lab and shows no button", () => {
     view({ hasLockedIdea: false });
     expect(screen.queryByRole("button", { name: "Write my organizer profile" })).toBeNull();

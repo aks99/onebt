@@ -27,10 +27,13 @@ const list = "list-disc space-y-1 pl-5 [overflow-wrap:anywhere]";
 export function AvatarView({ talkId, profile, notes, hasLockedIdea, stale, edited }: {
   talkId: string; profile: AvatarProfile | null; notes: string; hasLockedIdea: boolean; stale: boolean; edited: boolean;
 }) {
+  const g = useGenerate(talkId);
   return (
     <div className="flex min-w-0 flex-col gap-5">
       <h1 className="t-page-title">Organizer and audience</h1>
-      {profile ? <Saved talkId={talkId} profile={profile} notes={notes} stale={stale} edited={edited} /> : <Empty talkId={talkId} hasLockedIdea={hasLockedIdea} />}
+      <MsgBanner msg={g.msg} what="Writing your organizer profile" onClear={g.clear} />
+      <Notice text={g.done} />
+      {profile ? <Saved talkId={talkId} profile={profile} notes={notes} stale={stale} edited={edited} g={g} /> : <Empty hasLockedIdea={hasLockedIdea} g={g} />}
       <p className="t-compact text-[var(--text-secondary)]">{AVATAR_STANDING_LINE}</p>
       <StepFooter back={{ href: "/find/events", label: "Event Finder" }} next={{ href: "/find/pitch", label: "Pitch Pack" }} />
     </div>
@@ -55,8 +58,7 @@ function useGenerate(talkId: string) {
   return { busy, msg, done, run, clear: () => setMsg(null) };
 }
 
-function Empty({ talkId, hasLockedIdea }: { talkId: string; hasLockedIdea: boolean }) {
-  const g = useGenerate(talkId);
+function Empty({ hasLockedIdea, g }: { hasLockedIdea: boolean; g: ReturnType<typeof useGenerate> }) {
   return (
     <section aria-label="Organizer profile" className="flex flex-col gap-3">
       <p className="t-lede">Our system writes a plain picture of what curators look for and who sits in the room, from your locked idea and what you have saved.</p>
@@ -69,14 +71,11 @@ function Empty({ talkId, hasLockedIdea }: { talkId: string; hasLockedIdea: boole
       ) : (
         <p className="t-body">Lock one idea first. <Link href="/find/idea-lab" className="underline underline-offset-2">Open the Idea Lab</Link></p>
       )}
-      <MsgBanner msg={g.msg} what="Writing your organizer profile" onClear={g.clear} />
-      <Notice text={g.done} />
     </section>
   );
 }
 
-function Saved({ talkId, profile, notes, stale, edited }: { talkId: string; profile: AvatarProfile; notes: string; stale: boolean; edited: boolean }) {
-  const g = useGenerate(talkId);
+function Saved({ talkId, profile, notes, stale, edited, g }: { talkId: string; profile: AvatarProfile; notes: string; stale: boolean; edited: boolean; g: ReturnType<typeof useGenerate> }) {
   const [asking, setAsking] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [resetMsg, setResetMsg] = useState<string | null>(null);
@@ -106,8 +105,6 @@ function Saved({ talkId, profile, notes, stale, edited }: { talkId: string; prof
           {again}
         </section>
       )}
-      <MsgBanner msg={g.msg} what="Writing your organizer profile" onClear={g.clear} />
-      <Notice text={g.done} />
 
       <div className="flex flex-col gap-3">
         <Block title="What curators look for" summary={`${o.looks_for.length} things`} open>

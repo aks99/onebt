@@ -1,30 +1,53 @@
-import {describe,it,expect} from 'vitest';import {validateStoryBank,validateTitleWorkshop,validateInterviewPrep,validateOrganizerResearch,validateOneSheet,validateStageLadder,validateMilestone,buildOneSheetPdf,buildOneSheetMarkdown,escapeCsvCell,stageLadderRow,wrapOneSheetText} from '../lib/phase2b/validators';import {readFileSync} from 'node:fs';import {resolve} from 'node:path';
+import {describe,it,expect} from 'vitest';import {validateStoryBank,validateTitleWorkshop,validateInterviewPrep,validateOrganizerResearch,validateOneSheet,validateStageLadder,validateMilestone,buildOneSheetPdf,buildOneSheetMarkdown,escapeCsvCell,wrapOneSheetText} from '../lib/phase2b/validators';import {readFileSync} from 'node:fs';import {resolve} from 'node:path';
 describe('Phase 2B validators and exports',()=>{it('normalizes and validates member inputs',()=>{expect(validateStoryBank({placement:'hook',title:' A '} )?.title).toBe('A');expect(validateStoryBank({placement:'bad'})).toBeNull();expect(validateTitleWorkshop({candidates:[],winner_title:'x'})).not.toBeNull();expect(validateInterviewPrep({question:'Q'})).not.toBeNull();expect(validateOrganizerResearch({source_url:'javascript:alert(1)'})).toBeNull();expect(validateOneSheet({contact_website:'javascript:x'})).toBeNull();expect(validateStageLadder({steps:[{stage_type:'podcast'}]})).not.toBeNull();expect(validateMilestone('script_locked')).toBe('script_locked');});it('wraps and paginates a long PDF',async()=>{const pdf=await buildOneSheetPdf({speaker_name:'Maya - Ω',bio:'word '.repeat(5000)});expect(pdf.length).toBeGreaterThan(1000);expect(new TextDecoder().decode(pdf.slice(0,8))).toContain('%PDF');});it('renders markdown disclaimer and neutralizes CSV formulas',()=>{expect(buildOneSheetMarkdown({speaker_name:'A'})).toContain('independently organized TEDx event');expect(escapeCsvCell('=1+1')).toBe('"\'=1+1"');});it('loads all new prompt registry actions',()=>{const registry=JSON.parse(readFileSync(resolve(process.cwd(),'../../packages/prompts/registry.json'),'utf8'));for(const a of ['story_extract','title_workshop','interview_feedback','stage_ladder'])expect(registry.actions[a]).toBeDefined();});});
 
-it('persists stage ladder steps under the steps column',()=>{const steps=[{stage_type:'podcast',title:'Test'}];expect(stageLadderRow('talk-1','user-1',steps)).toEqual({talk_id:'talk-1',user_id:'user-1',steps});});
 it('preserves PDF list newlines and hard-wraps long URLs',async()=>{const lines=wrapOneSheetText('first bullet\n'+ 'https://example.test/'+ 'x'.repeat(90));expect(lines[0]).toBe('first bullet');expect(lines.slice(1).every(line=>line.length<=72)).toBe(true);expect(lines.length).toBeGreaterThan(2);const pdf=await buildOneSheetPdf({talk_takeaways:['first bullet','second bullet']});expect(new TextDecoder().decode(pdf.slice(0,8))).toContain('%PDF');});
 it('defaults missing Markdown optional fields to empty strings',()=>{const markdown=buildOneSheetMarkdown({});expect(markdown).not.toContain('undefined');expect(markdown).toContain('## Talk');});
 
 // ASTRA audit, Batch 3: the One-Sheet is saved as the builder sends it (ASTRA-5) and its PDF prints names in any
 // script (ASTRA-43).
+import React from 'react';
 import { beforeEach, vi } from 'vitest';
 import { decodePDFRawStream, PDFDict, PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
 import { oneSheetBlocks } from '../lib/phase2b/validators';
 import { POST as phase2bPost } from '../app/api/phase2b/route';
+import OneSheetPage from '@/app/(app)/find/one-sheet/page';
+import StageLadderPage from '@/app/(app)/find/stage-ladder/page';
+import TitlesPage from '@/app/(app)/write/titles/page';
 import type { OneSheetContent } from '../lib/phase2b-client';
 
-const db = vi.hoisted(() => ({ writes: [] as { table: string; op: string; row: any }[], writeError: { current: null as null | { message: string; code?: string } }, user: { current: { id: 'user-1' } as { id: string } | null } }));
+const db = vi.hoisted(() => ({
+  rows: {} as Record<string, Record<string, unknown>>,
+  failRead: '',
+  stamp: 0,
+  writes: [] as { table: string; op: string; row: any }[], writeError: { current: null as null | { message: string; code?: string } }, user: { current: { id: 'user-1' } as { id: string } | null } }));
+vi.mock('@/lib/talks', () => ({ currentTalk: async () => ({ id: 'talk-1' }) }));
+vi.mock('@/lib/feature-flags', () => ({ requireFlag: async () => {} }));
+vi.mock('@/lib/phase2b-server', () => ({ lockedIdeaText: async () => '' }));
 vi.mock('@/lib/supabase/server', () => ({
   currentUser: async () => db.user.current,
   supabaseServer: async () => ({
     from(table: string) {
-      const q = { op: 'select', row: null as any };
-      const result = () => {
-        if (q.op !== 'select') { db.writes.push({ table, op: q.op, row: q.row }); if (db.writeError.current) return Promise.resolve({ data: null, error: db.writeError.current }); }
-        const data = table === 'feature_flags' ? { enabled: true } : table === 'talks' ? { id: 'talk-1' } : q.row ? { id: 'row-1', ...q.row } : null;
-        return Promise.resolve({ data, error: null });
+      const q = { op: 'select', row: null as any, filters: {} as Record<string, unknown> };
+      const result = async () => {
+        if (q.op === 'select' && table === db.failRead) return { data: null, error: { message: 'Connection lost' } };
+        if (table === 'feature_flags') return { data: { enabled: true }, error: null };
+        if (table === 'talks') return { data: { id: 'talk-1' }, error: null };
+        if (!q.row) return { data: db.rows[table] ?? null, error: null };
+        db.writes.push({ table, op: q.op, row: q.row });
+        if (db.writeError.current) return { data: null, error: db.writeError.current };
+        if (['speaker_one_sheets', 'title_workshops', 'stage_ladder_plans'].includes(table)) {
+          const existing = db.rows[table];
+          if (q.op === 'insert' && existing) return { data: null, error: { code: '23505' } };
+          if (q.op === 'update' && (!existing || Object.entries(q.filters).some(([key, value]) => existing[key] !== value))) {
+            return { data: null, error: null };
+          }
+          db.rows[table] = { ...existing, ...q.row, updated_at: `2026-12-25T09:00:00.${String(++db.stamp).padStart(6, '0')}+00:00` };
+          return { data: db.rows[table], error: null };
+        }
+        return { data: { id: 'row-1', ...q.row }, error: null };
       };
-      const b: any = { select: () => b, eq: () => b, order: () => b, delete: () => { q.op = 'delete'; return b; },
+      const b: any = { select: () => b, eq: (key: string, value: unknown) => { q.filters[key] = value; return b; }, order: () => b, limit: () => b, delete: () => { q.op = 'delete'; return b; },
         upsert: (row: any) => { q.op = 'upsert'; q.row = row; return b; }, insert: (row: any) => { q.op = 'insert'; q.row = row; return b; }, update: (row: any) => { q.op = 'update'; q.row = row; return b; },
         single: result, maybeSingle: result, then: (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) => result().then(resolve, reject) };
       return b;
@@ -34,20 +57,19 @@ vi.mock('@/lib/supabase/server', () => ({
 vi.mock('@/lib/phase2-gate', () => ({ phase2Gate: async () => ({ ok: true }) }));
 const save = (body: unknown) => phase2bPost(new Request('https://example.org/api/phase2b', { method: 'POST', body: JSON.stringify(body) }));
 const written = () => db.writes.filter((w) => w.op !== 'select');
-beforeEach(() => { db.writes = []; db.writeError.current = null; db.user.current = { id: 'user-1' }; });
+beforeEach(() => { vi.stubGlobal('React', React); db.rows = {}; db.failRead = ''; db.stamp = 0; db.writes = []; db.writeError.current = null; db.user.current = { id: 'user-1' }; });
 
 describe('ASTRA-5 saving a Speaker One-Sheet keeps what the member entered', () => {
   // The fields as the builder holds them, with the three takeaway boxes it always shows.
   const edited: OneSheetContent = { speaker_name: 'Maya Okafor', headline: 'Why checklists fail without a stop rule', locked_idea: 'Checklists fail when the most junior person cannot stop the room.', bio: 'Maya leads night-shift teams in Lagos.', talk_takeaways: ['Name who may stop the room', '  Rehearse the stop  ', ''], prior_stages: ['Rotary Lagos: Night shifts'], contact_email: 'maya@example.org', contact_website: 'https://example.org/maya', location: 'Lagos, NG' };
   // Exactly the payload OneSheetBuilder posts (components/find/OneSheetBuilder.tsx).
-  const payload = (c: OneSheetContent) => ({ kind: 'one_sheet_save', talkId: 'talk-1', content: { ...c, talk_takeaways: c.talk_takeaways.map((t) => t.trim()).filter(Boolean) } });
+  const payload = (c: OneSheetContent) => ({ kind: 'one_sheet_save', talkId: 'talk-1', seen: null, content: { ...c, talk_takeaways: c.talk_takeaways.map((t) => t.trim()).filter(Boolean) } });
 
   it('the row that is written holds every field the builder sent', async () => {
-    expect(readFileSync(resolve(process.cwd(), 'components/find/OneSheetBuilder.tsx'), 'utf8')).toContain('postPhase2b({ kind: "one_sheet_save", talkId, content: { ...c, talk_takeaways: c.talk_takeaways.map((t) => t.trim()).filter(Boolean) } })');
     const sent = payload(edited);
     const res = await save(sent);
     expect(res.status).toBe(200);
-    expect(written()).toEqual([{ table: 'speaker_one_sheets', op: 'upsert', row: { talk_id: 'talk-1', user_id: 'user-1', content: sent.content } }]);
+    expect(written()).toEqual([{ table: 'speaker_one_sheets', op: 'insert', row: { talk_id: 'talk-1', user_id: 'user-1', content: sent.content } }]);
     const content = written()[0].row.content;
     for (const key of Object.keys(edited) as (keyof OneSheetContent)[]) expect(content[key], key).toEqual(sent.content[key]);
     expect(content.talk_takeaways).toEqual(['Name who may stop the room', 'Rehearse the stop']);
@@ -90,8 +112,8 @@ describe('ASTRA-5 the other Phase 2B saves round-trip what their screens post', 
   });
   it('title_save (TitleWorkshop posts candidates and the winner)', async () => {
     const candidates = [{ title: 'The stop rule', catchphrase: 'Who may stop the room', angle: 'safety', tedx_compliant: true, notes: '' }];
-    expect((await save({ kind: 'title_save', talkId: 'talk-1', candidates, winner_title: 'The stop rule', winner_catchphrase: 'Who may stop the room' })).status).toBe(200);
-    expect(written()).toEqual([{ table: 'title_workshops', op: 'upsert', row: { candidates, winner_title: 'The stop rule', winner_catchphrase: 'Who may stop the room', talk_id: 'talk-1', user_id: 'user-1' } }]);
+    expect((await save({ kind: 'title_save', talkId: 'talk-1', seen: null, candidates, winner_title: 'The stop rule', winner_catchphrase: 'Who may stop the room' })).status).toBe(200);
+    expect(written()).toEqual([{ table: 'title_workshops', op: 'insert', row: { candidates, winner_title: 'The stop rule', winner_catchphrase: 'Who may stop the room', talk_id: 'talk-1', user_id: 'user-1' } }]);
   });
   it('interview_save (InterviewPrep posts the question, answer and feedback)', async () => {
     const entry = { question: 'Why this idea?', answer: 'Because the count was wrong.', feedback: { strength: 's', tighten: 't', follow_up: 'f', score: 3 } };
@@ -105,8 +127,8 @@ describe('ASTRA-5 the other Phase 2B saves round-trip what their screens post', 
   });
   it('stage_ladder_save (StageLadder posts the steps)', async () => {
     const steps = [{ id: 's_1', stage_type: 'podcast', title: 'A local show', why_it_helps: 'Practice', target_timing: 'March', status: 'planned' }];
-    expect((await save({ kind: 'stage_ladder_save', talkId: 'talk-1', steps })).status).toBe(200);
-    expect(written()).toEqual([{ table: 'stage_ladder_plans', op: 'upsert', row: { talk_id: 'talk-1', user_id: 'user-1', steps } }]);
+    expect((await save({ kind: 'stage_ladder_save', talkId: 'talk-1', seen: null, steps })).status).toBe(200);
+    expect(written()).toEqual([{ table: 'stage_ladder_plans', op: 'insert', row: { talk_id: 'talk-1', user_id: 'user-1', steps } }]);
   });
 });
 
@@ -154,3 +176,40 @@ describe('ASTRA-43 the One-Sheet PDF prints names in any script', () => {
   });
 });
 
+
+describe('whole-document saves', () => {
+  const cases = [
+    { table: 'speaker_one_sheets', kind: 'one_sheet_save', page: OneSheetPage, first: { content: { headline: 'Original' } }, next: { content: { headline: 'Newer' } } },
+    { table: 'title_workshops', kind: 'title_save', page: TitlesPage, first: { candidates: [], winner_title: 'Original' }, next: { candidates: [], winner_title: 'Newer' } },
+    { table: 'stage_ladder_plans', kind: 'stage_ladder_save', page: StageLadderPage, first: { steps: [] }, next: { steps: [{ stage_type: 'podcast', title: 'Newer' }] } },
+  ];
+  it.each(cases)('$kind rejects older tabs and duplicate first saves', async ({ table, kind, first, next }) => {
+    const base = { kind, talkId: 'talk-1' };
+    const initial = await save({ ...base, ...first, seen: null });
+    expect(initial.status).toBe(200);
+    const seen = (await initial.json()).data.updated_at;
+    expect(seen).toContain('.000001');
+    expect((await save({ ...base, ...next, seen: null })).status).toBe(409);
+    expect((await save({ ...base, ...next, seen })).status).toBe(200);
+    const newer = db.rows[table];
+    expect(newer.updated_at).toContain('.000002');
+    for (const revision of [seen, undefined]) {
+      const stale = await save({ ...base, ...first, seen: revision });
+      expect(stale.status).toBe(409);
+      expect(await stale.json()).toEqual({ error: 'DOCUMENT_CHANGED' });
+      expect(db.rows[table]).toBe(newer);
+    }
+  });
+
+  it.each(cases)('$table load failure shows an alert in place of the editor', async ({ table, page }) => {
+    db.failRead = table;
+    const failed = await page();
+    expect(failed.props.children).toMatch(/^Could not load/);
+    db.failRead = '';
+    const empty = await page();
+    expect(empty.props.updatedAt).toBeNull();
+    db.rows[table] = { updated_at: '2026-12-25T09:00:00.123456+00:00' };
+    const saved = await page();
+    expect(saved.props.updatedAt).toBe(db.rows[table].updated_at);
+  });
+});

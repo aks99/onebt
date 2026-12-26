@@ -82,6 +82,19 @@ describe("A2-M22 the free bio rewrite", () => {
     expect(screen.getByText("Written before.")).toBeTruthy();
   });
 
+  it("keeps the saved bio readable and offers a paused member a dated resume link", () => {
+    render(h(Launch, {
+      ...free,
+      planState: { paid: true, paused: true, pausedUntil: "2027-07-20T12:00:00Z" },
+      kit: { bio_updates: { linkedin_about: "Written before.", website_bio: "", signature_line: "" } },
+    }));
+    expect(bioButton().disabled).toBe(true);
+    expect(screen.getByText(/Your plan is paused until July 20, 2027/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Resume your plan" }).getAttribute("href")).toBe("/me/plan");
+    expect(screen.queryByText(/free bio rewrite/)).toBeNull();
+    expect(screen.getByText("Written before.")).toBeTruthy();
+  });
+
   it("is used up by the answer of this session, and by SPARK_BIO_LIMIT", async () => {
     mocks.updateBio.mockResolvedValueOnce({ ok: false, code: "SPARK_BIO_LIMIT", message: "The free plan includes one bio rewrite, and you have used it." });
     render(h(Launch, free));

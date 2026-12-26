@@ -1,5 +1,8 @@
 "use client";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
+import { fingerprint } from "@/lib/ui/serverState";
+import { GENERIC_ERROR } from "@/lib/ui/copy";
+import { createSaveQueue } from "@/lib/phase2-client";
 import { Button, Card } from "@onebigtalk/ui";
 import { useUnsavedWarning } from "@/components/ui/useUnsavedWarning";
 import { GuidedHint } from "@/components/ui/GuidedHint";
@@ -8,16 +11,25 @@ import { postPhase2b, type OneSheetContent } from "@/lib/phase2b-client";
 
 // F1.4.5 Speaker one-sheet: a single page you can attach to an application. Text and links only.
 // neverSaved: the fields are pre-filled but nothing is stored yet, so a download would be an empty page.
-export function OneSheetBuilder({ talkId, initial, neverSaved = false }: { talkId: string; initial: OneSheetContent; neverSaved?: boolean }) {
+export function OneSheetBuilder({ talkId, updatedAt = null, initial, neverSaved = false }: { talkId: string; updatedAt?: string | null; initial: OneSheetContent; neverSaved?: boolean }) {
+  const queue = useRef(createSaveQueue(updatedAt, (kind, id, payload) => postPhase2b({ ...payload, kind, talkId: id }))).current;
   const [unsaved, setUnsaved] = useState(neverSaved);
   const [c, setC] = useState<OneSheetContent>({ ...initial, talk_takeaways: [...initial.talk_takeaways, "", "", ""].slice(0, 3) });
   const [msg, setMsg] = useState<Msg>(null); const [ok, setOk] = useState<string | null>(null); const [pending, start] = useTransition();
-  const [dirty, setDirty] = useState(false);
+  const [saved, setSaved] = useState(() => fingerprint(c));
+  const dirty = fingerprint(c) !== saved;
   useUnsavedWarning(dirty);
-  const patch = (p: Partial<OneSheetContent>) => { setC((x) => ({ ...x, ...p })); setDirty(true); setOk(null); };
+  const patch = (p: Partial<OneSheetContent>) => { setC((x) => ({ ...x, ...p })); setOk(null); };
   const save = () => start(async () => {
-    const r = await postPhase2b({ kind: "one_sheet_save", talkId, content: { ...c, talk_takeaways: c.talk_takeaways.map((t) => t.trim()).filter(Boolean) } });
-    if (!r.ok) return setMsg({ code: r.code ?? "ERROR", message: r.message }); setMsg(null); setDirty(false); setUnsaved(false); setOk("One-sheet saved.");
+    const r = await queue.save("one_sheet_save", talkId, { content: { ...c, talk_takeaways: c.talk_takeaways.map((t) => t.trim()).filter(Boolean) } });
+    if (!r.ok) {
+      setMsg({ code: r.code ?? "ERROR", message: r.message ?? GENERIC_ERROR });
+      return;
+    }
+    setMsg(null);
+    setSaved(fingerprint(c));
+    setUnsaved(false);
+    setOk("One-sheet saved.");
   });
   const base = `/api/export/one-sheet/${talkId}`;
   const text = (k: "speaker_name" | "headline" | "contact_email" | "contact_website" | "location", label: string, type = "text") => (

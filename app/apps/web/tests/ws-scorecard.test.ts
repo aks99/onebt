@@ -180,19 +180,18 @@ describe("the merge", () => {
   it("takes links from the table, never from the model, and trims and caps model text", () => {
     const hostile = model(2, { href: "https://evil.example", link: "/admin" });
     hostile[0].reason = `  ${"r".repeat(900)}  `; hostile[0].fix = `\n${"f".repeat(900)}`;
-    const m = mergeScorecard(dimensionRules(EMPTY), hostile);
-    expect(m.dimensions.map((d) => d.href)).toEqual(dimensionRules(EMPTY).map((d) => d.href));
+    const m = mergeScorecard(rulesFull, hostile);
+    expect(m.dimensions.map((d) => d.href)).toEqual(rulesFull.map((d) => d.href));
     expect(JSON.stringify(m)).not.toContain("evil.example");
     expect(m.dimensions[0].reason.length).toBeLessThanOrEqual(CAPS.reason);
     expect(m.dimensions[0].fix.length).toBeLessThanOrEqual(CAPS.fix);
     expect(m.top_fixes.every((f) => f.title.length <= CAPS.title)).toBe(true);
     expect(m.top_fixes[0].title).toMatch(/^f+…$/);
   });
-  it("uses the model's fix as the title and falls back to the rule when it is empty", () => {
-    const dims = model(1); dims[0].fix = "";
-    const m = mergeScorecard(dimensionRules(EMPTY), dims);
+  it("pairs failed checks with the rule advice even when the model suggests something else", () => {
+    const m = mergeScorecard(dimensionRules(EMPTY), model(1));
     expect(m.top_fixes[0].title).toBe("Lock your idea in the Idea Lab");
-    expect(m.top_fixes[1].title).toBe("fix hook_clarity");
+    expect(m.top_fixes[1]).toEqual({ key: "hook_clarity", title: "Write your idea in one sentence", href: "/find/idea-lab" });
   });
   it("never has more than three top fixes and DIMENSION_LABELS covers every key", () => {
     expect(mergeScorecard(dimensionRules(EMPTY), null).top_fixes).toHaveLength(3);
@@ -212,6 +211,27 @@ describe("reading a saved row", () => {
     expect(p.dimensions[0].href).toBe("/find/idea-lab"); expect(p.topFixes[0].href).toBe("/find/idea-lab");
     expect(hrefFor("stage_readiness", "/deliver/memorize")).toBe("/deliver/memorize");
     expect(hrefFor("stage_readiness", "/anywhere")).toBe("/write/brief");
+  });
+  it.each([
+    ["hook_clarity", { ideaSentence: "" }, "/find/idea-lab"],
+    ["hook_clarity", { ideaSentence: words(16) }, "/find/idea-lab"],
+    ["bio_authority", { priorStages: 0 }, "/find/prior-stages"],
+    ["stage_readiness", { priorStages: 0 }, "/find/prior-stages"],
+    ["target_fit", { avatarSaved: false }, "/find/avatar"],
+    ["pitch_sharpness", { promiseComplete: false }, "/find/promise"],
+    ["stage_readiness", { selfReviewAnswers: 0 }, "/find/pitch"],
+  ] as const)("%s links its first failed check to the editing tool (%j)", (key, change, href) => {
+    const m = mergeScorecard(dimensionRules({ ...FULL, ...change }), null);
+    expect(m.dimensions.find((d) => d.key === key)?.href).toBe(href);
+    const top = m.top_fixes.find((f) => f.key === key)!;
+    expect(top.href).toBe(href);
+    const older = saved({
+      dimensions: m.dimensions.map((d) => ({ ...d, href: "/wrong-tool" })),
+      top_fixes: [{ ...top, href: "/wrong-tool" }],
+    });
+    const parsed = parseSavedScorecard(older)!;
+    expect(parsed.dimensions.find((d) => d.key === key)?.href).toBe(href);
+    expect(parsed.topFixes[0].href).toBe(href);
   });
   it("survives wrong shapes", () => {
     expect(parseSavedScorecard(null)).toBeNull();

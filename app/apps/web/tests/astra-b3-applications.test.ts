@@ -1,13 +1,14 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { revalidatePath } from "next/cache";
 import { outputSchema } from "@onebigtalk/prompts";
 import type { AiDeps } from "@/lib/ai/runAiAction";
 import { COMPLIANCE_NOTICE } from "@/lib/ai/server";
 import { acceptVariantField, authorshipNoteFor, draftFollowUp, logOutcome, markFeedbackRequested, markFollowUpSent, moveStatus, personalize, prefillFromPack, saveAnswer } from "@/app/(app)/find/applications/actions";
 import { generatePack } from "@/app/(app)/find/pitch/actions";
 import { expandIdea, generateIdeas, refineThroughline } from "@/app/(app)/find/idea-lab/actions";
-import { generateExperienceSummary, generateFraming } from "@/app/(app)/find/prior-stages/actions";
+import { deleteStage, generateExperienceSummary, generateFraming } from "@/app/(app)/find/prior-stages/actions";
 import { GET as exportApplication } from "@/app/api/export/application/[appId]/route";
 import { DEFAULT_FORM_FIELDS, prefill } from "@/lib/pipeline/formMapper";
 import { DRAFT_LIMIT_MESSAGE, aiDraftingProhibited, authorship, authorshipNote, readinessPanel, type Readiness } from "@/lib/pipeline/rules";
@@ -38,6 +39,10 @@ const mocks = vi.hoisted(() => {
             const added = (Array.isArray(q.values) ? q.values : [q.values]).map((v: any) => ({ id: `${table}-${++state.seq}`, created_at: new Date(Date.UTC(2026, 0, 1, 0, 0, state.seq)).toISOString(), ...v }));
             rows.push(...added); state.writes.push({ table, op: "insert", values: copy(q.values) });
             result = { data: copy(added), error: null, count: added.length };
+          } else if (q.op === "delete") {
+            const removed = rows.filter((row) => q.filters.every((f) => f(row)));
+            state.store[table] = rows.filter((row) => !removed.includes(row));
+            result = { data: copy(removed), error: null, count: removed.length };
           } else if (q.op === "update") {
             const hit = rows.filter((r) => q.filters.every((f) => f(r)));
             hit.forEach((r) => Object.assign(r, q.values)); state.writes.push({ table, op: "update", values: copy(q.values) });
@@ -55,6 +60,7 @@ const mocks = vi.hoisted(() => {
         const one = () => { const r = run(); return Promise.resolve({ data: r.data ? r.data[0] ?? null : null, error: r.error }); };
         const b: any = {
           select: () => b, insert: (v: any) => { q.op = "insert"; q.values = v; return b; }, update: (v: any) => { q.op = "update"; q.values = v; return b; },
+          delete: () => { q.op = "delete"; return b; },
           eq: (k: string, v: unknown) => { q.filters.push((r) => r[k] === v); return b; }, neq: (k: string, v: unknown) => { q.filters.push((r) => r[k] !== v); return b; },
           in: (k: string, vs: unknown[]) => { q.filters.push((r) => vs.includes(r[k])); return b; }, not: (k: string) => { q.filters.push((r) => r[k] != null); return b; },
           order: (k: string, o?: { ascending?: boolean }) => { q.order = { key: k, asc: o?.ascending !== false }; return b; }, limit: (n: number) => { q.limit = n; return b; },
@@ -363,6 +369,16 @@ describe("ASTRA-12 the notice travels with a draft the checker could not check",
 });
 
 describe("ASTRA-14 the free plan includes one Pitch Pack", () => {
+  it("a paused paying member gets a dated pause response before the free-plan limit", async () => {
+    const ai = fakeAi();
+    const until = new Date(Date.now() + 30 * 86400000).toISOString();
+    S.rpc.has_member_access = () => ({ data: false, error: null });
+    S.rpc.has_paid_plan = () => ({ data: true, error: null });
+    S.store.memberships[0].paused_until = until;
+    expect(await generatePack()).toMatchObject({ ok: false, code: "PLAN_PAUSED", message: expect.stringContaining("paused until") });
+    expect(ai.reserved).toHaveLength(0);
+    expect(S.store.pitch_packs).toHaveLength(1);
+  });
   it("a free member with a pack is refused before any model work; the pack stays", async () => {
     const ai = fakeAi();
     S.rpc.has_member_access = () => ({ data: false, error: null });
@@ -521,4 +537,16 @@ describe("ASTRA-19 the readiness panel never shows a pass the database has withd
     expect(page).toContain('panel.state === "passed" ? "passes"');
     expect(page).not.toContain("readinessPassed(app.readiness)");
   });
+});
+
+it("refreshes the Pitch Pack, applications and scorecard after removing a prior stage", async () => {
+  vi.mocked(revalidatePath).mockClear();
+  S.store.prior_stages = [{ id: "own", user_id: "u1" }, { id: "other", user_id: "u2" }];
+  expect(await deleteStage("other")).toMatchObject({ ok: false, code: "NOT_FOUND" });
+  expect(revalidatePath).not.toHaveBeenCalled();
+  expect(await deleteStage("own")).toMatchObject({ ok: true });
+  expect(S.store.prior_stages).toEqual([{ id: "other", user_id: "u2" }]);
+  for (const path of ["/find/prior-stages", "/find/pitch", "/find/applications", "/journey/scorecard"]) {
+    expect(revalidatePath).toHaveBeenCalledWith(path);
+  }
 });

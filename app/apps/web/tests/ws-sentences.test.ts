@@ -166,6 +166,10 @@ describe("positioningText", () => {
     expect(text).not.toContain("[who]");
     expect(text).toContain("Short bio");
   });
+  it("skips legacy complete rows that still contain a template blank", () => {
+    expect(positioningText([row("promise", "I work with teachers so they [result].")])).toBe("");
+    expect(positioningText([row("promise", "I lead teachers [at night] who work with new students.")])).toContain("[at night]");
+  });
   it("adds at most three saved core stories", () => {
     const stories = [1, 2, 3, 4].map((n) => ({ title: `Story ${n}`, takeaway: `Lesson ${n}` }));
     const text = positioningText([], stories);

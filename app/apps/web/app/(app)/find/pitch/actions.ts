@@ -7,6 +7,7 @@ import { SPARK_PACK_LIMIT_MESSAGE } from "@/lib/ai/runAiAction";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
 import { normalizePackFields } from "@/lib/pipeline/formMapper";
 import { LIMITS, LIMIT_LABELS, checkLength } from "@/lib/pipeline/limits";
+import { PLAN_PAUSED, pausedSentence, readPlanState } from "@/lib/access";
 import { TALK_TRY_AGAIN, isTalkLoadError } from "@/lib/pipeline/talkLoad";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fieldFor, recordFieldVersion } from "@/lib/workspace/fields";
@@ -58,8 +59,14 @@ export async function generatePack(steer?: string): Promise<ActionResult<{ versi
     sb.rpc("has_member_access", { p_user: user.id }),
     sb.from("pitch_packs").select("id", { count: "exact", head: true }).eq("user_id", user.id),
   ]);
-  if (accessError || packsError) return { ok: false, code: "TRY_AGAIN", message: "We could not check your plan. Nothing was sent or charged. Try again." };
-  if (!access && (prev || (packs ?? 0) > 0)) return { ok: false, code: "SPARK_PACK_LIMIT", message: SPARK_PACK_LIMIT_MESSAGE };
+  const planReadFailed = { ok: false, code: "TRY_AGAIN", message: "We could not check your plan. Nothing was sent or charged. Try again." } as const;
+  if (accessError || packsError) return planReadFailed;
+  if (!access) {
+    const plan = await readPlanState(sb, user.id).catch(() => null);
+    if (!plan) return planReadFailed;
+    if (plan.paused) return { ok: false, code: PLAN_PAUSED, message: pausedSentence(plan.pausedUntil) };
+    if (prev || (packs ?? 0) > 0) return { ok: false, code: "SPARK_PACK_LIMIT", message: SPARK_PACK_LIMIT_MESSAGE };
+  }
   if (!idea) return { ok: false, code: "IDEA_NOT_LOCKED", message: "Lock your idea first. The Pitch Pack is written from it." };
   const { data: expansion } = await sb.from("idea_expansions").select("*").eq("idea_id", idea.id).order("created_at", { ascending: false }).limit(1).maybeSingle();
   const stagesText = (stages ?? []).length ? (stages ?? []).map((r: any) => `${r.month ? `${r.month}/` : ""}${r.year ?? ""}, ${r.city ?? ""}, ${r.organization}, audience ${r.audience_size ?? "unknown"}, topic: ${r.topic}${r.result_line ? `, result: ${r.result_line}` : ""}`).join("\n") : "none";

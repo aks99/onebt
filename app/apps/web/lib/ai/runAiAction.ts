@@ -131,6 +131,12 @@ export function inputChars(v: unknown): number {
   return 0;
 }
 
+export function inputSizeError(vars: Record<string, unknown>, spec: ActionSpec): AiActionError | null {
+  const limit = spec.maxInputChars ?? DEFAULT_MAX_INPUT_CHARS;
+  const size = inputChars(vars);
+  return size <= limit ? null : new AiActionError("INPUT_TOO_LARGE", `That is more text than this step can take (${size.toLocaleString("en-US")} characters; the limit is ${limit.toLocaleString("en-US")}). Shorten it and try again.`, { size, limit });
+}
+
 export async function runAiAction<T = unknown>(
   actionKey: string, vars: Record<string, unknown>, member: Member | null, ctx: GateContext, idempotencyKey: string, deps: AiDeps,
 ): Promise<AiResult<T>> {
@@ -154,19 +160,18 @@ async function runAiActionCore<T = unknown>(
     if (!member) throw new AiActionError("NOT_AUTHENTICATED", "Log in to use this.");
     if (!member.aiEnabled) throw new AiActionError("AI_DISABLED", "Drafting by our system is switched off in your settings.");
     if (spec.plan === "curator" && !(member.role === "curator" || member.role === "admin")) throw new AiActionError("PLAN_REQUIRED", "Curators only.");
-    if (spec.plan === "member" && !member.hasMemberAccess) {
+    if (!member.hasMemberAccess && (spec.plan === "member" || actionKey === "bio_updater" || actionKey === "pitch_pack")) {
       // A paused plan is still a plan: the screen shows the date and a way to resume, not the prices (P1-M1).
       const until = await deps.pausedUntil?.(member.id).catch(() => null);
       if (until) throw new AiActionError("PLAN_PAUSED", pausedSentence(until));
-      throw new AiActionError("PLAN_REQUIRED", "This is a member feature.");
+      if (spec.plan === "member") throw new AiActionError("PLAN_REQUIRED", "This is a member feature.");
     }
   }
   if (spec.flag && !(await deps.flagEnabled(spec.flag))) throw new AiActionError("FEATURE_OFF", "This feature is not available yet.");
 
   // 1b. Size limit on everything sent to the model, checked before any allowance, credit or model call
-  const limit = spec.maxInputChars ?? DEFAULT_MAX_INPUT_CHARS;
-  const size = inputChars(vars);
-  if (size > limit) throw new AiActionError("INPUT_TOO_LARGE", `That is more text than this step can take (${size.toLocaleString("en-US")} characters; the limit is ${limit.toLocaleString("en-US")}). Shorten it and try again.`, { size, limit });
+  const oversize = inputSizeError(vars, spec);
+  if (oversize) throw oversize;
 
   // 1c. Public actions have no member to meter, so they are rate limited by caller. No limiter means no call.
   if (spec.plan === "public" && !(deps.publicRateLimit && (await deps.publicRateLimit(actionKey))))

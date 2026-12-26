@@ -182,7 +182,7 @@ describe("finding 32: removing the last title candidate can be saved", () => {
     expect(screen.getByText(/No candidates left\. Save to clear your saved shortlist and its winner/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Save shortlist" }));
     await flush();
-    expect(mocks.post).toHaveBeenCalledExactlyOnceWith({ kind: "title_save", talkId: "t1", candidates: [], winner_title: "", winner_catchphrase: "" });
+    expect(mocks.post).toHaveBeenCalledExactlyOnceWith({ kind: "title_save", talkId: "t1", seen: null, candidates: [], winner_title: "", winner_catchphrase: "" });
     expect(screen.getByText("Shortlist cleared.")).toBeTruthy();
     // Saved: nothing left to save, so the button and the reminder go.
     expect(screen.queryByText("Unsaved changes.")).toBeNull();

@@ -21,6 +21,10 @@ const SOURCES: readonly string[] = ["system", "member", "polish"];
 const keyOf = (k: unknown): SentenceKey | null => (typeof k === "string" && (SENTENCE_KEYS as string[]).includes(k) ? (k as SentenceKey) : null);
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
+function revalidateSentences() {
+  for (const path of ["/find/promise", "/today", "/find/pitch", "/write/brief", "/find/avatar"]) revalidatePath(path);
+}
+
 export async function saveSentence(talkId: string, key: string, value: { parts: Record<string, string>; sentence: string; mode: "builder" | "freeform"; source: FieldSource }): Promise<ActionResult> {
   try {
     const k = keyOf(key);
@@ -35,6 +39,14 @@ export async function saveSentence(talkId: string, key: string, value: { parts: 
     const spec = TEMPLATES[k];
     const kind: "builder" | "freeform" = spec.freeformOnly ? "freeform" : mode;
     const clean = validateParts(k, parts ?? {});
+    if (kind === "builder" && !Object.keys(clean).length) {
+      // Clearing the last blank can clear a builder draft. An empty builder cannot replace freeform wording.
+      const { error } = await me.sb.from("talk_sentences").update({ parts: {}, sentence: "", complete: false, source })
+        .eq("talk_id", me.talk.id).eq("user_id", me.userId).eq("key", k).eq("mode", "builder").neq("parts", "{}");
+      if (error) return fail("SAVE_FAILED", "Not saved. Your text is still on the page. Try again.");
+      revalidateSentences();
+      return { ok: true };
+    }
     let text: string;
     if (kind === "builder") text = compose(k, clean);
     else {
@@ -48,7 +60,7 @@ export async function saveSentence(talkId: string, key: string, value: { parts: 
     if (error || !Array.isArray(data) || data.length === 0) return fail("SAVE_FAILED", "Not saved. Your text is still on the page. Try again.");
     // A sentence with bracketed blanks is not a version worth going back to. A failed record never fails the save.
     if (complete || kind === "freeform") await recordFieldVersion(me.sb, { userId: me.userId, talkId: me.talk.id, fieldKey: `sentence.${k}`, value: text, source: source as FieldSource });
-    for (const p of ["/find/promise", "/today", "/find/pitch", "/write/brief", "/find/avatar"]) revalidatePath(p);
+    revalidateSentences();
     return { ok: true };
   } catch { return TRY_AGAIN; }
 }
@@ -72,6 +84,9 @@ export async function suggestSentence(talkId: string, key: string, partsTyped: R
     if (idea.error || dossier.error || profile.error) return fail("TRY_AGAIN", "We could not load your idea just now. Nothing was sent or charged. Try again.");
     if (!idea.data) return fail("IDEA_NOT_LOCKED", "Lock your idea first. The suggestions are written from it.");
 
+    // Bound context before JSON encoding. Remove control characters so they cannot expand into long escape sequences.
+    const capIdea = (value: unknown) => typeof value === "string" ? value.replace(/[\s\p{Cc}\p{Cs}]+/gu, " ").trim().slice(0, 180) : "";
+    const ideaContext = Object.fromEntries(Object.entries(idea.data).map(([field, value]) => [field, capIdea(value)]));
     const typed = validateParts(k, partsTyped);
     const d = dossier.data as { answers?: Answers; pasted_material?: string | null } | null;
     const r = await runMemberGeneration<{ parts: { blank: string; text: string }[]; notes: string[] }>("sentence_suggest", {
@@ -79,10 +94,10 @@ export async function suggestSentence(talkId: string, key: string, partsTyped: R
       vars: {
         sentence_key: k,
         blanks_json: JSON.stringify(spec.slots.map((s) => ({ blank: s.id, before: s.before, placeholder: s.placeholder, max_chars: s.maxChars, ...(s.options ? { options: s.options } : {}) }))),
-        parts_json: JSON.stringify(typed),
-        idea_json: JSON.stringify(idea.data),
+        parts_json: JSON.stringify(typed, (_, value) => typeof value === "string" ? value.replace(/[\p{Cc}\p{Cs}]/gu, " ") : value),
+        idea_json: JSON.stringify(ideaContext),
         dossier: d ? renderDossier((d.answers as Answers) ?? {}, d.pasted_material ?? null).slice(0, 6000) : "none provided",
-        profile: profileText(profile.data),
+        profile: profileText(profile.data).slice(0, 800),
       },
     });
     if (!r.ok) return { ok: false, code: r.code, message: r.message, detail: r.detail };
