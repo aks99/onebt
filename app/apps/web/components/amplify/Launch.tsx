@@ -18,7 +18,7 @@ import { SelectedMark, optionCardClass } from "@/components/ui/optionCard";
 import { GENERIC_ERROR } from "@/lib/ui/copy";
 import { CopyButton } from "./shared";
 import type { PlanState } from "@/lib/access";
-import { PlanPauseNotice } from "@/components/ui/PlanPauseNotice";
+import { PlanPauseNotice, PlanUnknownNotice } from "@/components/ui/PlanPauseNotice";
 
 // S6.1 Launch plan and copy kit, with the publication tracker on top and the bio updater at #bio.
 // Every block the member edits is checked against the TEDx rules before it is saved; blocking flags refuse the save.
@@ -157,7 +157,9 @@ export function Launch(p: LaunchProps) {
   // A39 A2-M22: the free plan has one bio rewrite. It is used when a rewrite is stored (page) or was given in this
   // session, or when the server has said so. The bio already written stays on screen to read and copy.
   const [bioLimit, setBioLimit] = useState(false);
-  const freeBio = !p.hasMemberAccess && p.planState !== null && !p.planState?.paid;
+  // A null plan state means the plan could not be read: neither free nor paused is known, so the button waits for a reload.
+  const planUnknown = !p.hasMemberAccess && p.planState === null;
+  const freeBio = !p.hasMemberAccess && !planUnknown && !p.planState?.paid;
   const bioUsed = freeBio && (bioLimit || !!(bioOut && (bioOut.linkedin_about || bioOut.website_bio || bioOut.signature_line)));
 
   const ta = "w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-2 t-body";
@@ -342,7 +344,7 @@ export function Launch(p: LaunchProps) {
           <label className="flex flex-col gap-1 t-compact">LinkedIn About (current)<textarea value={bioIn.linkedin_about} rows={4} onChange={(e) => setBioIn((b) => ({ ...b, linkedin_about: e.target.value }))} className={ta} /></label>
           <label className="flex flex-col gap-1 t-compact">Website bio (current)<textarea value={bioIn.website_bio} rows={3} onChange={(e) => setBioIn((b) => ({ ...b, website_bio: e.target.value }))} className={ta} /></label>
           <label className="flex flex-col gap-1 t-compact">Email signature line (current)<input value={bioIn.signature_line} onChange={(e) => setBioIn((b) => ({ ...b, signature_line: e.target.value }))} className={input} /></label>
-          <div className="flex flex-col items-start gap-1"><Button size="sm" variant="secondary" loading={pending} disabled={p.planState?.paused || bioUsed || (!bioIn.linkedin_about && !bioIn.website_bio && !bioIn.signature_line)} onClick={() => run(async () => { const r = await updateBio(p.talkId, bioIn, refused.bio); if (r.ok && r.data) setBioOut({ linkedin_about: r.data.linkedin_about, website_bio: r.data.website_bio, signature_line: r.data.signature_line }); if (!r.ok && r.code === "SPARK_BIO_LIMIT") setBioLimit(true); return r; }, undefined, "bio")}>Rewrite my bio with our system{freeBio ? " (free plan: one use)" : ""}</Button>{p.planState?.paused ? <PlanPauseNotice until={p.planState.pausedUntil} /> : bioUsed ? <p role="status" className="t-compact text-[var(--text-secondary)]">You have used the one free bio rewrite. Your bio is below and you can still copy it. Members can rewrite as often as they need.</p> : <AiActionNote>Takes about a minute.</AiActionNote>}</div>
+          <div className="flex flex-col items-start gap-1"><Button size="sm" variant="secondary" loading={pending} disabled={planUnknown || p.planState?.paused || bioUsed || (!bioIn.linkedin_about && !bioIn.website_bio && !bioIn.signature_line)} onClick={() => run(async () => { const r = await updateBio(p.talkId, bioIn, refused.bio); if (r.ok && r.data) setBioOut({ linkedin_about: r.data.linkedin_about, website_bio: r.data.website_bio, signature_line: r.data.signature_line }); if (!r.ok && r.code === "SPARK_BIO_LIMIT") setBioLimit(true); return r; }, undefined, "bio")}>Rewrite my bio with our system{freeBio ? " (free plan: one use)" : ""}</Button>{planUnknown ? <PlanUnknownNotice /> : p.planState?.paused ? <PlanPauseNotice until={p.planState.pausedUntil} /> : bioUsed ? <p role="status" className="t-compact text-[var(--text-secondary)]">You have used the one free bio rewrite. Your bio is below and you can still copy it. Members can rewrite as often as they need.</p> : <AiActionNote>Takes about a minute.</AiActionNote>}</div>
           {bioOut && (["linkedin_about", "website_bio", "signature_line"] as const).map((k) => (
             <div key={k} className="flex flex-col gap-1">
               <div className="flex items-center justify-between"><span className="t-compact font-medium">{k === "linkedin_about" ? "LinkedIn About" : k === "website_bio" ? "Website bio" : "Signature line"}</span><CopyButton text={bioOut[k] ?? ""} /></div>

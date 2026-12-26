@@ -66,9 +66,20 @@ export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft, build
     return idea.source === "user" ? "your_words" : "ai_draft";
   };
 
-  function run(what: string, fn: () => Promise<{ ok: boolean; code?: string; message?: string; data?: unknown }>) {
+  // Resolves to whether it went through, so FieldTools can keep a suggestion on screen when its save failed.
+  function run(what: string, fn: () => Promise<{ ok: boolean; code?: string; message?: string; data?: unknown }>): Promise<boolean> {
     setMsg(null);
-    start(async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? GENERIC_ERROR, what }); else { const d = r.data as { notice?: string | null; unscored?: boolean } | undefined; setNotice(d?.unscored ? CLEARED : d?.notice ?? null); router.refresh(); } });
+    return new Promise((resolve) => start(async () => {
+      let r: Awaited<ReturnType<typeof fn>>;
+      try { r = await fn(); } catch { r = { ok: false }; }   // the request never got an answer
+      if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? GENERIC_ERROR, what });
+      else {
+        const d = r.data as { notice?: string | null; unscored?: boolean } | undefined;
+        setNotice(d?.unscored ? CLEARED : d?.notice ?? null);
+        router.refresh();
+      }
+      resolve(r.ok);
+    }));
   }
 
   return (

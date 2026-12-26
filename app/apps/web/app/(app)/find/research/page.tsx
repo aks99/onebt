@@ -1,3 +1,4 @@
+import { ErrorNote } from "@/components/ui/ErrorNote";
 import { redirect } from "next/navigation";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { currentTalk } from "@/lib/talks";
@@ -16,10 +17,11 @@ export default async function ResearchPage() {
   const talk = await currentTalk(user.id);
   if (!talk) redirect("/onboarding");
   const sb = await supabaseServer();
-  const [rows, apps] = await Promise.all([
-    safeSelect<any[]>(sb.from("organizer_research").select("*").eq("talk_id", talk.id).order("created_at", { ascending: false })),
+  const [{ data: rows, error }, apps] = await Promise.all([
+    sb.from("organizer_research").select("*").eq("talk_id", talk.id).eq("user_id", user.id).order("created_at", { ascending: false }),
     safeSelect<any[]>(sb.from("applications").select("id, event_name_manual, events:tracked_catalogue_events(name)").eq("talk_id", talk.id)),
   ]);
+  if (error) return <ErrorNote>Could not load your research cards. Reload the page and try again.</ErrorNote>;
   const options = (apps ?? []).map((a) => ({ id: a.id as string, name: (a.events?.name ?? a.event_name_manual ?? "Event") as string }));
   return <OrganizerResearch talkId={talk.id} initial={(rows ?? []) as OrganizerResearchRow[]} applications={options} />;
 }

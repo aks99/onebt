@@ -6,6 +6,7 @@ import { GENERIC_ERROR } from "@/lib/ui/copy";
 import { isTalkLoadError } from "@/lib/pipeline/talkLoad";
 import { safeHttpUrl } from "@/lib/security/safeUrl";
 import { lockedIdeaText } from "@/lib/phase2b-server";
+import { lockedIdeaContext } from "@/lib/phase2b/limits";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
 import { memberForAction } from "@/lib/workspace/access";
 import { runMemberGeneration } from "@/lib/workspace/generate";
@@ -142,7 +143,7 @@ export async function turnIntoStory(itemId: string, replaces?: string): Promise<
     // The retry identity is the row's state: until the draft is stored it does not move, so a retry after a failed save is not charged again.
     const r = await runMemberGeneration<Drafted>("story_card", {
       talkId: item.talk_id, attempt: attemptToken([item.id, item.body, item.draft, replaces ?? null]), idempotencyKey: `whatsnew:${item.id}`,
-      vars: { type_instruction: "Suggest the best story_type.", themes: themes.length ? themes.join(", ") : "none", locked_idea: idea || "none yet", note_kind: kindLabel(item.kind), note: item.body },
+      vars: { type_instruction: "Suggest the best story_type.", themes: themes.length ? themes.join(", ") : "none", locked_idea: lockedIdeaContext(idea) || "none yet", note_kind: kindLabel(item.kind), note: item.body },
     });
     if (!r.ok) return { ok: false, code: r.code, message: r.message, detail: r.detail };
     const { card, missing } = cardFromDraft(r.result.output);

@@ -23,7 +23,7 @@ import { FieldTools } from "@/components/workspace/FieldTools";
 import { BioBuilderCard, type BuilderCardSaved } from "@/components/promise/BuilderCards";
 import type { FieldSource } from "@/lib/workspace/types";
 import type { PlanState } from "@/lib/access";
-import { PlanPauseNotice } from "@/components/ui/PlanPauseNotice";
+import { PlanPauseNotice, PlanUnknownNotice } from "@/components/ui/PlanPauseNotice";
 
 export interface PackRow { id: string; version: number; fields: PackFields; ai_fields: PackFields; field_sources: Record<string, string>; stale: boolean; pitch_kit: { length_seconds?: number; checklist?: Record<string, boolean>; self_review?: Record<string, string>; link?: string | null } | null; created_at: string }
 
@@ -68,7 +68,9 @@ export function PitchStudio({ pack, hasLockedIdea, hasSample, packsLeft, workspa
   const [notice, setNotice] = useState<string | null>(null);
   const run = (what: string, fn: () => Promise<{ ok: boolean; code?: string; message?: string; data?: { notice?: string | null } }>) => { setMsg(null); const work = async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? GENERIC_ERROR, what }); else { if (what === "Pitch Pack") setNotice(r.data?.notice ?? null); router.refresh(); } }; if (what === "Edit") blurSave.save(work); else start(work); };
   // The free plan includes one Pitch Pack: with none left the existing pack stays, and the button does not run.
-  const noPacksLeft = packsLeft === 0 || !!plan?.paused;
+  // A null plan means the plan could not be read, which is not "unlimited": the button waits for a reload.
+  const planUnknown = plan === null;
+  const noPacksLeft = packsLeft === 0 || !!plan?.paused || planUnknown;
   // The first draft comes back when the box holds the member's words, or any text other than that draft (a polish or a restored version).
   const firstDrafts = useMemo(() => flatten(pack?.ai_fields ?? {}), [pack?.ai_fields]);
   const canReset = (k: string) => (pack?.ai_fields as Record<string, unknown> | undefined)?.[k] !== undefined && (pack?.field_sources?.[k] === "user" || (serverFields[k] ?? "") !== (firstDrafts[k] ?? ""));
@@ -108,7 +110,7 @@ export function PitchStudio({ pack, hasLockedIdea, hasSample, packsLeft, workspa
           {confirmRedo && <InlineConfirm question="This writes a new version of your Pitch Pack. Parts you changed may be rewritten. Draft it again?" yes="Yes, replace it" no="No, keep mine" busy={pending} onYes={() => { setConfirmRedo(false); run("Pitch Pack", () => generatePack(steer)); }} onNo={() => setConfirmRedo(false)} />}
           {pending && <p role="status" className="t-compact">Writing your Pitch Pack. You can stay on this page and wait.</p>}
           <AiActionNote>{aiNote({})}</AiActionNote>
-          {plan?.paused ? <PlanPauseNotice until={plan.pausedUntil} /> : packsLeft === 0 &&
+          {planUnknown ? <PlanUnknownNotice /> : plan?.paused ? <PlanPauseNotice until={plan.pausedUntil} /> : packsLeft === 0 &&
             <span className="t-metadata text-[var(--text-muted)]">Free plan: one draft. Members draft again as often as they like.</span>}
         </div>
       </div>

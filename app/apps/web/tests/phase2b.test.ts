@@ -14,7 +14,7 @@ import { POST as phase2bPost } from '../app/api/phase2b/route';
 import OneSheetPage from '@/app/(app)/find/one-sheet/page';
 import StageLadderPage from '@/app/(app)/find/stage-ladder/page';
 import TitlesPage from '@/app/(app)/write/titles/page';
-import type { OneSheetContent } from '../lib/phase2b-client';
+import { postPhase2b, type OneSheetContent } from '../lib/phase2b-client';
 
 const db = vi.hoisted(() => ({
   rows: {} as Record<string, Record<string, unknown>>,
@@ -129,6 +129,41 @@ describe('ASTRA-5 the other Phase 2B saves round-trip what their screens post', 
     const steps = [{ id: 's_1', stage_type: 'podcast', title: 'A local show', why_it_helps: 'Practice', target_timing: 'March', status: 'planned' }];
     expect((await save({ kind: 'stage_ladder_save', talkId: 'talk-1', seen: null, steps })).status).toBe(200);
     expect(written()).toEqual([{ table: 'stage_ladder_plans', op: 'insert', row: { talk_id: 'talk-1', user_id: 'user-1', steps } }]);
+  });
+});
+
+describe('G-7 the size of a Phase 2B save', () => {
+  const interview = (feedback: unknown) => save({ kind: 'interview_save', talkId: 'talk-1', question: 'Why?', answer: 'Because.', feedback });
+  it('a body over 1 MB is refused before it is parsed, in words the screen has', async () => {
+    const parse = vi.spyOn(JSON, 'parse');
+    // Counted in bytes: each of these letters takes three.
+    const res = await save({ kind: 'story_save', talkId: 'talk-1', raw_notes: '王'.repeat(350_000) });
+    expect(parse).not.toHaveBeenCalled(); parse.mockRestore();
+    expect(res.status).toBe(413); expect(await res.json()).toEqual({ error: 'INPUT_TOO_LARGE' });
+    expect(written()).toEqual([]);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'INPUT_TOO_LARGE' }), { status: 413 })));
+    expect(await postPhase2b({ kind: 'story_save', talkId: 'talk-1' })).toMatchObject({ ok: false, code: 'INPUT_TOO_LARGE', message: expect.stringMatching(/too much text/) });
+  });
+  it('a story with every box full, in a script of three bytes a letter, is still saved', async () => {
+    const full = '王'.repeat(12000);
+    expect((await save({ kind: 'story_save', talkId: 'talk-1', raw_notes: full, moment: full, turning_point: full, takeaway: full })).status).toBe(200);
+  });
+  it.each(['{', '', 'null', '[]', '"text"'])('a body that is not an object (%s) is refused', async (body) => {
+    const res = await phase2bPost(new Request('https://example.org/api/phase2b', { method: 'POST', body }));
+    expect(res.status).toBe(400); expect(await res.json()).toEqual({ error: 'INVALID' });
+  });
+  it('overlong feedback is refused by name, never cut', async () => {
+    const res = await interview({ strength: 'x'.repeat(12001) });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: 'TOO_LONG', message: expect.stringMatching(/strength note is too long.*12,000/) });
+    expect(written()).toEqual([]);
+  });
+  it('only the feedback the log shows is stored', async () => {
+    const good = { strength: 's', tighten: 't', follow_up: 'f', score: 5 };
+    expect((await interview({ ...good, extra: 'x'.repeat(50_000), nested: { a: 1 } })).status).toBe(200);
+    expect(written()[0].row.feedback).toEqual(good);
+    for (const [sent, kept] of [[null, {}], ['text', {}], [{ strength: 4, score: 9 }, {}], [{ tighten: 't', score: 2.5 }, { tighten: 't' }]] as const)
+      expect(validateInterviewPrep({ question: 'Q', feedback: sent })?.feedback).toEqual(kept);
   });
 });
 

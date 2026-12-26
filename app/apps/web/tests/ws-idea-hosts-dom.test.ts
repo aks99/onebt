@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 
 type Row = Record<string, any>;
 const m = vi.hoisted(() => ({
-  updateIdeaField: vi.fn(), saveSentence: vi.fn(), refresh: vi.fn(),
+  updateIdeaField: vi.fn(), saveSentence: vi.fn(), refresh: vi.fn(), polishField: vi.fn(),
   tables: {} as Record<string, Row[]>, errors: {} as Record<string, string>, access: true as boolean, accessError: false,
 }));
 vi.mock("next/link", async () => (await import("./helpers/tour-mocks")).createNextLinkMock());
@@ -19,7 +19,7 @@ vi.mock("@/app/(app)/find/idea-lab/actions", () => ({
 vi.mock("@/app/(app)/find/promise/actions", () => ({ saveSentence: m.saveSentence, suggestSentence: vi.fn() }));
 vi.mock("@/app/(app)/find/pitch/actions", () => ({ updatePackField: vi.fn() }));
 vi.mock("@/app/(app)/write/actions", () => ({ briefCompleteness: vi.fn(), saveBrief: vi.fn(), setStructure: vi.fn(), setTalkLength: vi.fn() }));
-vi.mock("@/lib/workspace/field-actions", () => ({ polishField: vi.fn(), listVersions: vi.fn(async () => ({ ok: true, data: [] })), restoreVersion: vi.fn() }));
+vi.mock("@/lib/workspace/field-actions", () => ({ polishField: m.polishField, listVersions: vi.fn(async () => ({ ok: true, data: [] })), restoreVersion: vi.fn() }));
 vi.mock("@/lib/talks", () => ({ currentTalk: async () => ({ id: "t1", slot_minutes: 12, target_wpm: 150, measured_wpm: null }) }));
 vi.mock("@/lib/supabase/server", () => {
   const from = (name: string) => {
@@ -159,6 +159,33 @@ describe("Idea Card hook host", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[0]);
     expect(screen.queryByRole("button", { name: /^Previous versions/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Build it with blanks" })).toBeNull();
+  });
+});
+
+describe("G-2 a polish suggestion on the Idea Card", () => {
+  const FIRST = "Rest is a part of the work we do.", BETTER = "Rest is the work.";
+  const use = () => screen.queryByRole("button", { name: /^Use this, / });
+  const suggest = async () => {
+    m.polishField.mockResolvedValue({ ok: true, data: { suggestion: BETTER, changed: true, notes: [], notice: null, generation: "g1" } });
+    detail({ builder: { hook: null } }, { throughline: FIRST });
+    fireEvent.click(screen.getByRole("button", { name: /^Make it stronger/ })); await flush();
+  };
+  it.each([
+    ["is refused", () => m.updateIdeaField.mockResolvedValueOnce({ ok: false, code: "CONFLICT", message: "Another tab just updated this. Please try saving again." }), /Another tab just updated this/],
+    ["never gets an answer", () => m.updateIdeaField.mockRejectedValueOnce(new Error("network")), /./],
+  ])("stays on screen when its save %s, and can be used again", async (_name, failSave, message) => {
+    await suggest(); failSave();
+    fireEvent.click(use()!); await flush();
+    expect(screen.getByRole("alert").textContent).toMatch(message);
+    expect(screen.getByText(BETTER)).toBeTruthy();
+    expect(m.refresh).not.toHaveBeenCalled();
+    // A new request still names the suggestion on screen, so it replaces it.
+    fireEvent.click(screen.getByRole("button", { name: /^Make it stronger/ })); await flush();
+    expect(m.polishField.mock.calls.at(-1)![0]).toMatchObject({ replaces: "g1" });
+    fireEvent.click(use()!); await flush();
+    expect(m.updateIdeaField).toHaveBeenLastCalledWith("i1", "throughline", BETTER, "llm");
+    expect(use()).toBeNull(); expect(screen.queryByRole("alert")).toBeNull();
+    expect(m.refresh).toHaveBeenCalledTimes(1);
   });
 });
 

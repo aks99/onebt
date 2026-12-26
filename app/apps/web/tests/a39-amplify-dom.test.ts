@@ -95,6 +95,19 @@ describe("A2-M22 the free bio rewrite", () => {
     expect(screen.getByText("Written before.")).toBeTruthy();
   });
 
+  it("G-6: waits for a reload when the plan could not be read, and never when the member has access", () => {
+    const { unmount } = render(h(Launch, { ...free, planState: null }));
+    fireEvent.change(screen.getByLabelText(/LinkedIn About \(current\)/), { target: { value: "Mine." } });
+    expect(bioButton().disabled).toBe(true);
+    expect(screen.getByText(/could not check your plan just now.*Reload the page/)).toBeTruthy();
+    expect(screen.queryByText(/free plan: one use|free bio rewrite/)).toBeNull();
+    unmount();
+    render(h(Launch, { ...launch, planState: null }));
+    fireEvent.change(screen.getByLabelText(/LinkedIn About \(current\)/), { target: { value: "Mine." } });
+    expect(bioButton().disabled).toBe(false);
+    expect(screen.queryByText(/could not check your plan/)).toBeNull();
+  });
+
   it("is used up by the answer of this session, and by SPARK_BIO_LIMIT", async () => {
     mocks.updateBio.mockResolvedValueOnce({ ok: false, code: "SPARK_BIO_LIMIT", message: "The free plan includes one bio rewrite, and you have used it." });
     render(h(Launch, free));

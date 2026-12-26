@@ -68,6 +68,8 @@ vi.mock("@/lib/ai/server", () => ({
 vi.mock("@/lib/workspace/generate", () => ({ runMemberGeneration: (...a: unknown[]) => world.generate(...a) }));
 
 import { avatarEdited, avatarStale, avatarVars, parseAvatarProfile, AVATAR_MAX_INPUT_CHARS } from "@/lib/workspace/avatar";
+import { inputSizeError } from "@/lib/ai/runAiAction";
+import { actionSpec } from "@onebigtalk/prompts";
 import { generateAvatar, resetAvatar, saveAvatarNotes } from "@/app/(app)/find/avatar/actions";
 
 const PROFILE = {
@@ -118,6 +120,21 @@ describe("avatarVars", () => {
     expect(v.events.split("\n").length).toBeLessThanOrEqual(10);
     expect(v.research_notes.split("\n").length).toBeLessThanOrEqual(5);
     expect(Object.values(v).join("").length).toBeLessThan(AVATAR_MAX_INPUT_CHARS);
+  });
+  it.each([["quotes", '"'], ["backslashes", "\\"], ["control characters", "a\u0001"], ["halves of characters", "a\ud83d"], ["emoji", "a😀"]])("stays under the limit when everything is full of %s", (_name, unit) => {
+    const big = unit.repeat(5000);
+    const v = avatarVars({
+      idea: Object.fromEntries(["title_working", "throughline", "belief_challenged", "antagonist", "evidence_notes", "audience_action", "why_this_speaker", "talk_type"].map((k) => [k, big])),
+      positioning: big, dossier: big, events: Array.from({ length: 10 }, () => ({ name: big, theme: big, city: big })),
+      research: Array.from({ length: 5 }, () => ({ event_name: big, theme: big, past_talks_notes: big, audience_profile: big, angle_fit: big })),
+    });
+    expect(inputSizeError(v, actionSpec("audience_avatar"))).toBeNull();
+    expect(v.idea_json).not.toContain("\\u");
+    for (const text of Object.values(JSON.parse(v.idea_json) as Record<string, string>)) expect(text.length).toBeGreaterThan(200);
+  });
+  it("ordinary idea text keeps its full 500 characters, a few quotes included", () => {
+    const text = `She said "stop" and the room stopped. ${"x".repeat(462)}`;
+    expect(JSON.parse(avatarVars({ idea: { throughline: text } }).idea_json).throughline).toBe(text);
   });
   it("sends at most 10 events and 5 research rows", () => {
     const v = avatarVars({ idea: {}, events: Array.from({ length: 15 }, (_, i) => ({ name: `E${i}` })), research: Array.from({ length: 8 }, (_, i) => ({ event_name: `R${i}` })) });

@@ -5,6 +5,9 @@ import { phase2Gate } from "@/lib/phase2-gate";
 import { saveWhole } from "@/lib/whole-document";
 
 export const runtime = "nodejs";
+// Checked before the body is parsed. The database holds 512 KB a row (enforce_row_size), and quotes and line breaks take
+// two characters in JSON, so a document that can be stored always fits in this.
+const MAX_BODY_BYTES = 1024 * 1024;
 
 const bad = (error: string, status = 400, message?: string) =>
   NextResponse.json({ error, ...(message ? { message } : {}) }, { status });
@@ -91,7 +94,10 @@ function saveResponse(data: unknown, error: { code?: string; message: string } |
 export async function POST(req: Request) {
   const user = await currentUser();
   if (!user) return bad("UNAUTHENTICATED", 401);
-  const body = await req.json().catch(() => null);
+  const raw = await req.text().catch(() => "");
+  if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) return bad("INPUT_TOO_LARGE", 413);
+  let body: any;
+  try { body = JSON.parse(raw); } catch { return bad("INVALID"); }
   if (!body || typeof body !== "object" || Array.isArray(body)) return bad("INVALID");
   const { kind, talkId, id, seen } = body;
   if (typeof kind !== "string" || typeof talkId !== "string") return bad("INVALID");

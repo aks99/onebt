@@ -11,6 +11,7 @@ import { generationId, replacingAttempt, runActionForUser } from "@/lib/ai/serve
 import { validateClipPlan } from "@/lib/amplify/phase2";
 import { phase2Gate, phase2MasterFlag } from "@/lib/phase2-gate";
 import { lockedScript } from "@/lib/phase2-server";
+import { lockedIdeaContext } from "@/lib/phase2b/limits";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -78,6 +79,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ action:
       if (!built.ok) return NextResponse.json({ error: built.code, message: built.message }, { status: 400 });
       vars = built.vars;
     }
+    // The Phase 2B screens send the locked idea as context beside the member's own text. It is capped, so it never makes
+    // a request too large when every box on screen is within its limit.
+    if (typeof vars.locked_idea === "string") vars = { ...vars, locked_idea: lockedIdeaContext(vars.locked_idea) };
     // The result is shown and not saved here, so its retry identity is the draft it would replace: the screen sends
     // back the id it was given with that draft (or a mark of the saved work it opened with). The same request sent
     // again gets the saved result at no charge; "Regenerate" on a new draft is a new generation.

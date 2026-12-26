@@ -88,6 +88,7 @@ const CODE_TEXT: Record<string, string> = {
   // P1-M1: a paused plan is still a plan. No plan to choose, a way to resume.
   PLAN_PAUSED: "Your plan is paused. Resume it on the My account page to save and draft here.",
   GATE_CHECK_FAILED: "We could not check your plan just now. Nothing was lost; try again in a moment.",
+  INPUT_TOO_LARGE: "That is too much text to save in one go. Shorten it and try again.",
   ROW_TOO_LARGE: "That is too much text to save in one go. Shorten it and try again.",
   ROW_LIMIT_REACHED: "You have reached the limit for this list. Delete one you no longer need, then try again.",
   UNAUTHENTICATED: "Your session ended. Log in again to continue.",

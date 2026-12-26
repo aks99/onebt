@@ -151,6 +151,20 @@ describe("A2-M10 and A2-M11: the pitch video kit", () => {
     expect(screen.queryByText(/Free plan: one draft/)).toBeNull();
     expect((screen.getByRole("button", { name: "Draft again" }) as HTMLButtonElement).disabled).toBe(true);
   });
+  it.each([["access", "rpc:has_member_access"], ["plan", "rpc:has_paid_plan"], ["membership", "memberships"]])("G-6: when the %s check fails, the button waits and the page says to reload", async (_name, source) => {
+    mocks.tables = { pitch_packs: { data: pack("p1", {}) }, ideas: { data: { id: "i1" } }, "rpc:has_member_access": { data: false }, "rpc:has_paid_plan": { data: false }, [source]: { data: null, error: { message: "Connection lost" } } };
+    render(await PitchPage());
+    expect((screen.getByRole("button", { name: "Draft again" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/could not check your plan just now.*Reload the page/)).toBeTruthy();
+    expect(screen.queryByText(/Free plan: one draft/)).toBeNull();
+    expect((screen.getByLabelText("One-sentence idea") as HTMLTextAreaElement).value).toBe("One.");   // the saved pack stays open to edit
+  });
+  it("G-6: a member with access is not asked to reload", async () => {
+    mocks.tables = { pitch_packs: { data: pack("p1", {}) }, ideas: { data: { id: "i1" } }, "rpc:has_member_access": { data: true }, "rpc:has_paid_plan": { data: null, error: { message: "Connection lost" } } };
+    render(await PitchPage());
+    expect((screen.getByRole("button", { name: "Draft again" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByText(/could not check your plan/)).toBeNull();
+  });
   const kit = { length_seconds: 120, checklist: { "Standing, not sitting": true }, self_review: { redo: "Slower" }, link: "https://youtu.be/abc" };
   it("a half-typed link is sent as typed, so the server can keep the stored one, and the message is shown", async () => {
     mocks.savePitchKit.mockResolvedValue({ ok: false, code: "LINK_NOT_VALID", message: "Not saved yet: paste the whole link, starting with http:// or https://. Your link from before is kept, and your other changes were saved." });

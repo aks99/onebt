@@ -42,6 +42,13 @@ export const INTERVIEW_LIMITS = {
   answer: { label: "Your answer", max: LONG_TEXT },
 } satisfies FieldSpec;
 
+// The three texts of the feedback saved with a practice answer. Far above what our system writes.
+export const INTERVIEW_FEEDBACK_LIMITS = {
+  strength: { label: "The strength note", max: LONG_TEXT },
+  tighten: { label: "The note on what to tighten", max: LONG_TEXT },
+  follow_up: { label: "The likely follow-up", max: LONG_TEXT },
+} satisfies FieldSpec;
+
 export const ONE_SHEET_LIMITS = {
   speaker_name: { label: "Speaker name", max: 300 },
   headline: { label: "Headline", max: 500 },
@@ -61,6 +68,13 @@ export const STAGE_STEP_LIMITS = {
   target_timing: { label: "Target timing", max: 300 },
 } satisfies FieldSpec;
 
+// How much of the locked idea goes to a draft as context. Its three fields can add up to over 4,000 characters, which on
+// top of full notes went past what story_extract accepts, although every box on screen was within its limit.
+export const LOCKED_IDEA_CONTEXT_MAX = 2000;
+export function lockedIdeaContext(idea: string): string {
+  return idea.slice(0, LOCKED_IDEA_CONTEXT_MAX).replace(/[\uD800-\uDBFF]$/, "").trim();   // never half of a character
+}
+
 export function tooLongMessage(label: string, max: number, suffix = ""): string {
   return `${label}${suffix} is too long. The limit is ${max.toLocaleString("en-US")} characters. Shorten it and save again. Nothing was saved.`;
 }
@@ -78,7 +92,7 @@ export function overlongMessage(kind: string, body: Record<string, any>): string
   switch (kind) {
     case "story_save": return firstIn(STORY_LIMITS, body);
     case "research_save": return firstIn(RESEARCH_LIMITS, body);
-    case "interview_save": return firstIn(INTERVIEW_LIMITS, body);
+    case "interview_save": return firstIn(INTERVIEW_LIMITS, body) ?? firstIn(INTERVIEW_FEEDBACK_LIMITS, body.feedback);
     case "title_save": {
       const cands: any[] = Array.isArray(body.candidates) ? body.candidates : [];
       for (let i = 0; i < cands.length; i++) { const m = firstIn(TITLE_CANDIDATE_LIMITS, cands[i], ` (idea ${i + 1})`); if (m) return m; }

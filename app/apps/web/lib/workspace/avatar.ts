@@ -33,12 +33,21 @@ export function parseAvatarProfile(raw: unknown): AvatarProfile | null {
 }
 
 // ----- prompt variables -----
-// audience_avatar allows 20,000 characters across all variables (registry maxInputChars). The caps below add up to
-// about 19,000 with the JSON around the idea, so no saved material can make the request too large.
+// audience_avatar allows 20,000 characters across all variables (registry maxInputChars). The idea is sent as JSON, where
+// a quote or a backslash takes two characters, so each idea field is also capped as encoded. The caps below then add up
+// to under 20,000 whatever the saved material holds.
 export const AVATAR_MAX_INPUT_CHARS = 20000;
-const CAPS = { ideaField: 500, positioning: 3500, dossier: 6000, eventLine: 160, events: 2000, researchField: 150, researchRow: 600, research: 3000 } as const;
+const CAPS = { ideaField: 500, ideaFieldEncoded: 640, positioning: 3500, dossier: 6000, eventLine: 160, events: 2000, researchField: 150, researchRow: 600, research: 3000 } as const;
 const IDEA_FIELDS = ["title_working", "throughline", "belief_challenged", "antagonist", "evidence_notes", "audience_action", "why_this_speaker", "talk_type"] as const;
-const tidy = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max).trim() : "");
+// Control characters and halves of a cut character carry nothing and take six characters each once encoded.
+const tidy = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/[\s\p{Cc}\p{Cs}]+/gu, " ").trim().slice(0, max).replace(/\p{Cs}/gu, "").trim() : "");
+const encodedLength = (s: string) => JSON.stringify(s).length - 2;
+function ideaText(v: unknown): string {
+  let t = tidy(v, CAPS.ideaField);
+  // One character is at most two once encoded here, so cutting half the excess at a time never cuts too much.
+  for (let over = encodedLength(t) - CAPS.ideaFieldEncoded; over > 0; over = encodedLength(t) - CAPS.ideaFieldEncoded) t = tidy(t, t.length - Math.ceil(over / 2));
+  return t;
+}
 
 export interface AvatarEvent { name?: unknown; theme?: unknown; city?: unknown }
 export interface AvatarResearch { event_name?: unknown; theme?: unknown; past_talks_notes?: unknown; audience_profile?: unknown; angle_fit?: unknown }
@@ -46,7 +55,7 @@ export interface AvatarResearch { event_name?: unknown; theme?: unknown; past_ta
 /** Every variable the prompt names, as strings. A variable with nothing behind it reads "none". */
 export function avatarVars(i: { idea: Record<string, unknown> | null | undefined; positioning?: string | null; dossier?: string | null; events?: readonly AvatarEvent[] | null; research?: readonly AvatarResearch[] | null }): Record<string, string> {
   const idea: Record<string, string> = {};
-  for (const k of IDEA_FIELDS) idea[k] = tidy(obj(i.idea)[k], CAPS.ideaField);
+  for (const k of IDEA_FIELDS) idea[k] = ideaText(obj(i.idea)[k]);
   const events = (Array.isArray(i.events) ? i.events : []).slice(0, 10)
     .map((e) => [tidy(e?.name, 100), tidy(e?.theme, 120), tidy(e?.city, 60)].filter(Boolean).join(" / ").slice(0, CAPS.eventLine)).filter(Boolean).join("\n").slice(0, CAPS.events);
   const research = (Array.isArray(i.research) ? i.research : []).slice(0, 5).map((r) => {

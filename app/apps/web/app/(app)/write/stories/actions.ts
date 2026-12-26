@@ -4,7 +4,7 @@ import { complianceNotice, generationId, replacingAttempt } from "@/lib/ai/serve
 import { GENERIC_ERROR } from "@/lib/ui/copy";
 import { isTalkLoadError } from "@/lib/pipeline/talkLoad";
 import { lockedIdeaText } from "@/lib/phase2b-server";
-import { STORY_LIMITS, tooLongMessage } from "@/lib/phase2b/limits";
+import { STORY_LIMITS, lockedIdeaContext, tooLongMessage } from "@/lib/phase2b/limits";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
 import { memberForAction } from "@/lib/workspace/access";
 import { runMemberGeneration } from "@/lib/workspace/generate";
@@ -87,7 +87,7 @@ export async function draftStoryFromNotes(talkId: string, input: { storyType: St
     const [idea, themes] = await Promise.all([lockedIdeaText(me.sb, me.talk.id), loadThemeOptions(me.sb, me.talk.id)]);
     const r = await runMemberGeneration<Drafted>("story_card", {
       talkId: me.talk.id, attempt: replacingAttempt(replaces), idempotencyKey: `story:${me.talk.id}:${storyType}`,
-      vars: { type_instruction: `Use story_type ${storyType}.`, themes: themes.length ? themes.join(", ") : "none", locked_idea: idea.slice(0, 2000) || "none yet", note_kind: "core story note", note: own },
+      vars: { type_instruction: `Use story_type ${storyType}.`, themes: themes.length ? themes.join(", ") : "none", locked_idea: lockedIdeaContext(idea) || "none yet", note_kind: "core story note", note: own },
     });
     if (!r.ok) return { ok: false, code: r.code, message: r.message, detail: r.detail };
     const { card, missing } = cardFromDraft(r.result.output, storyType);

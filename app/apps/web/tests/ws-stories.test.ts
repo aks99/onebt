@@ -9,7 +9,7 @@ type Row = Record<string, any>;
 const world = vi.hoisted(() => ({
   user: { id: "u1" } as { id: string } | null, member: true,
   tables: {} as Record<string, Row[]>, failOn: {} as Record<string, { message: string; code?: string }>,
-  seq: 0, revalidated: [] as string[], generate: vi.fn(), fetch: vi.fn(),
+  seq: 0, revalidated: [] as string[], generate: vi.fn(), fetch: vi.fn(), lockedIdea: null as string | null,
 }));
 
 function client() {
@@ -55,7 +55,7 @@ vi.mock("@/lib/ai/server", () => ({
   attemptToken: (parts: unknown[]) => JSON.stringify(parts),
 }));
 vi.mock("@/lib/workspace/generate", () => ({ runMemberGeneration: (...a: unknown[]) => world.generate(...a) }));
-vi.mock("@/lib/phase2b-server", () => ({ lockedIdeaText: async () => "Slow customers. People buy from people." }));
+vi.mock("@/lib/phase2b-server", () => ({ lockedIdeaText: async () => world.lockedIdea ?? "Slow customers. People buy from people." }));
 vi.mock("@/lib/workspace/access", () => ({
   memberForAction: async (talkId: unknown) => {
     if (typeof talkId !== "string" || !talkId) return { ok: false, code: "BAD_INPUT", message: "bad" };
@@ -263,6 +263,20 @@ describe("What's new: turn into a story and save to the bank", () => {
     expect(r).toMatchObject({ ok: true, data: { item: { status: "drafted" }, card: { story_type: "proof", themes: ["slow"] }, missing: ["Who was there?"] } });
     expect(table("whats_new_items")[0]).toMatchObject({ status: "drafted", draft: { title: "A title", story_type: "proof" } });
     expect(table("story_bank")).toHaveLength(0);
+  });
+  it("G-4: a long locked idea is bounded here and in the Story Bank, and a full update is sent whole", async () => {
+    world.lockedIdea = "i".repeat(4100);
+    try {
+      seed({ body: "b".repeat(4000) }); world.generate.mockResolvedValue(modelOut());
+      expect(await turnIntoStory("w1")).toMatchObject({ ok: true });
+      expect(await draftStoryFromNotes("t1", { storyType: "origin", notes: "n".repeat(12000) })).toMatchObject({ ok: true });
+      const [fromUpdate, fromNotes] = world.generate.mock.calls.map((x) => x[1].vars);
+      expect(fromUpdate.note).toHaveLength(4000); expect(fromNotes.note).toHaveLength(12000);
+      for (const vars of [fromUpdate, fromNotes]) {
+        expect(vars.locked_idea).toHaveLength(2000);
+        expect(inputChars(vars)).toBeLessThanOrEqual(actionSpec("story_card").maxInputChars!);
+      }
+    } finally { world.lockedIdea = null; }
   });
   it("uses one attempt for a retry and a new one once the draft has changed", async () => {
     seed(); world.generate.mockResolvedValue(modelOut());
