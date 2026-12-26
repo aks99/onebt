@@ -29,6 +29,21 @@ import { Stat } from "@/components/admin/ui";
 import { STANDARD_PLAN, datePlan } from "@/lib/amplify/rules";
 import { PitchStudio } from "@/components/pipeline/PitchStudio";
 import { TargetRow } from "@/components/events/TargetRow";
+import { PromiseBuilder } from "@/components/promise/PromiseBuilder";
+import { AvatarView } from "@/components/avatar/AvatarView";
+import { StoryBank } from "@/components/write/StoryBank";
+import { WhatsNewInbox } from "@/components/whats-new/WhatsNewInbox";
+import { ScorecardView } from "@/components/scorecard/ScorecardView";
+import { VisibilityView } from "@/components/visibility/VisibilityView";
+import { StagePlan } from "@/components/plan/StagePlan";
+import { MembersOnly } from "@/components/workspace/MembersOnly";
+import { previewDataset, previewProfile } from "@/lib/preview/data";
+import { avatarEdited, avatarStale, parseAvatarProfile } from "@/lib/workspace/avatar";
+import { parseTicks, parseWeeks } from "@/lib/workspace/plan";
+import { suggestLinks, toSnapshot } from "@/lib/workspace/visibility";
+import type { WhatsNewRow } from "@/lib/workspace/queries";
+import type { StoryCard } from "@/lib/phase2b-client";
+import type { DimensionKey, SentenceRow } from "@/lib/workspace/types";
 
 // Dev preview of the step-5 screens with fixture data, for the phone and desktop screenshots in the
 // acceptance report. No database, no AI calls. Not linked from the product.
@@ -49,7 +64,28 @@ const input: JourneyInput = { path: "apply", stage: "apply", ideaCount: 2, ideaL
 const ev: EventCardData = { id: "e1", name: "TEDxWilson Park", city: "Edinburgh", country_code: "GB", event_date: "2027-03-14", event_type: "standard", theme: "Thresholds", application_status: "open", application_deadline: "2026-12-09", deadline_time: "23:59", deadline_timezone: "Europe/London", deadline_timezone_status: "stated", last_verified_at: "2026-10-30T00:00:00Z", source: "google_sheet", curator_verified: true, expired: false };
 const match = scoreEvent({ title: "Hospital checklists fail without a stop rule", throughline: "Checklists fail when the most junior person cannot stop the room", belief: null }, { city: "Edinburgh", region: "Scotland", country_code: "GB", travel_radius_km: 800 }, { ...ev, region: "Scotland", lat: 55.95, lng: -3.19, theme_history: [], tags: ["health"], status_label: null, local_connection_required: null, pitch_video_required: true, talk_length_target: "8 min" }, new Date("2026-11-01T12:00:00Z"));
 
+// The six speaker brand screens, fed from the paid sample member in the preview dataset (lib/preview/data): the same
+// rows the preview roles show, so a fixture here cannot drift from the rules. Dates in it are relative to today.
+function workspaceFixtures() {
+  const p = previewProfile("paid");
+  const t = previewDataset("paid").tables;
+  const sentences = Object.fromEntries((t.talk_sentences as unknown as SentenceRow[]).map((r) => [r.key, { parts: r.parts, sentence: r.sentence, mode: r.mode, source: r.source, complete: r.complete }]));
+  const avatar = t.audience_avatars[0] as { profile: unknown; idea_id: string; idea_revision: number; notes: string };
+  const locked = t.ideas.find((i) => i.status === "locked") as { id: string; revision: number };
+  const scorecards = t.readiness_scorecards as unknown[];
+  const planRow = t.stage_plans[0] as { id: string; starts_on: string; where_start: string; weeks: unknown; tailored: boolean; anchor_dimension: DimensionKey };
+  const check = t.workspace_checklists[0] as { ticks: unknown; runs: number };
+  return {
+    talkId: p.talkId, sentences, avatar, locked, scorecards,
+    stories: t.story_bank as unknown as StoryCard[], updates: t.whats_new_items as unknown as WhatsNewRow[],
+    snapshot: toSnapshot(t.visibility_checks[0]),
+    plan: { id: planRow.id, starts_on: planRow.starts_on, where_start: planRow.where_start, weeks: parseWeeks(planRow.weeks), tailored: planRow.tailored },
+    anchor: planRow.anchor_dimension, checklist: { ticks: parseTicks(check.ticks), runs: check.runs },
+  };
+}
+
 export default function DevScreens() {
+  const ws = workspaceFixtures();
   const action = nextBestAction(input);
   const journeyStages = computeJourney(input);
   return (
@@ -130,6 +166,16 @@ export default function DevScreens() {
             rows={[{ user_id: "u1", email: "ash@example.com", display_name: "Ash Goel", role: "member", access: "active", plan: "founding", billing_period: "twelve_month", founding_price: true, trial_ends_at: null, plan_ends_at: "2027-11-01T00:00:00Z", extension_active: false, region: "IN", stage: "rehearse", path: "apply", ideas_locked: 1, prior_stages: 9, applications_sent: 12, ready_applications: 11, credits_this_month: 84, last_activity_at: "2026-11-01T10:00:00Z", created_at: "2026-10-01T00:00:00Z" }, { user_id: "u2", email: "sush@example.com", display_name: "Sush", role: "member", access: "active", plan: "spark", billing_period: null, founding_price: false, trial_ends_at: "2026-11-03T00:00:00Z", plan_ends_at: null, extension_active: false, region: "US", stage: "position", path: "apply", ideas_locked: 0, prior_stages: 0, applications_sent: 0, ready_applications: 0, credits_this_month: 10, last_activity_at: "2026-10-31T10:00:00Z", created_at: "2026-10-31T00:00:00Z" }]} />
           <AiSettings models={{ sonnet: { id: "claude-sonnet-5-5", inputPerMTok: 3, outputPerMTok: 15 }, haiku: { id: "claude-haiku-5-5", inputPerMTok: 1, outputPerMTok: 5 } }} actions={[{ key: "idea_generator", model: "sonnet", credits: 10, plan: "spark", gates: ["dossier_min_300"], lint: true, version: "v1", fairUse: null, flag: null }, { key: "script_rubric", model: "haiku", credits: 5, plan: "member", gates: [], lint: false, version: "v1", fairUse: "readiness cap 60", flag: null }]} flags={[{ key: "prompter", enabled: false, note: "F3.8 deferred", updated_at: "2026-11-01T00:00:00Z" }, { key: "run_log", enabled: false, note: "F3.9 deferred", updated_at: "2026-11-01T00:00:00Z" }]} promptRuntime={promptRuntime([])} promptVersions={[]} evalRuns={[]} costByModel={[{ model: "claude-sonnet-5-5", calls: 812, cost_usd: 71.2 }, { model: "claude-haiku-5-5", calls: 3410, cost_usd: 25.2 }]} />
         </section>
+        <section id="speaker-promise" className="flex flex-col gap-4"><h1 className="t-page-title">Speaker Promise</h1><PromiseBuilder talkId={ws.talkId} wpm={150} saved={ws.sentences} /></section>
+        <section id="avatar"><AvatarView talkId={ws.talkId} profile={parseAvatarProfile(ws.avatar.profile)} notes={ws.avatar.notes} hasLockedIdea stale={avatarStale({ idea_id: ws.avatar.idea_id, idea_revision: ws.avatar.idea_revision }, ws.locked)} edited={avatarEdited(ws.avatar)} /></section>
+        <section id="avatar-empty"><AvatarView talkId={ws.talkId} profile={null} notes="" hasLockedIdea stale={false} edited={false} /></section>
+        <section id="story-bank"><StoryBank talkId={ws.talkId} initial={ws.stories} lockedIdea="The ninety-second repair" core={{ access: true, plan: null, themes: ["repair", "silence", "neighbours", "apology"] }} /></section>
+        <section id="whats-new" className="flex flex-col gap-4"><h1 className="t-page-title">What&apos;s new</h1><WhatsNewInbox talkId={ws.talkId} initial={ws.updates} themes={["repair", "silence", "neighbours"]} stories /></section>
+        <section id="scorecard"><ScorecardView talkId={ws.talkId} latest={ws.scorecards[0] ?? null} previous={ws.scorecards.slice(1)} /></section>
+        <section id="visibility"><VisibilityView talkId={ws.talkId} snapshot={ws.snapshot} suggestions={suggestLinks("https://priya.example.org", "")} hasName hasIdea /></section>
+        <section id="stage-plan"><StagePlan talkId={ws.talkId} plan={ws.plan} planError={false} suggestion={{ anchor: ws.anchor, source: "scorecard" }} checklist={ws.checklist} /></section>
+        <section id="stage-plan-empty"><StagePlan talkId={ws.talkId} plan={null} planError={false} suggestion={{ anchor: "hook_clarity", source: "workspace" }} checklist={{ ticks: {}, runs: 0 }} /></section>
+        <section id="members-only"><MembersOnly title="Readiness Scorecard" lead="See how your material reads on eight points an organizer looks at, and the three things to fix first." points={["A score out of 100 for each point, from what you have saved", "Three fixes, each one a link to the place to do it"]} plan={null} /></section>
         <section id="onboarding-path"><PathAndQuestions /></section>
         <section id="onboarding-pick"><PickAndMatch path="apply" ideas={ideas.map((i) => ({ id: i.id, title_working: i.title_working, throughline: i.throughline, score: i.score }))} /></section>
         <section id="onboarding-events"><SaveEvents talkId="t" path="apply" showDeadlines={false} matches={[{ id: "e1", name: "TEDxWilson Park", city: "Edinburgh", country_code: "GB", theme: "Thresholds", application_deadline: "2026-12-09", event_date: "2027-03-14", tracked: false, reasons: ["theme \"Thresholds\"", "accepts applications from your region", "event Mar 2027"] }, { id: "e2", name: "TEDxPune", city: "Pune", country_code: "IN", theme: null, application_deadline: "2027-01-15", event_date: "2027-05-02", tracked: true, reasons: ["open call", "in your country", "event May 2027"] }]} /></section>

@@ -6,6 +6,12 @@ import { APPLICATION_RUBRIC, type Readiness } from "@/lib/pipeline/rules";
 import type { FormField, PitchFields } from "@/lib/pipeline/formMapper";
 import { SCRIPT_RUBRIC, estimateSeconds, scriptWords, type OutlineDoc, type ScriptDoc, type ScriptRubric } from "@/lib/write/rules";
 import { STANDARD_PLAN, type PlanItem } from "@/lib/amplify/rules";
+import { compose, isComplete, wordCount } from "@/lib/workspace/sentences";
+import { dimensionRules, mergeScorecard, type ModelDimension } from "@/lib/workspace/scorecard";
+import { appendHistory, basisMark, evaluatePages, scoreVisibility, type PageFetch } from "@/lib/workspace/visibility";
+import { applyTick, countDone, countTotal, pickAnchor } from "@/lib/workspace/plan";
+import { buildWeeks } from "@/lib/workspace/planTemplates";
+import type { DimensionKey, FieldSource, RuleEvidence, ScorecardRow, SentenceKey, StoryType } from "@/lib/workspace/types";
 
 // Sample data for the no-login preview roles. Everything here is invented: the people, the events and the numbers.
 // Nothing is read from or written to the database. The three roles are:
@@ -43,6 +49,11 @@ export const PREVIEW_IDS = {
   members: [uuid(13, 1), uuid(13, 2), uuid(13, 3), uuid(13, 4)],
   drills: ["read_cover_recite", "cue_cards", "blank_fill", "chaining"],
   prints: ["beat-map", "cue-cards"],
+  scorecards: [uuid(21, 1), uuid(21, 2)],
+  stories: [uuid(22, 1), uuid(22, 2), uuid(22, 3), uuid(22, 4), uuid(22, 5), uuid(22, 6), uuid(22, 7)],
+  whatsNew: [uuid(23, 1), uuid(23, 2), uuid(23, 3)],
+  stagePlan: uuid(24, 1),
+  fieldVersions: [uuid(25, 1), uuid(25, 2), uuid(25, 3), uuid(25, 4), uuid(25, 5), uuid(25, 6)],
 } as const;
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -184,7 +195,7 @@ const scorecard = (levels: number[], now: Date): Scorecard & { scored_at: string
 });
 
 function ideas(p: PreviewProfile, now: Date): Row[] {
-  const common = { talk_id: p.talkId, user_id: p.userId, source: "idea_spark", batch_id: uuid(3, 100), talk_type: "big_idea", risk_notes: null };
+  const common = { talk_id: p.talkId, user_id: p.userId, revision: 1, source: "idea_spark", batch_id: uuid(3, 100), talk_type: "big_idea", risk_notes: null };
   return [
     { ...common, id: PREVIEW_IDS.ideas[0], status: "locked", title_working: TALK_TITLE, throughline: THROUGHLINE,
       belief_challenged: "Most people think a relationship breaks because of what was said. It breaks because of what was not said in the minute after.",
@@ -322,7 +333,188 @@ const PITCH_FIELDS: PitchFields = {
 
 // ---------------------------------------------------------------------------------------------------------------
 // Flags: every feature flag the screens ask about is on in preview, so no screen sends the visitor back to Today.
-const FLAG_KEYS = ["phase2_amplify", "phase2b", "story_extract", "title_workshop", "slides_checklist", "interview_prep", "interview_feedback", "event_intel", "stage_ladder", "clip_plan", "quote_cards", "quote_carousel", "press_kit", "article_pitches", "talk_stats", "outcome_capture"];
+const FLAG_KEYS = ["workspace_v2", "phase2_amplify", "phase2b", "story_extract", "title_workshop", "slides_checklist", "interview_prep", "interview_feedback", "event_intel", "stage_ladder", "clip_plan", "quote_cards", "quote_carousel", "press_kit", "article_pitches", "talk_stats", "outcome_capture"];
+
+// ---------------------------------------------------------------------------------------------------------------
+// The five-stage workspace and the six speaker brand features (migration 0041). Paid and admin members have a worked
+// example of each. The free member has none of it: the screens show the members-only page and nothing half-real.
+// Every computed value comes from the app's own rules (sentences, scorecard, visibility, plan), never from a typed
+// number, so a sample cannot contradict the rules a screen applies to it.
+const NEW_TABLES = ["talk_sentences", "audience_avatars", "story_bank", "whats_new_items", "readiness_scorecards", "visibility_checks", "stage_plans", "workspace_checklists", "field_versions", "workspace_step_marks"] as const;
+
+const AVATAR_PROFILE = {
+  organizer: {
+    looks_for: ["One idea the audience has not heard before, said in a sentence", "A story only this speaker can tell", "A sign that the speaker has already held a room"],
+    rejects: [
+      { reason: "The idea reads like a method or a course", tied_to: "Your idea is an observation about repair. Keep any step-by-step language out of the pitch." },
+      { reason: "The pitch explains the topic and has no personal story", tied_to: "You have the fence story. Open the pitch with it." },
+    ],
+  },
+  audience: {
+    who: "Adults in a mid-sized city who live near family, friends or neighbours they no longer speak to",
+    cares_about: ["Mending something before it sets", "A small thing they can do this week", "Hearing from someone who has been there"],
+  },
+  myths: [
+    { myth: "A real apology has to explain everything", how_the_talk_answers: "The talk shows that the first sentence only has to be short and true." },
+    { myth: "It is wiser to wait until you are calm", how_the_talk_answers: "The talk gives the ninety-second window and says why waiting closes it." },
+  ],
+  pitch_angles: ["Eleven years of silence ended with one sentence", "What forty people said first when a long silence ended", "The ninety-second repair, in one line"],
+  needs_from_speaker: ["A published source for the ninety-second window", "One sentence on who this talk is not for"],
+};
+
+// What our system might answer for each of the eight points. Only the merge below turns these into scores.
+const MODEL_DIMENSIONS: ModelDimension[] = [
+  { key: "idea_originality", level: 3, reason: "The idea names a belief it challenges and who disagrees.", fix: "Add the strongest case against your idea in one plain sentence." },
+  { key: "hook_clarity", level: 2, reason: "The idea sentence runs past fifteen words, so it is hard to repeat.", fix: "Cut your idea sentence to fifteen words or fewer." },
+  { key: "story_strength", level: 3, reason: "Four core stories are saved, each with a clear moment.", fix: "Finish the audience story with a turning point and a takeaway." },
+  { key: "bio_authority", level: 3, reason: "The bio opens with the idea, and two earlier stages are logged.", fix: "Add the result of your Cardiff talk to your bio." },
+  { key: "video_presence", level: 1, reason: "No pitch video link is saved and the shot checklist is empty.", fix: "Add your pitch video link and tick the shots you already meet." },
+  { key: "target_fit", level: 3, reason: "Three events are tracked and the organizer profile is saved.", fix: "Read one tracked event's theme and note what it asks for." },
+  { key: "pitch_sharpness", level: 2, reason: "The idea statement is shorter than most organizers read.", fix: "Bring your idea statement to between 150 and 260 words." },
+  { key: "stage_readiness", level: 2, reason: "The brief and prior stages are in place; the pitch self-review is empty.", fix: "Type a short self-review of your pitch." },
+];
+
+function workspaceData(p: PreviewProfile, now: Date, full: boolean, tracked: number): { tables: Record<string, Row[]>; fact: (talkId: unknown) => unknown } {
+  const none = Object.fromEntries(NEW_TABLES.map((t) => [t, [] as Row[]])) as Record<string, Row[]>;
+  // The free member has no pitch pack, no stories and no new rows: the facts say so, and the shell still shows.
+  if (!full) return { tables: none, fact: (talkId) => (talkId === p.talkId ? factsOf(none, false) : null) };
+  const own = { talk_id: p.talkId, user_id: p.userId };
+  const ago = (d: number) => timeFrom(now, -d);
+
+  // Sentences: the text and the "complete" flag come from compose and isComplete.
+  const sentence = (key: SentenceKey, parts: Record<string, string>, source: FieldSource, days: number, free?: string): Row => {
+    const mode = free === undefined ? "builder" : "freeform";
+    const text = free ?? compose(key, parts);
+    return { ...own, key, parts, sentence: text, mode, source, complete: isComplete(key, parts, mode, text), created_at: ago(days + 1), updated_at: ago(days) };
+  };
+  const talk_sentences = [
+    sentence("promise", { who: "people who have stopped speaking to someone close", verb: "see", what: "the ninety seconds after an argument as a window", result: "say one plain sentence and stop" }, "member", 12),
+    sentence("divergent", { usual: "that a good apology explains everything", instead: "that the apology that works is one short sentence" }, "system", 11),
+    sentence("party", {}, "polish", 10, "It is about the ninety seconds after an argument, and why one short sentence in that window mends more than a long explanation does later."),
+    sentence("thesis", { belief: "a relationship breaks over what was said", claim: "it breaks over the silence after" }, "member", 6),
+    sentence("hook", { assumed: "the argument", claim: "the ninety seconds after it" }, "member", 9),
+    sentence("bio", { name: p.displayName, role: "community mediator", work: "collects the first sentences people say when a long silence ends", proof: "She has interviewed forty people in Bristol and Cardiff", pronoun: "She", place: "Bristol" }, "member", 8),
+  ];
+
+  // Story Bank: four of the seven core types written, one started, one older notes story, one saved from What's new.
+  const story = (n: number, type: StoryType | null, title: string, moment: string, turning_point: string, takeaway: string, themes: string[], placement: string, origin: string, days: number, prompt_key: string): Row =>
+    ({ id: PREVIEW_IDS.stories[n], ...own, prompt_key, raw_notes: "", title, moment, turning_point, takeaway, placement, story_type: type, themes, origin, created_at: ago(days), updated_at: ago(days) });
+  const story_bank = [
+    story(0, "origin", "The fence post", "In March eleven years ago my neighbour moved a fence post forty centimetres onto my side. I said nothing and so did he.", "A year in, I stopped using the front door when his car was outside.", "A small wrong grows when nobody names it.", ["silence", "neighbours"], "hook", "core_prompt", 20, "origin"),
+    story(1, "turning_point", "The gate in March", "Eleven years later I walked to his gate and said one sentence about the fence.", "He looked at the post, then at me, and made a joke.", "The first sentence only has to be true and short.", ["repair", "courage"], "middle", "core_prompt", 19, "turning_point"),
+    story(2, "proof", "Forty first sentences", "I wrote down the first sentence of forty people who ended a silence of five years or more.", "Thirty-one of them used fewer than fifteen words.", "Repair is short.", ["repair", "evidence"], "middle", "core_prompt", 18, "proof"),
+    story(3, "failure_lesson", "The long apology", "Years before, I wrote my sister a three-page apology and she never replied.", "I read it aloud and heard a defence.", "An explanation is not an apology.", ["apology"], "close", "core_prompt", 17, "failure_lesson"),
+    story(4, "audience_win", "The residents' meeting", "", "", "", [], "middle", "core_prompt", 5, "audience_win"),
+    story(5, null, "The second fence", "A resident asked me to help with a hedge that had gone over a boundary.", "", "", [], "backup", "notes", 30, "notes_1"),
+    story(6, null, "The radio call", "After a local radio segment a listener wrote that she had called her brother that night.", "She said she kept it to one sentence.", "A short sentence travels.", ["repair"], "backup", "whats_new", 2, `whats_new:${PREVIEW_IDS.whatsNew[2]}`),
+  ];
+
+  const whats_new_items = [
+    { id: PREVIEW_IDS.whatsNew[0], ...own, kind: "win", body: "A local radio show asked me to talk about the forty interviews next month.", link: "https://radio.example.org/segments/repair", happened_on: dayFrom(now, -3), status: "new", draft: null, story_id: null, created_at: ago(3), updated_at: ago(3) },
+    { id: PREVIEW_IDS.whatsNew[1], ...own, kind: "update", body: "On Saturday I met my neighbour at the fence. We talked about his tomatoes for ten minutes and neither of us mentioned the post.", link: null, happened_on: dayFrom(now, -5), status: "drafted",
+      draft: { title: "The tomatoes", moment: "On Saturday I met my neighbour at the fence and we talked about his tomatoes for ten minutes.", turning_point: "Neither of us mentioned the post.", takeaway: "After a repair, the ordinary talk comes back first.", placement: "close", story_type: "audience_win", themes: ["repair", "neighbours"], missing: ["How long was it since you last spoke like this?"] },
+      story_id: null, created_at: ago(5), updated_at: ago(5) },
+    { id: PREVIEW_IDS.whatsNew[2], ...own, kind: "media", body: "After the radio segment a listener wrote to say she called her brother that night and kept it to one sentence.", link: null, happened_on: dayFrom(now, -2), status: "saved", draft: null, story_id: PREVIEW_IDS.stories[6], created_at: ago(2), updated_at: ago(2) },
+  ];
+
+  // The scorecard: the saved facts above, run through the real rules, then merged with sample model answers.
+  const sentenceDone = (k: SentenceKey) => talk_sentences.find((r) => r.key === k)?.complete === true;
+  const coreStories = story_bank.filter((r) => r.story_type).map((r) => ({ type: r.story_type as StoryType, title: String(r.title), moment: String(r.moment), turningPoint: String(r.turning_point), takeaway: String(r.takeaway) }));
+  const evidence: RuleEvidence = {
+    ideaLocked: true, ideaGatePassed: true, beliefChallenged: "Most people think a relationship breaks because of what was said.", ideaSentence: THROUGHLINE, whyYou: ANSWERS.why_you,
+    partySaved: sentenceDone("party"), promiseComplete: sentenceDone("promise"), coreStories, bio: String(PITCH_FIELDS.bio_150), priorStages: 2,
+    pitchVideoLink: false, shotsTicked: 0, selfReviewAnswers: 0, trackedEvents: tracked, savedEventsActionable: Math.min(tracked, 2), avatarSaved: true,
+    pitchPack: true, pitchPackStale: false, ideaStatementWords: wordCount(ANSWERS.idea_statement), briefReady: true, accepted: false,
+    scriptLocked: true, fitToTime: true, beatsMastered: 0, beatsTotal: 0,
+  };
+  // The first run was a basic check made before the party version, the audience profile and the later stories existed.
+  const earlier: RuleEvidence = { ...evidence, partySaved: false, promiseComplete: false, avatarSaved: false, coreStories: coreStories.slice(0, 2), priorStages: 1 };
+  const run = (id: string, days: number, hash: string, e: RuleEvidence, model: ModelDimension[] | null): Row => {
+    const m = mergeScorecard(dimensionRules(e), model);
+    return { id, ...own, method: m.method, overall: m.overall, lowest_dimension: m.lowest_dimension, dimensions: m.dimensions, top_fixes: m.top_fixes, evidence_hash: hash, llm_call_id: null, created_at: ago(days) };
+  };
+  const readiness_scorecards = [run(PREVIEW_IDS.scorecards[0], 2, "preview-run-2", evidence, MODEL_DIMENSIONS), run(PREVIEW_IDS.scorecards[1], 16, "preview-run-1", earlier, null)];
+  const latest = readiness_scorecards[0] as unknown as ScorecardRow;
+
+  // Visibility: two pages and a talk link, read by the real checks, plus the member's own answers.
+  const page = (path: string, title: string, description: string, linkTexts: string[]): PageFetch => ({ ok: true, finalUrl: `https://priya.example.org${path}`, title, description, ogTitle: "", ogDescription: "", h1: p.displayName, linkTexts });
+  const automated = evaluatePages({
+    name: p.displayName, ideaSentence: THROUGHLINE,
+    pages: [page("/", `${p.displayName}, community mediator`, `${p.displayName} collects the first sentences people say when a long silence ends.`, ["Talks", "Press", "Contact"]), page("/talks", `Talks | ${p.displayName}`, "A relationship is decided by the repair, and the repair has a ninety-second window.", ["Home", "Contact me"])],
+    talk: { ok: true, host: "video.example.org", title: `The ninety-second repair, a talk by ${p.displayName}`, author: p.displayName },
+    workspace: { priorStage: true, bioSaved: true },
+  });
+  const self_audit = { self_search_first_page: "yes", self_first_result_yours: "yes", self_nothing_outdated: "partly", self_linkedin_headline: "partly", self_same_photo: "no", self_bio_leads_idea: "yes", self_third_party: "no", self_find_speaking: "partly", self_topics_listed: "no" };
+  const scored = scoreVisibility(automated, self_audit);
+  const checked = ago(4);
+  const visibility_checks = [{
+    ...own, links: { website: "https://priya.example.org/", pages: ["https://priya.example.org/talks"], talk: "https://video.example.org/watch/the-ninety-second-repair" },
+    automated, self_audit, pillars: scored.pillars, score: scored.score, checked_at: checked,
+    review: {
+      headline: "A curator finds a clear idea and a real body of work, but little that shows you speaking.",
+      pillars: [
+        { key: "search", finding: "Your name finds your own site first, and the title says what you do." },
+        { key: "positioning", finding: "The idea shows in the title and description of your pages." },
+        { key: "proof", finding: "A talks section and a contact link are there; no one else vouches for the work in public." },
+        { key: "footprint", finding: "The talk link opens and carries your name; your topics are not listed anywhere public." },
+      ],
+      fixes: [{ pillar: "proof", text: "Ask one person who has heard you speak to write two lines you can show." }, { pillar: "footprint", text: "List your three talk topics on your website." }, { pillar: "positioning", text: "Use one photo and one description everywhere." }],
+      at: checked, based_on: { mark: basisMark(checked, self_audit), checked_at: checked, answered: Object.keys(self_audit).length },
+    },
+    history: appendHistory([{ at: ago(20), score: Math.max(0, scored.score - 14) }], checked, scored.score), created_at: ago(20), updated_at: checked,
+  }];
+
+  // The plan starts from the latest scorecard's lowest and second lowest areas; a few actions are ticked.
+  const { anchor, second, source } = pickAnchor({ scorecard: latest, rules: null });
+  let weeks = buildWeeks(anchor, second);
+  for (const id of [weeks[0].actions[0].id, weeks[0].actions[1].id, weeks[1].actions[0].id]) weeks = applyTick(weeks, id, true, ago(1)).weeks;
+  const stage_plans = [{
+    id: PREVIEW_IDS.stagePlan, ...own, status: "active", anchor_dimension: anchor, anchor_source: source, scorecard_id: latest.id, starts_on: dayFrom(now, -6),
+    where_start: "I start with the short version of my idea. Everything else in my pitch leans on it.", weeks, actions_total: countTotal(weeks), actions_done: countDone(weeks), tailored: false, created_at: ago(6), updated_at: ago(1),
+  }];
+
+  const workspace_checklists = [{ ...own, key: "before_pitch", ticks: { idea_sentence: true, theme_read: true, bio_opens_idea: true }, runs: 1, last_reset_at: ago(20), created_at: ago(30), updated_at: ago(3) }];
+
+  // Previous versions: one pitch box and one sentence, each with all three sources.
+  const version = (n: number, field_key: string, value: string, source: FieldSource, days: number): Row => ({ id: PREVIEW_IDS.fieldVersions[n], ...own, field_key, value, source, llm_call_id: null, created_at: ago(days) });
+  const field_versions = [
+    version(0, "pitch.one_sentence", "Relationships are decided by a repair window, not by the argument.", "system", 16),
+    version(1, "pitch.one_sentence", "Relationships are decided in the ninety seconds after an argument.", "polish", 15),
+    version(2, "pitch.one_sentence", ANSWERS.one_sentence, "member", 14),
+    version(3, "sentence.promise", "I help people see repair as a short window.", "system", 13),
+    version(4, "sentence.promise", "I help people see the ninety seconds after an argument as a window, so they say one plain sentence.", "polish", 12.5),
+    version(5, "sentence.promise", String(talk_sentences[0].sentence), "member", 12),
+  ];
+
+  const tables: Record<string, Row[]> = {
+    talk_sentences,
+    audience_avatars: [{ ...own, profile: AVATAR_PROFILE, system_profile: AVATAR_PROFILE, notes: "Ask the Cardiff organizers whether they want a local example.", idea_id: PREVIEW_IDS.ideas[0], idea_revision: 1, created_at: ago(15), updated_at: ago(7) }],
+    story_bank, whats_new_items, readiness_scorecards, visibility_checks, stage_plans, workspace_checklists, field_versions, workspace_step_marks: [],
+  };
+  return { tables, fact: (talkId) => (talkId === p.talkId ? factsOf(tables, true) : null) };
+}
+
+// workspace_facts, in the snake_case shape of the database function (0041), computed from the same rows.
+function factsOf(t: Record<string, Row[]>, pitchPack: boolean) {
+  const text = (v: unknown) => typeof v === "string" && v.trim() !== "";
+  const newest = (a: Row, b: Row) => String(b.created_at).localeCompare(String(a.created_at));
+  const latest = [...t.readiness_scorecards].sort(newest)[0];
+  const share = (r: Row) => Number(r.actions_done) / Math.max(Number(r.actions_total), 1);
+  const plan = [...t.stage_plans].sort((a, b) => share(b) - share(a) || newest(a, b))[0];
+  const visibility = t.visibility_checks[0];
+  return {
+    sentences: Object.fromEntries(t.talk_sentences.map((r) => [r.key, r.complete])),
+    core_story_types: [...new Set(t.story_bank.filter((r) => r.story_type != null && text(r.title) && text(r.moment)).map((r) => r.story_type))],
+    avatar: t.audience_avatars.some((r) => Object.keys((r.profile ?? {}) as object).length > 0),
+    pitch_pack: pitchPack,
+    scorecards: t.readiness_scorecards.length,
+    latest_scorecard: latest ? { id: latest.id, overall: latest.overall, lowest: latest.lowest_dimension, created_at: latest.created_at } : null,
+    visibility_score: visibility ? (visibility.score ?? null) : null,
+    plan: plan ? { id: plan.id, done: plan.actions_done, total: plan.actions_total, status: plan.status } : null,
+    whats_new_open: t.whats_new_items.filter((r) => r.status === "new").length,
+    skipped: t.workspace_step_marks.map((r) => r.step_key),
+  };
+}
 
 // ---------------------------------------------------------------------------------------------------------------
 // Admin screens: counts and dates only, for a small invented member base.
@@ -434,6 +626,7 @@ function build(role: PreviewRole, now: Date): PreviewDataset {
     .map((e) => ({ ...e, application_deadline: null, deadline_time: null, deadline_timezone: null, deadline_timezone_status: "unknown" }));
   const targets = (full ? [0, 2, 4] : [0, 1]).map((i, n) => ({ user_id: p.userId, talk_id: p.talkId, event_id: evs[i].id, priority: n + 1, note: n === 0 ? "Theme fits. Apply first." : "", created_at: timeFrom(now, -8 + n), events: tracked(evs[i]) }));
 
+  const ws = workspaceData(p, now, full, targets.length);
   const tables: Record<string, Row[]> = {
     user_roles: [{ user_id: p.userId, role: p.appRole, access: "active" }],
     profiles: [{
@@ -515,6 +708,7 @@ function build(role: PreviewRole, now: Date): PreviewDataset {
         application_id: null, script_id: PREVIEW_IDS.script, submission_text: SAMPLE_SCRIPT.sections[0].text, submission_notes: null, result: null },
     ] : [],
     organizer_claims: [],
+    ...ws.tables,
   };
 
   const admins = role === "admin";
@@ -544,6 +738,8 @@ function build(role: PreviewRole, now: Date): PreviewDataset {
     // P2-M6: the preview is read-only, so reading a review marks nothing.
     mark_review_opened: () => null,
     set_talk_event_date: () => null,
+    // Migration 0041: everything the progress bar needs about the new features, null for a talk that is not this member's.
+    workspace_facts: (a) => ws.fact(a.p_talk),
     // Migration 0039: saves that answer with what they did. The preview stores nothing and says "saved", as its other saves do.
     save_idea_brief: (a) => ({ status: "saved", id: PREVIEW_IDS.brief, version: 1, revision: Number(a.p_revision ?? 1), is_draft: a.p_final !== true, char_count: 0 }),
     save_brief_completeness: () => true,

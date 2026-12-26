@@ -66,8 +66,8 @@ vi.mock("@/lib/ai/server", () => ({
 }));
 vi.mock("@/lib/workspace/generate", () => ({ runMemberGeneration: (...a: unknown[]) => world.generate(...a) }));
 vi.mock("@/app/(app)/find/pitch/actions", () => ({
-  updatePackField: async (id: string, key: string, value: string) => {
-    world.packWrites.push({ id, key, value });
+  updatePackField: async (id: string, key: string, value: string, source?: string) => {
+    world.packWrites.push({ id, key, value, source });
     if (world.packResult.ok) { const p = world.tables.pitch_packs.find((r) => r.id === id); if (p) p.fields = { ...p.fields, [key]: value }; }
     return world.packResult;
   },
@@ -254,7 +254,7 @@ describe("restoreVersion", () => {
     world.tables.pitch_packs = [{ id: "p-old", talk_id: "t1", version: 1, fields: {} }, { id: "p-new", talk_id: "t1", version: 2, fields: {} }];
     const r = await restoreVersion("t1", "pitch.bio_150", v.id);
     expect(r).toMatchObject({ ok: true, data: { value: "An old bio that was good." } });
-    expect(world.packWrites).toEqual([{ id: "p-new", key: "bio_150", value: "An old bio that was good." }]);
+    expect(world.packWrites).toEqual([{ id: "p-new", key: "bio_150", value: "An old bio that was good.", source: "polish" }]);
   });
   it("passes on a refusal from the writer and records nothing", async () => {
     world.tables.pitch_packs = [{ id: "p1", talk_id: "t1", version: 1, fields: {} }];
@@ -267,7 +267,7 @@ describe("restoreVersion", () => {
     world.tables.ideas = [{ id: "i-new", talk_id: "t1", status: "draft", updated_at: "2" }, { id: "i-lock", talk_id: "t1", status: "locked", updated_at: "1" }, { id: "i-old", talk_id: "t1", status: "archived", updated_at: "3" }];
     const [v, tooLong] = await seed("idea.throughline", "Burnout is a planning problem.", "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen");
     expect(await restoreVersion("t1", "idea.throughline", v.id)).toMatchObject({ ok: true });
-    expect(world.ideaWrites).toEqual([{ id: "i-lock", field: "throughline", value: "Burnout is a planning problem.", source: "user" }]);
+    expect(world.ideaWrites).toEqual([{ id: "i-lock", field: "throughline", value: "Burnout is a planning problem.", source: "llm" }]);
     const before = versions().length;
     expect(await restoreVersion("t1", "idea.throughline", tooLong.id)).toMatchObject({ ok: false, code: "NOT_RESTORED" });
     expect(world.ideaWrites).toHaveLength(1);

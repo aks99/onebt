@@ -105,7 +105,7 @@ async function putBack(sb: Sb, userId: string, talkId: string, fieldKey: string,
     const { data: pack, error } = await sb.from("pitch_packs").select("id").eq("talk_id", talkId).order("version", { ascending: false }).limit(1).maybeSingle();
     if (error) return TRY_AGAIN;
     if (!pack) return NOTHING_CHANGED("There is no Pitch Pack for this talk any more.");
-    const w = await updatePackField((pack as { id: string }).id, name as keyof PackFields, value);
+    const w = await updatePackField((pack as { id: string }).id, name as keyof PackFields, value, source);
     return w.ok ? { ok: true } : { ok: false, code: w.code, message: w.message };
   }
   if (kind === "idea") {
@@ -116,7 +116,7 @@ async function putBack(sb: Sb, userId: string, talkId: string, fieldKey: string,
     const list = (ideas as { id: string; status: string }[] | null) ?? [];
     const target = list.find((i) => i.status === "locked") ?? list[0];
     if (!target) return NOTHING_CHANGED("There is no idea on this talk any more.");
-    const w = await updateIdeaField(target.id, "throughline", value, "user");
+    const w = await updateIdeaField(target.id, "throughline", value, source === "member" ? "user" : "llm");
     return w.ok ? { ok: true } : { ok: false, code: w.code, message: w.message };
   }
   if (kind === "avatar") {

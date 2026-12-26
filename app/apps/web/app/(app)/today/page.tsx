@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
-import { currentTalk, loadJourneyState, mondayIso } from "@/lib/talks";
+import { currentTalk, mondayIso } from "@/lib/talks";
+import { journeyStateFor, notNowFor, workspaceForPage } from "@/lib/workspace/load";
 import { computeJourney, nextBestAction, weekMessage } from "@/lib/journey/recommender";
 import { pipelineGroups, readinessItems } from "@/lib/journey/progress";
 import { TodayView, type DeadlineRow } from "@/components/dashboard/TodayView";
@@ -26,7 +27,7 @@ export default async function TodayPage() {
   }
   const sb = await supabaseServer();
   const [journeyState, deadlines, lastWeek, access, sparkFree, targets, ack, planState, unopened] = await Promise.all([
-    loadJourneyState(user.id, talk),
+    journeyStateFor(user.id, talk),
     sb.from("applications").select("id, status, event_name_manual, events:tracked_catalogue_events(name, application_deadline, deadline_time, deadline_timezone, deadline_timezone_status, last_verified_at, city)")
       .eq("talk_id", talk.id).in("status", ["planned", "researching", "drafting", "ready"]).not("events.application_deadline", "is", null),
     sb.from("week_commitments").select("completed, target, paused").eq("user_id", user.id).eq("week_start", mondayIso(new Date(Date.now() - 7 * 86400000))).maybeSingle(),
@@ -48,7 +49,9 @@ export default async function TodayPage() {
   const deadlinesLocked: "plans" | "paused" | undefined = deadlinesError ? undefined : planState?.paused ? "paused" : (!access.error && access.data !== true) || sparkFree.data === true ? "plans" : undefined;
   const dismissals = await safeSelect<{ milestone_key: string }[]>(sb.from("celebration_dismissals").select("milestone_key").eq("talk_id", talk.id));
   const celebrations = computeActiveCelebrations({ ideaLocked: input.ideaLocked, applicationsCount: input.applications.filter((a) => !!a.appliedAt).length, scriptLocked: input.scriptLocked, talkPublished: input.published, dismissedKeys: (dismissals ?? []).map((d) => d.milestone_key) });
-  const action = nextBestAction(input);
+  // The switch on and the facts readable: the workspace's own action (the one the rail and the bar use). Otherwise today's.
+  const workspace = await workspaceForPage(user.id, talk, !access.error && access.data === true);
+  const action = workspace ? notNowFor(workspace.action, workspace.view) : nextBestAction(input);
   const stages = computeJourney(input);
   const missedLastWeek = !lastWeek.error && !!lastWeek.data && !lastWeek.data.paused && lastWeek.data.completed < lastWeek.data.target;
   const inWrite = ["write", "rehearse", "perform", "amplify"].includes(input.stage) || input.path !== "apply";
@@ -89,6 +92,7 @@ export default async function TodayPage() {
         pipeline={pipelineGroups(input.applications)}
         applicationsCount={input.applications.length}
         readiness={showReadiness ? readinessItems(input) : null}
+        workspace={workspace?.view ?? null}
       />
     </>
   );

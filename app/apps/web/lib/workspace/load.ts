@@ -1,7 +1,10 @@
 import { cache } from "react";
 import { supabaseServer } from "@/lib/supabase/server";
 import { loadJourneyState, type Talk } from "@/lib/talks";
+import { firstNameOf } from "@/lib/tour/copy";
 import { toWorkspaceView } from "./progress";
+import type { NotNowTarget } from "@/components/dashboard/NotNow";
+import { nextWorkspaceAction, type WorkspaceNextAction } from "./next";
 import type { DimensionKey, SentenceKey, StepKey, StoryType, WorkspaceFacts, WorkspaceView } from "./types";
 import { STEPS } from "./steps";
 
@@ -65,11 +68,45 @@ export async function loadFacts(sb: Sb, talkId: string): Promise<WorkspaceFacts 
   } catch { return null; }
 }
 
+// One facts call per request, keyed on the talk id: the layout's loader and the page's loader share it. A failed read is
+// shared too (null), so a page never shows a number the rail did not.
+const factsMemo = cache(async (talkId: string) => loadFacts(await supabaseServer(), talkId));
+export const factsFor = (talkId: string) => factsMemo(talkId);
+
 // Null when the facts are unreadable or the journey read had an error: the shell then shows today's layout and the rail
-// never carries a number built from a failed read.
-export async function loadWorkspaceView(userId: string, talk: Talk, flags: string[], firstName: string | null, memberAccess: boolean): Promise<WorkspaceView | null> {
-  const sb = await supabaseServer();
-  const [facts, state] = await Promise.all([loadFacts(sb, talk.id), journeyStateFor(userId, talk).catch(() => null)]);
+// never carries a number built from a failed read. The action is the one the view's next step was built from.
+export async function loadWorkspace(userId: string, talk: Talk, flags: string[], firstName: string | null, memberAccess: boolean): Promise<{ view: WorkspaceView; action: WorkspaceNextAction } | null> {
+  const [facts, state] = await Promise.all([factsFor(talk.id), journeyStateFor(userId, talk).catch(() => null)]);
   if (!facts || !state || state.hadError) return null;
-  return toWorkspaceView({ talkId: talk.id, input: state.input, facts, flags, firstName, memberAccess });
+  const view = toWorkspaceView({ talkId: talk.id, input: state.input, facts, flags, firstName, memberAccess });
+  const action = nextWorkspaceAction(state.input, facts, { storiesEnabled: flags.includes("story_extract"), memberAccess });
+  return { view, action };
+}
+
+export async function loadWorkspaceView(userId: string, talk: Talk, flags: string[], firstName: string | null, memberAccess: boolean): Promise<WorkspaceView | null> {
+  return (await loadWorkspace(userId, talk, flags, firstName, memberAccess))?.view ?? null;
+}
+
+// For Today and Journey: the same flags and first name the layout reads, then loadWorkspace. Null when the switch is off
+// or anything cannot be read, and the page is then exactly the page it was before the workspace.
+export async function workspaceForPage(userId: string, talk: Talk, memberAccess?: boolean): Promise<{ view: WorkspaceView; action: WorkspaceNextAction } | null> {
+  try {
+    const sb = await supabaseServer();
+    const [flagRows, prof] = await Promise.all([
+      sb.from("feature_flags").select("key").eq("enabled", true),
+      sb.from("profiles").select("display_name").eq("user_id", userId).maybeSingle(),
+    ]);
+    const flags = (flagRows.data ?? []).map((f: { key: string }) => f.key);
+    if (flagRows.error || !flags.includes("workspace_v2")) return null;
+    // The layout's own answer: an error reads as no access.
+    const access = memberAccess ?? (await sb.rpc("has_member_access", { p_user: userId })).data === true;
+    return await loadWorkspace(userId, talk, flags, firstNameOf(prof.data?.display_name) ?? null, access);
+  } catch { return null; }
+}
+
+// The action the page hands to its next-step card: the workspace's action, plus the "Not now" target when the step can
+// be put off. Today and Journey hide the shell's bar, so the button has to live on the page.
+export function notNowFor(action: WorkspaceNextAction, view: WorkspaceView): WorkspaceNextAction & { notNow?: NotNowTarget } {
+  const n = view.next;
+  return n?.skippable && n.step ? { ...action, notNow: { talkId: view.talkId, step: n.step } } : action;
 }

@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
-import { currentTalk, loadJourneyInput } from "@/lib/talks";
+import { currentTalk } from "@/lib/talks";
+import { journeyStateFor, notNowFor, workspaceForPage } from "@/lib/workspace/load";
 import { JourneyView } from "@/components/dashboard/JourneyView";
 import { safeSelect } from "@/lib/phase2-server";
 import { computeActiveCelebrations } from "@/lib/phase2b-client";
@@ -22,13 +23,15 @@ export default async function JourneyPage() {
   const talk = await currentTalk(user.id);
   if (!talk) redirect("/onboarding");
   const sb = await supabaseServer();
-  const [input, milestones] = await Promise.all([
-    loadJourneyInput(user.id, talk),
+  const [{ input }, milestones] = await Promise.all([
+    journeyStateFor(user.id, talk),
     sb.from("milestones").select("key, earned_at").eq("talk_id", talk.id).order("earned_at"),
   ]);
   const dismissals = await safeSelect<{ milestone_key: string }[]>(sb.from("celebration_dismissals").select("milestone_key").eq("talk_id", talk.id));
   const celebrations = computeActiveCelebrations({ ideaLocked: input.ideaLocked, applicationsCount: input.applications.filter((a) => !!a.appliedAt).length, scriptLocked: input.scriptLocked, talkPublished: input.published, dismissedKeys: (dismissals ?? []).map((d) => d.milestone_key) });
-  const action = nextBestAction(input);
+  // Same rule as Today: the workspace's action when it is on and readable, otherwise nextBestAction(input).
+  const workspace = await workspaceForPage(user.id, talk);
+  const action = workspace ? notNowFor(workspace.action, workspace.view) : nextBestAction(input);
   const stages = computeJourney(input);
   // usDateShort reads date-only values as calendar days in UTC, so the day never slips.
   const fmt = usDateShort;

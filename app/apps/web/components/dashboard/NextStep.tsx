@@ -1,6 +1,10 @@
 import Link from "next/link";
 import { Card } from "@onebigtalk/ui";
 import type { NextAction } from "@/lib/journey/recommender";
+import { NotNow, type NotNowTarget } from "./NotNow";
+
+// A step the workspace put in front of the usual one can be put off. The page adds the target; without it nothing changes.
+export type ActionWithNotNow = NextAction & { notNow?: NotNowTarget };
 
 const about = (n: number) => `About ${n} ${n === 1 ? "minute" : "minutes"}`;
 
@@ -18,7 +22,7 @@ function NextStepLink({ href, tour = false }: { href: string; tour?: boolean }) 
   );
 }
 
-export function NextStepCard({ action }: { action: NextAction }) {
+export function NextStepCard({ action }: { action: ActionWithNotNow }) {
   return (
     <Card data-tour="next-step" data-next-step="card" className="flex flex-col gap-3 border-[var(--border-strong)]">
       <div className="flex items-center justify-between">
@@ -37,12 +41,13 @@ export function NextStepCard({ action }: { action: NextAction }) {
             Or: {action.alt.title} ({about(action.alt.minutes).toLowerCase()})<span aria-hidden="true" data-arrow>→</span>
           </Link>
         )}
+        {action.notNow && <NotNow {...action.notNow} />}
       </div>
     </Card>
   );
 }
 
-export function NextStepBar({ action }: { action: NextAction }) {
+export function NextStepBar({ action }: { action: ActionWithNotNow }) {
   return (
     <Card
       data-next-step="bar"
@@ -55,7 +60,14 @@ export function NextStepBar({ action }: { action: NextAction }) {
         </div>
         <h2 className="t-section">{action.title}</h2>
       </div>
-      <NextStepLink href={action.href} />
+      {action.notNow ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <NextStepLink href={action.href} />
+          <NotNow {...action.notNow} />
+        </div>
+      ) : (
+        <NextStepLink href={action.href} />
+      )}
     </Card>
   );
 }

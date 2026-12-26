@@ -37,7 +37,7 @@ const input = "w-full rounded-[var(--radius)] border border-[var(--input)] bg-[v
 
 // S3.7 Application detail: Step 1 research, Step 2 fields from the Pitch Pack with personalization and the
 // readiness panel, Step 3 submit assist and follow-up, then the outcome. The product never submits.
-export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasMemberAccess, savedVariant = null }: { app: AppDetail; ev: AppEvent; fields: FormField[]; hasPack: boolean; tailoredLeft: number | null; hasMemberAccess: boolean; savedVariant?: { fields: { key: string; text: string }[]; what_changed: string[]; cautions: string[] } | null }) {
+export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasMemberAccess, savedVariant = null, pitchCheck = false }: { app: AppDetail; ev: AppEvent; fields: FormField[]; hasPack: boolean; tailoredLeft: number | null; hasMemberAccess: boolean; savedVariant?: { fields: { key: string; text: string }[]; what_changed: string[]; cautions: string[] } | null; pitchCheck?: boolean }) {
   // Research notes follow the server field by field too, so a note saved in another tab shows here after a refresh
   // and is not sent back as old text. Each note is saved on its own (Codex audit, finding 23).
   const [research, setResearch, noteResearchSent] = useServerFields(app.research_answers ?? EMPTY);
@@ -226,6 +226,7 @@ export function ApplicationDetail({ app, ev, fields, hasPack, tailoredLeft, hasM
           <Card className="flex flex-col gap-3">
             <h2 className="t-section">Step 3. Submit on the organizer's form</h2>
             <p className="t-compact text-[var(--text-secondary)]">Open their form in a new tab, copy each answer across, and submit it there. Then tick the box below. {PRODUCT_NOTE}</p>
+            {pitchCheck && <p className="t-compact"><Link href="/journey/plan#before-your-next-pitch" className="inline-flex min-h-11 items-center underline underline-offset-2">Before you send: run your pitch check</Link></p>}
             <div className="flex flex-wrap gap-2">
               {formUrl ? <a href={formUrl} target="_blank" rel="noreferrer" className="inline-flex h-11 items-center rounded-[var(--radius)] border border-[var(--border-strong)] px-4 t-body">Open the organizer form</a> : <span className="t-compact text-[var(--text-muted)]">No public form link on file; use the organizer's published channel.</span>}
               {fields.map((f) => (drafts[f.key] ?? "").trim() ? <CopyButton key={f.key} text={drafts[f.key]} label={`Copy ${shortLabel(f.label)}`} /> : null)}

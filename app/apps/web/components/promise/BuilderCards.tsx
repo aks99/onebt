@@ -103,7 +103,7 @@ export function HookBuilderCard({ talkId, ideaId, saved, current, onUsed }: { ta
 }
 
 export function BioBuilderCard({ talkId, packId, currentBio, saved, onUsed }: { talkId: string; packId: string | null; currentBio: string; saved: BuilderCardSaved | null; onUsed?: (sentence: string) => void }) {
-  const u = useUse((s) => (packId ? updatePackField(packId, "bio_150", s) : Promise.resolve({ ok: false, message: "A Pitch Pack is needed first." })), onUsed);
+  const u = useUse((s, src) => (packId ? updatePackField(packId, "bio_150", s, src) : Promise.resolve({ ok: false, message: "A Pitch Pack is needed first." })), onUsed);
   return (
     <Card talkId={talkId} k="bio" saved={saved} freeform="Your short bio, in your own words">
       {({ last, pending }) => {

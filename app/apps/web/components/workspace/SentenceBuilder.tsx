@@ -175,7 +175,7 @@ export function SentenceBuilder({ template, initial, freeformLabel, maxWords, wp
             {template.slots.map((s) => {
               const name = `${s.before} ${s.placeholder}`.trim();
               return (
-                <span key={s.id} className="flex min-w-0 max-w-full basis-full flex-wrap items-center gap-2 sm:basis-auto sm:flex-nowrap">
+                <span key={s.id} className={`flex min-w-0 max-w-full basis-full flex-wrap items-center gap-2 sm:basis-auto sm:flex-nowrap ${s.options ? "" : "sm:grow"}`}>
                   {s.before && <span>{s.before}</span>}
                   {s.options ? (
                     <select aria-label={name} value={parts[s.id] ?? ""} onChange={(e) => setBlank(s.id, e.target.value)} className={`${field} sm:w-auto`}>

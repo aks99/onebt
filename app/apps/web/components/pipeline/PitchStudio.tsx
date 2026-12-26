@@ -10,6 +10,7 @@ import { WhatToDo } from "@/components/ui/WhatToDo";
 import { useUiMode } from "@/components/ui/GuidedHint";
 import { AUTOSAVE_NOTE, GENERIC_ERROR, aiNote } from "@/lib/ui/copy";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { AIDraftBlock, Button, Card } from "@onebigtalk/ui";
 import { generatePack, resetPackField, savePitchKit, saveWritingSample, updatePackField, type PackFields } from "@/app/(app)/find/pitch/actions";
 import { Gate, gateFor } from "@/components/Gate";
@@ -18,6 +19,9 @@ import { useServerFields } from "@/components/ui/useServerState";
 import { useAutosave } from "@/components/ui/useAutosave";
 import { LIMITS } from "@/lib/pipeline/limits";
 import { LimitCounter } from "@/components/pipeline/LimitCounter";
+import { FieldTools } from "@/components/workspace/FieldTools";
+import { BioBuilderCard, type BuilderCardSaved } from "@/components/promise/BuilderCards";
+import type { FieldSource } from "@/lib/workspace/types";
 
 export interface PackRow { id: string; version: number; fields: PackFields; ai_fields: PackFields; field_sources: Record<string, string>; stale: boolean; pitch_kit: { length_seconds?: number; checklist?: Record<string, boolean>; self_review?: Record<string, string>; link?: string | null } | null; created_at: string }
 
@@ -33,11 +37,17 @@ const BLOCKS: { key: keyof PackFields; title: string; hint: string; rows?: numbe
   { key: "youtube_bio", title: "Bio for the video description", hint: "4 to 7 sentences.", rows: 4 },
   { key: "links", title: "Links", hint: "Your words: website, LinkedIn, articles, a public talk link if you have one.", rows: 2 },
 ];
+// The eight prose boxes have polish and previous versions. Their limits are the registry's (lib/workspace/fields.ts imports
+// server code, so a client file keeps its own small copy of the word limits).
+const PROSE = new Set<string>(["one_sentence", "idea_statement", "why_now", "why_you", "accomplishment", "bio_150", "bio_250", "youtube_bio"]);
+const MAX_WORDS: Record<string, number> = { one_sentence: 15, bio_150: 150, bio_250: 250 };
+/** For a paying member with the workspace switch on: the talk, the saved bio sentence and whether the Speaker Promise is complete. */
+export interface PitchWorkspace { talkId: string; bio: BuilderCardSaved | null; promiseReady: boolean }
 const CHECKLIST = ["Standing, not sitting", "Well lit, light on your face", "Eye-line at the lens", "Dressed as you would be on stage", "Quiet room, no echo", "Phone or camera at eye height", "The first sentence is the idea", "Finished under the time"];
 const SELF_REVIEW = [{ key: "first_sentence", q: "Did I state the idea in the first sentence?" }, { key: "under_time", q: "Did I finish under time? By how much?" }, { key: "three_beats", q: "Idea, why it matters, why me: were all three there?" }, { key: "redo", q: "One thing I would redo" }];
 
 // S3.8 Pitch Pack and the text-only Pitch Video Kit (F1.4.1, F1.4.2). The member films on their own device.
-export function PitchStudio({ pack, hasLockedIdea, hasSample, packsLeft }: { pack: PackRow | null; hasLockedIdea: boolean; hasSample: boolean; packsLeft: number | null }) {
+export function PitchStudio({ pack, hasLockedIdea, hasSample, packsLeft, workspace }: { pack: PackRow | null; hasLockedIdea: boolean; hasSample: boolean; packsLeft: number | null; workspace?: PitchWorkspace }) {
   // Follows the server field by field, so a generated or regenerated pack shows at once and typing elsewhere is kept.
   const serverFields = useMemo(() => flatten(pack?.fields ?? {}), [pack?.fields]);
   const [drafts, setDrafts, noteSent] = useServerFields(serverFields);
@@ -57,6 +67,31 @@ export function PitchStudio({ pack, hasLockedIdea, hasSample, packsLeft }: { pac
   const run = (what: string, fn: () => Promise<{ ok: boolean; code?: string; message?: string; data?: { notice?: string | null } }>) => { setMsg(null); const work = async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? GENERIC_ERROR, what }); else { if (what === "Pitch Pack") setNotice(r.data?.notice ?? null); router.refresh(); } }; if (what === "Edit") blurSave.save(work); else start(work); };
   // The free plan includes one Pitch Pack: with none left the existing pack stays, and the button does not run.
   const noPacksLeft = packsLeft === 0;
+  // The first draft comes back when the box holds the member's words, or any text other than that draft (a polish or a restored version).
+  const firstDrafts = useMemo(() => flatten(pack?.ai_fields ?? {}), [pack?.ai_fields]);
+  const canReset = (k: string) => (pack?.ai_fields as Record<string, unknown> | undefined)?.[k] !== undefined && (pack?.field_sources?.[k] === "user" || (serverFields[k] ?? "") !== (firstDrafts[k] ?? ""));
+  // Saves of one box go one after the other, so a polish applied while a blur save is in flight is the text that ends up saved.
+  const chain = useRef<Record<string, Promise<unknown>>>({});
+  const queued = <T,>(k: string, fn: () => Promise<T>): Promise<T> => { const p = (chain.current[k] ?? Promise.resolve()).catch(() => undefined).then(fn); chain.current[k] = p; return p; };
+  // Text put in a box by a polish or a put-back: leaving the box again must not save it as the member's own. If its save
+  // failed, leaving the box tries again with the same source.
+  const applied = useRef<Record<string, { text: string; source: FieldSource; saved: boolean }>>({});
+  async function applyText(k: keyof PackFields, next: string, source: FieldSource) {
+    if (!pack) return;
+    editSeq.current[k] = (editSeq.current[k] ?? 0) + 1;
+    const seq = editSeq.current[k];
+    const mine = { text: next, source, saved: true };
+    applied.current[k] = mine;
+    setDrafts((d) => ({ ...d, [k]: next })); noteSent(k, next);
+    setFieldState((m) => ({ ...m, [k]: "saving" })); setMsg(null);
+    let ok = false;
+    try {
+      const r = await queued(k, () => updatePackField(pack.id, k, next, source));
+      ok = r.ok;
+      if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? GENERIC_ERROR, what: "Edit" }); else router.refresh();
+    } catch { setMsg({ code: "ERROR", message: GENERIC_ERROR, what: "Edit" }); }
+    finally { mine.saved = ok; if ((editSeq.current[k] ?? 0) === seq) setFieldState((m) => ({ ...m, [k]: ok ? "saved" : "error" })); }
+  }
   const label = (k: string) => pack?.field_sources?.[k] === "user" ? "your_words" : "ai_draft";
 
   return (
@@ -89,21 +124,29 @@ export function PitchStudio({ pack, hasLockedIdea, hasSample, packsLeft }: { pac
         </Card>
       )}
 
+      {workspace && (
+        <>
+          <p className="t-compact"><Link href="/find/promise" className="inline-flex min-h-11 items-center underline underline-offset-2">{workspace.promiseReady && (pack || hasLockedIdea) ? "This pack reads your Speaker Promise" : "Add your Speaker Promise to sharpen the next draft"}</Link></p>
+          <BioBuilderCard talkId={workspace.talkId} packId={pack?.id ?? null} currentBio={serverFields.bio_150 ?? ""} saved={workspace.bio} onUsed={(s) => { noteSent("bio_150", s); router.refresh(); }} />
+        </>
+      )}
+
       {pack && (
         <>
           {BLOCKS.map((b) => {
             const v = drafts[b.key] ?? "";
             return (
               <AIDraftBlock key={b.key} label={b.key === "links" ? "your_words" : label(b.key)} title={b.title} whyThis={b.hint || undefined} defaultWhyOpen={guided}>
-                <textarea rows={b.rows ?? 4} value={v} onChange={(e) => { editSeq.current[b.key] = (editSeq.current[b.key] ?? 0) + 1; setFieldState((m) => ({ ...m, [b.key]: "idle" })); setDrafts({ ...drafts, [b.key]: e.target.value }); }} onBlur={() => { if (v !== (flatten(pack.fields)[b.key] ?? "")) { noteSent(b.key, v); const seq = editSeq.current[b.key] ?? 0; setFieldState((m) => ({ ...m, [b.key]: "saving" })); run("Edit", async () => { let ok = false; try { const r = await updatePackField(pack.id, b.key, v); ok = r.ok; return r; } finally { if ((editSeq.current[b.key] ?? 0) === seq) setFieldState((m) => ({ ...m, [b.key]: ok ? "saved" : "error" })); } }); } }} className="w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-3 t-body" aria-label={b.title} />
+                <textarea rows={b.rows ?? 4} value={v} onChange={(e) => { editSeq.current[b.key] = (editSeq.current[b.key] ?? 0) + 1; delete applied.current[b.key]; setFieldState((m) => ({ ...m, [b.key]: "idle" })); setDrafts({ ...drafts, [b.key]: e.target.value }); }} onBlur={() => { const put = applied.current[b.key]; if (put?.text === v) { if (!put.saved) void applyText(b.key, v, put.source); return; } if (v !== (flatten(pack.fields)[b.key] ?? "")) { noteSent(b.key, v); const seq = editSeq.current[b.key] ?? 0; setFieldState((m) => ({ ...m, [b.key]: "saving" })); run("Edit", () => queued(b.key, async () => { let ok = false; try { const r = await updatePackField(pack.id, b.key, v); ok = r.ok; return r; } finally { if ((editSeq.current[b.key] ?? 0) === seq) setFieldState((m) => ({ ...m, [b.key]: ok ? "saved" : "error" })); } })); } }} className="w-full rounded-[var(--radius)] border border-[var(--input)] bg-[var(--surface)] p-3 t-body" aria-label={b.title} />
                 <div className="mt-1 flex flex-wrap items-center gap-2 t-metadata text-[var(--text-muted)]">
                   <span className="tabular">{words(v)} words</span>
                   <LimitCounter length={v.length} limit={LIMITS.packField} />
                   <CopyButton compact text={v} />
-                  {pack.field_sources?.[b.key] === "user" && (pack.ai_fields as any)?.[b.key] !== undefined && <Button size="sm" variant="ghost" title="Put back the first draft from OneBigTalk" onClick={() => run("Reset", () => resetPackField(pack.id, b.key))}>From OneBigTalk<span className="sr-only">: put back the first draft of {b.title}</span></Button>}
+                  {canReset(b.key) && <Button size="sm" variant="ghost" title="Put back the first draft from OneBigTalk" onClick={() => run("Reset", () => resetPackField(pack.id, b.key))}>From OneBigTalk<span className="sr-only">: put back the first draft of {b.title}</span></Button>}
                   {/* After the buttons: the note appears as the member leaves the box, and must not move Copy mid-click. */}
                   <SaveStatus state={fieldState[b.key] ?? "idle"} />
                 </div>
+                {workspace && PROSE.has(b.key) && <div className="mt-2"><FieldTools talkId={workspace.talkId} fieldKey={`pitch.${b.key}`} label={b.title} value={v} maxWords={MAX_WORDS[b.key]} onApply={(next, source) => applyText(b.key, next, source)} /></div>}
               </AIDraftBlock>
             );
           })}

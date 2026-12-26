@@ -1,6 +1,7 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
+import { positioningBlock, withPositioning } from "@/lib/workspace/positioningBlock";
 import { attemptToken, complianceNotice, generationId, runActionForUser, profileText } from "@/lib/ai/server";
 import { STANDARD_PLAN, complianceFlags, datePlan, hasKitCopy, insertLink, isOfficialUrl, nextMondayOrTuesday, normalizeOfficialUrl, normalizeWhen, officialVideoUrl, packBlock, packBlockMessage, planDateEdits, type ComplianceFlag, type CopyKit, type PlanItem, type PublicationState, type UploadPack } from "@/lib/amplify/rules";
 import { parseDateRange } from "@/lib/amplify/dateRange";
@@ -258,7 +259,8 @@ export async function updateBio(talkId: string, current: { linkedin_about: strin
   const { data: lp, error: readError } = await sb.from("launch_plans").select("copy_kit").eq("talk_id", talkId).eq("user_id", user.id).maybeSingle();
   if (readError) return TRY_AGAIN;
   const kit = ((lp?.copy_kit as CopyKit | null) ?? {});
-  const r = await runActionForUser<{ linkedin_about: string; website_bio: string; signature_line: string }>("bio_updater", { talkId, attempt: attemptToken(["bio_updates", kit.bio_updates ?? null, refusedId(refused)]), idempotencyKey: `bio-updater:${talkId}`, vars: { event_name: c.eventName, year: String(c.year), current_texts: JSON.stringify(texts), idea_json: c.ideaJson, profile: c.profile } });
+  const positioning = await positioningBlock(sb, talkId);
+  const r = await runActionForUser<{ linkedin_about: string; website_bio: string; signature_line: string }>("bio_updater", { talkId, attempt: attemptToken(["bio_updates", kit.bio_updates ?? null, refusedId(refused)]), idempotencyKey: `bio-updater:${talkId}`, vars: withPositioning("bio_updater", { event_name: c.eventName, year: String(c.year), current_texts: JSON.stringify(texts), idea_json: c.ideaJson, profile: c.profile }, positioning) });
   if (!r.ok) return r;
   const generatedFlags = complianceFlags(Object.values(r.result.output).join("\n")).filter((f) => f.blocking);
   if (generatedFlags.length) return refusal(r.result, generatedFlags[0], refused, "The generated copy did not pass the compliance review. Try again.");

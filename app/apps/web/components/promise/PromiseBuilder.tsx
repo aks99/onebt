@@ -69,7 +69,7 @@ export function PromiseBuilder({ talkId, wpm, saved }: { talkId: string; wpm: nu
   const count = CARDS.filter((c) => done[c.key]).length;
   return (
     <div className="flex flex-col gap-4">
-      <p role="status" className="t-compact text-[var(--text-secondary)]">{count === 0 ? "None of the three is finished yet." : `${NUMBER[count]} of the three ${count === 1 ? "is" : "are"} finished.`}</p>
+      <p role="status" className="t-compact text-[var(--text-secondary)]">{count === 0 ? "None of the three is finished yet." : count === CARDS.length ? "All three are finished." : `${NUMBER[count]} of the three ${count === 1 ? "is" : "are"} finished.`}</p>
       {CARDS.map((c) => (
         <Card key={c.key} talkId={talkId} k={c.key} title={c.title} freeform={c.freeform} lead={c.lead} saved={saved[c.key] ?? null} wpm={wpm}
           onDone={(d) => setDone((s) => ({ ...s, [c.key]: d }))} />

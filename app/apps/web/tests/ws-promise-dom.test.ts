@@ -117,7 +117,7 @@ describe("Bio builder card", () => {
     expect(m.updatePackField).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Use as my 150-word bio" }));
     fireEvent.click(screen.getByRole("button", { name: "Replace it" })); await flush();
-    expect(m.updatePackField).toHaveBeenCalledWith("p1", "bio_150", SAVED_BIO.sentence);
+    expect(m.updatePackField).toHaveBeenCalledWith("p1", "bio_150", SAVED_BIO.sentence, "member");
   });
   it("uses an empty bio box without asking", async () => {
     m.updatePackField.mockResolvedValue({ ok: true });

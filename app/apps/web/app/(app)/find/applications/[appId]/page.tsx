@@ -17,10 +17,11 @@ export default async function ApplicationPage({ params }: { params: Promise<{ ap
   const sb = await supabaseServer();
   const { data: app } = await sb.from("applications").select("*, events:tracked_catalogue_events(*)").eq("id", appId).maybeSingle();
   if (!app) notFound();
-  const [{ data: pack }, { snap: allowance }, { data: access }] = await Promise.all([
+  const [{ data: pack }, { snap: allowance }, { data: access }, flag] = await Promise.all([
     sb.from("pitch_packs").select("id").eq("talk_id", app.talk_id).limit(1).maybeSingle(),
     readAllowanceSnapshot(user.id), // P2-M7: the one allowances reader
     sb.rpc("has_member_access", { p_user: user.id }),
+    sb.from("feature_flags").select("enabled").eq("key", "workspace_v2").maybeSingle(),
   ]);
   // The last personalization for this application is saved (pitch_variants) and cost one of the month's tailored
   // applications. Bring it back on every visit until the application is sent, so a reload or a trip to another
@@ -41,5 +42,5 @@ export default async function ApplicationPage({ params }: { params: Promise<{ ap
     aiPolicySnippet = evPolicy?.ai_policy_snippet ?? null;
   }
   const ev: AppEvent = { id: e.id ?? null, name: e.name ?? app.event_name_manual ?? "Event", city: e.city ?? null, country_code: e.country_code ?? null, theme: e.theme ?? null, form_url: e.form_url ?? null, application_deadline: e.application_deadline ?? null, ai_policy: aiPolicy ?? "unknown", ai_policy_snippet: aiPolicySnippet, talk_length_target: e.talk_length_target ?? null, local_connection_required: e.local_connection_required ?? null, pitch_video_required: e.pitch_video_required ?? null, expired: !!e.expired };
-  return <ApplicationDetail app={app as unknown as AppDetail} ev={ev} fields={fieldsForEvent(e.form_fields, app.answers)} hasPack={!!pack} tailoredLeft={allowance ? Math.max(0, allowance.tailored_applications_allowed - allowance.tailored_applications_used) : null} hasMemberAccess={!!access} savedVariant={savedVariant} />;
+  return <ApplicationDetail app={app as unknown as AppDetail} ev={ev} fields={fieldsForEvent(e.form_fields, app.answers)} hasPack={!!pack} tailoredLeft={allowance ? Math.max(0, allowance.tailored_applications_allowed - allowance.tailored_applications_used) : null} hasMemberAccess={!!access} savedVariant={savedVariant} pitchCheck={!!access && !!flag.data?.enabled} />;
 }

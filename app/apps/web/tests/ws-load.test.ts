@@ -9,7 +9,7 @@ vi.mock("react", async (orig) => {
 vi.mock("@/lib/supabase/server", () => ({ supabaseServer: async () => ({ rpc: mocks.rpc }) }));
 vi.mock("@/lib/talks", () => ({ loadJourneyState: mocks.loadJourneyState }));
 
-import { journeyStateFor, loadFacts, loadWorkspaceView, parseFacts } from "@/lib/workspace/load";
+import { journeyStateFor, loadFacts, loadWorkspace, loadWorkspaceView, parseFacts } from "@/lib/workspace/load";
 import type { JourneyInput } from "@/lib/journey/recommender";
 import type { Talk } from "@/lib/talks";
 
@@ -70,7 +70,9 @@ describe("loadFacts", () => {
 });
 
 describe("loadWorkspaceView", () => {
-  const run = () => loadWorkspaceView("u1", talk, ["story_extract"], "Ash", true);
+  // The facts read is shared inside one request (the mocked cache here lasts the whole file), so each call is its own talk.
+  let n = 0;
+  const run = () => loadWorkspaceView("u1", { ...talk, id: n++ === 0 ? "t1" : `t1-${n}` }, ["story_extract"], "Ash", true);
   it("builds the view from one facts call and one journey read", async () => {
     const v = await run();
     expect(v).toMatchObject({ talkId: "t1", firstName: "Ash", memberAccess: true, total: 16 });
@@ -89,5 +91,20 @@ describe("loadWorkspaceView", () => {
     expect(await loadWorkspaceView("u9", { ...talk, id: "t9" }, [], null, true)).toBeNull();
     mocks.loadJourneyState.mockRejectedValue(new Error("down"));
     expect(await loadWorkspaceView("u8", { ...talk, id: "t8" }, [], null, true)).toBeNull();
+  });
+});
+
+describe("loadWorkspace and the shared facts read", () => {
+  it("gives the view and the action it was built from, and reads the facts once for a layout call and a page call", async () => {
+    const a = await loadWorkspace("u1", { ...talk, id: "tw" }, ["story_extract"], "Ash", true);
+    const b = await loadWorkspace("u1", { ...talk, id: "tw" }, ["story_extract"], "Ash", true);
+    expect(mocks.rpc).toHaveBeenCalledTimes(1);
+    expect(a?.action.href).toBe(a?.view.next?.href);
+    expect(a?.action.reason).toBeTruthy();
+    expect(b?.view).toEqual(a?.view);
+  });
+  it("is null when the facts are unreadable", async () => {
+    mocks.rpc.mockResolvedValue({ data: null, error: { message: "no function" } });
+    expect(await loadWorkspace("u1", { ...talk, id: "tx" }, [], null, true)).toBeNull();
   });
 });

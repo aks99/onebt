@@ -11,6 +11,9 @@ import { PathStrip } from "./PathMeter";
 import { SectionHeader } from "./SectionHeader";
 import { UpNext } from "./UpNext";
 import { PillarCards } from "./PillarCards";
+import { ResumeCard } from "./ResumeCard";
+import { StageCards } from "./StageCards";
+import type { WorkspaceView } from "@/lib/workspace/types";
 import { ReadinessList } from "./ReadinessList";
 import { EmptyAction } from "./EmptyAction";
 import { RowLink } from "./links";
@@ -55,6 +58,8 @@ export interface TodayViewProps {
   pipeline: PipelineGroup[];
   applicationsCount: number;
   readiness: ReadinessItem[] | null; // null hides the card
+  // The five-stage workspace (switch on, facts readable). Absent or null: the page is exactly as it was.
+  workspace?: WorkspaceView | null;
 }
 
 // "Up next" previews the stages after this one. On a wide screen it sits in a row of three above the panels. On a
@@ -93,6 +98,7 @@ export function TodayView(p: TodayViewProps) {
             <RowLink href={`/reviews#review-${p.reviewsReady.firstId}`}>Read your review</RowLink>
           </Card>
         )}
+        {p.workspace && <ResumeCard view={p.workspace} saved={!p.loadError} />}
         <NextStepCard action={p.action} />
         <PathStrip stages={p.stages} summary={summary} />
         <CelebrationBanner talkId={p.talkId} items={p.celebrations} />
@@ -212,8 +218,8 @@ export function TodayView(p: TodayViewProps) {
         </section>
 
         <section className="flex min-w-0 flex-col gap-2 sm:gap-3">
-          <SectionHeader title="Your workspace" note="Four parts, one talk" />
-          <PillarCards items={pillarProgress(p.stages)} />
+          <SectionHeader title="Your workspace" note={p.workspace ? "Five stages, one talk" : "Four parts, one talk"} />
+          {p.workspace ? <StageCards stages={p.workspace.stages} memberAccess={p.workspace.memberAccess} /> : <PillarCards items={pillarProgress(p.stages)} />}
           <RowLink href="/journey/checklist">Print my checklist</RowLink>
         </section>
       </div>

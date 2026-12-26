@@ -90,8 +90,9 @@ class PreviewQuery implements PromiseLike<Result> {
   abortSignal() { return this; }
 
   // Writes: remembered so the answer has the right shape, applied to nothing.
-  insert(values: unknown) { this.write = { kind: "insert", values }; return this; }
-  upsert(values: unknown) { this.write = { kind: "upsert", values }; return this; }
+  // The options (onConflict, ignoreDuplicates, count) change nothing here, but a typed caller may pass them.
+  insert(values: unknown, _options?: Record<string, unknown>) { this.write = { kind: "insert", values }; return this; }
+  upsert(values: unknown, _options?: Record<string, unknown>) { this.write = { kind: "upsert", values }; return this; }
   update(values: unknown) { this.write = { kind: "update", values }; return this; }
   delete() { this.write = { kind: "delete", values: null }; return this; }
 

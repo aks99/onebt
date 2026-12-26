@@ -1,5 +1,5 @@
 "use client";
-import { useState, useTransition } from "react";
+import { useId, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AIDraftBlock, Button, Card, LinterFlag } from "@onebigtalk/ui";
 import { expandIdea, lockIdea, refineThroughline, rescoreIdea, updateIdeaField } from "@/app/(app)/find/idea-lab/actions";
@@ -12,6 +12,8 @@ import { WhatToDo } from "@/components/ui/WhatToDo";
 import { StepFooter } from "@/components/ui/StepFooter";
 import { useUiMode } from "@/components/ui/GuidedHint";
 import { GENERIC_ERROR } from "@/lib/ui/copy";
+import { HookBuilderCard, type BuilderCardSaved } from "@/components/promise/BuilderCards";
+import { FieldTools } from "@/components/workspace/FieldTools";
 
 export interface IdeaDetail {
   id: string; talk_id: string; status: "candidate" | "locked" | "archived"; source: string;
@@ -20,6 +22,7 @@ export interface IdeaDetail {
   // Not every stored score is a full scorecard: an unscored idea that was edited holds only `field_sources`.
   score: StoredIdeaScore | null;
 }
+const CLEARED = "You changed words the score was based on, so the score was cleared. Press Score again to score the new wording.";
 export interface Expansion { thesis: string | null; why_it_matters: string | null; key_points: string[]; story_candidates: { moment: string; sensory_detail: string; change: string }[]; evidence_to_find: string[]; contrast: { what_is: string; what_could_be: string } | null; created_at: string }
 
 type Field = "title_working" | "throughline" | "belief_challenged" | "antagonist" | "evidence_notes" | "audience_action" | "why_this_speaker";
@@ -34,7 +37,12 @@ const FIELDS: { key: Field; title: string; hint: string }[] = [
 
 // S3.3 Idea Card: every field editable in the member's words, scorecard with the quoted standard, expansion,
 // throughline builder, lock with the soft-gate override reason. Phone-first: one column, panel below on small screens.
-export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft }: { idea: IdeaDetail; expansion: Expansion | null; canLock: boolean; scorecardsLeft: number | null }) {
+// `builder` is given only to a paying member with the workspace on: the saved hook sentence, and whether this is the idea
+// that "Put this back" writes to (the locked idea, else the newest), so a version is never put into another candidate.
+export interface IdeaBuilder { hook: BuilderCardSaved | null; versionsHere?: boolean }
+export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft, builder }: { idea: IdeaDetail; expansion: Expansion | null; canLock: boolean; scorecardsLeft: number | null; builder?: IdeaBuilder | null }) {
+  const blanksId = useId();
+  const [blanksOpen, setBlanksOpen] = useState(false);
   const [editing, setEditing] = useState<Field | null>(null);
   const [draft, setDraft] = useState("");
   const [msg, setMsg] = useState<{ code: string; message: string; what: string } | null>(null);
@@ -58,7 +66,7 @@ export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft }: { i
 
   function run(what: string, fn: () => Promise<{ ok: boolean; code?: string; message?: string; data?: unknown }>) {
     setMsg(null);
-    start(async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? GENERIC_ERROR, what }); else { const d = r.data as { notice?: string | null; unscored?: boolean } | undefined; setNotice(d?.unscored ? "You changed words the score was based on, so the score was cleared. Press Score again to score the new wording." : d?.notice ?? null); router.refresh(); } });
+    start(async () => { const r = await fn(); if (!r.ok) setMsg({ code: r.code ?? "ERROR", message: r.message ?? GENERIC_ERROR, what }); else { const d = r.data as { notice?: string | null; unscored?: boolean } | undefined; setNotice(d?.unscored ? CLEARED : d?.notice ?? null); router.refresh(); } });
   }
 
   return (
@@ -100,6 +108,21 @@ export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft }: { i
                     </ul>
                   )}
                   <div><Button size="sm" variant="ghost" onClick={() => { setEditing(f.key); setDraft(v); }}>Edit</Button></div>
+                  {f.key === "throughline" && builder && (
+                    <div className="flex flex-col gap-2">
+                      <div><Button size="lg" variant="secondary" aria-expanded={blanksOpen} aria-controls={blanksId} onClick={() => setBlanksOpen((o) => !o)}>Build it with blanks</Button></div>
+                      {blanksOpen && (
+                        <div id={blanksId}>
+                          <HookBuilderCard talkId={idea.talk_id} ideaId={idea.id} saved={builder.hook} current={idea.throughline ?? ""}
+                            onUsed={(s) => { if (rubricScores(idea.score).length > 0 && s !== idea.throughline) setNotice(CLEARED); router.refresh(); }} />
+                        </div>
+                      )}
+                      {builder.versionsHere && (
+                        <FieldTools talkId={idea.talk_id} fieldKey="idea.throughline" label="Your idea in one sentence" value={v} maxWords={15} disabled={pending}
+                          onApply={(text, source) => run("Edit", () => updateIdeaField(idea.id, "throughline", text, source === "member" ? "user" : "llm"))} />
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </AIDraftBlock>
