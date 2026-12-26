@@ -12,7 +12,7 @@ import { workspaceRefusal } from "./switch";
 
 // The one door for the workspace's drafting actions (plan 5.0). Every refusal below happens before the rate count is
 // spent and before anything reaches the model, in this order: preview role, signed in, the workspace switch, the talk is
-// the caller's, a paid plan, rate limit, then the shared runner (plan, size, credits, linter, retry).
+// the caller's, brand tool access (has_paid_member_access), rate limit, then the shared runner (plan, size, credits, linter, retry).
 
 const refuse = (code: string, message: string): { ok: false; code: string; message: string } => ({ ok: false, code, message });
 
@@ -33,8 +33,9 @@ export async function runMemberGeneration<T = unknown>(action: WorkspaceAction, 
     if (error) return TALK_TRY_AGAIN;
     if (!talk) return refuse("NOT_FOUND", "That talk is not here.");
 
-    // The paid plan before the count, so a caller without it cannot use up (or probe) the limiter. Same code and words as the
-    // runner, whose own check would let a free plan inside its trial through (owner decision 4A).
+    // Access before the count, so a caller without it cannot use up (or probe) the limiter. A paid plan or the access
+    // extension (owner decisions 4A and 2A). Same code and words as the runner, whose own check would let a free plan
+    // inside its trial through.
     const db = supabaseAdmin();
     const { data: access, error: accessError } = await db.rpc("has_paid_member_access", { p_user: user.id });
     if (accessError) return refuse("TRY_AGAIN", "We could not load your settings. Nothing was sent or charged. Try again.");

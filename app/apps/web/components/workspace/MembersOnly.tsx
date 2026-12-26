@@ -2,7 +2,7 @@ import { Children } from "react";
 import Link from "next/link";
 import { RESUME_HREF, pausedSentence, type PlanState } from "@/lib/access";
 
-// What a free member sees in place of a member feature (owner decision 4A): what it does, and the way to the plans.
+// What a free member sees in place of a member feature (owner decisions 4A and 2A): what it does, and the way to the plans.
 // No price here: /pricing is the one page that states prices. A paused member already has a plan, so they get the way
 // back to it instead. Anything they saved while they were a member is passed as children and stays readable.
 export function MembersOnly({ title, lead, points, plan, level = 1, children }: {

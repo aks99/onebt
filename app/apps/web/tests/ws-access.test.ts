@@ -87,6 +87,29 @@ describe("a free plan inside its trial", () => {
   });
 });
 
+// Owner decision 2A: the plan has ended, the 100-applications extension is active. The database says yes (0042) while
+// has_paid_plan says no, so nothing here may ask for a paid plan on top. A pause left on the row changes nothing.
+describe("a member on the access extension, with no paid plan", () => {
+  beforeEach(() => { w.rpc = { has_member_access: { data: true }, has_paid_plan: { data: false }, has_paid_member_access: { data: true } }; });
+  it.each([null, "2999-01-01T00:00:00Z"])("opens the screen and saves (paused_until %s)", async (until) => {
+    w.pausedUntil = until;
+    expect(await openWorkspaceScreen("/find/promise")).toMatchObject({ access: true, plan: null });
+    expect(await openWorkspaceScreen("/journey/visibility")).toMatchObject({ access: true, plan: null });
+    expect(await memberForAction("t1")).toMatchObject({ ok: true, userId: "u1", talk: { id: "t1" } });
+  });
+  it("once the extension has run out, sees the plans and is refused", async () => {
+    w.rpc = { has_member_access: { data: false }, has_paid_plan: { data: false }, has_paid_member_access: { data: false } };
+    expect(await openWorkspaceScreen("/find/promise")).toMatchObject({ access: false, plan: { paid: false, paused: false } });
+    expect(await memberForAction("t1")).toMatchObject({ ok: false, code: "PLAN_REQUIRED" });
+  });
+  it("with a paused plan under it, is told about the pause and not shown the plans", async () => {
+    // has_member_access says yes to this pair, has_paid_member_access does not.
+    w.rpc = { has_member_access: { data: true }, has_paid_plan: { data: true }, has_paid_member_access: { data: false } }; w.pausedUntil = "2999-01-01T00:00:00Z";
+    expect(await openWorkspaceScreen("/find/promise")).toMatchObject({ access: false, plan: { paid: true, paused: true } });
+    expect(await memberForAction("t1")).toMatchObject({ ok: false, code: "PLAN_PAUSED" });
+  });
+});
+
 describe("memberForAction and the workspace switch", () => {
   it("refuses a paying member while the switch is off or missing, before the talk is read", async () => {
     for (const data of [{ enabled: false }, null]) {

@@ -29,6 +29,7 @@ vi.mock("@/lib/supabase/server", () => ({
 vi.mock("@/lib/supabase/admin", () => ({
   supabaseAdmin: () => ({
     rpc: async (name: string, args: any) => {
+      if (name === "has_paid_plan") { w.order.push("plan"); return { data: false, error: null }; }
       if (name === "has_member_access") return { data: w.access || w.trial, error: null };
       if (name === "has_paid_member_access") { w.order.push("access"); return { data: w.access, error: w.accessError ? { message: "x" } : null }; }
       if (name === "rate_limit_hit") {
@@ -107,6 +108,10 @@ describe("runMemberGeneration guards", () => {
     expect(await runMemberGeneration("polish_grammar", req)).toMatchObject({ ok: false, code: "PLAN_REQUIRED" });
     expect(w.hits).toHaveLength(0);
     expect(w.runner).not.toHaveBeenCalled();
+  });
+  it("runs for a member on the access extension, whose paid plan has ended, without asking for a paid plan (owner decision 2A)", async () => {
+    expect(await runMemberGeneration("visibility_review", req)).toBe(RESULT);
+    expect(w.order).toEqual(["preview", "user", "switch", "talk", "access", "limit", "runner"]);
   });
   it("refuses everyone while the workspace switch is off or cannot be read, before the talk and the count", async () => {
     w.flag = { data: { enabled: false }, error: null };

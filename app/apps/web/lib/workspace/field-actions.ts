@@ -15,7 +15,7 @@ import { workspaceRefusal } from "./switch";
 import type { FieldSource, FieldVersion, SentenceKey, StepKey } from "./types";
 
 // Polish, previous versions and "Not now" (plan 4.4). Every argument comes from the browser, so each is checked for its
-// type before it is used and a wrong one gets a plain answer. Polish is for paying members (owner decision 4A); reading and
+// type before it is used and a wrong one gets a plain answer. Polish is for those the brand tools are for (access.ts); reading and
 // putting back previous versions is open to any active account, because it is the member's own text. All of it is refused
 // while the workspace switch is off.
 
@@ -133,7 +133,7 @@ async function putBack(sb: Sb, userId: string, talkId: string, fieldKey: string,
   if (kind === "avatar") {
     if (value.length > 4000) return NOTHING_CHANGED("That version is longer than these notes can be.");
     const { data, error } = await sb.from("audience_avatars").update({ notes: value }).eq("talk_id", talkId).eq("user_id", userId).select("talk_id");
-    if (error || !Array.isArray(data) || data.length === 0) return NOTHING_CHANGED("There is no organizer and audience profile for this talk yet, or saving it needs a paid plan.");
+    if (error || !Array.isArray(data) || data.length === 0) return NOTHING_CHANGED("There is no organizer and audience profile for this talk yet, or saving it needs an active membership.");
     revalidatePath("/find/avatar");
     return { ok: true };
   }

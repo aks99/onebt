@@ -26,7 +26,7 @@ export default async function PitchPage() {
     sb.from("feature_flags").select("enabled").eq("key", "workspace_v2").maybeSingle(),
     sb.rpc("has_paid_member_access", { p_user: user.id }),
   ]);
-  // The member's own parts need a paid plan and the workspace switch. A failed read of the new table (null) leaves them out:
+  // The member's own parts need brand tool access (lib/workspace/access.ts) and the workspace switch. A failed read of the new table (null) leaves them out:
   // an empty bio builder would save over the bio they wrote.
   let workspace: PitchWorkspace | undefined;
   const sentences = paid && flag.data?.enabled ? await getSentences(sb, talk.id) : null;

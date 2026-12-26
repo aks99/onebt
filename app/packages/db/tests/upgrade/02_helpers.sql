@@ -19,3 +19,25 @@ create or replace function upg.drift() returns table (tbl text, key text, what t
   union all
   select l.tbl, l.key, 'row appeared' from upg.live l where not exists (select 1 from upg.before b where b.tbl = l.tbl and b.key = l.key)
 $$;
+-- Who the brand tools let in (0041, 0042): gives a seeded member the membership named (a SET list) and the account state,
+-- and asks as that member. Answers 'yes' or 'no' when the two functions, an insert and an update of a brand table agree,
+-- and spells it out when they do not. Everything is rolled back, so the seeded rows stay as they are.
+create or replace function upg.brand_tools(p_set text, p_access text default 'active', p_role text default 'member') returns text language plpgsql as $$
+declare u uuid := upg.u(8); t uuid := upg.t(8); fn boolean; wr boolean; ins boolean := true; upd boolean := true;
+begin
+  begin
+    execute format('update public.memberships set %s where user_id = %L', p_set, u);
+    insert into public.audience_avatars (talk_id, user_id) values (t, u);
+    execute format('update public.user_roles set access = %L, role = %L where user_id = %L', p_access, p_role, u);
+    perform set_config('request.jwt.claims', json_build_object('sub', u, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    fn := public.has_paid_member_access(u); wr := public.paid_member_can_write();
+    begin insert into public.talk_sentences (talk_id, user_id, key) values (t, u, 'promise'); exception when insufficient_privilege then ins := false; end;
+    begin update public.audience_avatars set notes = 'x' where talk_id = t; upd := found; exception when insufficient_privilege then upd := false; end;
+    raise exception 'ROLLBACK_PROBE';
+  exception when others then
+    if sqlerrm <> 'ROLLBACK_PROBE' then return 'raised: ' || sqlerrm; end if;
+  end;
+  if fn = wr and fn = ins and fn = upd then return case when fn then 'yes' else 'no' end; end if;
+  return format('functions %s and %s, insert %s, update %s', fn, wr, ins, upd);
+end $$;

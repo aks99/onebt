@@ -98,7 +98,7 @@ export async function workspaceForPage(userId: string, talk: Talk, memberAccess?
     ]);
     const flags = (flagRows.data ?? []).map((f: { key: string }) => f.key);
     if (flagRows.error || !flags.includes("workspace_v2")) return null;
-    // A paid plan, as the screens and their actions ask (owner decision 4A). The layout's own answer: an error reads as no access.
+    // The question the screens and their actions ask (owner decisions 4A and 2A). The layout's own answer: an error reads as no access.
     const access = memberAccess ?? (await sb.rpc("has_paid_member_access", { p_user: userId })).data === true;
     return await loadWorkspace(userId, talk, flags, firstNameOf(prof.data?.display_name) ?? null, access);
   } catch { return null; }

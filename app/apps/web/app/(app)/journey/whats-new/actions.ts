@@ -57,7 +57,7 @@ function writeFailure(error: { message?: string; code?: string }, what: string):
   if (/ROW_LIMIT_REACHED/.test(m)) return fail("ROW_LIMIT_REACHED", what === "story"
     ? "Your Story Bank is full (100 stories). Delete one you no longer need, then save again. Your text is still on the page."
     : "You have 300 updates here, which is the most this list holds. Archive one to make room, then add this again. Your text is still on the page.");
-  if (error.code === "42501" || /row-level security/i.test(m)) return fail("MEMBERSHIP_REQUIRED", "This needs a paid plan. Your text is still on the page.");
+  if (error.code === "42501" || /row-level security/i.test(m)) return fail("MEMBERSHIP_REQUIRED", "Saving updates needs an active membership. Your text is still on the page.");
   return fail("SAVE_FAILED", "Could not save that. Your text is still on the page. Try again.");
 }
 

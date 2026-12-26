@@ -7,8 +7,10 @@ import { GENERIC_ERROR } from "@/lib/ui/copy";
 import { workspaceRefusal } from "./switch";
 
 // The one way into the six speaker brand screens, for pages and for their actions. They are for paying members (owner
-// decision 4A): a page shows MembersOnly when `access` is false, an action refuses, and row security refuses again.
-// has_paid_member_access, not has_member_access: the second also says yes to a free plan inside its trial.
+// decision 4A) and for members on the 100-applications access extension once their plan has ended (2A): a page shows
+// MembersOnly when `access` is false, an action refuses, and row security refuses again.
+// has_paid_member_access, not has_member_access: the second also says yes to a free plan inside its trial. Its answer is
+// final: has_paid_plan is asked only after a refusal, to tell a paused plan apart, because an extension has no paid plan.
 
 export type WorkspaceSb = Awaited<ReturnType<typeof supabaseServer>>;
 export interface WorkspaceScreen { user: { id: string }; talk: Talk; sb: WorkspaceSb; access: boolean; plan: PlanState | null }
@@ -22,7 +24,7 @@ export async function openWorkspaceScreen(path: string): Promise<WorkspaceScreen
   if (!talk) redirect("/onboarding");
   const sb = await supabaseServer();
   const { data: access, error } = await sb.rpc("has_paid_member_access", { p_user: user.id });
-  // A paying member must never meet the plans because a read failed: the retry screen shows instead.
+  // A member must never meet the plans because a read failed: the retry screen shows instead.
   if (error) throw new TalkLoadError("Your membership could not be checked.");
   const plan = access ? null : await readPlanState(sb, user.id).catch(() => null);
   return { user: { id: user.id }, talk, sb, access: !!access, plan };

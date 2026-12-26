@@ -104,6 +104,12 @@ describe("the paper wrapper", () => {
     expect(mocks.loadWorkspaceView.mock.calls[0][4]).toBe(false);
     expect((out.props.children as any).props.children.props.children.props.children.props.memberAccess).toBe(true);
   });
+  it("a member on the access extension, with no paid plan, gets the workspace with its brand tools open", async () => {
+    mocks.flags = ["workspace_v2"]; mocks.rpc = { has_member_access: true, has_paid_plan: false, has_paid_member_access: true };
+    mocks.loadWorkspaceView.mockResolvedValue({ marker: 1 });
+    await wrapped();
+    expect(mocks.loadWorkspaceView.mock.calls[0][4]).toBe(true);
+  });
   it("falls back to the old layout when the view cannot be read", async () => {
     mocks.flags = ["workspace_v2"];
     mocks.loadWorkspaceView.mockRejectedValue(new Error("down"));

@@ -1,4 +1,5 @@
--- Migration 0041, the database part of the five-stage workspace and the six speaker brand features. Run after
+-- Migration 0041, the database part of the five-stage workspace and the six speaker brand features, with the access rule
+-- of 0042 (who the brand tools are for). Run after every migration, and after
 -- rls_and_gates.sql (it creates the tests schema and tests.check). Everything here is rolled back.
 \set ON_ERROR_STOP on
 begin;
@@ -6,11 +7,13 @@ set local client_min_messages = warning;
 
 -- Users: 1 paid (owns the seeded rows), 2 paid (the other member), 3 free, 4 lapsed plan, 5 paused, 6 removed, 7 admin,
 -- 8 paid with an empty talk, 9 paid (own writes), 10 paid (limits and pruning), 11 free plan inside its trial,
--- 12 paid plan that is paused, 13 lapsed plan with an access extension.
+-- 12 paid plan that is paused, 13 lapsed plan with an access extension, 14 the same with no end date on a free plan,
+-- 15 an extension that has run out, 16 paused plan with an extension, 17 lapsed plan with a pause date left behind and an
+-- extension, 18 paused account and 19 removed account, each with an extension, 20 trial with an extension.
 create or replace function tests.u41(n int) returns uuid language sql as $$ select ('a0410000-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid $$;
 create or replace function tests.t41(n int) returns uuid language sql as $$ select ('a0411000-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid $$;
-insert into auth.users (id, email) select tests.u41(n), 'a41-' || n || '@test.local' from generate_series(1, 13) n;
-insert into public.talks (id, user_id, title, stage) select tests.t41(n), tests.u41(n), 'A41 talk ' || n, 'apply' from generate_series(1, 13) n;
+insert into auth.users (id, email) select tests.u41(n), 'a41-' || n || '@test.local' from generate_series(1, 20) n;
+insert into public.talks (id, user_id, title, stage) select tests.t41(n), tests.u41(n), 'A41 talk ' || n, 'apply' from generate_series(1, 20) n;
 update public.memberships set plan = 'regular', billing_period = 'monthly', trial_ends_at = now() - interval '1 day', plan_ends_at = now() + interval '90 days'
   where user_id in (select tests.u41(n) from unnest(array[1, 2, 5, 6, 8, 9, 10, 12]) n);
 update public.memberships set trial_ends_at = now() - interval '1 day' where user_id = tests.u41(3);
@@ -19,7 +22,16 @@ update public.user_roles set role = 'admin' where user_id = tests.u41(7);
 update public.memberships set plan = 'spark', trial_ends_at = now() + interval '3 days' where user_id = tests.u41(11);
 update public.memberships set paused_until = now() + interval '30 days' where user_id = tests.u41(12);
 update public.memberships set plan = 'regular', billing_period = 'monthly', trial_ends_at = now() - interval '1 day', plan_ends_at = now() - interval '2 days',
-  extension_active = true, extension_until = now() + interval '30 days' where user_id = tests.u41(13);
+  extension_active = true, extension_until = now() + interval '30 days' where user_id in (select tests.u41(n) from unnest(array[13, 17, 18, 19]) n);
+update public.memberships set trial_ends_at = now() - interval '1 day', extension_active = true, extension_until = null where user_id = tests.u41(14);
+update public.memberships set plan = 'regular', billing_period = 'monthly', trial_ends_at = now() - interval '1 day', plan_ends_at = now() - interval '2 days',
+  extension_active = true, extension_until = now() - interval '1 minute' where user_id = tests.u41(15);
+update public.memberships set plan = 'regular', billing_period = 'monthly', trial_ends_at = now() - interval '1 day', plan_ends_at = now() + interval '90 days',
+  paused_until = now() + interval '30 days', extension_active = true, extension_until = now() + interval '30 days' where user_id = tests.u41(16);
+update public.memberships set paused_until = now() + interval '30 days' where user_id = tests.u41(17);
+update public.memberships set plan = 'spark', trial_ends_at = now() + interval '3 days', extension_active = true, extension_until = now() + interval '30 days' where user_id = tests.u41(20);
+update public.user_roles set access = 'paused' where user_id = tests.u41(18);
+update public.user_roles set access = 'removed' where user_id = tests.u41(19);
 
 create or replace function tests.err41(p_sql text) returns text language plpgsql as $$
 begin execute p_sql; return null; exception when others then return sqlerrm; end $$;
@@ -204,22 +216,47 @@ end $$;
 reset role;
 select tests.logout();
 
--- Owner decision 4A: a paid plan, not paused. A free plan inside its trial has member access everywhere else and is refused
--- here; so are a paused plan and an access extension with no plan. Staff keep access.
+-- Owner decisions 4A and 2A: a paid plan that is not paused, or an active access extension once there is no paid plan.
+-- A free plan inside its trial has member access everywhere else and is refused here; so are a paused plan (with or
+-- without an extension), an extension that has run out, and a paused or removed account. Staff keep access.
 do $$
-declare t text; u int; who text;
+declare t text; r record; saved int;
 begin
-  foreach u in array array[11, 12, 13] loop
-    who := case u when 11 then 'trial' when 12 then 'paused plan' else 'extension only' end;
-    perform tests.login(tests.u41(u));
+  for r in select * from (values
+    (11, 'trial', true), (12, 'paused plan', false), (15, 'expired extension', false), (16, 'paused plan with an extension', true),
+    (5, 'paused account', false), (6, 'removed account', false), (18, 'paused account with an extension', false), (19, 'removed account with an extension', false)
+  ) as x(u, who, member_access) loop
+    perform tests.login(tests.u41(r.u));
     set local role authenticated;
-    perform tests.check('A41 ' || who || ': has_paid_member_access and paid_member_can_write say no', not public.has_paid_member_access(tests.u41(u)) and not public.paid_member_can_write());
-    if u <> 12 then perform tests.check('A41 ' || who || ': while has_member_access says yes', public.has_member_access(tests.u41(u))); end if;
+    perform tests.check('A41 ' || r.who || ': has_paid_member_access and paid_member_can_write say no', not public.has_paid_member_access(tests.u41(r.u)) and not public.paid_member_can_write());
+    perform tests.check('A41 ' || r.who || ': while has_member_access says ' || case when r.member_access then 'yes' else 'no' end, public.has_member_access(tests.u41(r.u)) = r.member_access);
     foreach t in array array['talk_sentences','audience_avatars','whats_new_items','readiness_scorecards','visibility_checks','stage_plans','workspace_checklists'] loop
-      perform tests.check('A41 ' || who || ' ' || t || ': insert refused by row security', position('row-level security' in coalesce(tests.err41(tests.ins41(t, tests.u41(u), tests.t41(u), 1)), '')) > 0);
+      perform tests.check('A41 ' || r.who || ' ' || t || ': insert refused by row security', position('row-level security' in coalesce(tests.err41(tests.ins41(t, tests.u41(r.u), tests.t41(r.u), 2)), '')) > 0);
     end loop;
-    perform tests.check('A41 ' || who || ': the two open tables still take a row',
-      tests.err41(tests.ins41('field_versions', tests.u41(u), tests.t41(u), 1)) is null and tests.err41(tests.ins41('workspace_step_marks', tests.u41(u), tests.t41(u), 1)) is null);
+    saved := (tests.err41(tests.ins41('field_versions', tests.u41(r.u), tests.t41(r.u), 2)) is null)::int
+      + (tests.err41(format('insert into public.workspace_step_marks (talk_id, user_id, step_key) values (%L, %L, %L)', tests.t41(r.u), tests.u41(r.u), 'avatar')) is null)::int;
+    perform tests.check('A41 ' || r.who || case when r.who like '% account%' then ': the two open tables are closed to it' else ': the two open tables still take a row' end,
+      saved = case when r.who like '% account%' then 0 else 2 end);
+    reset role;
+    perform tests.logout();
+  end loop;
+
+  for r in select * from (values
+    (13, 'extension only'), (14, 'open-ended extension on the free plan'), (17, 'extension with a pause date left from an ended plan'), (20, 'trial with an extension')
+  ) as x(u, who) loop
+    perform tests.login(tests.u41(r.u));
+    set local role authenticated;
+    perform tests.check('A41 ' || r.who || ': has_paid_member_access and paid_member_can_write say yes, with no paid plan',
+      public.has_paid_member_access(tests.u41(r.u)) and public.paid_member_can_write() and not public.has_paid_plan(tests.u41(r.u)));
+    foreach t in array array['talk_sentences','audience_avatars','whats_new_items','readiness_scorecards','visibility_checks','stage_plans','workspace_checklists'] loop
+      perform tests.check('A41 ' || r.who || ' ' || t || ': insert allowed', tests.err41(tests.ins41(t, tests.u41(r.u), tests.t41(r.u), 1)) is null);
+      if tests.upd41(t) is not null then
+        perform tests.check('A41 ' || r.who || ' ' || t || ': update allowed', tests.rows41(format('update public.%I set %s where talk_id = %L', t, tests.upd41(t), tests.t41(r.u))) = 1);
+      end if;
+      perform tests.check('A41 ' || r.who || ' ' || t || ': another member''s talk is still refused', tests.err41(tests.ins41(t, tests.u41(r.u), tests.t41(2), 2)) is not null);
+    end loop;
+    perform tests.check('A41 ' || r.who || ': the two open tables take a row',
+      tests.err41(tests.ins41('field_versions', tests.u41(r.u), tests.t41(r.u), 1)) is null and tests.err41(tests.ins41('workspace_step_marks', tests.u41(r.u), tests.t41(r.u), 1)) is null);
     reset role;
     perform tests.logout();
   end loop;
@@ -235,6 +272,15 @@ begin
   reset role;
   perform tests.logout();
 end $$;
+-- The day the extension runs out, what was saved can still be read but no longer changed.
+update public.memberships set extension_until = now() - interval '1 minute' where user_id = tests.u41(13);
+select tests.login(tests.u41(13));
+set local role authenticated;
+select tests.check('A41 extension that has just run out: the saved row is readable, an update is refused',
+  not public.has_paid_member_access(tests.u41(13)) and tests.cnt41('talk_sentences', tests.t41(13)) = 1
+  and position('row-level security' in coalesce(tests.err41(format('update public.talk_sentences set sentence = ''x'' where talk_id = %L', tests.t41(13))), '')) > 0);
+reset role;
+select tests.logout();
 -- A member whose rows were saved on a paid plan and who is now on a trial cannot change them either.
 insert into public.talk_sentences (talk_id, user_id, key) values (tests.t41(11), tests.u41(11), 'promise');
 select tests.login(tests.u41(11));
@@ -508,6 +554,21 @@ select tests.check('A41 rerun: the story constraints exist once each',
 select tests.check('A41 rerun: the trigger functions are still closed',
   not has_function_privilege('anon', 'public.prune_field_versions()', 'execute') and not has_function_privilege('authenticated', 'public.prune_field_versions()', 'execute')
   and not has_function_privilege('authenticated', 'public.enforce_workspace_row_limit()', 'execute'));
+
+-- 0041 defines has_paid_member_access as it was before decision 2A, so 0042 always follows it. Twice, for the rerun.
+\ir ../supabase/migrations/0042_brand_tools_access_extension.sql
+\ir ../supabase/migrations/0042_brand_tools_access_extension.sql
+select tests.check('A41 rerun: 0042 leaves the policies exactly as before',
+  not exists ((select * from pol41 except select tablename, policyname, cmd, qual, with_check from pg_policies where schemaname = 'public')));
+select tests.check('A41 rerun: 0042 keeps the function a definer with a fixed search path, closed to anon',
+  (select prosecdef and provolatile = 's' and proconfig = array['search_path=public, pg_temp'] from pg_proc where oid = 'public.has_paid_member_access(uuid)'::regprocedure)
+  and has_function_privilege('authenticated', 'public.has_paid_member_access(uuid)', 'execute') and has_function_privilege('service_role', 'public.has_paid_member_access(uuid)', 'execute')
+  and not has_function_privilege('anon', 'public.has_paid_member_access(uuid)', 'execute'));
+select tests.login(tests.u41(14));
+set local role authenticated;
+select tests.check('A41 rerun: and an extension opens the tools again', public.has_paid_member_access(tests.u41(14)) and public.paid_member_can_write());
+reset role;
+select tests.logout();
 
 do $$
 declare bad text;

@@ -33,7 +33,7 @@ export default async function BriefPage() {
   );
 }
 
-// The thesis builder is for a paying member with the workspace on. A failed read of the new parts leaves it out (the page
+// The thesis builder is for a member with brand tool access (lib/workspace/access.ts) and the workspace on. A failed read of the new parts leaves it out (the page
 // is then as before); an empty builder would overwrite a saved sentence. The prefill is only text to edit: nothing saves it.
 async function loadThesisBuilder(sb: Awaited<ReturnType<typeof supabaseServer>>, userId: string, talkId: string): Promise<{ saved: BuilderCardSaved | null; prefill?: string } | null> {
   try {

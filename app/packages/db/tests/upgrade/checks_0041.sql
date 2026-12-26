@@ -16,3 +16,7 @@ select upg.check('0041: the brand tools ask for a paid plan, not only for member
   (select count(*) = 13 from pg_policies where schemaname = 'public' and with_check like '%paid_member_can_write%')
   and not exists (select 1 from pg_policies where schemaname = 'public' and with_check like '%member_can_write%' and with_check not like '%paid_member_can_write%'
     and tablename in ('talk_sentences','audience_avatars','whats_new_items','readiness_scorecards','visibility_checks','stage_plans','workspace_checklists')));
+-- 0041 alone: an extension does not open the tools yet. 0042 changes that, so this is asked only right after 0041.
+select upg.check('0041: before 0042 an access extension with no paid plan is refused', x = 'no', x)
+  from upg.brand_tools($s$plan_ends_at = now() - interval '2 days', extension_active = true, extension_until = now() + interval '30 days'$s$) x
+  where current_setting('upg.phase') like '%after 0041';

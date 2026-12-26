@@ -716,6 +716,8 @@ function build(role: PreviewRole, now: Date): PreviewDataset {
     // Access, by the database's rules.
     has_member_access: () => p.memberAccess,
     has_paid_plan: () => p.paidPlan,
+    // A paid plan that is not paused, an access extension, or staff. No sample member has a pause or an extension (see
+    // memberships above; a test holds that), so the plan and the role are the whole answer here.
     has_paid_member_access: () => p.paidPlan || p.isAdmin,
     has_full_catalogue_access: () => p.fullCatalogue,
     is_spark_free: () => p.sparkFree,

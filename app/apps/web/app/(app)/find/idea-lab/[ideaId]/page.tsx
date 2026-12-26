@@ -32,7 +32,7 @@ export default async function IdeaCardPage({ params }: { params: Promise<{ ideaI
   );
 }
 
-// The hook builder is for a paying member with the workspace on. Any failed read of the new parts leaves it out: the
+// The hook builder is for a member with brand tool access (lib/workspace/access.ts) and the workspace on. Any failed read of the new parts leaves it out: the
 // page is then exactly as before, and an empty builder (which would overwrite the saved sentence) never shows.
 async function loadBuilder(sb: Awaited<ReturnType<typeof supabaseServer>>, userId: string, talkId: string): Promise<IdeaBuilder | null> {
   try {

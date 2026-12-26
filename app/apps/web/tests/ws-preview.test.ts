@@ -215,6 +215,9 @@ describe("workspace_facts", () => {
     for (const role of PREVIEW_ROLES) {
       const sb = previewClient(role, previewDataset(role, NOW));
       expect((await sb.rpc("has_paid_member_access", { p_user: previewProfile(role).userId })).data, role).toBe(role !== "trial");
+      // The preview's answer leaves out the pause and the access extension. A sample member who gets one needs it added there.
+      const [m] = previewDataset(role, NOW).tables.memberships;
+      expect(m, role).toMatchObject({ paused_until: null, extension_active: false });
     }
   });
 
