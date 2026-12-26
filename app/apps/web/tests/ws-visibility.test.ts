@@ -8,7 +8,7 @@ const world = vi.hoisted(() => ({
   member: true, preview: false, limitOk: true, limitThrows: false, seq: 0,
   tables: {} as Record<string, Row[]>, failOn: {} as Record<string, string>, revalidated: [] as string[],
   interfere: null as null | (() => void),
-  fetchedPages: [] as string[][], fetchedTalks: [] as string[], limitCalls: 0, generate: vi.fn(), accessCalls: 0,
+  budgets: [] as unknown[], fetchedPages: [] as string[][], fetchedTalks: [] as string[], limitCalls: 0, generate: vi.fn(), accessCalls: 0,
   pageResult: null as null | ((u: string) => any), talkResult: null as null | ((u: string) => any),
 }));
 
@@ -64,9 +64,9 @@ vi.mock("@/lib/security/rateLimit", () => ({
   underLimit: async () => { world.limitCalls++; if (world.limitThrows) throw new Error("down"); return world.limitOk; },
 }));
 vi.mock("@/lib/security/safeFetch", () => ({
-  MAX_PAGES_PER_CHECK: 5,
-  safeFetchPages: async (urls: string[]) => { world.fetchedPages.push(urls); return urls.map((u) => (world.pageResult ? world.pageResult(u) : PAGE(u))); },
-  fetchTalkLink: async (u: string) => { world.fetchedTalks.push(u); return world.talkResult ? world.talkResult(u) : { ok: true, host: "youtube.com", title: "Why teams need rest", author: "Amara Okafor" }; },
+  MAX_PAGES_PER_CHECK: 5, newRequestBudget: () => ({ left: 5 }),
+  safeFetchPages: async (urls: string[], budget: unknown) => { world.budgets.push(budget); world.fetchedPages.push(urls); return urls.map((u) => (world.pageResult ? world.pageResult(u) : PAGE(u))); },
+  fetchTalkLink: async (u: string, budget: unknown) => { world.budgets.push(budget); world.fetchedTalks.push(u); return world.talkResult ? world.talkResult(u) : { ok: true, host: "youtube.com", title: "Why teams need rest", author: "Amara Okafor" }; },
 }));
 
 import {
@@ -82,7 +82,7 @@ const LINKS = { website: "https://amara.example/", pages: ["https://amara.exampl
 
 beforeEach(() => {
   world.member = true; world.preview = false; world.limitOk = true; world.limitThrows = false; world.seq = 0; world.tables = {}; world.failOn = {}; world.revalidated = [];
-  world.interfere = null; world.fetchedPages = []; world.fetchedTalks = []; world.limitCalls = 0; world.accessCalls = 0; world.generate.mockReset(); world.pageResult = null; world.talkResult = null;
+  world.interfere = null; world.budgets = []; world.fetchedPages = []; world.fetchedTalks = []; world.limitCalls = 0; world.accessCalls = 0; world.generate.mockReset(); world.pageResult = null; world.talkResult = null;
   world.tables.profiles = [{ user_id: "u1", display_name: NAME }];
   world.tables.ideas = [{ talk_id: "t1", user_id: "u1", status: "locked", throughline: IDEA }];
   world.tables.talk_sentences = [{ talk_id: "t1", key: "bio", complete: true, sentence: "Amara Okafor studies rest." }, { talk_id: "t1", key: "promise", complete: true, sentence: "I help teams rest." }];
@@ -193,6 +193,9 @@ describe("validateLinks", () => {
   it("refuses another host, credentials, long text, too many pages, pages without a website, and odd types", () => {
     expect(bad({ website: "https://amara.example", pages: ["https://other.example/x"], talk: "" })).toMatch(/More pages on your website.*not part of your website/);
     expect(bad({ website: "https://amara.example", pages: ["https://notamara.example/x"], talk: "" })).toMatch(/not part of your website/);
+    // A shared ending is not a website whose "pages" belong to one person.
+    expect(bad({ website: "https://co.uk", pages: ["https://amara.co.uk/x"], talk: "" })).toMatch(/not part of your website/);
+    expect(bad({ website: "https://github.io", pages: ["https://amara.github.io/x"], talk: "" })).toMatch(/not part of your website/);
     expect(bad({ website: "https://me:pw@amara.example", pages: [], talk: "" })).toMatch(/user name and password/);
     expect(bad({ website: `https://amara.example/${"a".repeat(500)}`, pages: [], talk: "" })).toMatch(/500 characters/);
     expect(bad({ website: "https://amara.example", pages: ["https://amara.example/1", "https://amara.example/2", "https://amara.example/3", "https://amara.example/4"], talk: "" })).toMatch(/up to 3/);
@@ -272,6 +275,8 @@ describe("runVisibilityChecks", () => {
     expect(world.fetchedTalks).toEqual(["https://youtu.be/abc"]);
     expect(world.fetchedPages[0].length + world.fetchedTalks.length).toBeLessThanOrEqual(5);
     expect(world.fetchedPages.flat().join()).not.toContain("evil");
+    // The pages and the talk link draw on one count of 5 requests.
+    expect(world.budgets).toHaveLength(2); expect(world.budgets[0]).toBe(world.budgets[1]); expect(world.budgets[0]).toEqual({ left: 5 });
   });
   it("never fetches LinkedIn even when a stored row holds it", async () => {
     world.tables.visibility_checks = [{ talk_id: "t1", user_id: "u1", links: { website: "https://www.linkedin.com/in/amara", pages: [], talk: "" }, automated: {}, self_audit: {}, history: [], updated_at: "v0" }];

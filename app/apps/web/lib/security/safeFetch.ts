@@ -1,19 +1,23 @@
 // Reads one public page a member pasted, and must never be steered into our own network (SSRF).
 // Every rule is enforced here, in one place: https only, public addresses only (all of them), the socket connects to the
-// address that was validated, redirects are re-checked by hand, one 5 second budget covers everything, and the body is
-// capped at a real 512 KB. Only a few extracted fields leave this file, never raw HTML, request details or stack traces.
+// address that was validated, redirects are re-checked by hand and never leave the site they started on, one 5 second budget
+// covers everything, one check makes 5 requests at most with redirects counted, and the body is capped at a real 512 KB. Only a few extracted fields leave this file, never raw HTML, request details or stack traces.
 import https from "node:https";
 import dns from "node:dns";
 import type { ClientRequest, IncomingMessage } from "node:http";
 import type { LookupAddress } from "node:dns";
+import { onSite } from "./sameSite";
 
 export const MAX_PAGES_PER_CHECK = 5;
+/** What one check may still send. Every request takes one, a followed redirect included. */
+export interface RequestBudget { left: number }
+export const newRequestBudget = (): RequestBudget => ({ left: MAX_PAGES_PER_CHECK });
 const MAX_BYTES = 512 * 1024, MAX_REDIRECTS = 3, BUDGET_MS = 5000, FIELD_MAX = 300, LINKS_MAX = 60, PARALLEL = 2;
 const USER_AGENT = "OneBigTalkLinkCheck/1.0";
 
 export type FailReason =
   | "bad_url" | "not_https" | "bad_port" | "credentials" | "bad_host" | "ip_literal" | "blocked_host"
-  | "dns_failed" | "private_address" | "address_mismatch" | "too_many_redirects" | "bad_redirect"
+  | "dns_failed" | "private_address" | "address_mismatch" | "too_many_redirects" | "bad_redirect" | "left_site"
   | "http_status" | "not_html" | "not_json" | "bad_encoding" | "too_large" | "timeout" | "network"
   | "too_many_pages" | "unknown_host";
 export type PageResult =
@@ -156,8 +160,9 @@ export function pinnedLookup(addresses: Array<{ address: string; family: number 
 }
 
 function createCore(deps: Deps) {
-  /** One guarded GET, redirects by hand. Returns the body text or a reason. One budget for all of it. */
-  return async function guardedGet(start: string, accept: string, kind: "html" | "json"): Promise<{ ok: true; finalUrl: string; status: number; body: string } | Fail> {
+  /** One guarded GET, redirects by hand. Returns the body text or a reason. One time budget for all of it. The first
+   * request is taken from `requests` before anything is awaited, so whoever is called first is sure of its turn. */
+  return async function guardedGet(start: string, accept: string, kind: "html" | "json", requests: RequestBudget, site?: string): Promise<{ ok: true; finalUrl: string; status: number; body: string } | Fail> {
     const deadline = deps.now() + deps.budgetMs;
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), deps.budgetMs);
@@ -165,11 +170,15 @@ function createCore(deps: Deps) {
     aborted.catch(() => {});
     const race = <T,>(p: Promise<T>) => Promise.race([p, aborted]);
     try {
-      let current = start;
+      let current = start, home = site;
       for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
         if (deps.now() >= deadline) throw new Stop("timeout");
         const parsed = checkUrl(current);
         if (!(parsed instanceof URL)) throw new Stop(parsed.reason);
+        home ??= parsed.hostname;
+        if (!onSite(parsed.hostname, home)) throw new Stop("left_site");
+        if (requests.left < 1) throw new Stop("too_many_pages");
+        requests.left--;
         let found: Array<{ address: string; family: number }>;
         try { found = await race(deps.resolve(parsed.hostname)); } catch (e) { throw e instanceof Stop ? e : new Stop("dns_failed"); }
         if (!found.length) throw new Stop("dns_failed");
@@ -391,15 +400,16 @@ const hasOwn = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o,
 
 export function createSafeFetch(deps: Deps) {
   const guardedGet = createCore(deps);
-  async function safeFetchPage(url: string): Promise<PageResult> {
+  async function safeFetchPage(url: string, requests: RequestBudget = newRequestBudget(), site?: string): Promise<PageResult> {
     try {
       if (typeof url !== "string") return fail("bad_url");
-      const r = await guardedGet(url, "text/html", "html");
+      const r = await guardedGet(url, "text/html", "html", requests, site);
       if (!r.ok) return r;
       return { ok: true, finalUrl: r.finalUrl, status: r.status, ...extractPage(r.body) };
     } catch { return fail("network"); }
   }
-  async function safeFetchPages(urls: string[]): Promise<PageResult[]> {
+  /** The website first, then more pages of it: all of them, and where they redirect to, must be on the first one's site. */
+  async function safeFetchPages(urls: string[], requests: RequestBudget = newRequestBudget()): Promise<PageResult[]> {
     const seen = new Set<string>(), unique: string[] = [];
     for (const raw of urls) {
       const key = typeof raw === "string" ? raw.trim() : "";
@@ -411,12 +421,14 @@ export function createSafeFetch(deps: Deps) {
     const out: PageResult[] = new Array(unique.length);
     const todo = unique.slice(0, MAX_PAGES_PER_CHECK);
     for (let i = MAX_PAGES_PER_CHECK; i < unique.length; i++) out[i] = fail("too_many_pages");
+    const first = todo.length ? checkUrl(todo[0]) : null;
+    const site = first instanceof URL ? first.hostname : undefined;
     let next = 0;
-    const worker = async () => { while (next < todo.length) { const i = next++; out[i] = await safeFetchPage(todo[i]); } };
+    const worker = async () => { while (next < todo.length) { const i = next++; out[i] = await safeFetchPage(todo[i], requests, site); } };
     await Promise.all(Array.from({ length: Math.min(PARALLEL, todo.length) }, worker));
     return out;
   }
-  async function fetchTalkLink(url: string): Promise<TalkResult> {
+  async function fetchTalkLink(url: string, requests: RequestBudget = newRequestBudget()): Promise<TalkResult> {
     try {
       let u: URL;
       try { u = new URL(String(url).trim()); } catch { return fail("bad_url"); }
@@ -424,7 +436,7 @@ export function createSafeFetch(deps: Deps) {
       const host = (u.hostname.endsWith(".") ? u.hostname.slice(0, -1) : u.hostname).toLowerCase();
       if (!hasOwn(OEMBED, host)) return fail("unknown_host");
       const endpoint = `${OEMBED[host]}${OEMBED[host].includes("?") ? "&" : "?"}url=${encodeURIComponent(u.toString())}&format=json`;
-      const r = await guardedGet(endpoint, "application/json", "json");
+      const r = await guardedGet(endpoint, "application/json", "json", requests);
       if (!r.ok) return r;
       let data: unknown;
       try { data = JSON.parse(r.body); } catch { return fail("not_json"); }
@@ -438,8 +450,8 @@ export function createSafeFetch(deps: Deps) {
   return { safeFetchPage, safeFetchPages, fetchTalkLink };
 }
 
-// The app uses this one. It takes no options, so the checks cannot be switched off from outside.
+// The app uses this one. It takes no options but the shared count, so the checks cannot be switched off from outside.
 const real = createSafeFetch(realDeps);
 export const safeFetchPage = (url: string): Promise<PageResult> => real.safeFetchPage(url);
-export const safeFetchPages = (urls: string[]): Promise<PageResult[]> => real.safeFetchPages(urls);
-export const fetchTalkLink = (url: string): Promise<TalkResult> => real.fetchTalkLink(url);
+export const safeFetchPages = (urls: string[], requests?: RequestBudget): Promise<PageResult[]> => real.safeFetchPages(urls, requests);
+export const fetchTalkLink = (url: string, requests?: RequestBudget): Promise<TalkResult> => real.fetchTalkLink(url, requests);

@@ -50,7 +50,7 @@ export default async function TodayPage() {
   const dismissals = await safeSelect<{ milestone_key: string }[]>(sb.from("celebration_dismissals").select("milestone_key").eq("talk_id", talk.id));
   const celebrations = computeActiveCelebrations({ ideaLocked: input.ideaLocked, applicationsCount: input.applications.filter((a) => !!a.appliedAt).length, scriptLocked: input.scriptLocked, talkPublished: input.published, dismissedKeys: (dismissals ?? []).map((d) => d.milestone_key) });
   // The switch on and the facts readable: the workspace's own action (the one the rail and the bar use). Otherwise today's.
-  const workspace = await workspaceForPage(user.id, talk, !access.error && access.data === true);
+  const workspace = await workspaceForPage(user.id, talk);
   const action = workspace ? notNowFor(workspace.action, workspace.view) : nextBestAction(input);
   const stages = computeJourney(input);
   const missedLastWeek = !lastWeek.error && !!lastWeek.data && !lastWeek.data.paused && lastWeek.data.completed < lastWeek.data.target;

@@ -12,3 +12,7 @@ select upg.check('0041: the workspace flag is there',
   exists (select 1 from public.feature_flags where key = 'workspace_v2'));
 select upg.check('0041: the two trigger functions are closed to members and anon',
   not has_function_privilege('anon', 'public.prune_field_versions()', 'execute') and not has_function_privilege('authenticated', 'public.enforce_workspace_row_limit()', 'execute'));
+select upg.check('0041: the brand tools ask for a paid plan, not only for member access',
+  (select count(*) = 13 from pg_policies where schemaname = 'public' and with_check like '%paid_member_can_write%')
+  and not exists (select 1 from pg_policies where schemaname = 'public' and with_check like '%member_can_write%' and with_check not like '%paid_member_can_write%'
+    and tablename in ('talk_sentences','audience_avatars','whats_new_items','readiness_scorecards','visibility_checks','stage_plans','workspace_checklists')));

@@ -5,16 +5,21 @@ begin;
 set local client_min_messages = warning;
 
 -- Users: 1 paid (owns the seeded rows), 2 paid (the other member), 3 free, 4 lapsed plan, 5 paused, 6 removed, 7 admin,
--- 8 paid with an empty talk, 9 paid (own writes), 10 paid (limits and pruning).
+-- 8 paid with an empty talk, 9 paid (own writes), 10 paid (limits and pruning), 11 free plan inside its trial,
+-- 12 paid plan that is paused, 13 lapsed plan with an access extension.
 create or replace function tests.u41(n int) returns uuid language sql as $$ select ('a0410000-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid $$;
 create or replace function tests.t41(n int) returns uuid language sql as $$ select ('a0411000-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid $$;
-insert into auth.users (id, email) select tests.u41(n), 'a41-' || n || '@test.local' from generate_series(1, 10) n;
-insert into public.talks (id, user_id, title, stage) select tests.t41(n), tests.u41(n), 'A41 talk ' || n, 'apply' from generate_series(1, 10) n;
+insert into auth.users (id, email) select tests.u41(n), 'a41-' || n || '@test.local' from generate_series(1, 13) n;
+insert into public.talks (id, user_id, title, stage) select tests.t41(n), tests.u41(n), 'A41 talk ' || n, 'apply' from generate_series(1, 13) n;
 update public.memberships set plan = 'regular', billing_period = 'monthly', trial_ends_at = now() - interval '1 day', plan_ends_at = now() + interval '90 days'
-  where user_id in (select tests.u41(n) from unnest(array[1, 2, 5, 6, 8, 9, 10]) n);
+  where user_id in (select tests.u41(n) from unnest(array[1, 2, 5, 6, 8, 9, 10, 12]) n);
 update public.memberships set trial_ends_at = now() - interval '1 day' where user_id = tests.u41(3);
 update public.memberships set plan = 'regular', billing_period = 'monthly', trial_ends_at = now() - interval '1 day', plan_ends_at = now() - interval '2 days' where user_id = tests.u41(4);
 update public.user_roles set role = 'admin' where user_id = tests.u41(7);
+update public.memberships set plan = 'spark', trial_ends_at = now() + interval '3 days' where user_id = tests.u41(11);
+update public.memberships set paused_until = now() + interval '30 days' where user_id = tests.u41(12);
+update public.memberships set plan = 'regular', billing_period = 'monthly', trial_ends_at = now() - interval '1 day', plan_ends_at = now() - interval '2 days',
+  extension_active = true, extension_until = now() + interval '30 days' where user_id = tests.u41(13);
 
 create or replace function tests.err41(p_sql text) returns text language plpgsql as $$
 begin execute p_sql; return null; exception when others then return sqlerrm; end $$;
@@ -32,7 +37,7 @@ create or replace function tests.ins41(p_tbl text, p_user uuid, p_talk uuid, n i
     when 'visibility_checks' then format('insert into public.visibility_checks (talk_id, user_id) values (%L, %L)', p_talk, p_user)
     when 'stage_plans' then format('insert into public.stage_plans (talk_id, user_id, status, anchor_dimension, anchor_source, weeks) values (%L, %L, %L, %L, %L, %L)', p_talk, p_user, case when n = 1 then 'active' else 'archived' end, 'hook_clarity', 'member', jsonb_build_array(1,2,3,4))
     when 'workspace_checklists' then format('insert into public.workspace_checklists (talk_id, user_id, key) values (%L, %L, %L)', p_talk, p_user, 'before_pitch')
-    when 'field_versions' then format('insert into public.field_versions (talk_id, user_id, field_key, value, source) values (%L, %L, %L, %L, %L)', p_talk, p_user, 'idea.sentence', 'v' || n, 'member')
+    when 'field_versions' then format('insert into public.field_versions (talk_id, user_id, field_key, value, source) values (%L, %L, %L, %L, %L)', p_talk, p_user, 'sentence.hook', 'v' || n, 'member')
     when 'workspace_step_marks' then format('insert into public.workspace_step_marks (talk_id, user_id, step_key) values (%L, %L, %L)', p_talk, p_user, 'events')
   end $$;
 create or replace function tests.upd41(p_tbl text) returns text language sql as $$
@@ -199,6 +204,49 @@ end $$;
 reset role;
 select tests.logout();
 
+-- Owner decision 4A: a paid plan, not paused. A free plan inside its trial has member access everywhere else and is refused
+-- here; so are a paused plan and an access extension with no plan. Staff keep access.
+do $$
+declare t text; u int; who text;
+begin
+  foreach u in array array[11, 12, 13] loop
+    who := case u when 11 then 'trial' when 12 then 'paused plan' else 'extension only' end;
+    perform tests.login(tests.u41(u));
+    set local role authenticated;
+    perform tests.check('A41 ' || who || ': has_paid_member_access and paid_member_can_write say no', not public.has_paid_member_access(tests.u41(u)) and not public.paid_member_can_write());
+    if u <> 12 then perform tests.check('A41 ' || who || ': while has_member_access says yes', public.has_member_access(tests.u41(u))); end if;
+    foreach t in array array['talk_sentences','audience_avatars','whats_new_items','readiness_scorecards','visibility_checks','stage_plans','workspace_checklists'] loop
+      perform tests.check('A41 ' || who || ' ' || t || ': insert refused by row security', position('row-level security' in coalesce(tests.err41(tests.ins41(t, tests.u41(u), tests.t41(u), 1)), '')) > 0);
+    end loop;
+    perform tests.check('A41 ' || who || ': the two open tables still take a row',
+      tests.err41(tests.ins41('field_versions', tests.u41(u), tests.t41(u), 1)) is null and tests.err41(tests.ins41('workspace_step_marks', tests.u41(u), tests.t41(u), 1)) is null);
+    reset role;
+    perform tests.logout();
+  end loop;
+  perform tests.login(tests.u41(9));
+  set local role authenticated;
+  perform tests.check('A41 paid: has_paid_member_access and paid_member_can_write say yes', public.has_paid_member_access(tests.u41(9)) and public.paid_member_can_write());
+  perform tests.check('A41 paid: cannot ask about another member', not public.has_paid_member_access(tests.u41(10)));
+  reset role;
+  perform tests.logout();
+  perform tests.login(tests.u41(7));
+  set local role authenticated;
+  perform tests.check('A41 staff: an admin on the free plan can use the tools', public.has_paid_member_access(tests.u41(7)) and tests.err41(tests.ins41('talk_sentences', tests.u41(7), tests.t41(7), 1)) is null);
+  reset role;
+  perform tests.logout();
+end $$;
+-- A member whose rows were saved on a paid plan and who is now on a trial cannot change them either.
+insert into public.talk_sentences (talk_id, user_id, key) values (tests.t41(11), tests.u41(11), 'promise');
+select tests.login(tests.u41(11));
+set local role authenticated;
+select tests.check('A41 trial: update refused by row security, read and delete allowed',
+  position('row-level security' in coalesce(tests.err41(format('update public.talk_sentences set sentence = ''x'' where talk_id = %L', tests.t41(11))), '')) > 0
+  and tests.cnt41('talk_sentences', tests.t41(11)) = 1 and tests.rows41(format('delete from public.talk_sentences where talk_id = %L', tests.t41(11))) = 1);
+reset role;
+select tests.logout();
+select tests.check('A41 shape: anon cannot ask about paid access',
+  not has_function_privilege('anon', 'public.has_paid_member_access(uuid)', 'execute') and not has_function_privilege('anon', 'public.paid_member_can_write()', 'execute'));
+
 -- A lapsed member (user 4) keeps what they saved: read and delete, but not insert or update.
 select tests.login(tests.u41(4));
 set local role authenticated;
@@ -284,12 +332,17 @@ begin
   perform tests.bad41('a plan status outside the two', format('insert into public.stage_plans (talk_id, user_id, status, anchor_dimension, anchor_source, weeks) values (%s, %s, %L, %L, %L, %s)', ta, ua, 'paused', 'hook_clarity', 'member', weeks));
   perform tests.bad41('a checklist key other than before_pitch', format('insert into public.workspace_checklists (talk_id, user_id, key) values (%s, %s, %L)', ta, ua, 'other'));
   perform tests.bad41('negative checklist runs', format('insert into public.workspace_checklists (talk_id, user_id, key, runs) values (%s, %s, %L, -1)', ta, ua, 'before_pitch'));
-  perform tests.bad41('a field key with capitals', format('insert into public.field_versions (talk_id, user_id, field_key, value, source) values (%s, %s, %L, %L, %L)', ta, ua, 'Idea.Sentence', 'v', 'member'));
+  perform tests.bad41('a field key with capitals', format('insert into public.field_versions (talk_id, user_id, field_key, value, source) values (%s, %s, %L, %L, %L)', ta, ua, 'Sentence.Hook', 'v', 'member'));
   perform tests.bad41('a field key with no dot', format('insert into public.field_versions (talk_id, user_id, field_key, value, source) values (%s, %s, %L, %L, %L)', ta, ua, 'idea', 'v', 'member'));
-  perform tests.bad41('a field key with a space', format('insert into public.field_versions (talk_id, user_id, field_key, value, source) values (%s, %s, %L, %L, %L)', ta, ua, 'idea.my text', 'v', 'member'));
-  perform tests.bad41('a field value over 20,000 characters', format('insert into public.field_versions (talk_id, user_id, field_key, value, source) values (%s, %s, %L, %L, %L)', ta, ua, 'idea.sentence', repeat('a', 20001), 'member'));
-  perform tests.bad41('a field version source outside the three', format('insert into public.field_versions (talk_id, user_id, field_key, value, source) values (%s, %s, %L, %L, %L)', ta, ua, 'idea.sentence', 'v', 'robot'));
-  perform tests.check('A41 check: a field key with two dots is accepted', tests.err41(format('insert into public.field_versions (talk_id, user_id, field_key, value, source) values (%s, %s, %L, %L, %L)', ta, ua, 'script.section.s1', 'v', 'member')) is null);
+  perform tests.bad41('a field key with a space', format('insert into public.field_versions (talk_id, user_id, field_key, value, source) values (%s, %s, %L, %L, %L)', ta, ua, 'sentence.my text', 'v', 'member'));
+  perform tests.bad41('a field value over 20,000 characters', format('insert into public.field_versions (talk_id, user_id, field_key, value, source) values (%s, %s, %L, %L, %L)', ta, ua, 'sentence.hook', repeat('a', 20001), 'member'));
+  perform tests.bad41('a field version source outside the three', format('insert into public.field_versions (talk_id, user_id, field_key, value, source) values (%s, %s, %L, %L, %L)', ta, ua, 'sentence.hook', 'v', 'robot'));
+  perform tests.bad41('a field key the app does not have', format('insert into public.field_versions (talk_id, user_id, field_key, value, source) values (%s, %s, %L, %L, %L)', ta, ua, 'script.section.s1', 'v', 'member'));
+  perform tests.bad41('an unknown box under a known prefix', format('insert into public.field_versions (talk_id, user_id, field_key, value, source) values (%s, %s, %L, %L, %L)', ta, ua, 'pitch.a1', 'v', 'member'));
+  perform tests.bad41('an idea sentence with no idea', format('insert into public.field_versions (talk_id, user_id, field_key, value, source) values (%s, %s, %L, %L, %L)', ta, ua, 'idea.throughline', 'v', 'member'));
+  perform tests.bad41('an idea sentence whose idea is not an id', format('insert into public.field_versions (talk_id, user_id, field_key, value, source) values (%s, %s, %L, %L, %L)', ta, ua, 'idea.throughline.not-an-id', 'v', 'member'));
+  perform tests.bad41('a known field key with something after it', format('insert into public.field_versions (talk_id, user_id, field_key, value, source) values (%s, %s, %L, %L, %L)', ta, ua, 'sentence.hook.x', 'v', 'member'));
+  perform tests.check('A41 check: an idea sentence is kept under its idea', tests.err41(format('insert into public.field_versions (talk_id, user_id, field_key, value, source) values (%s, %s, %L, %L, %L)', ta, ua, 'idea.throughline.' || tests.u41(8), 'v', 'member')) is null);
   perform tests.bad41('a step key with capitals', format('insert into public.workspace_step_marks (talk_id, user_id, step_key) values (%s, %s, %L)', ta, ua, 'Events'));
   perform tests.bad41('a story type outside the seven', format('insert into public.story_bank (talk_id, user_id, story_type) values (%s, %s, %L)', ta, ua, 'zzz'));
   perform tests.bad41('six themes on a story', format('insert into public.story_bank (talk_id, user_id, themes) values (%s, %s, %L)', ta, ua, '{a,b,c,d,e,f}'));
@@ -309,18 +362,18 @@ delete from public.story_bank where talk_id = tests.t41(8);
 select tests.login(tests.u41(10));
 set local role authenticated;
 insert into public.field_versions (talk_id, user_id, field_key, value, source, created_at)
-  select tests.t41(10), tests.u41(10), 'story.draft', 's' || i, 'member', now() - make_interval(mins => 60 - i) from generate_series(1, 3) i;
+  select tests.t41(10), tests.u41(10), 'pitch.why_now', 's' || i, 'member', now() - make_interval(mins => 60 - i) from generate_series(1, 3) i;
 insert into public.field_versions (talk_id, user_id, field_key, value, source, created_at)
-  select tests.t41(10), tests.u41(10), 'idea.sentence', 'v' || i, 'member', now() - make_interval(mins => 60 - i) from generate_series(1, 20) i;
-select tests.check('A41 prune: twenty versions are all kept', (select count(*) = 20 from public.field_versions where talk_id = tests.t41(10) and field_key = 'idea.sentence'));
-insert into public.field_versions (talk_id, user_id, field_key, value, source, created_at) values (tests.t41(10), tests.u41(10), 'idea.sentence', 'v21', 'member', now() - interval '30 minutes');
+  select tests.t41(10), tests.u41(10), 'sentence.hook', 'v' || i, 'member', now() - make_interval(mins => 60 - i) from generate_series(1, 20) i;
+select tests.check('A41 prune: twenty versions are all kept', (select count(*) = 20 from public.field_versions where talk_id = tests.t41(10) and field_key = 'sentence.hook'));
+insert into public.field_versions (talk_id, user_id, field_key, value, source, created_at) values (tests.t41(10), tests.u41(10), 'sentence.hook', 'v21', 'member', now() - interval '30 minutes');
 select tests.check('A41 prune: the 21st leaves twenty, without the oldest and with the newest',
-  (select count(*) = 20 and not bool_or(value = 'v1') and bool_or(value = 'v2') and bool_or(value = 'v21') from public.field_versions where talk_id = tests.t41(10) and field_key = 'idea.sentence'));
-insert into public.field_versions (talk_id, user_id, field_key, value, source, created_at) values (tests.t41(10), tests.u41(10), 'idea.sentence', 'v22', 'member', now() - interval '29 minutes');
-select tests.check('A41 prune: and the 22nd takes the next oldest', (select count(*) = 20 and not bool_or(value in ('v1', 'v2')) and bool_or(value = 'v3') from public.field_versions where talk_id = tests.t41(10) and field_key = 'idea.sentence'));
-select tests.check('A41 prune: another field of the same talk is untouched', (select count(*) = 3 from public.field_versions where talk_id = tests.t41(10) and field_key = 'story.draft'));
+  (select count(*) = 20 and not bool_or(value = 'v1') and bool_or(value = 'v2') and bool_or(value = 'v21') from public.field_versions where talk_id = tests.t41(10) and field_key = 'sentence.hook'));
+insert into public.field_versions (talk_id, user_id, field_key, value, source, created_at) values (tests.t41(10), tests.u41(10), 'sentence.hook', 'v22', 'member', now() - interval '29 minutes');
+select tests.check('A41 prune: and the 22nd takes the next oldest', (select count(*) = 20 and not bool_or(value in ('v1', 'v2')) and bool_or(value = 'v3') from public.field_versions where talk_id = tests.t41(10) and field_key = 'sentence.hook'));
+select tests.check('A41 prune: another field of the same talk is untouched', (select count(*) = 3 from public.field_versions where talk_id = tests.t41(10) and field_key = 'pitch.why_now'));
 reset role;
-select tests.check('A41 prune: another talk''s versions of the same field are untouched', (select count(*) = 1 from public.field_versions where talk_id = tests.t41(1) and field_key = 'idea.sentence'));
+select tests.check('A41 prune: another talk''s versions of the same field are untouched', (select count(*) = 1 from public.field_versions where talk_id = tests.t41(1) and field_key = 'sentence.hook'));
 select tests.logout();
 
 -- ---------------------------------------------------------------------------------------------------
@@ -337,8 +390,67 @@ select tests.check('A41 limits: the 300th item, 100th scorecard and 60th plan ar
   tests.err41(tests.ins41('whats_new_items', tests.u41(10), tests.t41(10), 300)) is null and tests.err41(tests.ins41('readiness_scorecards', tests.u41(10), tests.t41(10), 100)) is null
   and tests.err41(tests.ins41('stage_plans', tests.u41(10), tests.t41(10), 2)) is null);
 select tests.check('A41 limits: one more what''s-new item raises ROW_LIMIT_REACHED', position('ROW_LIMIT_REACHED' in coalesce(tests.err41(tests.ins41('whats_new_items', tests.u41(10), tests.t41(10), 301)), '')) > 0);
-select tests.check('A41 limits: one more scorecard raises ROW_LIMIT_REACHED', position('ROW_LIMIT_REACHED' in coalesce(tests.err41(tests.ins41('readiness_scorecards', tests.u41(10), tests.t41(10), 101)), '')) > 0);
-select tests.check('A41 limits: one more plan raises ROW_LIMIT_REACHED', position('ROW_LIMIT_REACHED' in coalesce(tests.err41(tests.ins41('stage_plans', tests.u41(10), tests.t41(10), 2)), '')) > 0);
+-- Archiving is the way back in, and coming out of the archive needs room again.
+select tests.check('A41 limits: archiving one makes room for one, and only one',
+  tests.rows41(format('update public.whats_new_items set status = ''archived'' where talk_id = %L and body = ''n1''', tests.t41(10))) = 1
+  and tests.err41(tests.ins41('whats_new_items', tests.u41(10), tests.t41(10), 302)) is null
+  and position('ROW_LIMIT_REACHED' in coalesce(tests.err41(tests.ins41('whats_new_items', tests.u41(10), tests.t41(10), 303)), '')) > 0);
+select tests.check('A41 limits: an archived one cannot come back past the limit',
+  position('ROW_LIMIT_REACHED' in coalesce(tests.err41(format('update public.whats_new_items set status = ''new'' where talk_id = %L and body = ''n1''', tests.t41(10))), '')) > 0);
+select tests.check('A41 limits: a full list can still be edited, drafted and archived',
+  tests.rows41(format('update public.whats_new_items set body = ''n2 edited'', status = ''drafted'' where talk_id = %L and body = ''n2''', tests.t41(10))) = 1
+  and tests.rows41(format('update public.whats_new_items set status = ''archived'' where talk_id = %L and body = ''n3''', tests.t41(10))) = 1);
+reset role;
+select tests.logout();
+-- Give the rows an order, and mark one old archived plan as the one furthest along.
+update public.readiness_scorecards set created_at = now() - interval '1 day' - make_interval(mins => 200 - substr(evidence_hash, 2)::int) where talk_id = tests.t41(10);
+with o as (select id, row_number() over (order by id) as i from public.stage_plans where talk_id = tests.t41(10))
+  update public.stage_plans p set created_at = now() - interval '1 day' - make_interval(mins => 200 - o.i::int), where_start = 'p' || o.i, actions_done = case when o.i = 1 then 9 else 0 end from o where o.id = p.id;
+-- Someone else's insert must not remove anything here, whatever its conflict clause.
+select tests.login(tests.u41(9));
+set local role authenticated;
+select tests.check('A41 limits: another member cannot push this member''s oldest rows out',
+  tests.err41(tests.ins41('readiness_scorecards', tests.u41(9), tests.t41(10), 1) || ' on conflict do nothing') is not null
+  and tests.err41(tests.ins41('stage_plans', tests.u41(9), tests.t41(10), 2) || ' on conflict do nothing') is not null);
+reset role;
+select tests.logout();
+select tests.check('A41 limits: so the 100 scorecards and 60 plans are still there', tests.cnt41('readiness_scorecards', tests.t41(10)) = 100 and tests.cnt41('stage_plans', tests.t41(10)) = 60);
+select tests.login(tests.u41(10));
+set local role authenticated;
+select tests.check('A41 limits: one more scorecard is saved', tests.err41(tests.ins41('readiness_scorecards', tests.u41(10), tests.t41(10), 101)) is null);
+select tests.check('A41 limits: and only the oldest scorecard made way for it',
+  (select count(*) = 100 and not bool_or(evidence_hash = 'h1') and bool_or(evidence_hash = 'h2') and bool_or(evidence_hash = 'h101') from public.readiness_scorecards where talk_id = tests.t41(10)));
+select tests.check('A41 limits: one more plan is started', tests.err41(tests.ins41('stage_plans', tests.u41(10), tests.t41(10), 1)) is null);
+select tests.check('A41 limits: the oldest archived plan made way, the one furthest along stayed',
+  (select count(*) = 60 and bool_or(where_start = 'p1') and not bool_or(where_start = 'p2') and bool_or(where_start = 'p3') and count(*) filter (where status = 'active') = 1 from public.stage_plans where talk_id = tests.t41(10)));
+select tests.check('A41 limits: another plan can follow at the limit', tests.err41(tests.ins41('stage_plans', tests.u41(10), tests.t41(10), 2)) is null);
+select tests.check('A41 limits: and the active plan is never the one removed', (select count(*) = 1 from public.stage_plans where talk_id = tests.t41(10) and status = 'active'));
+reset role;
+select tests.logout();
+
+-- The archive has an end too: the newest 1,000 stay.
+insert into public.whats_new_items (talk_id, user_id, body, status, created_at) select tests.t41(8), tests.u41(8), 'a' || i, 'archived', now() - interval '1 day' - make_interval(mins => 2000 - i) from generate_series(1, 1000) i;
+select tests.check('A41 limits: a new item beside 1,000 archived ones is accepted', tests.err41(tests.ins41('whats_new_items', tests.u41(8), tests.t41(8), 1)) is null);
+select tests.check('A41 limits: and removes only the oldest archived one',
+  (select count(*) filter (where status = 'archived') = 999 and count(*) filter (where status = 'new') = 1 and not bool_or(body = 'a1') and bool_or(body = 'a2') from public.whats_new_items where talk_id = tests.t41(8)));
+delete from public.whats_new_items where talk_id = tests.t41(8);
+
+-- Previous versions: 1,000 over all boxes of a talk, however many ideas it has.
+select tests.login(tests.u41(9));
+set local role authenticated;
+insert into public.field_versions (talk_id, user_id, field_key, value, source, created_at)
+  select tests.t41(9), tests.u41(9), 'idea.throughline.' || ('00000000-0000-0000-0000-' || lpad(i::text, 12, '0')), 'i' || i, 'member', now() - interval '1 day' - make_interval(mins => 2000 - i) from generate_series(1, 1200) i;
+select tests.check('A41 limits: field_versions keeps the newest 1,000 of a talk',
+  (select count(*) = 1000 and not bool_or(value = 'i200') and bool_or(value = 'i201') and bool_or(value = 'i1200') from public.field_versions where talk_id = tests.t41(9)));
+select tests.check('A41 limits: and a new version is still recorded', tests.err41(tests.ins41('field_versions', tests.u41(9), tests.t41(9), 1)) is null);
+select tests.check('A41 limits: in the place of the oldest one',
+  (select count(*) = 1000 and bool_or(value = 'v1') and not bool_or(value = 'i201') from public.field_versions where talk_id = tests.t41(9)));
+delete from public.field_versions where talk_id = tests.t41(9);
+-- Step marks: 40 a talk.
+insert into public.workspace_step_marks (talk_id, user_id, step_key) select tests.t41(9), tests.u41(9), 'step_' || i from generate_series(1, 40) i;
+select tests.check('A41 limits: the 41st step mark raises ROW_LIMIT_REACHED', position('ROW_LIMIT_REACHED' in coalesce(tests.err41(tests.ins41('workspace_step_marks', tests.u41(9), tests.t41(9), 1)), '')) > 0);
+select tests.check('A41 limits: marking a step again still works at the limit', tests.rows41(format('insert into public.workspace_step_marks (talk_id, user_id, step_key) values (%L, %L, ''step_1'') on conflict (talk_id, step_key) do update set skipped_at = now()', tests.t41(9), tests.u41(9))) = 1);
+delete from public.workspace_step_marks where talk_id = tests.t41(9);
 reset role;
 select tests.logout();
 select tests.check('A41 limits: the limit is per talk, another talk can still add', tests.err41(tests.ins41('whats_new_items', tests.u41(9), tests.t41(9), 1)) is null);
@@ -389,7 +501,8 @@ select tests.check('A41 rerun: policies are exactly as before',
     and tablename in ('talk_sentences','audience_avatars','whats_new_items','readiness_scorecards','visibility_checks','stage_plans','workspace_checklists','field_versions','workspace_step_marks')));
 select tests.check('A41 rerun: one trigger of each kind per table, not two',
   (select count(*) = 9 from pg_trigger where tgname like '%\_row\_size' and tgrelid in ('public.talk_sentences'::regclass,'public.audience_avatars'::regclass,'public.whats_new_items'::regclass,'public.readiness_scorecards'::regclass,'public.visibility_checks'::regclass,'public.stage_plans'::regclass,'public.workspace_checklists'::regclass,'public.field_versions'::regclass,'public.workspace_step_marks'::regclass))
-  and (select count(*) = 1 from pg_trigger where tgrelid = 'public.field_versions'::regclass and tgname = 'field_versions_prune'));
+  and (select count(*) = 1 from pg_trigger where tgrelid = 'public.field_versions'::regclass and tgname = 'field_versions_prune')
+  and (select count(*) = 5 from pg_trigger where tgfoid = 'public.enforce_workspace_row_limit()'::regprocedure));
 select tests.check('A41 rerun: the story constraints exist once each',
   (select count(*) = 3 from pg_constraint where conrelid = 'public.story_bank'::regclass and conname in ('story_bank_story_type_check', 'story_bank_themes_check', 'story_bank_origin_check')));
 select tests.check('A41 rerun: the trigger functions are still closed',

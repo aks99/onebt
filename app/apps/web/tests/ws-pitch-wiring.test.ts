@@ -57,7 +57,7 @@ function client() {
   };
   return {
     from: builder,
-    rpc: async (name: string) => (name === "has_member_access" ? { data: true, error: null } : name === "next_pitch_pack_version" ? { data: 2, error: null } : { data: null, error: null }),
+    rpc: async (name: string) => (name === "has_member_access" || name === "has_paid_member_access" ? { data: true, error: null } : name === "next_pitch_pack_version" ? { data: 2, error: null } : { data: null, error: null }),
   };
 }
 

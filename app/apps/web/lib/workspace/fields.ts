@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { reportError } from "@/lib/errors/report";
+import { ideaIdOf } from "./fieldKeys";
 import { SENTENCE_KEYS, TEMPLATES } from "./sentences";
 import type { FieldSource, FieldVersion } from "./types";
 
@@ -16,14 +17,14 @@ const PITCH: [string, string, number | undefined][] = [
 const entries: FieldDef[] = [
   ...SENTENCE_KEYS.map((k) => ({ key: `sentence.${k}`, label: TEMPLATES[k].label, maxWords: TEMPLATES[k].maxWords, maxChars: 1200 })),
   ...PITCH.map(([f, label, maxWords]) => ({ key: `pitch.${f}`, label, maxWords, maxChars: 20000 })),
-  { key: "idea.throughline", label: "Your idea in one sentence", maxWords: 15, maxChars: 2000 },
   { key: "avatar.notes", label: "Your notes on the organizer and audience", maxChars: 4000 },
   { key: "plan.where_start", label: "Where you start", maxChars: 2000 },
 ];
 export const FIELD_REGISTRY: Readonly<Record<string, FieldDef>> = Object.freeze(Object.fromEntries(entries.map((f) => [f.key, f])));
 
-/** The field for a key, or null for anything else. Safe against "__proto__", "constructor" and friends. */
+/** The field for a key, or null for anything else. The idea sentence has a box per idea (fieldKeys.ts). Safe against "__proto__", "constructor" and friends. */
 export function fieldFor(key: unknown): FieldDef | null {
+  if (ideaIdOf(key)) return { key: key as string, label: "Your idea in one sentence", maxWords: 15, maxChars: 2000 };
   return typeof key === "string" && Object.hasOwn(FIELD_REGISTRY, key) ? FIELD_REGISTRY[key] : null;
 }
 

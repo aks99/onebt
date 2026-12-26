@@ -12,7 +12,7 @@ export type StoryType = "origin" | "turning_point" | "proof" | "failure_lesson" 
 export type DimensionKey = "idea_originality" | "hook_clarity" | "story_strength" | "bio_authority" | "video_presence" | "target_fit" | "pitch_sharpness" | "stage_readiness";
 export type PillarKey = "search" | "positioning" | "proof" | "footprint";
 
-// membersOnly: saving and drafting on that screen need an active membership (owner decision 4A). A free member still
+// membersOnly: saving and drafting on that screen need a paid plan (owner decision 4A). A free member still
 // sees the step in the rail and can open it, but the next-step bar never sends them there.
 export interface StepDef { key: StepKey; code: string; stage: StageKey; label: string; href: string; kicker: string; promise: string; counted: boolean; flag?: string; journeyStage?: Stage; isNew: boolean; membersOnly: boolean }
 export interface WorkspaceFacts {

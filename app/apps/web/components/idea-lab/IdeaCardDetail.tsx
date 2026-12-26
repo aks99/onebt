@@ -14,6 +14,7 @@ import { useUiMode } from "@/components/ui/GuidedHint";
 import { GENERIC_ERROR } from "@/lib/ui/copy";
 import { HookBuilderCard, type BuilderCardSaved } from "@/components/promise/BuilderCards";
 import { FieldTools } from "@/components/workspace/FieldTools";
+import { ideaFieldKey } from "@/lib/workspace/fieldKeys";
 
 export interface IdeaDetail {
   id: string; talk_id: string; status: "candidate" | "locked" | "archived"; source: string;
@@ -37,9 +38,9 @@ const FIELDS: { key: Field; title: string; hint: string }[] = [
 
 // S3.3 Idea Card: every field editable in the member's words, scorecard with the quoted standard, expansion,
 // throughline builder, lock with the soft-gate override reason. Phone-first: one column, panel below on small screens.
-// `builder` is given only to a paying member with the workspace on: the saved hook sentence, and whether this is the idea
-// that "Put this back" writes to (the locked idea, else the newest), so a version is never put into another candidate.
-export interface IdeaBuilder { hook: BuilderCardSaved | null; versionsHere?: boolean }
+// `builder` is given only to a paying member with the workspace on: the saved hook sentence. Polish and previous versions
+// are kept per idea, so they work on every candidate; an archived idea is only for reading.
+export interface IdeaBuilder { hook: BuilderCardSaved | null }
 export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft, builder }: { idea: IdeaDetail; expansion: Expansion | null; canLock: boolean; scorecardsLeft: number | null; builder?: IdeaBuilder | null }) {
   const blanksId = useId();
   const [blanksOpen, setBlanksOpen] = useState(false);
@@ -117,8 +118,8 @@ export function IdeaCardDetail({ idea, expansion, canLock, scorecardsLeft, build
                             onUsed={(s) => { if (rubricScores(idea.score).length > 0 && s !== idea.throughline) setNotice(CLEARED); router.refresh(); }} />
                         </div>
                       )}
-                      {builder.versionsHere && (
-                        <FieldTools talkId={idea.talk_id} fieldKey="idea.throughline" label="Your idea in one sentence" value={v} maxWords={15} disabled={pending}
+                      {idea.status !== "archived" && (
+                        <FieldTools talkId={idea.talk_id} fieldKey={ideaFieldKey(idea.id)} label="Your idea in one sentence" value={v} maxWords={15} disabled={pending}
                           onApply={(text, source) => run("Edit", () => updateIdeaField(idea.id, "throughline", text, source === "member" ? "user" : "llm"))} />
                       )}
                     </div>

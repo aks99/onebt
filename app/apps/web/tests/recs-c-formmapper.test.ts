@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { authorship, authorshipNote } from "@/lib/pipeline/rules";
 import { countFor, overLimit, prefill, sourceFor, trimToLimit, type FormField, type PitchFields, type Source } from "@/lib/pipeline/formMapper";
 
 // Astra Phase 2, Priority 3: the form-mapping collection. Ambiguous custom questions, speaking history, personal
@@ -100,5 +101,39 @@ describe("word and character limits", () => {
     expect(countFor(r.answers.b, fields[1])).toBe(100);
     expect(r.answers.c.length).toBeLessThanOrEqual(300);
     for (const k of ["a", "b", "c"]) expect(r.originals[k]).toBe(r.answers[k]);
+  });
+});
+
+// Text the member accepted from OneBigTalk after the first draft: a polish, a version put back, a sentence from a builder.
+// It is stored as ours while the pack still holds the first draft, which may share few words with it.
+describe("the authorship note counts everything from OneBigTalk, not only the first draft", () => {
+  const field: FormField[] = [{ key: "why_you", label: "Why you", limit_type: "words", limit: 150 }];
+  const FIRST = "Fifteen years of nursing taught me how families choose.", POLISHED = "I have sat with four hundred households at their hardest hour.";
+  const split = (sources: Record<string, string>, text = POLISHED) => {
+    const p = prefill(field, { why_you: text }, sources, { why_you: FIRST });
+    return { p, note: authorshipNote(authorship(p.answers, p.sources, p.originals)), pct: authorship(p.answers, p.sources, p.originals).your_words_pct };
+  };
+  it("a polished Pitch Pack field is all From OneBigTalk", () => {
+    const { p, pct, note } = split({ why_you: "llm" });
+    expect(p.sources.why_you).toBe("llm");
+    expect(p.originals.why_you).toBe(POLISHED);
+    expect(pct).toBe(0);
+    expect(note).toContain('100% are marked "From OneBigTalk"');
+  });
+  it("so is one in a pack with no recorded source, and one cut to the form's limit", () => {
+    expect(split({}).pct).toBe(0);
+    const cut = prefill([{ ...field[0], limit: 4 }], { why_you: POLISHED }, { why_you: "llm" }, { why_you: FIRST });
+    expect(cut.originals.why_you).toBe(cut.answers.why_you);
+  });
+  it("the member's own words are still theirs", () => {
+    const { p, pct } = split({ why_you: "user" });
+    expect(p.originals.why_you).toBeUndefined();
+    expect(pct).toBe(100);
+  });
+  it("words the member adds to the polished answer afterwards count as typed", () => {
+    const { p } = split({ why_you: "llm" });
+    const a = authorship({ why_you: `${POLISHED} Then I started asking what they wished they had known.` }, p.sources, p.originals);
+    expect(a.your_words_pct).toBeGreaterThan(30);
+    expect(a.your_words_pct).toBeLessThan(60);
   });
 });

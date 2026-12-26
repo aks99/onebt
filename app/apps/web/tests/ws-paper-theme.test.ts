@@ -8,12 +8,12 @@ import tokens from "../../../packages/ui/tokens/tokens.json";
 // onboarding stay charcoal. jsdom does not evaluate @media or :has, so the stylesheet is checked as text and the
 // wrapper is checked on what the layout returns.
 
-const mocks = vi.hoisted(() => ({ flags: [] as string[], talk: null as unknown, loadWorkspaceView: vi.fn() }));
+const mocks = vi.hoisted(() => ({ flags: [] as string[], rpc: {} as Record<string, boolean>, talk: null as unknown, loadWorkspaceView: vi.fn() }));
 vi.mock("next/navigation", () => ({ redirect: (to: string) => { throw new Error(`redirect:${to}`); }, notFound: () => { throw new Error("notFound"); } }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers({ "x-pathname": "/find/pitch" }), cookies: async () => ({ get: () => undefined }) }));
 vi.mock("@/lib/supabase/server", () => {
   const rows = (data: unknown) => { const q: Record<string, unknown> = { eq: () => q, maybeSingle: async () => ({ data }), then: (ok: (v: unknown) => unknown) => Promise.resolve({ data }).then(ok) }; return q; };
-  const sb = { from: (t: string) => ({ select: () => rows(t === "feature_flags" ? mocks.flags.map((key) => ({ key })) : { access: "active" }) }), rpc: async () => ({ data: true }) };
+  const sb = { from: (t: string) => ({ select: () => rows(t === "feature_flags" ? mocks.flags.map((key) => ({ key })) : { access: "active" }) }), rpc: async (name: string) => ({ data: mocks.rpc[name] ?? true }) };
   return { currentUser: async () => ({ id: "u1" }), supabaseServer: async () => sb };
 });
 vi.mock("@/lib/talks", () => ({ currentTalk: async () => mocks.talk }));
@@ -39,7 +39,7 @@ function files(dir: string, name: RegExp, out: string[] = []): string[] {
 
 // ----- the wrapper -----
 describe("the paper wrapper", () => {
-  beforeEach(() => { vi.stubGlobal("React", React); mocks.flags = []; mocks.talk = { id: "t1", title: "My talk" }; mocks.loadWorkspaceView.mockReset(); });
+  beforeEach(() => { vi.stubGlobal("React", React); mocks.flags = []; mocks.rpc = {}; mocks.talk = { id: "t1", title: "My talk" }; mocks.loadWorkspaceView.mockReset(); });
   const wrapped = async () => (await AppLayout({ children: "page" })) as { type: string; props: Record<string, unknown> };
 
   it("wraps everything the member layout returns in the paper scope, with the marker the stylesheet looks for", async () => {
@@ -96,6 +96,13 @@ describe("the paper wrapper", () => {
     expect(mocks.loadWorkspaceView).toHaveBeenCalledWith("u1", mocks.talk, ["workspace_v2", "story_extract"], "Sam", true);
     const shell = (out.props.children as { props: { children: { props: { children: { props: { children: { props: Record<string, unknown> } } } } } } }).props.children.props.children.props.children;
     expect(shell.props.workspace).toEqual({ marker: 1 });
+  });
+  it("a free plan inside its trial keeps its member tools, but the workspace is told it has no paid plan", async () => {
+    mocks.flags = ["workspace_v2"]; mocks.rpc = { has_member_access: true, has_paid_member_access: false };
+    mocks.loadWorkspaceView.mockResolvedValue({ marker: 1 });
+    const out = await wrapped();
+    expect(mocks.loadWorkspaceView.mock.calls[0][4]).toBe(false);
+    expect((out.props.children as any).props.children.props.children.props.children.props.memberAccess).toBe(true);
   });
   it("falls back to the old layout when the view cannot be read", async () => {
     mocks.flags = ["workspace_v2"];

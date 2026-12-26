@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { createSafeFetch, extractPage, fetchTalkLink, isPublicAddress, pinnedLookup, safeFetchPage, safeFetchPages, type Deps } from "@/lib/security/safeFetch";
+import { isSharedSuffix, onSite } from "@/lib/security/sameSite";
+import { createSafeFetch, extractPage, newRequestBudget, fetchTalkLink, isPublicAddress, pinnedLookup, safeFetchPage, safeFetchPages, type Deps } from "@/lib/security/safeFetch";
 
 // Plan 5.5 / ws-safe-fetch. The guarded core is the real one; a plain local server stands in for the far side through an
 // injected request function (the same lookup, address check, timer and caps run for real). The exported functions the app uses
@@ -131,7 +132,7 @@ describe("guarded fetching against a real local server", () => {
   });
 
   it("follows up to 3 redirects and re-validates each hop", async () => {
-    addrs["a.example"] = ["127.0.0.1"]; addrs["evil.example"] = ["169.254.169.254"];
+    addrs["a.example"] = ["127.0.0.1"]; addrs["evil.a.example"] = ["169.254.169.254"];
     const to = (loc: string): Handler => (_q, res) => { res.writeHead(302, { location: loc }); res.end(); };
     routes.set("/r0", to("/r1")); routes.set("/r1", to("https://a.example/r2")); routes.set("/r2", to("/final")); routes.set("/final", (_q, res) => html(res, page));
     expect(await make().safeFetchPage("https://a.example/r0")).toMatchObject({ ok: true, finalUrl: "https://a.example/final" });
@@ -139,7 +140,7 @@ describe("guarded fetching against a real local server", () => {
     expect(await make().safeFetchPage("https://a.example/r0x")).toMatchObject({ ok: false }); // 404, control
     routes.set("/c0", to("/c1")); routes.set("/c1", to("/c2")); routes.set("/c2", to("/c3")); routes.set("/c3", to("/final"));
     expect(await make().safeFetchPage("https://a.example/c0")).toEqual({ ok: false, reason: "too_many_redirects" });
-    routes.set("/p", to("https://evil.example/latest/meta-data")); seen.length = 0;
+    routes.set("/p", to("https://evil.a.example/latest/meta-data")); seen.length = 0;
     expect(await make().safeFetchPage("https://a.example/p")).toEqual({ ok: false, reason: "private_address" });
     expect(seen.map((s) => s.path)).toEqual(["/p"]);
     routes.set("/lp", to("http://a.example/")); expect(await make().safeFetchPage("https://a.example/lp")).toEqual({ ok: false, reason: "not_https" });
@@ -238,9 +239,11 @@ describe("talk links through oEmbed", () => {
     expect(await make().fetchTalkLink("https://youtu.be/a")).toEqual({ ok: false, reason: "not_json" });
     routes.set("/oembed", (_q, res) => { res.writeHead(200, { "content-type": "application/json" }); res.end(" ".repeat(600 * 1024)); });
     expect(await make().fetchTalkLink("https://youtu.be/a")).toEqual({ ok: false, reason: "too_large" });
-    addrs["evil.example"] = ["10.0.0.9"];
-    routes.set("/oembed", (_q, res) => { res.writeHead(302, { location: "https://evil.example/x" }); res.end(); });
+    addrs["evil.youtube.com"] = ["10.0.0.9"];
+    routes.set("/oembed", (_q, res) => { res.writeHead(302, { location: "https://evil.youtube.com/x" }); res.end(); });
     expect(await make().fetchTalkLink("https://youtu.be/a")).toEqual({ ok: false, reason: "private_address" });
+    routes.set("/oembed", (_q, res) => { res.writeHead(302, { location: "https://elsewhere.example/x" }); res.end(); });
+    expect(await make().fetchTalkLink("https://youtu.be/a")).toEqual({ ok: false, reason: "left_site" });
   });
 });
 
@@ -309,5 +312,55 @@ describe("extraction", () => {
       extractPage(p);
       expect(Date.now() - t0, p.slice(0, 12)).toBeLessThan(1000);
     }
+  });
+});
+
+describe("onSite: one website, never a shared ending", () => {
+  it.each([["example.com", "example.com"], ["www.example.com", "example.com"], ["example.com", "www.example.com"], ["blog.example.com", "example.com"], ["blog.example.com", "www.example.com"], ["EXAMPLE.com.", "example.com"], ["www.amara.co.uk", "amara.co.uk"], ["blog.amara.co.uk", "amara.co.uk"], ["www.amara.github.io", "amara.github.io"]])("%s is on %s", (host, site) => expect(onSite(host, site)).toBe(true));
+  it.each([["other.com", "example.com"], ["notexample.com", "example.com"], ["example.com.evil.net", "example.com"], ["example.com", "blog.example.com"], ["shop.example.com", "blog.example.com"], ["amara.co.uk", "co.uk"], ["amara.com.au", "com.au"], ["amara.github.io", "github.io"], ["amara.wordpress.com", "wordpress.com"], ["wordpress.com", "amara.wordpress.com"], ["other.co.uk", "amara.co.uk"], ["example.com", "com"], ["", "example.com"], ["example.com", ""]])("%s is not on %s", (host, site) => expect(onSite(host, site)).toBe(false));
+  it("knows shared endings", () => { for (const h of ["com", "co.uk", "org.uk", "com.au", "vercel.app", "blogspot.com"]) expect(isSharedSuffix(h), h).toBe(true); for (const h of ["example.com", "amara.uk", "amara.co.uk"]) expect(isSharedSuffix(h), h).toBe(false); });
+});
+
+describe("redirects stay on the site and count as requests", () => {
+  const to = (loc: string): Handler => (_q, res) => { res.writeHead(301, { location: loc }); res.end(); };
+  beforeAll(() => {
+    for (const h of ["s.example", "www.s.example", "blog.s.example", "other.example", "www.youtube.com"]) addrs[h] = ["127.0.0.1"];
+    for (let i = 0; i < 4; i++) routes.set(`/ok${i}`, (_q, res) => html(res, `<title>K${i}</title>`));
+    routes.set("/www", to("https://www.s.example/ok0"));
+    routes.set("/away", to("https://other.example/ok0"));
+    for (let i = 0; i < 4; i++) routes.set(`/hop${i}`, to(`/ok${i}`));
+    routes.set("/oembed", (_q, res) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ title: "A talk", author_name: "Amara" })); });
+  });
+  it("follows a move to www. or a host under the site, and refuses another site without opening it", async () => {
+    expect(await make().safeFetchPage("https://s.example/www")).toMatchObject({ ok: true, finalUrl: "https://www.s.example/ok0" });
+    seen.length = 0;
+    expect(await make().safeFetchPage("https://s.example/away")).toEqual({ ok: false, reason: "left_site" });
+    expect(seen.map((r) => r.path)).toEqual(["/away"]);
+  });
+  it("a page on a part of the site may lead to the rest of it, and a page of another site is refused outright", async () => {
+    routes.set("/up", to("https://s.example/ok1"));
+    const out = await make().safeFetchPages(["https://www.s.example/ok0", "https://blog.s.example/up", "https://other.example/ok2"]);
+    expect(out.map((r) => (r.ok ? r.title : r.reason))).toEqual(["K0", "K1", "left_site"]);
+  });
+  it("sends 5 requests at most for the whole list, however many pages redirect", async () => {
+    seen.length = 0;
+    const out = await make().safeFetchPages([0, 1, 2, 3].map((i) => `https://s.example/hop${i}`));
+    expect(seen).toHaveLength(5);
+    expect(out[0]).toMatchObject({ ok: true, title: "K0" });
+    expect(out[3]).toEqual({ ok: false, reason: "too_many_pages" });
+  });
+  it("shares one count with the talk link, which keeps its turn when it is asked for first", async () => {
+    seen.length = 0;
+    const f = make(), requests = newRequestBudget();
+    const talk = f.fetchTalkLink("https://youtu.be/a", requests), pages = f.safeFetchPages([0, 1, 2, 3].map((i) => `https://s.example/hop${i}`), requests);
+    expect(await talk).toMatchObject({ ok: true, title: "A talk" });
+    await pages;
+    expect(seen).toHaveLength(5);
+    expect(requests.left).toBe(0);
+  });
+  it("four direct pages and a talk link still fit", async () => {
+    const f = make(), requests = newRequestBudget();
+    const [talk, pages] = await Promise.all([f.fetchTalkLink("https://youtu.be/a", requests), f.safeFetchPages([0, 1, 2, 3].map((i) => `https://s.example/ok${i}`), requests)]);
+    expect(talk.ok && pages.every((p) => p.ok)).toBe(true);
   });
 });

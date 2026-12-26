@@ -211,6 +211,13 @@ describe("workspace_facts", () => {
     expect(view.done).toBeLessThan(16);
   });
 
+  it("the brand tools are open for the paid and admin previews and closed for the trial one, as the database would answer", async () => {
+    for (const role of PREVIEW_ROLES) {
+      const sb = previewClient(role, previewDataset(role, NOW));
+      expect((await sb.rpc("has_paid_member_access", { p_user: previewProfile(role).userId })).data, role).toBe(role !== "trial");
+    }
+  });
+
   it("trial: the view also builds, for the shell of a free member", async () => {
     as("trial");
     const p = previewProfile("trial");

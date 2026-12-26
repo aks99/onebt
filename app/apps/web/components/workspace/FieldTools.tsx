@@ -19,7 +19,8 @@ const tool = "px-3";   // size lg: 48px tall everywhere, where sm is 36px with a
 
 export function FieldTools({ talkId, fieldKey, label, value, maxWords, onApply, disabled = false, count }: {
   talkId: string; fieldKey: string; label: string; value: string; maxWords?: number; count?: number; disabled?: boolean;
-  onApply: (next: string, source: FieldSource) => void | Promise<void>;
+  // False means the text was not put in the box, so a suggestion stays on screen to try again.
+  onApply: (next: string, source: FieldSource) => void | boolean | Promise<void | boolean>;
 }) {
   const id = useId();
   const [busy, setBusy] = useState<Mode | null>(null);
@@ -71,9 +72,10 @@ export function FieldTools({ talkId, fieldKey, label, value, maxWords, onApply, 
   }
   async function use() {
     if (!sug?.changed) return;
-    const text = sug.text;
+    const kept = sug;
     close();
-    await onApply(text, "polish");
+    const mine = seq.current;
+    if ((await onApply(kept.text, "polish")) === false && mine === seq.current) { setSug(kept); onScreen.current = kept.generation; }
     changed();
   }
   async function putBack(v: FieldVersion) {

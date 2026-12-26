@@ -7,24 +7,29 @@ import { isTalkLoadError } from "@/lib/pipeline/talkLoad";
 import type { ActionResult } from "@/app/(app)/find/idea-lab/actions";
 import { updateIdeaField } from "@/app/(app)/find/idea-lab/actions";
 import { updatePackField, type PackFields } from "@/app/(app)/find/pitch/actions";
+import { ideaIdOf } from "./fieldKeys";
 import { fieldFor, listFieldVersions, recordFieldVersion } from "./fields";
 import { runMemberGeneration } from "./generate";
 import { SENTENCE_KEYS, isComplete, wordCount } from "./sentences";
+import { workspaceRefusal } from "./switch";
 import type { FieldSource, FieldVersion, SentenceKey, StepKey } from "./types";
 
 // Polish, previous versions and "Not now" (plan 4.4). Every argument comes from the browser, so each is checked for its
-// type before it is used and a wrong one gets a plain answer. Polish is for members (owner decision 4A); reading and
-// putting back previous versions is open to any active account, because it is the member's own text.
+// type before it is used and a wrong one gets a plain answer. Polish is for paying members (owner decision 4A); reading and
+// putting back previous versions is open to any active account, because it is the member's own text. All of it is refused
+// while the workspace switch is off.
 
 const fail = (code: string, message: string): { ok: false; code: string; message: string } => ({ ok: false, code, message });
 const BAD_INPUT = fail("BAD_INPUT", "That did not look right. Reload the page and try again.");
-const NOT_SIGNED_IN = fail("NOT_AUTHENTICATED", "Log in to use this.");
 const TRY_AGAIN = fail("TRY_AGAIN", GENERIC_ERROR);
 const isId = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 64;
 
-async function signedIn() {
+/** The caller and their own client, or why not: signed out, or the workspace is switched off. */
+async function caller() {
   const user = await currentUser();
-  return user ? { user, sb: await supabaseServer() } : null;
+  if (!user) return fail("NOT_AUTHENTICATED", "Log in to use this.");
+  const sb = await supabaseServer();
+  return (await workspaceRefusal(sb)) ?? { ok: true as const, user, sb };
 }
 
 const POLISH_MIN = 20, POLISH_MAX = 4000;
@@ -37,8 +42,8 @@ export async function polishField(input: { talkId: string; fieldKey: string; tex
     const { talkId, fieldKey, text, mode, maxWords, replaces } = input;
     if (!isId(talkId) || typeof fieldKey !== "string" || typeof text !== "string" || (mode !== "grammar" && mode !== "stronger")) return BAD_INPUT;
     if (replaces !== undefined && replaces !== null && typeof replaces !== "string") return BAD_INPUT;
-    const me = await signedIn();
-    if (!me) return NOT_SIGNED_IN;
+    const me = await caller();
+    if (!me.ok) return me;
     const field = fieldFor(fieldKey);
     if (!field) return fail("BAD_FIELD", "That box cannot be polished.");
     const own = text.trim();
@@ -48,8 +53,13 @@ export async function polishField(input: { talkId: string; fieldKey: string; tex
     const asked = typeof maxWords === "number" && Number.isFinite(maxWords) && maxWords >= 1 ? Math.floor(maxWords) : null;
     const limit = field.maxWords !== undefined && asked !== null ? Math.min(field.maxWords, asked) : field.maxWords ?? asked;
 
-    // The locked idea gives "make it stronger" its context. It is read from the member's own row, never from the browser.
-    const { data: idea } = await me.sb.from("ideas").select("throughline").eq("talk_id", talkId).eq("user_id", me.user.id).eq("status", "locked").maybeSingle();
+    // The idea gives "make it stronger" its context: the locked one, or for an idea's own sentence that same idea, so another
+    // candidate never colors it. It is read from the member's own row, never from the browser.
+    const ideaId = ideaIdOf(fieldKey);
+    const mine = me.sb.from("ideas").select("throughline").eq("talk_id", talkId).eq("user_id", me.user.id);
+    const { data: idea, error: ideaError } = await (ideaId ? mine.eq("id", ideaId) : mine.eq("status", "locked")).maybeSingle();
+    if (ideaId && ideaError) return TRY_AGAIN;
+    if (ideaId && !idea) return fail("NOT_FOUND", "That idea is not here.");
     const action = mode === "grammar" ? "polish_grammar" : "polish_stronger";
     const r = await runMemberGeneration<Polished>(action, {
       talkId, attempt: replacingAttempt(replaces), idempotencyKey: `polish:${talkId}:${fieldKey}:${mode}`,
@@ -71,8 +81,8 @@ export async function polishField(input: { talkId: string; fieldKey: string; tex
 export async function listVersions(talkId: string, fieldKey: string): Promise<ActionResult<FieldVersion[]>> {
   try {
     if (!isId(talkId) || typeof fieldKey !== "string") return BAD_INPUT;
-    const me = await signedIn();
-    if (!me) return NOT_SIGNED_IN;
+    const me = await caller();
+    if (!me.ok) return me;
     if (!fieldFor(fieldKey)) return fail("BAD_FIELD", "That box has no previous versions.");
     const versions = await listFieldVersions(me.sb, talkId, fieldKey);
     return versions ? { ok: true, data: versions } : TRY_AGAIN;
@@ -80,7 +90,7 @@ export async function listVersions(talkId: string, fieldKey: string): Promise<Ac
 }
 
 const NOTHING_CHANGED = (what: string) => fail("NOT_RESTORED", `Nothing was put back. ${what}`);
-type Sb = NonNullable<Awaited<ReturnType<typeof signedIn>>>["sb"];
+type Sb = Awaited<ReturnType<typeof supabaseServer>>;
 type Put = { ok: true } | { ok: false; code: string; message: string };
 
 // Each box is written by its own writer where one exists, so its limits still apply. A write that changed no row is a failure.
@@ -111,18 +121,19 @@ async function putBack(sb: Sb, userId: string, talkId: string, fieldKey: string,
   if (kind === "idea") {
     // The idea writer cuts a sentence to 15 words without saying so. Cutting a version the member chose is not putting it back.
     if (wordCount(value) > 15) return NOTHING_CHANGED("That version is over 15 words, which is the limit for your idea in one sentence.");
-    const { data: ideas, error } = await sb.from("ideas").select("id, status").eq("talk_id", talkId).neq("status", "archived").order("updated_at", { ascending: false });
+    // The key names the idea, so a sentence only ever goes back into the idea it came from.
+    const ideaId = ideaIdOf(fieldKey);
+    if (!ideaId) return BAD_INPUT;
+    const { data: idea, error } = await sb.from("ideas").select("id").eq("id", ideaId).eq("talk_id", talkId).eq("user_id", userId).neq("status", "archived").maybeSingle();
     if (error) return TRY_AGAIN;
-    const list = (ideas as { id: string; status: string }[] | null) ?? [];
-    const target = list.find((i) => i.status === "locked") ?? list[0];
-    if (!target) return NOTHING_CHANGED("There is no idea on this talk any more.");
-    const w = await updateIdeaField(target.id, "throughline", value, source === "member" ? "user" : "llm");
+    if (!idea) return NOTHING_CHANGED("That idea is not on this talk any more.");
+    const w = await updateIdeaField(ideaId, "throughline", value, source === "member" ? "user" : "llm");
     return w.ok ? { ok: true } : { ok: false, code: w.code, message: w.message };
   }
   if (kind === "avatar") {
     if (value.length > 4000) return NOTHING_CHANGED("That version is longer than these notes can be.");
     const { data, error } = await sb.from("audience_avatars").update({ notes: value }).eq("talk_id", talkId).eq("user_id", userId).select("talk_id");
-    if (error || !Array.isArray(data) || data.length === 0) return NOTHING_CHANGED("There is no organizer and audience profile for this talk yet, or saving it needs an active membership.");
+    if (error || !Array.isArray(data) || data.length === 0) return NOTHING_CHANGED("There is no organizer and audience profile for this talk yet, or saving it needs a paid plan.");
     revalidatePath("/find/avatar");
     return { ok: true };
   }
@@ -139,8 +150,8 @@ async function putBack(sb: Sb, userId: string, talkId: string, fieldKey: string,
 export async function restoreVersion(talkId: string, fieldKey: string, versionId: string): Promise<ActionResult<{ value: string; source: FieldSource }>> {
   try {
     if (!isId(talkId) || typeof fieldKey !== "string" || !isId(versionId)) return BAD_INPUT;
-    const me = await signedIn();
-    if (!me) return NOT_SIGNED_IN;
+    const me = await caller();
+    if (!me.ok) return me;
     if (!fieldFor(fieldKey)) return fail("BAD_FIELD", "That box has no previous versions.");
     // The id, the talk and the box must all match, so a version of another box or another talk is never put back here.
     const { data: version, error } = await me.sb.from("field_versions").select("id, value, source").eq("id", versionId).eq("talk_id", talkId).eq("field_key", fieldKey).maybeSingle();
@@ -162,8 +173,8 @@ const SKIPPABLE: readonly string[] = ["promise", "stories", "avatar", "pitch", "
 export async function skipStep(talkId: string, step: StepKey, skipped: boolean): Promise<ActionResult> {
   try {
     if (!isId(talkId) || typeof step !== "string" || !SKIPPABLE.includes(step) || typeof skipped !== "boolean") return BAD_INPUT;
-    const me = await signedIn();
-    if (!me) return NOT_SIGNED_IN;
+    const me = await caller();
+    if (!me.ok) return me;
     const { data: talk, error: talkError } = await me.sb.from("talks").select("id").eq("id", talkId).eq("user_id", me.user.id).maybeSingle();
     if (talkError) return TRY_AGAIN;
     if (!talk) return fail("NOT_FOUND", "That talk is not here.");

@@ -17,7 +17,7 @@ export function MembersOnly({ title, lead, points, plan, level = 1, children }: 
         <p className="t-label tracking-wide text-[var(--text-secondary)]">{paused ? "YOUR PLAN IS PAUSED" : "PART OF MEMBERSHIP"}</p>
         <p className="t-lede">{lead}</p>
         <ul className="list-disc pl-5 t-body">{points.map((p) => <li key={p}>{p}</li>)}</ul>
-        <p className="t-compact text-[var(--text-secondary)]">{paused ? `${pausedSentence(plan?.pausedUntil)} Resume it to use this again.` : "This feature needs an active membership."}</p>
+        <p className="t-compact text-[var(--text-secondary)]">{paused ? `${pausedSentence(plan?.pausedUntil)} Resume it to use this again.` : "This feature comes with a paid plan."}</p>
         <div>
           <Link href={paused ? RESUME_HREF : "/pricing"} className="inline-flex min-h-11 items-center justify-center rounded-[var(--radius)] bg-[var(--primary)] px-4 py-2 text-center t-body font-[500]! text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)]">{paused ? "Resume your plan" : "See the plans"}</Link>
         </div>

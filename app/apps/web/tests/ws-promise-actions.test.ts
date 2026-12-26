@@ -77,6 +77,7 @@ const built = (over: Record<string, unknown> = {}) => ({ parts: FILLED, sentence
 beforeEach(() => {
   world.user = { id: "u1" }; world.access = true; world.tables = {}; world.failOn = {}; world.seq = 0; world.revalidated = []; world.generate.mockReset();
   world.tables.talks = [{ id: "t1", user_id: "u1" }, { id: "t2", user_id: "u2" }];
+  world.tables.feature_flags = [{ key: "workspace_v2", enabled: true }];
 });
 
 describe("saveSentence", () => {

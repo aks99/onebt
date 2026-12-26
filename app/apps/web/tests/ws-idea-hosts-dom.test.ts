@@ -80,7 +80,7 @@ describe("Idea Card hook host", () => {
   });
 
   it("the toggle opens and closes the builder and says so in aria-expanded and aria-controls", () => {
-    detail({ builder: { hook: saved(), versionsHere: true } });
+    detail({ builder: { hook: saved() } });
     const t = screen.getByRole("button", { name: "Build it with blanks" });
     expect(t.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByRole("button", { name: "Use this sentence" })).toBeNull();
@@ -131,11 +131,16 @@ describe("Idea Card hook host", () => {
     expect(screen.getAllByRole("status").map((x) => x.textContent).join(" ")).toContain("the score was cleared");
   });
 
-  it("the tools show only when this is the idea that Put this back writes to, and not while editing", () => {
-    const { unmount } = detail({ builder: { hook: null, versionsHere: false } });
+  it("the tools show on a candidate and on the locked idea, under that idea's own key, and not when archived or while editing", () => {
+    const first = detail({ builder: { hook: null } }, { status: "archived" });
     expect(screen.queryByRole("button", { name: /^Previous versions/ })).toBeNull();
-    unmount();
-    detail({ builder: { hook: null, versionsHere: true } }, { throughline: "A sentence long enough to polish here" });
+    first.unmount();
+    for (const status of ["candidate", "locked"] as const) {
+      const one = detail({ builder: { hook: null } }, { status });
+      expect(document.querySelector("[data-field-tools]")!.getAttribute("data-field-tools")).toBe("idea.throughline.i1");
+      one.unmount();
+    }
+    detail({ builder: { hook: null } }, { throughline: "A sentence long enough to polish here" });
     expect(screen.getAllByRole("button", { name: /^Previous versions/ })).toHaveLength(1);
     // Past the first Edit button: the one for the sentence.
     fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[0]);
@@ -159,11 +164,11 @@ describe("Idea page", () => {
   it("a failed membership check gives no builder and does not break the page", async () => { m.accessError = true; await open(); expect(toggle()).toBeNull(); });
   it("a failed read of the sentences gives no builder, never an empty one", async () => { m.errors.talk_sentences = "down"; await open(); expect(toggle()).toBeNull(); expect(screen.getAllByRole("button", { name: "Edit" }).length).toBeGreaterThan(0); });
   it("a missing table behaves the same", async () => { m.errors.feature_flags = "relation does not exist"; await open(); expect(toggle()).toBeNull(); });
-  it("the version tools are offered only on the idea Put this back writes to", async () => {
+  it("a candidate has its version tools while another idea is locked", async () => {
     m.tables.ideas = [{ ...m.tables.ideas[0], status: "candidate" }, { id: "i2", talk_id: "t1", user_id: "u1", status: "locked" }];
     await open();
     expect(toggle()).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /^Previous versions/ })).toBeNull();
+    expect(screen.getAllByRole("button", { name: /^Previous versions/ })).toHaveLength(1);
   });
 });
 

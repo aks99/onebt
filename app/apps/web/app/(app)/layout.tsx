@@ -56,8 +56,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const flagKeys = (enabledFlags ?? []).map((f) => f.key);
   const firstName = firstNameOf(prof?.display_name) ?? null;
   // The five-stage workspace needs a talk and its switch. A failed read gives null and the page shows today's layout.
-  const workspace = talk && flagKeys.includes("workspace_v2")
-    ? await loadWorkspaceView(user.id, talk, flagKeys, firstName, !!memberAccess).catch(() => null)
+  // Its brand tools are for a paid plan, which is less than memberAccess: a free plan inside its trial has that too.
+  const workspaceOn = !!talk && flagKeys.includes("workspace_v2");
+  const paid = workspaceOn && (await sb.rpc("has_paid_member_access", { p_user: user.id })).data === true;
+  const workspace = talk && workspaceOn
+    ? await loadWorkspaceView(user.id, talk, flagKeys, firstName, paid).catch(() => null)
     : null;
   // paper: the light scope for everything below. data-app-shell here as well, because the tour switches off the shell
   // as a direct child of body and this wrapper is now that child.

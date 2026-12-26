@@ -29,7 +29,7 @@ export default async function StoriesPage() {
   let core: { access: boolean; plan: Awaited<ReturnType<typeof readPlanState>> | null; themes: string[] } | null = null;
   // The same for a failed read of the stories: "0 of 7" would be untrue and invite a second copy of each.
   if (rows && flag.data?.enabled) {
-    const { data: access, error } = await sb.rpc("has_member_access", { p_user: user.id });
+    const { data: access, error } = await sb.rpc("has_paid_member_access", { p_user: user.id });
     if (!error) {
       core = access
         ? { access: true, plan: null, themes: await loadThemeOptions(sb, talk.id) }

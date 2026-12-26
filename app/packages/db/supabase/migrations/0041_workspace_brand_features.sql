@@ -1,6 +1,7 @@
 -- 0041: the five-stage workspace and the six speaker brand features, database part. Re-runnable, like 0038 to 0040.
 -- Deploy this before the app code that uses it. Nothing in an earlier migration is edited and no existing function changes.
--- The six brand tools are for paying members (owner decision 4A); see member_tools below.
+-- The six brand tools are for paying members only, not for a free plan inside its trial (owner decision 4A); see
+-- has_paid_member_access and member_tools below.
 
 -- ===== 1. Fill-in sentences: promise, divergent line, party version, thesis, hook, bio =====
 create table if not exists public.talk_sentences (
@@ -143,7 +144,12 @@ create table if not exists public.field_versions (
   id uuid primary key default gen_random_uuid(),
   talk_id uuid not null references public.talks(id) on delete cascade,
   user_id uuid not null references auth.users(id) on delete cascade,
-  field_key text not null check (char_length(field_key) <= 80 and field_key ~ '^[a-z_]+(\.[a-z0-9_-]+){1,2}$'),
+  -- The boxes the app has (apps/web/lib/workspace/fields.ts; a test compares the two). The idea sentence is kept per idea.
+  field_key text not null constraint field_versions_field_key_check check (field_key ~ ('^('
+    || 'sentence\.(promise|divergent|party|thesis|hook|bio)'
+    || '|pitch\.(one_sentence|idea_statement|why_now|why_you|accomplishment|bio_150|bio_250|youtube_bio)'
+    || '|idea\.throughline\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+    || '|avatar\.notes|plan\.where_start)$')),
   value text not null check (char_length(value) <= 20000),
   source text not null check (source in ('system','member','polish')),
   llm_call_id uuid,
@@ -161,9 +167,32 @@ create table if not exists public.workspace_step_marks (
   primary key (talk_id, step_key)
 );
 
+-- ===== Who the brand tools are for =====
+-- has_member_access also says yes to a free plan inside its trial, and to an access extension. Owner decision 4A is
+-- paying members only, so this asks for a paid plan that is not paused. Staff keep access, as they do everywhere.
+create or replace function public.has_paid_member_access(p_user uuid) returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$
+  select public.caller_may_act_for(p_user) and (
+    coalesce((select role in ('curator','admin') and access = 'active' from public.user_roles where user_id = p_user), false)
+    or coalesce((
+      select coalesce(ur.access::text, 'active') not in ('paused', 'removed')
+        and public.has_paid_plan(p_user) and (m.paused_until is null or m.paused_until < now())
+      from public.memberships m left join public.user_roles ur on ur.user_id = m.user_id where m.user_id = p_user
+    ), false))
+$$;
+revoke all on function public.has_paid_member_access(uuid) from public, anon, authenticated;
+grant execute on function public.has_paid_member_access(uuid) to authenticated, service_role;
+
+create or replace function public.paid_member_can_write() returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$
+  select public.account_is_active() and public.has_paid_member_access(auth.uid())
+$$;
+revoke all on function public.paid_member_can_write() from public, anon, authenticated;
+grant execute on function public.paid_member_can_write() to authenticated, service_role;
+
 -- ===== Row security, triggers and grants =====
--- member_tools: written only with an active membership (as the Phase 2 tools since 0033). A member whose plan lapsed
---   can still read and delete their rows, but not insert or update.
+-- member_tools: written only with a paid plan (paid_member_can_write). A member whose plan lapsed can still read and
+--   delete their rows, but not insert or update.
 -- Open to any active account: field_versions, because it also backs up text that free members own (an idea sentence,
 --   a Pitch Pack), and workspace_step_marks, because "Not now" is a navigation choice, not a feature.
 -- no_update: history tables. A row is written once.
@@ -179,7 +208,7 @@ begin
     execute format('alter table public.%I enable row level security', t);
     execute format('alter table public.%I force row level security', t);
     own := format('user_id = auth.uid() and public.account_is_active() and exists (select 1 from public.talks x where x.id = %I.talk_id and x.user_id = auth.uid())', t);
-    chk := own || case when t = any (member_tools) then ' and (select public.member_can_write())' else '' end;
+    chk := own || case when t = any (member_tools) then ' and (select public.paid_member_can_write())' else '' end;
     execute format('drop policy if exists %I on public.%I', t || '_owner_select', t);
     execute format('create policy %I on public.%I for select to authenticated using ((%s) or public.is_admin())', t || '_owner_select', t, own);
     execute format('drop policy if exists %I on public.%I', t || '_owner_insert', t);
@@ -207,24 +236,67 @@ begin
   end loop;
 end $$;
 
--- A ceiling on the lists a member can grow without end.
+-- A ceiling, per talk, on everything a member can add without end.
+--   whats_new_items       300 that are not archived. Archiving frees room, and taking one out of the archive needs room.
+--                         The screens never show an archived one again, so the newest 1,000 of those are kept.
+--   readiness_scorecards  the newest 100. The oldest goes when one more is saved, so a member is never locked out.
+--   stage_plans           60. The oldest archived plan goes when one more is started. The active plan is never removed,
+--                         nor the one furthest along, which the progress bar counts (workspace_facts).
+--   field_versions        the newest 1,000 over all boxes (one box keeps 20, see prune_field_versions).
+--   workspace_step_marks  40, more than there are steps. Marking a step again is not a new row.
+-- The lock makes two additions at the same moment count one after the other. A row for someone else's talk is refused by
+-- row security after this runs, and that error takes back whatever was removed here.
 create or replace function public.enforce_workspace_row_limit() returns trigger
 language plpgsql security definer set search_path = public, pg_temp as $$
-declare n integer; lim integer;
+declare n integer;
 begin
-  lim := case tg_table_name when 'whats_new_items' then 300 when 'readiness_scorecards' then 100 when 'stage_plans' then 60 else null end;
-  if lim is null then return new; end if;
-  execute format('select count(*) from public.%I where talk_id = $1', tg_table_name) into n using new.talk_id;
-  if n >= lim then raise exception 'ROW_LIMIT_REACHED' using errcode = 'check_violation'; end if;
+  if tg_table_name = 'whats_new_items' and tg_op = 'UPDATE' then
+    if new.status = 'archived' or old.status <> 'archived' then return new; end if;
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('workspace_rows:' || tg_table_name || ':' || new.talk_id::text, 0));
+  if tg_table_name = 'whats_new_items' then
+    if new.status <> 'archived' then
+      select count(*) into n from public.whats_new_items w where w.talk_id = new.talk_id and w.status <> 'archived';
+      if n >= 300 then raise exception 'ROW_LIMIT_REACHED' using errcode = 'check_violation'; end if;
+    end if;
+    if tg_op = 'INSERT' then
+      delete from public.whats_new_items where id in (select w.id from public.whats_new_items w
+        where w.talk_id = new.talk_id and w.status = 'archived' order by w.created_at desc, w.id desc offset 999);
+    end if;
+  elsif tg_table_name = 'readiness_scorecards' then
+    delete from public.readiness_scorecards where id in (select r.id from public.readiness_scorecards r
+      where r.talk_id = new.talk_id order by r.created_at desc, r.id desc offset 99);
+  elsif tg_table_name = 'stage_plans' then
+    select count(*) into n from public.stage_plans p where p.talk_id = new.talk_id;
+    if n >= 60 then
+      delete from public.stage_plans where id in (select p.id from public.stage_plans p
+        where p.talk_id = new.talk_id and p.status = 'archived'
+          and p.id <> (select f.id from public.stage_plans f where f.talk_id = new.talk_id
+                       order by (f.actions_done::numeric / greatest(f.actions_total, 1)) desc, f.created_at desc limit 1)
+        order by p.created_at, p.id limit n - 59);
+    end if;
+  elsif tg_table_name = 'field_versions' then
+    delete from public.field_versions where id in (select v.id from public.field_versions v
+      where v.talk_id = new.talk_id order by v.created_at desc, v.id desc offset 999);
+  elsif tg_table_name = 'workspace_step_marks' then
+    select count(*) into n from public.workspace_step_marks m where m.talk_id = new.talk_id;
+    if n >= 40 and not exists (select 1 from public.workspace_step_marks m where m.talk_id = new.talk_id and m.step_key = new.step_key) then
+      raise exception 'ROW_LIMIT_REACHED' using errcode = 'check_violation';
+    end if;
+  end if;
   return new;
 end $$;
 revoke all on function public.enforce_workspace_row_limit() from public, anon, authenticated;
 drop trigger if exists whats_new_items_limit on public.whats_new_items;
-create trigger whats_new_items_limit before insert on public.whats_new_items for each row execute function public.enforce_workspace_row_limit();
+create trigger whats_new_items_limit before insert or update of status on public.whats_new_items for each row execute function public.enforce_workspace_row_limit();
 drop trigger if exists readiness_scorecards_limit on public.readiness_scorecards;
 create trigger readiness_scorecards_limit before insert on public.readiness_scorecards for each row execute function public.enforce_workspace_row_limit();
 drop trigger if exists stage_plans_limit on public.stage_plans;
 create trigger stage_plans_limit before insert on public.stage_plans for each row execute function public.enforce_workspace_row_limit();
+drop trigger if exists field_versions_limit on public.field_versions;
+create trigger field_versions_limit before insert on public.field_versions for each row execute function public.enforce_workspace_row_limit();
+drop trigger if exists workspace_step_marks_limit on public.workspace_step_marks;
+create trigger workspace_step_marks_limit before insert on public.workspace_step_marks for each row execute function public.enforce_workspace_row_limit();
 
 -- The newest 20 versions of one text box are kept.
 create or replace function public.prune_field_versions() returns trigger

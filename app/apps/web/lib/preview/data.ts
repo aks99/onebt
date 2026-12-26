@@ -716,6 +716,7 @@ function build(role: PreviewRole, now: Date): PreviewDataset {
     // Access, by the database's rules.
     has_member_access: () => p.memberAccess,
     has_paid_plan: () => p.paidPlan,
+    has_paid_member_access: () => p.paidPlan || p.isAdmin,
     has_full_catalogue_access: () => p.fullCatalogue,
     is_spark_free: () => p.sparkFree,
     trial_limit_check: () => true,

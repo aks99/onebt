@@ -13,9 +13,10 @@ import { DIMENSIONS } from "@/lib/workspace/types";
 
 type Data = { id: string; unchanged: boolean; method: "system" | "rules"; note: string | null };
 const TRY_AGAIN = "We could not read your saved work just now. Nothing was charged. Try again in a moment.";
+// The database makes room by removing the oldest of 100 (0041), so this is only for a database that still refuses.
 const ROW_LIMIT = "You have 100 saved scores for this talk, which is the most we keep. Contact us if you need more room.";
 // Refused as they are: these are about who is asking, not about the scoring.
-const AS_IS = new Set(["PREVIEW_READ_ONLY", "PLAN_REQUIRED", "PLAN_PAUSED", "NOT_AUTHENTICATED", "NOT_FOUND"]);
+const AS_IS = new Set(["PREVIEW_READ_ONLY", "FEATURE_OFF", "PLAN_REQUIRED", "PLAN_PAUSED", "NOT_AUTHENTICATED", "NOT_FOUND"]);
 
 function whyNot(code: string): string {
   if (["RATE_LIMITED", "FAIR_USE_REACHED", "COST_CAP_REACHED", "ALLOWANCE_EXHAUSTED", "SPARK_PACK_LIMIT", "SPARK_BIO_LIMIT"].includes(code)) return "you have reached your limit for now";

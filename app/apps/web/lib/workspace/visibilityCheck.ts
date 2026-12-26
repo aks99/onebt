@@ -1,6 +1,6 @@
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { subjectHash, underLimit } from "@/lib/security/rateLimit";
-import { MAX_PAGES_PER_CHECK, fetchTalkLink, safeFetchPages } from "@/lib/security/safeFetch";
+import { MAX_PAGES_PER_CHECK, fetchTalkLink, newRequestBudget, safeFetchPages } from "@/lib/security/safeFetch";
 import { VISIBILITY_CHECK_LIMIT, limitMessage } from "./limits";
 import { validateLinks, type Links, type PageFetch, type RowLike, type TalkFetch } from "./visibility";
 
@@ -65,7 +65,8 @@ export async function readSuggestions(sb: Sb, talkId: string): Promise<{ contact
 
 /**
  * The limit, then the reads. Nothing is fetched when the stored links do not pass again, when the limiter refuses or
- * when it cannot be reached. LinkedIn cannot get here: validateLinks refuses it. At most MAX_PAGES_PER_CHECK reads.
+ * when it cannot be reached. LinkedIn cannot get here: validateLinks refuses it. At most MAX_PAGES_PER_CHECK
+ * requests, redirects and the talk link included.
  */
 export async function fetchForCheck(userId: string, stored: Links): Promise<{ ok: true; pages: PageFetch[]; talk: TalkFetch | null } | Fail> {
   const again = validateLinks(stored);
@@ -77,6 +78,9 @@ export async function fetchForCheck(userId: string, stored: Links): Promise<{ ok
     if (!(await underLimit(supabaseAdmin(), VISIBILITY_CHECK_LIMIT.bucket, subjectHash(userId), VISIBILITY_CHECK_LIMIT.rule)))
       return { ok: false, code: "RATE_LIMITED", message: limitMessage(VISIBILITY_CHECK_LIMIT.rule) };
   } catch { return { ok: false, code: "TRY_AGAIN", message: "We could not check that just now. Nothing was read. Try again." }; }
-  const [pages, talk] = await Promise.all([pageUrls.length ? safeFetchPages(pageUrls) : Promise.resolve([]), links.talk ? fetchTalkLink(links.talk) : Promise.resolve(null)]);
+  // One count for the whole check. The talk link is asked for first, so redirects of the website cannot use up its turn.
+  const requests = newRequestBudget();
+  const talkRead = links.talk ? fetchTalkLink(links.talk, requests) : Promise.resolve(null);
+  const [pages, talk] = await Promise.all([pageUrls.length ? safeFetchPages(pageUrls, requests) : Promise.resolve([]), talkRead]);
   return { ok: true, pages, talk };
 }

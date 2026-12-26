@@ -1,8 +1,9 @@
 // Speaker Visibility Score (plan 5.5, owner decision 5A). Pure: the screen and the server read this one file, so the
 // score a member sees and the score that is saved cannot disagree. Our system reads ONLY the addresses the speaker
-// pastes: their own website (up to 3 more pages of it) and one talk link, 5 reads at most in one check. Everything
+// pastes: their own website (up to 3 more pages of it) and one talk link, 5 requests at most in one check. Everything
 // else (search results, LinkedIn, the speaker's photo) is the guided self-audit, answered by the member.
 
+import { onSite, siteOf } from "@/lib/security/sameSite";
 import type { PillarKey } from "./types";
 
 export type { PillarKey };
@@ -147,7 +148,6 @@ const BOX = { website: "Your website", pages: "More pages on your website", talk
 const LINKEDIN_MESSAGE = (box: string) => `${box}: LinkedIn is checked by you, in the questions below. Our system never opens LinkedIn.`;
 
 const isLinkedIn = (host: string) => host === "linkedin.com" || host.endsWith(".linkedin.com") || host === "lnkd.in";
-const siteOf = (host: string) => host.toLowerCase().replace(/\.$/, "").replace(/^www\./, "");
 
 type One = { ok: true; url: URL } | { ok: false; message: string };
 function parseOne(raw: string, box: string): One {
@@ -189,8 +189,7 @@ export function validateLinks(input: unknown): LinksResult {
   for (const p of extra) {
     const r = parseOne(p, BOX.pages);
     if (!r.ok) return r;
-    const host = siteOf(r.url.hostname);
-    if (host !== site && !host.endsWith(`.${site}`)) return { ok: false, message: `${BOX.pages}: ${r.url.hostname} is not part of your website (${site}). Add pages from your own site only.` };
+    if (!onSite(r.url.hostname, site)) return { ok: false, message: `${BOX.pages}: ${r.url.hostname} is not part of your website (${site}). Add pages from your own site only.` };
     const href = r.url.toString();
     if (!seen.has(href)) { seen.add(href); out.pages.push(href); }
   }
@@ -258,10 +257,10 @@ const REASON_TEXT: Record<string, string> = {
   bad_url: "We could not read this address.", not_https: "This address does not start with https, so we did not open it.", bad_port: "This address uses a port number we do not open.",
   credentials: "This address has a user name or password in it, so we did not open it.", bad_host: "This does not look like a public web address.", ip_literal: "This is a number address, not a site name, so we did not open it.",
   blocked_host: "This site does not allow automated reads, so we did not open it.", dns_failed: "We could not find this site just now.", private_address: "This site could not be reached from our system.",
-  address_mismatch: "This site could not be reached from our system.", too_many_redirects: "This address sent us around too many times.", bad_redirect: "This address sent us somewhere we could not follow.",
+  address_mismatch: "This site could not be reached from our system.", too_many_redirects: "This address sent us around too many times.", bad_redirect: "This address sent us somewhere we could not follow.", left_site: "This address sends visitors to a different site, so we did not follow it. Use the address it ends on.",
   http_status: "The site answered with an error instead of the page.", not_html: "This address is not a web page.", not_json: "The video site did not give us details for this link.",
   bad_encoding: "The site sent the page in a form we cannot read.", too_large: "This page is too large for us to read.", timeout: "The site took too long to answer.", network: "We could not reach this site just now.",
-  too_many_pages: "This page was left out because a check reads 5 addresses at most.", unknown_host: "We read talk links from YouTube, Vimeo and TED only, so this one is not read. Answer the questions below instead.",
+  too_many_pages: "This page was left out because a check makes 5 requests at most, and each redirect counts as one. Use the address each page ends on.", unknown_host: "We read talk links from YouTube, Vimeo and TED only, so this one is not read. Answer the questions below instead.",
 };
 export const reasonText = (reason: string) => REASON_TEXT[Object.hasOwn(REASON_TEXT, reason) ? reason : "network"];
 

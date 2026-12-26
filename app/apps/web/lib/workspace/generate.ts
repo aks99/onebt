@@ -8,10 +8,11 @@ import { pausedSentence } from "@/lib/access";
 import { subjectHash, underLimit } from "@/lib/security/rateLimit";
 import { TALK_TRY_AGAIN } from "@/lib/pipeline/talkLoad";
 import { GENERATION_LIMITS, limitMessage, type WorkspaceAction } from "./limits";
+import { workspaceRefusal } from "./switch";
 
 // The one door for the workspace's drafting actions (plan 5.0). Every refusal below happens before the rate count is
-// spent and before anything reaches the model, in this order: preview role, signed in, the talk is the caller's,
-// membership, rate limit, then the shared runner (plan, size, credits, linter, retry).
+// spent and before anything reaches the model, in this order: preview role, signed in, the workspace switch, the talk is
+// the caller's, a paid plan, rate limit, then the shared runner (plan, size, credits, linter, retry).
 
 const refuse = (code: string, message: string): { ok: false; code: string; message: string } => ({ ok: false, code, message });
 
@@ -24,14 +25,18 @@ export async function runMemberGeneration<T = unknown>(action: WorkspaceAction, 
   const talkId = req?.talkId;
   if (typeof talkId !== "string" || !talkId) return refuse("NOT_FOUND", "That talk is not here.");
   try {
+    const sb = await supabaseServer();
+    const off = await workspaceRefusal(sb);
+    if (off) return off;
     // The caller's own client: a talk that is not theirs reads as missing.
-    const { data: talk, error } = await (await supabaseServer()).from("talks").select("id").eq("id", talkId).eq("user_id", user.id).maybeSingle();
+    const { data: talk, error } = await sb.from("talks").select("id").eq("id", talkId).eq("user_id", user.id).maybeSingle();
     if (error) return TALK_TRY_AGAIN;
     if (!talk) return refuse("NOT_FOUND", "That talk is not here.");
 
-    // Membership before the count, so a caller without it cannot use up (or probe) the limiter. Same code and words as the runner.
+    // The paid plan before the count, so a caller without it cannot use up (or probe) the limiter. Same code and words as the
+    // runner, whose own check would let a free plan inside its trial through (owner decision 4A).
     const db = supabaseAdmin();
-    const { data: access, error: accessError } = await db.rpc("has_member_access", { p_user: user.id });
+    const { data: access, error: accessError } = await db.rpc("has_paid_member_access", { p_user: user.id });
     if (accessError) return refuse("TRY_AGAIN", "We could not load your settings. Nothing was sent or charged. Try again.");
     if (!access) {
       const until = await realAiDeps().pausedUntil?.(user.id).catch(() => null);

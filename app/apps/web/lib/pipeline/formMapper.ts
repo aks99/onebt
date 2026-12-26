@@ -119,7 +119,8 @@ export function aiShareKept(text: string, aiOriginal: string): number {
 //  * a field marked "user" that is the AI text with edits is an edited AI draft ("ai_assisted") and keeps the pack's
 //    AI text as its original, so one changed word does not turn an AI answer into the member's (Codex audit,
 //    finding 11): the authorship meter measures it, and it is not copied where the organizer prohibits AI drafting;
-//  * anything else is an AI draft whose original is the pack's AI text.
+//  * anything else came from OneBigTalk as it stands: the draft, or a polish, a restored version or a builder sentence the
+//    member accepted. Its original is that very text, so all of it is counted, not only the words the first draft shares.
 // The original is cut to the same limit as the answer, so the meter measures against what the AI actually wrote.
 export function prefill(fields: FormField[], pack: PitchFields, packSources?: Record<string, string> | null, aiFields?: PitchFields | null): { answers: Record<string, string>; sources: Record<string, PrefillSource>; originals: Record<string, string>; mapping: Record<string, Source> } {
   const answers: Record<string, string> = {}, sources: Record<string, PrefillSource> = {}, originals: Record<string, string> = {}, mapping: Record<string, Source> = {};
@@ -141,7 +142,7 @@ export function prefill(fields: FormField[], pack: PitchFields, packSources?: Re
       continue;
     }
     sources[f.key] = "llm";
-    originals[f.key] = ai || text;
+    originals[f.key] = text;
   }
   return { answers, sources, originals, mapping };
 }

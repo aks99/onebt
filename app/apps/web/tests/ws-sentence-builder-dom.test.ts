@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { SentenceBuilder } from "@/components/workspace/SentenceBuilder";
 import { TEMPLATES } from "@/lib/workspace/sentences";
+import { polishField, restoreVersion, listVersions } from "@/lib/workspace/field-actions";
 
 vi.mock("@/lib/workspace/field-actions", () => ({ polishField: vi.fn(), listVersions: vi.fn(async () => ({ ok: true, data: [] })), restoreVersion: vi.fn() }));
 
@@ -252,5 +253,70 @@ describe("layout and the tools slot", () => {
     await flush();
     expect(screen.getByText("Not saved yet")).toBeTruthy();
     expect(leaving()).toBe(true);
+  });
+});
+
+// The polish buttons sit inside the builder, so pressing one is not "leaving" it and nothing has been saved yet.
+describe("a polish or an earlier version over unsaved words", () => {
+  const OLD = "The first saved version of it.", MINE = "My own newer words, not saved yet", POLISHED = "My own newer words, polished";
+  const area = () => screen.getByLabelText("Your own wording") as HTMLTextAreaElement;
+  const start = (over: Record<string, unknown> = {}) => mount("party", { tools: { talkId: "t1", fieldKey: "sentence.party" }, ...over }, { parts: {}, sentence: OLD, mode: "freeform", source: "member" });
+  const sent = (f: { mock: { calls: unknown[][] } }) => f.mock.calls.map((c) => { const v = c[0] as Init; return `${v.sentence}|${v.source}`; });
+  const press = async (name: RegExp) => { fireEvent.click(screen.getByRole("button", { name })); await flush(); };
+  beforeEach(() => {
+    vi.mocked(polishField).mockResolvedValue({ ok: true, data: { suggestion: POLISHED, changed: true, notes: [], generation: "g1", notice: null } });
+    vi.mocked(listVersions).mockResolvedValue({ ok: true, data: [{ id: "v1", field_key: "sentence.party", value: "An earlier version", source: "system", created_at: "2026-12-01T10:00:00Z" }] });
+    vi.mocked(restoreVersion).mockResolvedValue({ ok: true, data: { value: "An earlier version", source: "system" } });
+  });
+
+  it("saves the member's words first, then the polish", async () => {
+    const t = start();
+    type(area(), MINE);
+    await press(/^Fix grammar/); await press(/^Use this/);
+    expect(sent(t.onSave)).toEqual([`${MINE}|member`, `${POLISHED}|polish`]);
+    expect(area().value).toBe(POLISHED);
+  });
+  it("saves the member's words first, then the version put back", async () => {
+    const t = start();
+    type(area(), MINE);
+    await press(/^Previous versions/); await press(/^Put this back/);
+    expect(sent(t.onSave)).toEqual([`${MINE}|member`, "An earlier version|system"]);
+    expect(area().value).toBe("An earlier version");
+  });
+  it("with nothing unsaved there is one save", async () => {
+    const t = start();
+    await press(/^Fix grammar/); await press(/^Use this/);
+    expect(sent(t.onSave)).toEqual([`${POLISHED}|polish`]);
+  });
+  it("words typed while an earlier save is still running are saved too, before the polish", async () => {
+    let release: (v: { ok: boolean }) => void = () => {};
+    const onSave = vi.fn(ok).mockImplementationOnce(() => new Promise((r) => { release = r; }));
+    start({ onSave });
+    type(area(), "First words of my own, long enough"); fireEvent.blur(area()); await flush();
+    type(area(), MINE);
+    await press(/^Fix grammar/); await press(/^Use this/);
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(area().value).toBe(MINE);
+    await act(async () => { release({ ok: true }); }); await flush();
+    expect(sent(onSave)).toEqual(["First words of my own, long enough|member", `${MINE}|member`, `${POLISHED}|polish`]);
+    expect(area().value).toBe(POLISHED);
+  });
+  it("replaces nothing when the member's words cannot be saved, and keeps the suggestion to try again", async () => {
+    const onSave = vi.fn(ok).mockResolvedValueOnce({ ok: false, message: "Could not save" });
+    start({ onSave });
+    type(area(), MINE);
+    await press(/^Fix grammar/); await press(/^Use this/);
+    expect(area().value).toBe(MINE);
+    expect(screen.getByRole("alert").textContent).toContain("Could not save");
+    await press(/^Use this/);
+    expect(area().value).toBe(POLISHED);
+    expect(sent(onSave)).toEqual([`${MINE}|member`, `${MINE}|member`, `${POLISHED}|polish`]);
+  });
+  it("a refresh carrying the member's own words does not undo the polish that follows them", async () => {
+    const t = start();
+    t.onSave.mockImplementationOnce(async (v) => { t.rerender({ initial: { parts: {}, sentence: (v as Init).sentence, mode: "freeform", source: "member" } }); return { ok: true }; });
+    type(area(), MINE);
+    await press(/^Fix grammar/); await press(/^Use this/);
+    expect(area().value).toBe(POLISHED);
   });
 });

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // The field registry, the version record and the four field actions, against a small in-memory stand-in for the
@@ -79,17 +81,20 @@ vi.mock("@/app/(app)/find/idea-lab/actions", () => ({
   },
 }));
 
+import { ideaFieldKey, ideaIdOf } from "@/lib/workspace/fieldKeys";
 import { FIELD_REGISTRY, fieldFor, listFieldVersions, recordFieldVersion } from "@/lib/workspace/fields";
 import { listVersions, polishField, restoreVersion, skipStep } from "@/lib/workspace/field-actions";
 
 const sb = () => client() as any;
 const versions = () => world.tables.field_versions ?? [];
+const [IDEA_A, IDEA_B, IDEA_C] = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"];
 const OWN = "I help founders keep customers so they can grow without burning out.";
 
 beforeEach(() => {
   world.user = { id: "u1" }; world.tables = {}; world.failOn = {}; world.seq = 0; world.revalidated = []; world.generate.mockReset();
   world.packWrites = []; world.ideaWrites = []; world.packResult = { ok: true }; world.ideaResult = { ok: true };
   world.tables.talks = [{ id: "t1", user_id: "u1" }, { id: "t2", user_id: "u2" }];
+  world.tables.feature_flags = [{ key: "workspace_v2", enabled: true }];
 });
 
 describe("FIELD_REGISTRY and fieldFor", () => {
@@ -97,15 +102,16 @@ describe("FIELD_REGISTRY and fieldFor", () => {
     const keys = Object.keys(FIELD_REGISTRY);
     expect(keys.filter((k) => k.startsWith("sentence."))).toHaveLength(6);
     expect(keys.filter((k) => k.startsWith("pitch."))).toHaveLength(8);
-    for (const k of ["idea.throughline", "avatar.notes", "plan.where_start"]) expect(keys).toContain(k);
-    expect(keys).toHaveLength(17);
+    for (const k of ["avatar.notes", "plan.where_start"]) expect(keys).toContain(k);
+    expect(keys).toHaveLength(16);
     expect(fieldFor("sentence.hook")).toMatchObject({ label: expect.any(String), maxWords: 15 });
     expect(fieldFor("sentence.promise")?.maxWords).toBe(40);
-    expect(fieldFor("idea.throughline")?.maxWords).toBe(15);
+    expect(fieldFor(ideaFieldKey(IDEA_A))).toMatchObject({ label: "Your idea in one sentence", maxWords: 15 });
+    expect(ideaIdOf(ideaFieldKey(IDEA_A))).toBe(IDEA_A);
     expect(fieldFor("pitch.bio_150")?.maxWords).toBe(150);
   });
   it("answers null for anything else, prototype keys and non-strings included", () => {
-    for (const k of ["", "sentence.nope", "pitch.titles", "pitch.links", "__proto__", "constructor", "toString", "hasOwnProperty", "sentence.__proto__", 5, null, undefined, {}]) expect(fieldFor(k)).toBeNull();
+    for (const k of ["idea.throughline", "idea.throughline.", "idea.throughline.i1", `idea.throughline.${IDEA_A}x`, `idea.throughline.${IDEA_A}.y`, `idea.antagonist.${IDEA_A}`, "", "sentence.nope", "pitch.titles", "pitch.links", "__proto__", "constructor", "toString", "hasOwnProperty", "sentence.__proto__", 5, null, undefined, {}]) expect(fieldFor(k)).toBeNull();
   });
 });
 
@@ -263,15 +269,32 @@ describe("restoreVersion", () => {
     expect(await restoreVersion("t1", "pitch.why_now", v.id)).toEqual({ ok: false, code: "TOO_LONG", message: "Too long." });
     expect(versions()).toHaveLength(1);
   });
-  it("puts the idea sentence back through the idea writer, preferring the locked idea, and never cuts it", async () => {
-    world.tables.ideas = [{ id: "i-new", talk_id: "t1", status: "draft", updated_at: "2" }, { id: "i-lock", talk_id: "t1", status: "locked", updated_at: "1" }, { id: "i-old", talk_id: "t1", status: "archived", updated_at: "3" }];
-    const [v, tooLong] = await seed("idea.throughline", "Burnout is a planning problem.", "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen");
-    expect(await restoreVersion("t1", "idea.throughline", v.id)).toMatchObject({ ok: true });
-    expect(world.ideaWrites).toEqual([{ id: "i-lock", field: "throughline", value: "Burnout is a planning problem.", source: "llm" }]);
+  it("puts an idea sentence back into the idea it came from, whichever one is locked, and never cuts it", async () => {
+    world.tables.ideas = [{ id: IDEA_A, talk_id: "t1", user_id: "u1", status: "candidate" }, { id: IDEA_B, talk_id: "t1", user_id: "u1", status: "locked" }];
+    const [v, tooLong] = await seed(ideaFieldKey(IDEA_A), "Burnout is a planning problem.", "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen");
+    expect(await restoreVersion("t1", ideaFieldKey(IDEA_A), v.id)).toMatchObject({ ok: true });
+    expect(world.ideaWrites).toEqual([{ id: IDEA_A, field: "throughline", value: "Burnout is a planning problem.", source: "llm" }]);
     const before = versions().length;
-    expect(await restoreVersion("t1", "idea.throughline", tooLong.id)).toMatchObject({ ok: false, code: "NOT_RESTORED" });
+    expect(await restoreVersion("t1", ideaFieldKey(IDEA_A), tooLong.id)).toMatchObject({ ok: false, code: "NOT_RESTORED" });
     expect(world.ideaWrites).toHaveLength(1);
     expect(versions()).toHaveLength(before);
+  });
+  it("never mixes the sentences of two ideas on one talk", async () => {
+    world.tables.ideas = [{ id: IDEA_A, talk_id: "t1", user_id: "u1", status: "candidate" }, { id: IDEA_B, talk_id: "t1", user_id: "u1", status: "candidate" }];
+    const [a] = await seed(ideaFieldKey(IDEA_A), "Sentence of idea A.");
+    await seed(ideaFieldKey(IDEA_B), "Sentence of idea B.");
+    const list = await listVersions("t1", ideaFieldKey(IDEA_B));
+    expect(list.ok && list.data!.map((x) => x.value)).toEqual(["Sentence of idea B."]);
+    expect(await restoreVersion("t1", ideaFieldKey(IDEA_B), a.id)).toMatchObject({ ok: false, code: "NOT_FOUND" });
+    expect(world.ideaWrites).toEqual([]);
+  });
+  it("refuses an idea that is archived, on another talk, or another member's", async () => {
+    world.tables.ideas = [{ id: IDEA_A, talk_id: "t1", user_id: "u1", status: "archived" }, { id: IDEA_B, talk_id: "t9", user_id: "u1", status: "candidate" }, { id: IDEA_C, talk_id: "t1", user_id: "u2", status: "candidate" }];
+    for (const id of [IDEA_A, IDEA_B, IDEA_C]) {
+      const [v] = await seed(ideaFieldKey(id), "Some sentence here.");
+      expect(await restoreVersion("t1", ideaFieldKey(id), v.id)).toMatchObject({ ok: false, code: "NOT_RESTORED" });
+    }
+    expect(world.ideaWrites).toEqual([]);
   });
   it("writes avatar notes and the plan's starting point directly, and fails when no row was changed", async () => {
     const [a] = await seed("avatar.notes", "Notes from before");
@@ -337,5 +360,55 @@ describe("skipStep", () => {
   it("says so when the write fails", async () => {
     world.failOn["workspace_step_marks.upsert"] = "boom";
     expect(await skipStep("t1", "promise", true)).toMatchObject({ ok: false, code: "SAVE_FAILED" });
+  });
+});
+
+describe("the workspace switch", () => {
+  it("off: every field action refuses, and nothing is generated, restored or marked", async () => {
+    world.tables.audience_avatars = [{ talk_id: "t1", user_id: "u1", notes: "now" }];
+    await recordFieldVersion(sb(), { userId: "u1", talkId: "t1", fieldKey: "avatar.notes", value: "old notes", source: "member" });
+    const id = versions()[0].id;
+    const all = () => Promise.all([
+      polishField({ talkId: "t1", fieldKey: "sentence.promise", text: OWN, mode: "grammar" }), listVersions("t1", "avatar.notes"),
+      restoreVersion("t1", "avatar.notes", id), skipStep("t1", "promise", true),
+    ]);
+    for (const flags of [[{ key: "workspace_v2", enabled: false }], []]) {
+      world.tables.feature_flags = flags;
+      expect((await all()).map((r) => !r.ok && r.code)).toEqual(Array(4).fill("FEATURE_OFF"));
+    }
+    world.failOn["feature_flags.select"] = "down";
+    expect((await all()).map((r) => !r.ok && r.code)).toEqual(Array(4).fill("TRY_AGAIN"));
+    expect(world.generate).not.toHaveBeenCalled();
+    expect(world.tables.audience_avatars[0].notes).toBe("now");
+    expect(world.tables.workspace_step_marks ?? []).toEqual([]);
+  });
+});
+
+describe("polishing an idea sentence", () => {
+  const key = ideaFieldKey(IDEA_A);
+  const ask = () => polishField({ talkId: "t1", fieldKey: key, text: "Rest is a skill that teams can learn", mode: "stronger" });
+  it("takes its context from that idea, not from the locked one", async () => {
+    world.tables.ideas = [{ id: IDEA_A, talk_id: "t1", user_id: "u1", status: "candidate", throughline: "Idea A" }, { id: IDEA_B, talk_id: "t1", user_id: "u1", status: "locked", throughline: "Idea B" }];
+    world.generate.mockResolvedValue({ ok: true, result: { llmCallId: "c1", linterRan: true, output: { text: "Rest is a skill teams learn", notes: [] } } });
+    expect(await ask()).toMatchObject({ ok: true, data: { changed: true } });
+    expect(world.generate.mock.calls[0][1].vars.idea_sentence).toBe("Idea A");
+  });
+  it("refuses an idea that is not on the member's talk, before anything is generated", async () => {
+    world.tables.ideas = [{ id: IDEA_A, talk_id: "t1", user_id: "u2", status: "candidate", throughline: "Theirs" }];
+    expect(await ask()).toMatchObject({ ok: false, code: "NOT_FOUND" });
+    expect(world.generate).not.toHaveBeenCalled();
+  });
+});
+
+// The database accepts only the boxes the app has (0041). The two lists must stay the same.
+describe("field keys and the database", () => {
+  const sql = readFileSync(join(__dirname, "../../../packages/db/supabase/migrations/0041_workspace_brand_features.sql"), "utf8");
+  const body = sql.slice(sql.indexOf("constraint field_versions_field_key_check check (field_key ~ ("), sql.indexOf("value text not null check (char_length(value) <= 20000)"));
+  const pattern = new RegExp([...body.matchAll(/'([^']*)'/g)].map((x) => x[1]).join(""));
+  it("every box of the app is accepted, and nothing else", () => {
+    for (const k of [...Object.keys(FIELD_REGISTRY), ideaFieldKey(IDEA_A)]) expect(pattern.test(k), k).toBe(true);
+    for (const k of ["idea.throughline", "idea.throughline.i1", "sentence.nope", "pitch.titles", "pitch.bio_150.x", "xavatar.notes", "avatar.notesx", ""]) expect(pattern.test(k), k).toBe(false);
+    const listed = (group: string) => new RegExp(`${group}\\\\\\.\\(([^)]*)\\)`).exec(body)![1].split("|").map((x) => `${group}.${x}`);
+    expect([...listed("sentence"), ...listed("pitch")].sort()).toEqual(Object.keys(FIELD_REGISTRY).filter((k) => /^(sentence|pitch)\./.test(k)).sort());
   });
 });

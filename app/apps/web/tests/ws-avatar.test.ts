@@ -79,6 +79,7 @@ const PROFILE = {
 const out = (output: unknown = PROFILE) => ({ ok: true, result: { output, linterRan: true, llmCallId: "c1" } });
 const seed = () => {
   world.tables = {
+    feature_flags: [{ key: "workspace_v2", enabled: true }],
     ideas: [{ id: "i1", talk_id: "t1", status: "locked", revision: 2, title_working: "My idea", throughline: "Why" }],
     idea_dossiers: [{ talk_id: "t1", answers: {}, pasted_material: "pasted words" }],
     talk_sentences: [{ talk_id: "t1", key: "promise", sentence: "I help X do Y.", complete: true }],

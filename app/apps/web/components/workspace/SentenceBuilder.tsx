@@ -16,7 +16,8 @@ import { ProvenancePill } from "./ProvenancePill";
 //  1. a saved sentence with no blanks opens in freeform, unchanged;
 //  2. switching to blanks never clears the freeform text, switching back restores it;
 //  3. switching to freeform starts from the sentence the blanks make (only while the member has not written their own);
-//  4. blanks and sentence are saved together every time.
+//  4. blanks and sentence are saved together every time;
+//  5. a polish or an earlier version goes in only after the member's own unsaved words are saved, so they stay in Previous versions.
 // A new `initial` from the parent (after a restore or a refresh) is taken only when nothing typed here is unsaved.
 
 type Mode = "builder" | "freeform";
@@ -52,6 +53,7 @@ export function SentenceBuilder({ template, initial, freeformLabel, maxWords, wp
   const [dirty, setDirty] = useState(false);               // typed or changed here and not yet handed to onSave
   const [state, setState] = useState<SaveState>("idle");
   const [failure, setFailure] = useState<string | null>(null);
+  const [applying, setApplying] = useState(false);          // a polish or an earlier version is on its way into the box
   const [confirm, setConfirm] = useState<Parts | null>(null);   // suggestions for blanks the member already filled
 
   // Follow the parent's new value, but never over text that has not been saved.
@@ -59,7 +61,7 @@ export function SentenceBuilder({ template, initial, freeformLabel, maxWords, wp
   const [seen, setSeen] = useState(print);
   if (print !== seen) {
     setSeen(print);
-    if (!dirty) { const n = start(initial); setParts(n.parts); setMode(n.mode); setFree(n.free); setFreeOwn(n.freeOwn); setSource(n.source); setState("idle"); setFailure(null); setConfirm(null); }
+    if (!dirty && !applying) { const n = start(initial); setParts(n.parts); setMode(n.mode); setFree(n.free); setFreeOwn(n.freeOwn); setSource(n.source); setState("idle"); setFailure(null); setConfirm(null); }
   }
 
   const composedShow = compose(key, parts);
@@ -79,21 +81,40 @@ export function SentenceBuilder({ template, initial, freeformLabel, maxWords, wp
   const blur = useBlurSave();
   const latest = useRef({ parts, mode, free, composedShow, source });
   latest.current = { parts, mode, free, composedShow, source };
-  const flight = useRef(false), again = useRef(false), edits = useRef(0);
+  const flight = useRef<Promise<boolean> | null>(null), again = useRef(false), edits = useRef(0);
+  const unsaved = useRef(dirty);   // read after an await, where the `dirty` of an old render is out of date
+  unsaved.current = dirty;
   const payload = (): SentenceValue => { const c = latest.current; return { parts: validateParts(key, c.parts), sentence: c.mode === "freeform" ? c.free : c.composedShow, mode: c.mode, source: c.source }; };
-  async function send(): Promise<void> {
-    if (flight.current) { again.current = true; return; }
-    flight.current = true;
+  /** Saves what is in the box. The answer comes once everything typed by then is saved (true) or a save failed (false). */
+  function send(): Promise<boolean> {
+    if (flight.current) { again.current = true; return flight.current; }
+    const run = write().finally(() => { flight.current = null; });
+    flight.current = run;
+    return run;
+  }
+  async function write(): Promise<boolean> {
     const sentAt = edits.current;
-    setDirty(false); setState("saving"); setFailure(null);
+    unsaved.current = false; setDirty(false); setState("saving"); setFailure(null);
     let ok = false, message: string | undefined;
     try { const r = await onSave(payload()); ok = !!r?.ok; message = r?.message; } catch { ok = false; }
-    flight.current = false;
-    if (!ok) { setDirty(true); setState("error"); setFailure(message ?? "Not saved. Your text is still here. Try again."); again.current = false; return; }
-    if (again.current || edits.current !== sentAt) { again.current = false; setState("saving"); await send(); return; }
+    if (!ok) { unsaved.current = true; setDirty(true); setState("error"); setFailure(message ?? "Not saved. Your text is still here. Try again."); again.current = false; return false; }
+    if (again.current || edits.current !== sentAt) { again.current = false; return write(); }
     setState("saved");
+    return true;
   }
-  const save = () => blur.save(send);
+  const save = () => blur.save(async () => { await send(); });
+  // Applying text is a press: it becomes the member's freeform sentence and is saved at once. What they typed and had not
+  // saved is saved first. If that fails nothing is replaced, and the error with its retry is on screen.
+  async function applyText(next: string, src: FieldSource): Promise<boolean> {
+    setApplying(true);
+    try {
+      while (unsaved.current || flight.current) if (!(await (unsaved.current ? send() : flight.current))) return false;
+      edits.current++; setFree(next); setFreeOwn(true); setMode("freeform"); setSource(src);
+      latest.current = { ...latest.current, mode: "freeform", free: next, source: src };
+      await send();
+      return true;
+    } finally { setApplying(false); }
+  }
   const leave = (e: React.FocusEvent<HTMLElement>) => {
     if (e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)) return;   // moving between blanks is not leaving
     if (dirty) save();
@@ -227,12 +248,7 @@ export function SentenceBuilder({ template, initial, freeformLabel, maxWords, wp
 
       {tools && (
         <FieldTools talkId={tools.talkId} fieldKey={tools.fieldKey} label={freeformLabel} value={mode === "freeform" ? free : allFilled ? composedOwn : ""} maxWords={limit}
-          onApply={async (next, src) => {
-            // Applying text is a press: it becomes the member's freeform sentence and is saved at once.
-            edits.current++; setFree(next); setFreeOwn(true); setMode("freeform"); setSource(src);
-            latest.current = { ...latest.current, mode: "freeform", free: next, source: src };
-            await send();
-          }} />
+          onApply={applyText} />
       )}
     </div>
   );

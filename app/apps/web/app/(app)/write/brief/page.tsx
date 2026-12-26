@@ -39,7 +39,7 @@ async function loadThesisBuilder(sb: Awaited<ReturnType<typeof supabaseServer>>,
   try {
     const { data: flag, error: flagError } = await sb.from("feature_flags").select("enabled").eq("key", "workspace_v2").maybeSingle();
     if (flagError || !flag?.enabled) return null;
-    const { data: access, error: accessError } = await sb.rpc("has_member_access", { p_user: userId });
+    const { data: access, error: accessError } = await sb.rpc("has_paid_member_access", { p_user: userId });
     if (accessError || !access) return null;
     const { data: row, error } = await sb.from("talk_sentences").select("parts, sentence, mode, source").eq("talk_id", talkId).eq("key", "thesis").maybeSingle();
     if (error) return null;

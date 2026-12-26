@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync, readdirSync } from "node:fs";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
@@ -7,7 +8,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 
 const w = vi.hoisted(() => ({
   user: { id: "u1" } as { id: string } | null, talk: { id: "t1" } as unknown, talkThrows: false, asked: [] as unknown[],
-  rpc: {} as Record<string, { data: unknown; error?: unknown }>, pausedUntil: null as string | null, flagOff: false,
+  rpc: {} as Record<string, { data: unknown; error?: unknown }>, pausedUntil: null as string | null, flagOff: false, flag: { data: { enabled: true }, error: null } as { data: unknown; error: unknown },
 }));
 vi.mock("next/link", async () => (await import("./helpers/tour-mocks")).createNextLinkMock());
 vi.mock("next/navigation", () => ({ redirect: (to: string) => { throw new Error(`REDIRECT ${to}`); } }));
@@ -16,7 +17,7 @@ vi.mock("@/lib/supabase/server", () => ({
   currentUser: async () => w.user,
   supabaseServer: async () => ({
     rpc: async (n: string) => w.rpc[n] ?? { data: null, error: null },
-    from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { paused_until: w.pausedUntil }, error: null }) }) }) }),
+    from: (t: string) => ({ select: () => ({ eq: () => ({ maybeSingle: async () => (t === "feature_flags" ? w.flag : { data: { paused_until: w.pausedUntil }, error: null }) }) }) }),
   }),
 }));
 vi.mock("@/lib/talks", () => ({
@@ -28,7 +29,7 @@ import { memberForAction, openWorkspaceScreen } from "@/lib/workspace/access";
 import { MembersOnly } from "@/components/workspace/MembersOnly";
 
 const h = React.createElement;
-beforeEach(() => { vi.stubGlobal("React", React); Object.assign(w, { user: { id: "u1" }, talk: { id: "t1" }, talkThrows: false, asked: [], rpc: { has_member_access: { data: true } }, pausedUntil: null, flagOff: false }); });
+beforeEach(() => { vi.stubGlobal("React", React); Object.assign(w, { user: { id: "u1" }, talk: { id: "t1" }, talkThrows: false, asked: [], rpc: { has_paid_member_access: { data: true } }, pausedUntil: null, flagOff: false, flag: { data: { enabled: true }, error: null } }); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("openWorkspaceScreen", () => {
@@ -43,11 +44,11 @@ describe("openWorkspaceScreen", () => {
     w.flagOff = true; await expect(openWorkspaceScreen("/find/avatar")).rejects.toThrow("REDIRECT /today");
   });
   it("a membership that could not be read is an error to retry, never the plans", async () => {
-    w.rpc.has_member_access = { data: null, error: { message: "down" } };
+    w.rpc.has_paid_member_access = { data: null, error: { message: "down" } };
     await expect(openWorkspaceScreen("/find/avatar")).rejects.toThrow("could not be checked");
   });
   it("opens for a free member without access, and says when the plan is only paused", async () => {
-    w.rpc = { has_member_access: { data: false }, has_paid_plan: { data: false } };
+    w.rpc = { has_paid_member_access: { data: false }, has_paid_plan: { data: false } };
     expect(await openWorkspaceScreen("/find/avatar")).toMatchObject({ access: false, plan: { paid: false, paused: false } });
     w.rpc.has_paid_plan = { data: true }; w.pausedUntil = "2999-01-01T00:00:00Z";
     expect(await openWorkspaceScreen("/find/avatar")).toMatchObject({ access: false, plan: { paid: true, paused: true } });
@@ -63,12 +64,40 @@ describe("memberForAction", () => {
     expect(await memberForAction({ evil: 1 })).toMatchObject({ code: "BAD_INPUT" });
     w.user = null; expect(await memberForAction("t1")).toMatchObject({ code: "NOT_AUTHENTICATED" });
     w.user = { id: "u1" }; w.talk = null; expect(await memberForAction("t1")).toMatchObject({ code: "NOT_FOUND" });
-    w.talk = { id: "t1" }; w.rpc = { has_member_access: { data: false }, has_paid_plan: { data: false } };
+    w.talk = { id: "t1" }; w.rpc = { has_paid_member_access: { data: false }, has_paid_plan: { data: false } };
     expect(await memberForAction("t1")).toMatchObject({ code: "PLAN_REQUIRED" });
     w.rpc.has_paid_plan = { data: true }; w.pausedUntil = "2999-01-01T00:00:00Z";
     expect(await memberForAction("t1")).toMatchObject({ code: "PLAN_PAUSED" });
-    w.rpc.has_member_access = { data: null, error: {} }; expect(await memberForAction("t1")).toMatchObject({ code: "TRY_AGAIN" });
+    w.rpc.has_paid_member_access = { data: null, error: {} }; expect(await memberForAction("t1")).toMatchObject({ code: "TRY_AGAIN" });
     w.talkThrows = true; expect(await memberForAction("t1")).toMatchObject({ code: "TRY_AGAIN" });
+  });
+});
+
+// Owner decision 4A: paying members only. has_member_access says yes to a free plan inside its trial, so it must not be the question.
+describe("a free plan inside its trial", () => {
+  beforeEach(() => { w.rpc = { has_member_access: { data: true }, has_paid_plan: { data: false }, has_paid_member_access: { data: false } }; });
+  it("sees the plans on the screen and is refused by the action", async () => {
+    expect(await openWorkspaceScreen("/find/promise")).toMatchObject({ access: false, plan: { paid: false, paused: false } });
+    expect(await memberForAction("t1")).toMatchObject({ ok: false, code: "PLAN_REQUIRED" });
+  });
+  it("and a paid plan is let in", async () => {
+    w.rpc = { has_member_access: { data: true }, has_paid_plan: { data: true }, has_paid_member_access: { data: true } };
+    expect(await openWorkspaceScreen("/find/promise")).toMatchObject({ access: true });
+    expect(await memberForAction("t1")).toMatchObject({ ok: true });
+  });
+});
+
+describe("memberForAction and the workspace switch", () => {
+  it("refuses a paying member while the switch is off or missing, before the talk is read", async () => {
+    for (const data of [{ enabled: false }, null]) {
+      w.flag = { data, error: null }; w.asked = [];
+      expect(await memberForAction("t1")).toMatchObject({ ok: false, code: "FEATURE_OFF" });
+      expect(w.asked).toEqual([]);
+    }
+  });
+  it("a switch that cannot be read is not on", async () => {
+    w.flag = { data: null, error: { message: "down" } };
+    expect(await memberForAction("t1")).toMatchObject({ ok: false, code: "TRY_AGAIN" });
   });
 });
 
@@ -91,4 +120,9 @@ describe("MembersOnly", () => {
     expect(screen.queryByRole("link", { name: "See the plans" })).toBeNull();
     expect(screen.getByLabelText("What you saved").textContent).toContain("My sentence");
   });
+});
+
+describe("nothing in the workspace asks the wider question", () => {
+  const files = [...readdirSync("lib/workspace").map((f) => `lib/workspace/${f}`), "app/(app)/find/idea-lab/[ideaId]/page.tsx", "app/(app)/write/brief/page.tsx", "app/(app)/write/stories/page.tsx"];
+  it.each(files)("%s never gates on has_member_access", (f) => expect(readFileSync(f, "utf8")).not.toContain('rpc("has_member_access"'));
 });

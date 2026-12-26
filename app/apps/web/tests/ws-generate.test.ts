@@ -8,7 +8,8 @@ const w = vi.hoisted(() => ({
   user: { id: "u1" } as { id: string } | null,
   talks: [{ id: "t1", user_id: "u1" }, { id: "t2", user_id: "u2" }] as { id: string; user_id: string }[],
   talkError: false,
-  access: true as boolean, accessError: false, paused: null as string | null,
+  flag: { data: { enabled: true }, error: null } as { data: unknown; error: unknown },
+  access: true as boolean, trial: false, accessError: false, paused: null as string | null,
   hits: [] as { bucket: string; subject: string; limit: number; window: number }[],
   limiterAnswer: true as boolean | "error", limiterDown: false,
   runner: vi.fn(),
@@ -18,17 +19,18 @@ const w = vi.hoisted(() => ({
 vi.mock("@/lib/preview/server", () => ({ activePreviewRole: async () => { w.order.push("preview"); return w.preview; } }));
 vi.mock("@/lib/supabase/server", () => ({
   currentUser: async () => { w.order.push("user"); return w.user; },
-  supabaseServer: async () => ({ from: () => {
+  supabaseServer: async () => ({ from: (table: string) => {
     const f: { id?: string; user?: string } = {};
     const q: any = { select: () => q, eq: (c: string, v: string) => { if (c === "id") f.id = v; if (c === "user_id") f.user = v; return q; },
-      maybeSingle: async () => { w.order.push("talk"); return w.talkError ? { data: null, error: { message: "x" } } : { data: w.talks.find((t) => t.id === f.id && t.user_id === f.user) ?? null, error: null }; } };
+      maybeSingle: async () => { if (table === "feature_flags") { w.order.push("switch"); return w.flag; } w.order.push("talk"); return w.talkError ? { data: null, error: { message: "x" } } : { data: w.talks.find((t) => t.id === f.id && t.user_id === f.user) ?? null, error: null }; } };
     return q;
   } }),
 }));
 vi.mock("@/lib/supabase/admin", () => ({
   supabaseAdmin: () => ({
     rpc: async (name: string, args: any) => {
-      if (name === "has_member_access") { w.order.push("access"); return { data: w.access, error: w.accessError ? { message: "x" } : null }; }
+      if (name === "has_member_access") return { data: w.access || w.trial, error: null };
+      if (name === "has_paid_member_access") { w.order.push("access"); return { data: w.access, error: w.accessError ? { message: "x" } : null }; }
       if (name === "rate_limit_hit") {
         w.order.push("limit");
         if (w.limiterDown) throw new Error("down");
@@ -53,14 +55,14 @@ const req = { talkId: "t1", vars: { text: "x" } };
 const RESULT = { ok: true, result: { output: { text: "done" } } };
 
 beforeEach(() => {
-  Object.assign(w, { preview: null, user: { id: "u1" }, talkError: false, access: true, accessError: false, paused: null, hits: [], limiterAnswer: true, limiterDown: false, order: [] });
+  Object.assign(w, { preview: null, user: { id: "u1" }, talkError: false, flag: { data: { enabled: true }, error: null }, trial: false, access: true, accessError: false, paused: null, hits: [], limiterAnswer: true, limiterDown: false, order: [] });
   w.runner.mockReset(); w.runner.mockResolvedValue(RESULT);
 });
 
 describe("runMemberGeneration guards", () => {
   it("runs the shared runner for a member within the limit, after every guard, in order", async () => {
     expect(await runMemberGeneration("polish_grammar", req)).toBe(RESULT);
-    expect(w.order).toEqual(["preview", "user", "talk", "access", "limit", "runner"]);
+    expect(w.order).toEqual(["preview", "user", "switch", "talk", "access", "limit", "runner"]);
     expect(w.runner).toHaveBeenCalledWith("polish_grammar", req);
   });
   it("spends the count on the member's own bucket from limits.ts, with a hashed subject", async () => {
@@ -99,6 +101,21 @@ describe("runMemberGeneration guards", () => {
     expect(w.runner).not.toHaveBeenCalled();
     // the Gate answers it the same way as the runner's refusal
     expect(gateFor(r.ok ? "" : r.code, r.ok ? "" : r.message, "Polish")).toEqual({ what: "Polish", reason: "This is a member feature." });
+  });
+  it("refuses a free plan inside its trial, which has member access but no paid plan (owner decision 4A)", async () => {
+    w.access = false; w.trial = true;
+    expect(await runMemberGeneration("polish_grammar", req)).toMatchObject({ ok: false, code: "PLAN_REQUIRED" });
+    expect(w.hits).toHaveLength(0);
+    expect(w.runner).not.toHaveBeenCalled();
+  });
+  it("refuses everyone while the workspace switch is off or cannot be read, before the talk and the count", async () => {
+    w.flag = { data: { enabled: false }, error: null };
+    expect(await runMemberGeneration("polish_grammar", req)).toMatchObject({ ok: false, code: "FEATURE_OFF" });
+    w.flag = { data: null, error: { message: "down" } };
+    expect(await runMemberGeneration("polish_grammar", req)).toMatchObject({ ok: false, code: "TRY_AGAIN" });
+    expect(w.order).not.toContain("talk");
+    expect(w.hits).toHaveLength(0);
+    expect(w.runner).not.toHaveBeenCalled();
   });
   it("tells a paused plan apart, as the runner does", async () => {
     w.access = false; w.paused = "2027-02-01T00:00:00Z";

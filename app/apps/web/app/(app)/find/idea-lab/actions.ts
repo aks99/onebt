@@ -7,6 +7,7 @@ import { attemptToken, complianceNotice, generationId, replacingAttempt, runActi
 import { friendlyDatabaseError } from "@/lib/errors/friendly";
 import { INTERVIEW_PROMPTS, renderDossier, validateAnswer, type Answers } from "@/lib/find/interview";
 import { lockCheck, rubricScores, type Scorecard } from "@/lib/find/ideaRules";
+import { ideaFieldKey } from "@/lib/workspace/fieldKeys";
 import { recordFieldVersion } from "@/lib/workspace/fields";
 
 // Idea Lab server actions (6.1). Every AI call goes through runActionForUser, so plan, allowance, fair use,
@@ -213,25 +214,20 @@ export async function updateIdeaField(ideaId: string, field: EditableField, valu
   return { ok: false, code: "CONFLICT", message: CONFLICT_MSG };
 }
 
-// Previous versions of the idea sentence (plan 4.4). The list belongs to the talk, and a put-back writes to the locked idea,
-// else the most recently updated one that is not archived. So a version is recorded only for that idea: otherwise a member
-// could put another candidate's sentence back into this one. Runs after the save and never fails it.
+// Previous versions of the idea sentence (plan 4.4). Each idea has its own list, so one candidate's sentence is never put
+// back into another. Runs after the save and never fails it.
 async function recordThroughlineVersions(sb: Awaited<ReturnType<typeof supabaseServer>>, userId: string, ideaId: string, row: Record<string, unknown>, prevSources: Record<string, string>, value: string, source: "user" | "llm") {
   try {
     const talkId = row.talk_id;
-    if (typeof talkId !== "string" || !talkId) return;
-    const { data, error } = await sb.from("ideas").select("id, status").eq("talk_id", talkId).neq("status", "archived").order("updated_at", { ascending: false });
-    if (error || !Array.isArray(data)) return;
-    const list = data as { id: string; status: string }[];
-    const target = list.find((i) => i.status === "locked") ?? list[0];
-    if (!target || target.id !== ideaId) return;
+    if (typeof talkId !== "string" || !talkId || row.status === "archived") return;
+    const fieldKey = ideaFieldKey(ideaId);
     // The first edit must not lose the sentence it replaces. It keeps its own source.
     const old = typeof row.throughline === "string" ? row.throughline : "";
     if (old.trim() && old !== value) {
       const was = prevSources.throughline ?? (row.source === "user" ? "user" : "llm");
-      await recordFieldVersion(sb, { userId, talkId, fieldKey: "idea.throughline", value: old, source: was === "user" ? "member" : "system" });
+      await recordFieldVersion(sb, { userId, talkId, fieldKey, value: old, source: was === "user" ? "member" : "system" });
     }
-    await recordFieldVersion(sb, { userId, talkId, fieldKey: "idea.throughline", value, source: source === "user" ? "member" : "system" });
+    await recordFieldVersion(sb, { userId, talkId, fieldKey, value, source: source === "user" ? "member" : "system" });
   } catch { /* the save already happened */ }
 }
 
